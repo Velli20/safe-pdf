@@ -11,6 +11,7 @@ use pdf_shading::model::Shading;
 
 use crate::{
     canvas_backend::{CanvasBackend, Shader},
+    current_color::PaintTarget,
     error::PdfCanvasError,
     pdf_canvas::PdfCanvas,
 };
@@ -43,7 +44,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         };
 
         let fill_color = state.paint.fill_color;
-        let blend_mode = state.paint.blend_mode;
+        let overprints = shading
+            .color_space()
+            .is_some_and(|space| state.overprints_space(PaintTarget::Fill, space));
+        let blend_mode = state.paint_blend_mode(overprints);
         let mat = state.transform;
         let bbox_clip = shading_bbox_clip(&shading, &mat)?;
         let shader = Some(Shader::Shading(shading.paint(&mat, false)?));

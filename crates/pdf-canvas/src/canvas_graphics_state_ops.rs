@@ -124,6 +124,15 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 ExternalGraphicsStateKey::Transfer(transfer) => {
                     self.state.transfer = transfer.clone();
                 }
+                ExternalGraphicsStateKey::StrokingOverprint(overprint) => {
+                    self.state.overprint.stroke = *overprint;
+                }
+                ExternalGraphicsStateKey::NonStrokingOverprint(overprint) => {
+                    self.state.overprint.fill = *overprint;
+                }
+                ExternalGraphicsStateKey::OverprintMode(mode) => {
+                    self.state.overprint.mode = *mode;
+                }
             }
         }
         Ok(())

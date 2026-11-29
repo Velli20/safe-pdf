@@ -1,4 +1,5 @@
 use crate::{error::PdfPagesError, resource::Resource};
+use pdf_color_space::color_space::ColorSpace;
 use pdf_graphics::{Image, PixelFormat};
 use pdf_image::{PdfImage, PdfImageError};
 use pdf_object_reader::{
@@ -39,6 +40,11 @@ impl ImageXObject {
             Err(error) if error.is_unreadable_data() => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Returns the color space the image's samples are in, if it names one.
+    pub fn color_space(&self) -> Option<&ColorSpace> {
+        self.image.color_space()
     }
 
     /// Returns whether the image has its own `/SMask`, which replaces the graphics

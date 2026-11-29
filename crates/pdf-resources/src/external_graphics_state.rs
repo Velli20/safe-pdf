@@ -9,7 +9,7 @@ use crate::{
     soft_mask::SoftMask,
     transfer_function::{ColorTransfer, ColorTransferTables},
 };
-use pdf_graphics::{AlphaConstant, BlendMode, DashPattern, LineCap, LineJoin};
+use pdf_graphics::{AlphaConstant, BlendMode, DashPattern, LineCap, LineJoin, OverprintMode};
 use std::sync::Arc;
 
 /// One parsed entry of a graphics state parameter dictionary (`ExtGState`).
@@ -49,6 +49,15 @@ pub enum ExternalGraphicsStateKey {
     /// Transfer function (`TR2`, or `TR` when `TR2` is absent) applied to device color
     /// components; `None` leaves them unchanged. A malformed entry is ignored.
     Transfer(Option<Arc<ColorTransferTables>>),
+    /// Stroking overprint (`OP`): whether strokes leave the colorants they do not paint
+    /// unchanged instead of erasing them.
+    StrokingOverprint(bool),
+    /// Non-stroking overprint (`op`, or `OP` when `op` is absent): whether all other
+    /// painting leaves the colorants it does not paint unchanged.
+    NonStrokingOverprint(bool),
+    /// Overprint mode (`OPM`): whether a DeviceCMYK component of zero leaves that ink
+    /// unchanged while overprint is on.
+    OverprintMode(OverprintMode),
 }
 
 pub struct ExternalGraphicsState {
@@ -96,6 +105,16 @@ impl FromPdfObject for ExternalGraphicsState {
                 .lenient::<ColorTransfer>(b"TR2")
                 .or_else(|| context.lenient(b"TR"))
                 .map(|ColorTransfer(tables)| ExternalGraphicsStateKey::Transfer(tables)),
+            context
+                .lenient(b"OP")
+                .map(ExternalGraphicsStateKey::StrokingOverprint),
+            context
+                .lenient(b"op")
+                .or_else(|| context.lenient(b"OP"))
+                .map(ExternalGraphicsStateKey::NonStrokingOverprint),
+            context
+                .lenient(b"OPM")
+                .map(ExternalGraphicsStateKey::OverprintMode),
         ];
         Ok(Self {
             params: params.into_iter().flatten().collect(),

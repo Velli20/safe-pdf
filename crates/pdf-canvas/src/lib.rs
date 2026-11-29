@@ -33,6 +33,8 @@ pub mod image_cache;
 pub mod mask_layer;
 /// Hiding of marked-content sequences whose optional content is off.
 mod optional_content_filter;
+/// Overprint simulation: which paints keep the colorants they leave unpainted.
+mod overprint;
 
 pub use pdf_graphics::viewport::{CanvasViewport, PageViewport, ViewportError};
 

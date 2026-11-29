@@ -22,6 +22,9 @@ pub(crate) struct CurrentColor {
     pub(crate) space: ColorSpace,
     /// The pattern painted with; `None` paints the numeric color.
     pub(crate) pattern: Option<Arc<Pattern>>,
+    /// Whether a component of the current color is zero, which the nonzero overprint mode
+    /// leaves unpainted in DeviceCMYK.
+    pub(crate) zero_component: bool,
 }
 
 impl Default for CurrentColor {
@@ -29,6 +32,7 @@ impl Default for CurrentColor {
         Self {
             space: ColorSpace::DeviceGray,
             pattern: None,
+            zero_component: false,
         }
     }
 }

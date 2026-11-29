@@ -82,6 +82,23 @@ impl ColorSpace {
         bits_per_component.saturating_mul(self.num_color_components())
     }
 
+    /// Returns whether painting in this space leaves some colorants unpainted, so that
+    /// with overprint on they keep what lies beneath instead of being erased.
+    ///
+    /// A Separation space paints only its colorant, except `/All`, which paints every
+    /// colorant, and `/None`, which paints nothing. A DeviceN space paints only its
+    /// colorants. An Indexed space paints the colorants of its base. Every other space
+    /// paints all the process colorants (ISO 32000-2 §8.6.7).
+    #[must_use]
+    pub fn leaves_other_colorants(&self) -> bool {
+        match self {
+            Self::Separation(separation) => !matches!(&*separation.name, b"All" | b"None"),
+            Self::DeviceN(_) => true,
+            Self::Indexed(indexed) => indexed.base.leaves_other_colorants(),
+            _ => false,
+        }
+    }
+
     /// Returns `true` if this is a device-dependent color space.
     #[must_use]
     pub const fn is_device_space(&self) -> bool {

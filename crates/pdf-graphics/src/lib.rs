@@ -54,6 +54,17 @@ pub enum LineJoin {
     Bevel = 2,
 }
 
+/// The overprint mode (`OPM`): how painting in DeviceCMYK treats a component of zero
+/// while overprint is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, FromPrimitive)]
+pub enum OverprintMode {
+    /// Every DeviceCMYK component is painted, so a zero component erases that ink.
+    #[default]
+    Standard = 0,
+    /// A DeviceCMYK component of zero leaves that ink under the paint unchanged.
+    Nonzero = 1,
+}
+
 /// Specifies how a path should be painted in PDF graphics operations.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub enum PaintMode {

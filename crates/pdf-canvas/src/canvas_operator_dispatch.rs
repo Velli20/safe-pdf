@@ -118,16 +118,12 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 ColorSpace::DeviceRGB,
                 Color::from_rgb(*r, *g, *b),
             ),
-            PdfOperatorVariant::SetCMYKFill { c, m, y, k } => self.set_device_color(
-                PaintTarget::Fill,
-                ColorSpace::DeviceCMYK,
-                Color::from_cmyk(*c, *m, *y, *k),
-            ),
-            PdfOperatorVariant::SetCMYKStroke { c, m, y, k } => self.set_device_color(
-                PaintTarget::Stroke,
-                ColorSpace::DeviceCMYK,
-                Color::from_cmyk(*c, *m, *y, *k),
-            ),
+            PdfOperatorVariant::SetCMYKFill { c, m, y, k } => {
+                self.set_cmyk_color(PaintTarget::Fill, [*c, *m, *y, *k])
+            }
+            PdfOperatorVariant::SetCMYKStroke { c, m, y, k } => {
+                self.set_cmyk_color(PaintTarget::Stroke, [*c, *m, *y, *k])
+            }
             PdfOperatorVariant::SetLineWidth { width } => self.set_line_width(*width),
             PdfOperatorVariant::SetLineCapStyle { style } => self.set_line_cap(*style),
             PdfOperatorVariant::SetLineJoinStyle { style } => self.set_line_join(*style),

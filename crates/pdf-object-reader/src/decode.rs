@@ -1,7 +1,7 @@
 //! Extensible typed decoding with one object-bound context per invocation.
 
 use num_traits::FromPrimitive;
-use pdf_graphics::{AlphaConstant, LineCap, LineJoin, MaskMode, TextRenderingMode};
+use pdf_graphics::{AlphaConstant, LineCap, LineJoin, MaskMode, OverprintMode, TextRenderingMode};
 use std::any::TypeId;
 
 use crate::context::ObjectContext;
@@ -231,6 +231,7 @@ enumerated_number_decoder!(
     LineCap => "a line cap style (0 butt, 1 round, 2 projecting square)",
     LineJoin => "a line join style (0 miter, 1 round, 2 bevel)",
     TextRenderingMode => "a text rendering mode (0 to 7)",
+    OverprintMode => "an overprint mode (0 or 1)",
 );
 
 impl FromPdfObject for bool {
