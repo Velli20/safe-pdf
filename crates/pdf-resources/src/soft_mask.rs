@@ -4,10 +4,7 @@ use crate::{
     xobject::XObjectSubtype,
 };
 use pdf_graphics::{MaskMode, color::Color};
-use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError, ReadResult,
-    object_kind::ObjectKind, object_variant::ObjectVariant,
-};
+use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult};
 use std::sync::Arc;
 
 /// A soft mask and its transparency group.
@@ -55,13 +52,7 @@ impl FromPdfObject for SoftMaskGroup {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
-        let group = context.object();
-        if !matches!(group, ObjectVariant::Stream(_)) {
-            return Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::Stream,
-                actual: group.kind(),
-            });
-        }
+        context.reborrow().stream()?;
         if let XObjectSubtype::Image = context.reborrow().decode::<XObjectSubtype>()? {
             return Err(PdfPagesError::SoftMaskGroupNotForm.into());
         }

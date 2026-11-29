@@ -18,7 +18,7 @@ use pdf_image::{
     raster::{stencil_image, transfer_colors},
 };
 use pdf_resources::{
-    form::{FormGroup, FormXObject},
+    form::{FormXObject, TransparencyGroup},
     image_xobject::ImageXObject,
     resource::Resource,
 };
@@ -77,10 +77,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             Resource::Form(form) => {
                 let form = form.get()?;
                 match form.group {
-                    Some(FormGroup::Transparency { isolated }) => {
+                    Some(TransparencyGroup { isolated }) => {
                         self.render_transparency_group(&form, isolated)?;
                     }
-                    _ => self.render_form(&form, form.matrix)?,
+                    None => self.render_form(&form, form.matrix)?,
                 }
             }
             _ => {

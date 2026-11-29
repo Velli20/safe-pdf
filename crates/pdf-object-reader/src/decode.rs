@@ -292,19 +292,34 @@ impl FromPdfObject for Interval {
 
 /// Reads a rectangle `[x1 y1 x2 y2]` in its original coordinate order.
 ///
-/// Trailing elements are ignored, like the `[T; N]` decoder.
+/// Trailing elements are ignored, like the `[T; N]` decoder. Coordinates that overflow
+/// `f32` are rejected.
 impl FromPdfObject for Rect {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        Ok(Self::from(context.array()?.read_array::<f32, 4>()?))
+        Ok(Self::from(finite(
+            context.array()?.read_array::<f32, 4>()?,
+        )?))
     }
 }
 
 /// Reads an affine matrix `[a b c d e f]`.
 ///
-/// Trailing elements are ignored, like the `[T; N]` decoder.
+/// Trailing elements are ignored, like the `[T; N]` decoder. Coefficients that overflow
+/// `f32` are rejected.
 impl FromPdfObject for Transform {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        Ok(Self::from(context.array()?.read_array::<f32, 6>()?))
+        Ok(Self::from(finite(
+            context.array()?.read_array::<f32, 6>()?,
+        )?))
+    }
+}
+
+/// Returns `values` when every one is finite, as a PDF real narrowed to `f32` may not be.
+fn finite<const N: usize>(values: [f32; N]) -> ReadResult<[f32; N]> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(values)
+    } else {
+        Err(ObjectError::NumberConversionError.into())
     }
 }
 

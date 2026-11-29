@@ -8,11 +8,13 @@ use common::{content_stream, replay};
 use pdf_canvas::{error::PdfCanvasError, pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas};
 use pdf_content_stream::ContentStream;
 use pdf_document::page::PdfPage;
-use pdf_graphics::{AlphaConstant, BlendMode, DashPattern, MaskMode, color::Color, rect::Rect};
+use pdf_graphics::{
+    AlphaConstant, BlendMode, DashPattern, MaskMode, color::Color, rect::Rect, transform::Transform,
+};
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_resources::{
     external_graphics_state::{ExternalGraphicsState, ExternalGraphicsStateKey},
-    form::{FormGroup, FormXObject},
+    form::{FormXObject, TransparencyGroup},
     resource::Resource,
     resources::Resources,
     soft_mask::SoftMask,
@@ -93,7 +95,7 @@ fn soft_mask_form_with_zero_area_bbox_is_ignored() {
             right: 5.0,
             bottom: 20.0,
         }),
-        matrix: None,
+        matrix: Transform::default(),
         resources: None,
         content_stream: ContentStream::default(),
         group: None,
@@ -123,19 +125,19 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
             right: 10.0,
             bottom: 10.0,
         }),
-        matrix: None,
+        matrix: Transform::default(),
         resources: None,
         content_stream: content_stream(b"0 0 10 10 re f"),
-        group: Some(FormGroup::Transparency { isolated: false }),
+        group: Some(TransparencyGroup { isolated: false }),
     };
     let group = FormXObject {
         bbox: None,
-        matrix: None,
+        matrix: Transform::default(),
         resources: Some(pdf_object_reader::ObjectHandle::from(
             graphics_state_resource(vec![ExternalGraphicsStateKey::SoftMask(None)]),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f 5 5 5 5 re f"),
-        group: Some(FormGroup::Transparency { isolated: false }),
+        group: Some(TransparencyGroup { isolated: false }),
     };
     let mut resources = graphics_state_resource(vec![ExternalGraphicsStateKey::SoftMask(Some(
         pdf_object_reader::ObjectHandle::from(SoftMask {
@@ -169,10 +171,10 @@ fn luminosity_soft_mask_backdrop_covers_the_area_outside_the_group() {
             right: 10.0,
             bottom: 10.0,
         }),
-        matrix: None,
+        matrix: Transform::default(),
         resources: None,
         content_stream: content_stream(b"0 g 0 0 10 10 re f"),
-        group: Some(FormGroup::Transparency { isolated: false }),
+        group: Some(TransparencyGroup { isolated: false }),
     };
     let resources = Arc::new(graphics_state_resource(vec![
         ExternalGraphicsStateKey::SoftMask(Some(pdf_object_reader::ObjectHandle::from(SoftMask {
@@ -202,7 +204,7 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
     // The group's own `gs` restores full opacity and Normal blending for its contents.
     let group = FormXObject {
         bbox: None,
-        matrix: None,
+        matrix: Transform::default(),
         resources: Some(pdf_object_reader::ObjectHandle::from(
             graphics_state_resource(vec![
                 ExternalGraphicsStateKey::NonStrokingAlpha(AlphaConstant::new(1.0)),
@@ -210,7 +212,7 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
             ]),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
-        group: Some(FormGroup::Transparency { isolated: false }),
+        group: Some(TransparencyGroup { isolated: false }),
     };
     let mut resources = graphics_state_resource(vec![
         ExternalGraphicsStateKey::NonStrokingAlpha(AlphaConstant::new(0.5)),
@@ -236,14 +238,14 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
     // SoftLight inside an isolated group blends with a transparent backdrop, not the page.
     let group = FormXObject {
         bbox: None,
-        matrix: None,
+        matrix: Transform::default(),
         resources: Some(pdf_object_reader::ObjectHandle::from(
             graphics_state_resource(vec![ExternalGraphicsStateKey::BlendMode(
                 BlendMode::SoftLight,
             )]),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
-        group: Some(FormGroup::Transparency { isolated: true }),
+        group: Some(TransparencyGroup { isolated: true }),
     };
     let mut resources = graphics_state_resource(Vec::new());
     resources.xobjects = HashMap::from([(

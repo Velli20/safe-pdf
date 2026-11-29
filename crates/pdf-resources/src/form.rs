@@ -2,8 +2,8 @@ use crate::resources::Resources;
 use pdf_content_stream::ContentStream;
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult,
-    object_variant::ObjectVariant, pdf_name::PdfName,
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError, ReadResult,
+    object_kind::ObjectKind, pdf_name::PdfName,
 };
 
 /// A parsed Form XObject, including deferred resource graph edges.
@@ -11,81 +11,83 @@ pub struct FormXObject {
     /// Normalized form bounds; absent when the form dictionary omits `/BBox`, in which
     /// case the form is not clipped.
     pub bbox: Option<Rect>,
-    /// Optional form transformation.
-    pub matrix: Option<Transform>,
+    /// The form's `/Matrix`, the identity when it is absent.
+    pub matrix: Transform,
     /// Resources needed to paint the form.
     pub resources: Option<ObjectHandle<Resources>>,
-    /// Parsed form operators.
+    /// Parsed form operators; empty for a dictionary-only form.
     pub content_stream: ContentStream,
-    /// The form's `/Group`. A transparency group composites as one object: a soft mask
+    /// The form's transparency `/Group`, which composites as one object: a soft mask
     /// active at `Do` applies to its result, not to its contents.
-    pub group: Option<FormGroup>,
+    pub group: Option<TransparencyGroup>,
 }
 
 impl FormXObject {
     /// Returns the `/BBox` mapped through `/Matrix` into the user space the form is
     /// invoked in, or `None` when the form has no `/BBox`.
     pub fn bounds(&self) -> Option<Rect> {
-        let bbox = self.bbox.as_ref()?;
-        Some(self.matrix.map_or(*bbox, |matrix| matrix.map_rect(bbox)))
+        self.bbox.map(|bbox| self.matrix.map_rect(&bbox))
     }
 }
 
-/// A form's `/Group` dictionary, whose `/S` names the kind of group.
+/// A form's transparency group: a `/Group` dictionary whose `/S` is `/Transparency`,
+/// the only group kind PDF defines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FormGroup {
-    /// A transparency group (`/S /Transparency`).
-    Transparency {
-        /// Whether `/I` makes the group isolated, so its contents composite against a
-        /// transparent backdrop instead of the group's backdrop.
-        isolated: bool,
-    },
-    /// A group of a kind other than transparency.
-    Other,
+pub struct TransparencyGroup {
+    /// Whether `/I` makes the group isolated, so its contents composite against a
+    /// transparent backdrop instead of the group's backdrop.
+    pub isolated: bool,
 }
 
-impl FromPdfObject for FormGroup {
+/// Rejects a group whose `/S` is not `/Transparency`.
+impl FromPdfObject for TransparencyGroup {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
         let subtype = dictionary.required::<PdfName>(b"S")?;
         if subtype.as_bytes() != b"Transparency" {
-            return Ok(Self::Other);
+            return Err(ObjectReadError::Decode {
+                target: "transparency group",
+                source: format!(
+                    "unsupported group subtype {}",
+                    String::from_utf8_lossy(subtype.as_bytes())
+                )
+                .into(),
+            });
         }
-        Ok(Self::Transparency {
+        Ok(Self {
             // A malformed /I leaves the group non-isolated.
             isolated: dictionary.lenient::<bool>(b"I").unwrap_or(false),
         })
     }
 }
 
+/// Reads a form's metadata before its content, so a form of the wrong shape fails
+/// before any operators are parsed.
 impl FromPdfObject for FormXObject {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
-        let content_stream = match context.object() {
+        let mut entries = context.entries()?;
+        // A malformed /BBox leaves the form unclipped.
+        let bbox = entries
+            .lenient::<Rect>(b"BBox")
+            .map(|bbox| bbox.normalized());
+        let matrix = entries.optional(b"Matrix")?.unwrap_or_default();
+        // Retain deferred handles so recursive resource graphs can finish decoding.
+        let resources = entries.optional(b"Resources")?;
+        // A malformed or non-transparency /Group leaves the form an ordinary one.
+        let group = entries.lenient::<TransparencyGroup>(b"Group");
+        let content_stream = match context.object().kind() {
             // Dictionary-only forms have no drawing operators.
-            ObjectVariant::Dictionary(_) => ContentStream::default(),
-            _ => context.reborrow().decode::<ContentStream>()?,
+            ObjectKind::Dictionary => ContentStream::default(),
+            _ => context.decode()?,
         };
-        // Both stream-backed and dictionary-only forms expose the same metadata.
-        let mut context = context.dictionary()?;
         Ok(Self {
-            // A malformed /BBox, or one whose coordinates overflow `f32`, leaves the form
-            // unclipped.
-            bbox: context
-                .lenient::<Rect>(b"BBox")
-                .filter(|bbox| {
-                    [bbox.left, bbox.top, bbox.right, bbox.bottom]
-                        .iter()
-                        .all(|value| value.is_finite())
-                })
-                .map(|bbox| bbox.normalized()),
-            matrix: context.optional(b"Matrix")?,
-            // Retain deferred handles so recursive resource graphs can finish decoding.
-            resources: context.optional(b"Resources")?,
+            bbox,
+            matrix,
+            resources,
             content_stream,
-            // A malformed /Group leaves the form an ordinary one.
-            group: context.lenient::<FormGroup>(b"Group"),
+            group,
         })
     }
 }
@@ -193,7 +195,7 @@ mod tests {
         assert_eq!(bbox.bottom, 10.0);
         assert_eq!(
             form.matrix,
-            Some(Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0))
+            Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0)
         );
         assert!(form.content_stream.operators.is_empty());
     }

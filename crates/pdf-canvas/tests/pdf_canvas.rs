@@ -9,7 +9,7 @@ use pdf_canvas::{pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas};
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_document::page::PdfPage;
-use pdf_graphics::{BlendMode, MaskMode, PixelFormat, rect::Rect};
+use pdf_graphics::{BlendMode, MaskMode, PixelFormat, rect::Rect, transform::Transform};
 use pdf_image::{InlineImage, PdfImage};
 use pdf_object_reader::{
     EmptySource, ObjectHandle, dictionary::Dictionary, object_variant::ObjectVariant,
@@ -17,7 +17,7 @@ use pdf_object_reader::{
 };
 use pdf_resources::{
     external_graphics_state::{ExternalGraphicsState, ExternalGraphicsStateKey},
-    form::{FormGroup, FormXObject},
+    form::{FormXObject, TransparencyGroup},
     pattern::{PaintType, Pattern, TilingPattern, TilingType},
     resource::Resource,
     resources::Resources,
@@ -58,7 +58,7 @@ fn form_resource(name: &str, stream: ContentStream) -> Resources {
                     right: 10.0,
                     bottom: 10.0,
                 }),
-                matrix: None,
+                matrix: Transform::default(),
                 resources: None,
                 content_stream: stream,
                 group: None,
@@ -320,10 +320,10 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
     // A luminosity mask whose group paints nothing is black, so it would hide everything.
     let empty_group = FormXObject {
         bbox: Some(Rect::new(10.0, 10.0)),
-        matrix: None,
+        matrix: Transform::default(),
         resources: None,
         content_stream: content_stream(b"q Q"),
-        group: Some(FormGroup::Transparency { isolated: false }),
+        group: Some(TransparencyGroup { isolated: false }),
     };
     let graphics_state =
         Resource::ExternalGraphicsState(ObjectHandle::from(ExternalGraphicsState {
