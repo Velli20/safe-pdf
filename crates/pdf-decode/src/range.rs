@@ -39,6 +39,15 @@ impl DecodeRange {
         clamped.round().to_u8().unwrap_or(u8::MAX)
     }
 
+    /// Returns `map_byte` of every possible sample byte, indexed by the sample.
+    pub fn byte_table(&self, sample_max: u8, output_max: u8) -> [u8; 256] {
+        std::array::from_fn(|sample| {
+            u8::try_from(sample).map_or(u8::MAX, |sample| {
+                self.map_byte(sample, sample_max, output_max)
+            })
+        })
+    }
+
     /// Maps one packed sample byte to a palette index.
     ///
     /// An Indexed image's range is already in index units (its default is

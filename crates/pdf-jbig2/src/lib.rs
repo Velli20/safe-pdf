@@ -30,6 +30,7 @@ pub mod dictionary;
 pub mod document;
 /// Structured parsing, specification, resource, and I/O failures.
 pub mod error;
+mod generic_context;
 /// Standard and custom Huffman tables and integer decoding (T.88 Annex B).
 pub mod huffman;
 mod huffman_source;

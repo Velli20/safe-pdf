@@ -1,11 +1,12 @@
 use crate::{
     Jbig2Error, Result,
     arithmetic::{ArithmeticContexts, ArithmeticDecoder},
-    bitmap::{Bitmap, BitmapCompositor, BitmapRef, CombinationOperator, Placement},
+    bitmap::{Bitmap, BitmapCompositor, BitmapRef, CombinationOperator, DecodingRow, Placement},
     cursor::ByteCursor,
     dictionary::{DecodedResourceRef, PatternDictionary, ResourceResolver},
     document::DecodeBudget,
     error::{LimitKind, SourceLocation},
+    generic_context::ContextLayout,
     huffman::TableSelection,
     segment::{Parsed, RegionMode, Segment, SegmentHeader, SegmentNumber, SegmentType},
     template::{GenericTemplate, GenericTemplateId, RefinementTemplate, RefinementTemplateId},
@@ -252,6 +253,7 @@ impl GenericPlane<'_> {
                 .checked_mul(u64::from(self.height))
                 .ok_or(Jbig2Error::Overflow("generic region work"))?,
         )?;
+        let layout = ContextLayout::new(self.template)?;
         let mut ltp = false;
         for y in 0..self.height {
             if self.typical_prediction {
@@ -259,10 +261,17 @@ impl GenericPlane<'_> {
                 ltp ^= decoder.decode_bit(states, index, budget)?;
             }
             if ltp {
-                copy_previous_row(&mut bitmap, y, self.width)?;
+                bitmap.copy_previous_row(y)?;
                 continue;
             }
-            self.decode_row(&mut bitmap, y, decoder, states, budget)?;
+            self.decode_row(
+                &mut bitmap.decoding_row(y)?,
+                &layout,
+                y,
+                decoder,
+                states,
+                budget,
+            )?;
         }
         Ok(bitmap)
     }
@@ -270,132 +279,33 @@ impl GenericPlane<'_> {
     /// Decode one row left to right, leaving skipped pixels unset and unread.
     fn decode_row(
         &self,
-        bitmap: &mut Bitmap,
+        row: &mut DecodingRow<'_>,
+        layout: &ContextLayout,
         y: u32,
         decoder: &mut ArithmeticDecoder<'_>,
         states: &mut ArithmeticContexts,
         budget: &mut DecodeBudget,
     ) -> Result<()> {
-        for x in 0..self.width {
-            if self.skip.and_then(|mask| mask.pixel(x, y)).unwrap_or(false) {
-                continue;
+        let mut windows = layout.row_windows(row);
+        let width = row.width();
+        for x in 0..width {
+            let skipped = self.skip.and_then(|mask| mask.pixel(x, y)).unwrap_or(false);
+            let black = !skipped && decoder.decode_bit(states, windows.context(row, x), budget)?;
+            windows.advance(black);
+            // Store each byte once its eighth pixel is decoded.
+            if x % 8 == 7 {
+                row.store_byte(x / 8, windows.decoded_byte());
             }
-            let index = generic_context(bitmap.as_ref(), x, y, self.template)?;
-            let pixel = decoder.decode_bit(states, index, budget)?;
-            bitmap.set_pixel(x, y, pixel)?;
+        }
+        let partial = width % 8;
+        if partial != 0 {
+            let byte = windows
+                .decoded_byte()
+                .wrapping_shl(8_u32.saturating_sub(partial));
+            row.store_byte(width / 8, byte);
         }
         Ok(())
     }
-}
-
-/// Replicate the row above, which typical prediction selects for identical rows.
-fn copy_previous_row(bitmap: &mut Bitmap, y: u32, width: u32) -> Result<()> {
-    for x in 0..width {
-        let above = y
-            .checked_sub(1)
-            .and_then(|row| bitmap.as_ref().pixel(x, row))
-            .unwrap_or(false);
-        bitmap.set_pixel(x, y, above)?;
-    }
-    Ok(())
-}
-
-/// A fixed context pixel: column delta, row delta, and its context bit position.
-type ContextPixel = (i8, i8, u8);
-
-/// Fixed context pixels and adaptive bit positions for each generic template
-/// (T.88 section 6.2.5.3, figures 4 through 7).
-const GENERIC_TEMPLATE_0: (&[ContextPixel], &[u8]) = (
-    &[
-        (-1, 0, 0),
-        (-2, 0, 1),
-        (-3, 0, 2),
-        (-4, 0, 3),
-        (2, -1, 5),
-        (1, -1, 6),
-        (0, -1, 7),
-        (-1, -1, 8),
-        (-2, -1, 9),
-        (1, -2, 12),
-        (0, -2, 13),
-        (-1, -2, 14),
-    ],
-    &[4, 10, 11, 15],
-);
-const GENERIC_TEMPLATE_1: (&[ContextPixel], &[u8]) = (
-    &[
-        (-1, 0, 0),
-        (-2, 0, 1),
-        (-3, 0, 2),
-        (2, -1, 4),
-        (1, -1, 5),
-        (0, -1, 6),
-        (-1, -1, 7),
-        (-2, -1, 8),
-        (2, -2, 9),
-        (1, -2, 10),
-        (0, -2, 11),
-        (-1, -2, 12),
-    ],
-    &[3],
-);
-const GENERIC_TEMPLATE_2: (&[ContextPixel], &[u8]) = (
-    &[
-        (-1, 0, 0),
-        (-2, 0, 1),
-        (1, -1, 3),
-        (0, -1, 4),
-        (-1, -1, 5),
-        (-2, -1, 6),
-        (1, -2, 7),
-        (0, -2, 8),
-        (-1, -2, 9),
-    ],
-    &[2],
-);
-const GENERIC_TEMPLATE_3: (&[ContextPixel], &[u8]) = (
-    &[
-        (-1, 0, 0),
-        (-2, 0, 1),
-        (-3, 0, 2),
-        (-4, 0, 3),
-        (1, -1, 5),
-        (0, -1, 6),
-        (-1, -1, 7),
-        (-2, -1, 8),
-        (-3, -1, 9),
-    ],
-    &[4],
-);
-
-/// Build the arithmetic context value addressing one generic pixel's neighbors.
-fn generic_context(
-    bitmap: BitmapRef<'_>,
-    x: u32,
-    y: u32,
-    template: GenericTemplate,
-) -> Result<usize> {
-    let (fixed, adaptive_bits) = match template.id() {
-        GenericTemplateId::Zero => GENERIC_TEMPLATE_0,
-        GenericTemplateId::One => GENERIC_TEMPLATE_1,
-        GenericTemplateId::Two => GENERIC_TEMPLATE_2,
-        GenericTemplateId::Three => GENERIC_TEMPLATE_3,
-    };
-    let mut value = 0_usize;
-    for &(dx, dy, bit) in fixed {
-        if sample(bitmap, x, y, dx, dy) {
-            value |= 1_usize << bit;
-        }
-    }
-    for (index, &bit) in adaptive_bits.iter().enumerate() {
-        let (dx, dy) = template
-            .pixel(index)
-            .ok_or(Jbig2Error::InvalidResource("generic adaptive pixel"))?;
-        if sample(bitmap, x, y, dx, dy) {
-            value |= 1_usize << bit;
-        }
-    }
-    Ok(value)
 }
 
 /// Read a neighboring pixel, treating anything outside the bitmap as white.
