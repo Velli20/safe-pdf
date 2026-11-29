@@ -3,11 +3,12 @@ use crate::canvas_backend::CanvasBackend;
 use crate::error::PdfCanvasError;
 use crate::pdf_canvas::PdfCanvas;
 use crate::prepared_paint::PreparedPaint;
+use crate::text::TextGlyph;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::pdf_path::PdfPath;
+use pdf_font::{FontFace, GlyphId};
 use pdf_graphics::transform::Transform;
-use pdf_graphics::{PaintMode, PathFillType, TextRenderingMode};
-use pdf_text_engine::text::{PdfTextItem, PdfTextRun};
+use pdf_graphics::{PathFillType, TextRenderingMode};
+use pdf_text_engine::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
 use std::sync::Arc;
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
@@ -59,10 +60,9 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         // Apply any glyph outlines accumulated for clip-mode text rendering (modes 4–7).
         // Per ISO 32000 §9.3.6, the clip path is set at the end of the text object.
         if let Some(clip_path) = self.pending_text_clip.take() {
-            let clip_path =
-                CanvasPath::shared(std::sync::Arc::new(clip_path), Transform::identity())?;
+            let clip_path = CanvasPath::shared(Arc::new(clip_path), Transform::identity())?;
             self.canvas
-                .set_clip_region(&clip_path, pdf_graphics::PathFillType::Winding)?;
+                .set_clip_region(&clip_path, PathFillType::Winding)?;
             self.state.clip_path = Some(clip_path);
         }
         Ok(())
@@ -130,50 +130,102 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     }
 }
 
+/// How the glyphs of one text run paint, worked out once from the graphics state.
+///
+/// Showing a run's glyphs leaves the graphics state unchanged, so one value serves
+/// every glyph of the run.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one value lives on the stack per text run; boxing would allocate per run"
+)]
+enum GlyphPaint {
+    /// The run paints and clips nothing: it is invisible, or hidden without clipping.
+    Nothing,
+    /// Each glyph runs its Type 3 procedure.
+    Type3,
+    /// Each glyph outline is painted with `paint`, if any, and added to the text clip
+    /// when `clips` is set.
+    Outline {
+        /// The paint of the outlines, or `None` when they only clip.
+        paint: Option<PreparedPaint>,
+        /// Whether the outlines are added to the text clip applied at `ET`.
+        clips: bool,
+    },
+}
+
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
-    /// Paints or accumulates one scalable glyph outline.
-    ///
-    /// `outline` is expressed in font design coordinates. `transform` maps those coordinates into
-    /// the backend's device space. The fill, stroke and clipping follow
-    /// [`CanvasPaint::rendering_mode`]. For a clip-capable mode, the transformed outline is
-    /// accumulated for the text clip applied at `ET` rather than immediately changing the
-    /// active clip.
-    ///
-    /// `run_paint` holds the paint of the text run: it is worked out from the graphics state at
-    /// the first painted glyph and reused for the rest, since showing a run's glyphs leaves the
-    /// graphics state unchanged.
+    /// Works out how the glyphs of a text run in the current graphics state paint.
     ///
     /// # Errors
     ///
-    /// Returns the backend error when transforming, painting, or accumulating the outline fails.
-    fn paint_outline(
-        &mut self,
-        path: &Arc<PdfPath>,
-        transform: &Transform,
-        run_paint: &mut Option<PreparedPaint>,
-    ) -> Result<(), PdfCanvasError> {
-        let (paint_mode, clips) = match self.state.paint.rendering_mode {
-            TextRenderingMode::Fill => (Some(PaintMode::Fill), false),
-            TextRenderingMode::Stroke => (Some(PaintMode::Stroke), false),
-            TextRenderingMode::FillAndStroke => (Some(PaintMode::FillAndStroke), false),
-            TextRenderingMode::Invisible => return Ok(()),
-            TextRenderingMode::FillAndClip => (Some(PaintMode::Fill), true),
-            TextRenderingMode::StrokeAndClip => (Some(PaintMode::Stroke), true),
-            TextRenderingMode::FillStrokeAndClip => (Some(PaintMode::FillAndStroke), true),
-            TextRenderingMode::Clip => (None, true),
+    /// Returns an error if preparing the outline paint fails.
+    fn prepare_glyph_paint(&mut self, type3: bool) -> Result<GlyphPaint, PdfCanvasError> {
+        let rendering_mode = self.state.paint.rendering_mode;
+        if rendering_mode == TextRenderingMode::Invisible {
+            return Ok(GlyphPaint::Nothing);
+        }
+        if type3 {
+            return Ok(GlyphPaint::Type3);
+        }
+        let clips = rendering_mode.clips();
+        // Hidden content paints nothing, so its outlines need no paint.
+        let paint = match rendering_mode.paint_mode() {
+            Some(mode) if !self.content_hidden() => self.prepare_paint(mode)?,
+            _ => None,
         };
-        let path = CanvasPath::shared(Arc::clone(path), *transform)?;
-        if let Some(paint_mode) = paint_mode {
-            let paint = match run_paint {
-                Some(paint) => paint,
-                None => run_paint.insert(self.prepare_paint(paint_mode)?),
-            };
-            self.paint_prepared(&path, PathFillType::Winding, paint)?;
+        Ok(match paint {
+            None if !clips => GlyphPaint::Nothing,
+            paint => GlyphPaint::Outline { paint, clips },
+        })
+    }
+
+    /// Paints one glyph as `paint` says, under `transform`, which maps the glyph's
+    /// coordinates into the backend's device space.
+    ///
+    /// An outline added to the text clip is accumulated for the clip applied at `ET`
+    /// rather than immediately changing the active clip.
+    ///
+    /// # Errors
+    ///
+    /// Returns the backend error when loading, painting, or accumulating the glyph fails.
+    fn paint_glyph(
+        &mut self,
+        paint: &GlyphPaint,
+        face: &dyn FontFace,
+        glyph: GlyphId,
+        transform: &Transform,
+    ) -> Result<(), PdfCanvasError> {
+        match paint {
+            GlyphPaint::Nothing => Ok(()),
+            GlyphPaint::Type3 => self.paint_type3(glyph, transform),
+            GlyphPaint::Outline { paint, clips } => {
+                let outline = self.glyph_outline(face, glyph)?;
+                let path = CanvasPath::shared(outline, *transform)?;
+                if let Some(paint) = paint {
+                    self.paint_prepared(&path, PathFillType::Winding, paint)?;
+                }
+                if *clips {
+                    self.add_to_text_clip(&path)?;
+                }
+                Ok(())
+            }
         }
-        if clips {
-            self.add_to_text_clip(&path)?;
+    }
+
+    /// Records `glyph`'s text and device bounds when text recording is enabled and the
+    /// content is visible.
+    fn record_text_glyph(&mut self, glyph: PositionedGlyph, base_transform: &Transform) {
+        let hidden = self.content_hidden();
+        let Some(recorded) = self.text_glyphs.as_mut().filter(|_| !hidden) else {
+            return;
+        };
+        let bounds = base_transform.map_rect(&glyph.bounds).normalized();
+        if bounds.is_valid() {
+            recorded.push(TextGlyph {
+                unicode: glyph.unicode,
+                bounds,
+            });
         }
-        Ok(())
     }
 
     /// Executes one opaque PDF Type 3 character procedure.
@@ -256,12 +308,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         };
 
         let style = state.text_state.style;
-        let rendering_mode = state.paint.rendering_mode;
         let mut base_transform = state.text_state.matrix;
         base_transform.concat(&state.transform);
-        let font_system = std::sync::Arc::clone(&self.font_system);
-        let type3 = font.spec().is_type3();
-        let mut run_paint = None;
+        let font_system = Arc::clone(&self.font_system);
+        let glyph_paint = self.prepare_glyph_paint(font.spec().is_type3())?;
         let advance = font_system.visit_pdf(
             &PdfTextRun {
                 font: &font,
@@ -269,26 +319,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 style,
             },
             |face, glyph| {
-                let mut glyph_transform = glyph.local_transform;
-                glyph_transform.concat(&base_transform);
-                if rendering_mode != TextRenderingMode::Invisible {
-                    if type3 {
-                        self.paint_type3(glyph.glyph_id, &glyph_transform)?;
-                    } else {
-                        let outline = self.glyph_outline(face.as_ref(), glyph.glyph_id)?;
-                        self.paint_outline(&outline, &glyph_transform, &mut run_paint)?;
-                    }
-                }
-                let hidden = self.content_hidden();
-                if let Some(recorded) = self.text_glyphs.as_mut().filter(|_| !hidden) {
-                    let bounds = base_transform.map_rect(&glyph.bounds).normalized();
-                    if bounds.is_valid() {
-                        recorded.push(crate::text::TextGlyph {
-                            unicode: glyph.unicode,
-                            bounds,
-                        });
-                    }
-                }
+                let mut transform = glyph.local_transform;
+                transform.concat(&base_transform);
+                self.paint_glyph(&glyph_paint, face.as_ref(), glyph.glyph_id, &transform)?;
+                self.record_text_glyph(glyph, &base_transform);
                 Ok::<(), PdfCanvasError>(())
             },
         )?;

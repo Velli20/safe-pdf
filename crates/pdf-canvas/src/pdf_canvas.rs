@@ -1,20 +1,15 @@
 //! PDF operator interpretation and painting orchestration.
 use std::{collections::HashMap, sync::Arc};
 
+use crate::canvas_paint_ops::ScaledDashKey;
+use crate::canvas_pattern_ops::{PatternKey, TilingCellKey};
 use crate::font_selection::FontSelection;
-use crate::prepared_paint::{FillPaint, PreparedPaint, StrokePaint};
-use crate::shading::shading_bbox_clip;
+use crate::last_entry_cache::LastEntryCache;
+use crate::prepared_paint::PatternShader;
 use crate::{
-    CanvasPath,
-    canvas_backend::{CanvasBackend, Shader},
-    canvas_state::CanvasState,
-    content_stream_render_state::ContentStreamRenderState,
-    current_color::PaintTarget,
-    error::PdfCanvasError,
-    recording_canvas::{RecordingCanvas, fits_offscreen_recording},
-    stroke_style::StrokeStyle,
-    text::TextGlyph,
-    tiling_shader::{TilingShader, TilingShaderError, validate_geometry},
+    CanvasPath, canvas_backend::CanvasBackend, canvas_state::CanvasState,
+    content_stream_render_state::ContentStreamRenderState, error::PdfCanvasError,
+    recording_canvas::RecordingCanvas, text::TextGlyph,
 };
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
@@ -29,33 +24,8 @@ use pdf_optional_content::OptionalContentState;
 
 use crate::image_cache::ImageCache;
 use crate::optional_content_filter::OptionalContentFilter;
-use pdf_resources::{
-    form::FormXObject,
-    image_xobject::ImageXObject,
-    pattern::{PaintType, Pattern},
-    resources::Resources,
-};
+use pdf_resources::{form::FormXObject, image_xobject::ImageXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
-
-/// How the active pattern paints a fill or stroke.
-pub(crate) enum PatternPaint {
-    /// No pattern applies; paint with the current color.
-    Color,
-    /// Paint through the pattern's shader.
-    Shader(Shader),
-    /// The pattern's cell or repeat step is empty, so painting leaves no marks.
-    Nothing,
-}
-
-impl PatternPaint {
-    /// Returns the shader to paint through, or `None` to paint the current color.
-    pub(crate) fn into_shader(self) -> Option<Shader> {
-        match self {
-            Self::Shader(shader) => Some(shader),
-            Self::Color | Self::Nothing => None,
-        }
-    }
-}
 
 /// Interprets PDF operators and prepares device-space painting for a borrowed backend.
 pub struct PdfCanvas<'a, B: CanvasBackend> {
@@ -88,19 +58,15 @@ pub struct PdfCanvas<'a, B: CanvasBackend> {
     image_cache: Arc<ImageCache>,
     /// Scalable outlines reused by repeated glyphs during this page render.
     glyph_cache: HashMap<(FontFaceId, GlyphId), Arc<PdfPath>>,
-    /// The last shading-pattern shader, reused while the same pattern fills at the same
-    /// transform, such as across the glyphs of one text run.
-    pattern_shading_cache: Option<(Arc<Pattern>, Transform, Shader)>,
-    /// The last tiling-pattern shader, with the pattern, pattern transform and cell color it
-    /// was recorded for, reused while fills or strokes keep all three.
+    /// The last shading-pattern shader and its `/BBox` clip.
+    pub(crate) shading_shaders: LastEntryCache<PatternKey, PatternShader>,
+    /// The last tiling-pattern shader.
     ///
-    /// Holding the pattern keeps its address unique, so pointer equality identifies it.
-    tiling_shader_cache: Option<(Arc<Pattern>, Transform, Option<Color>, TilingShader)>,
-    /// The last dash pattern scaled into stroke space: the paint's pattern, the scale, and
-    /// the scaled result, reused while strokes keep the same dash at the same scale.
-    ///
-    /// Holding the source pattern keeps its address unique, so pointer equality identifies it.
-    scaled_dash_cache: Option<(Arc<DashPattern>, f32, Arc<DashPattern>)>,
+    /// Kept apart from [`Self::shading_shaders`] so that alternating patterns do not
+    /// re-record tiling cells.
+    pub(crate) tiling_shaders: LastEntryCache<TilingCellKey, PatternShader>,
+    /// The last dash pattern scaled into stroke space.
+    pub(crate) scaled_dashes: LastEntryCache<ScaledDashKey, Arc<DashPattern>>,
     /// The current graphics state.
     pub(crate) state: CanvasState,
     /// Graphics states saved by `save`, innermost last.
@@ -178,9 +144,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             font_cache: HashMap::new(),
             image_cache: Arc::default(),
             glyph_cache: HashMap::new(),
-            pattern_shading_cache: None,
-            tiling_shader_cache: None,
-            scaled_dash_cache: None,
+            shading_shaders: LastEntryCache::default(),
+            tiling_shaders: LastEntryCache::default(),
+            scaled_dashes: LastEntryCache::default(),
             state,
             saved_states: Vec::new(),
             restore_floor: 0,
@@ -239,6 +205,15 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// Returns the backend's logical device area, `[0, width] x [0, height]`.
     pub(crate) fn device_rect(&self) -> Rect {
         Rect::new(self.canvas.width(), self.canvas.height())
+    }
+
+    /// Returns the device surface mapped back through the CTM into user space, or `None`
+    /// when the CTM is singular.
+    pub(crate) fn visible_user_rect(&self) -> Option<Rect> {
+        self.state
+            .transform
+            .inverse_map_rect(&self.device_rect())
+            .ok()
     }
 
     /// Runs a form's content stream under `matrix`, clipped to the form's bounds and
@@ -337,9 +312,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             font_cache: std::mem::take(&mut self.font_cache),
             image_cache: Arc::clone(&self.image_cache),
             glyph_cache: std::mem::take(&mut self.glyph_cache),
-            pattern_shading_cache: None,
-            tiling_shader_cache: None,
-            scaled_dash_cache: None,
+            shading_shaders: LastEntryCache::default(),
+            tiling_shaders: LastEntryCache::default(),
+            scaled_dashes: LastEntryCache::default(),
             state: initial_state,
             saved_states: Vec::new(),
             restore_floor: 0,
@@ -435,271 +410,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         Ok(outline)
     }
 
-    /// Returns the transform that maps `pattern` space into logical device space.
-    ///
-    /// Patterns are anchored to their parent stream's default user space,
-    /// independently of later `cm` operators. Paths already use logical
-    /// device coordinates, so shaders are prepared in the same coordinates.
-    fn pattern_transform(state: &CanvasState, pattern: &Pattern) -> Transform {
-        let transform = state.pattern_parent_transform;
-        pattern
-            .matrix()
-            .map_or(transform, |matrix| transform.post_concatenated(matrix))
-    }
-
-    /// Returns the device-space clip of the active shading pattern's `/BBox`, if any.
-    pub(crate) fn pattern_bbox_clip(
-        &self,
-        target: PaintTarget,
-    ) -> Result<Option<CanvasPath<'static>>, PdfCanvasError> {
-        let state = &self.state;
-        let pattern = state.current_color(target).pattern.as_deref();
-        Ok(match pattern {
-            Some(pattern @ Pattern::Shading { shading, .. }) => {
-                shading_bbox_clip(shading, &Self::pattern_transform(state, pattern))?
-            }
-            _ => None,
-        })
-    }
-
-    /// Computes how the active pattern paints a fill or stroke.
-    ///
-    /// # Returns
-    ///
-    /// The [`PatternPaint`] to use, or an error if pattern rendering fails.
-    pub(crate) fn compute_shader(
-        &mut self,
-        target: PaintTarget,
-    ) -> Result<PatternPaint, PdfCanvasError> {
-        let state = &self.state;
-        let Some(pattern) = state.current_color(target).pattern.clone() else {
-            return Ok(PatternPaint::Color);
-        };
-        let transform = Self::pattern_transform(state, &pattern);
-
-        match pattern.as_ref() {
-            Pattern::Shading { shading, .. } => {
-                if let Some((cached, cached_transform, shader)) = &self.pattern_shading_cache
-                    && Arc::ptr_eq(cached, &pattern)
-                    && *cached_transform == transform
-                {
-                    return Ok(PatternPaint::Shader(shader.clone()));
-                }
-                let shader = Shader::Shading(shading.paint(&transform, true)?);
-                self.pattern_shading_cache =
-                    Some((Arc::clone(&pattern), transform, shader.clone()));
-                Ok(PatternPaint::Shader(shader))
-            }
-            Pattern::Tiling {
-                bbox,
-                resources,
-                content_stream,
-                x_step,
-                y_step,
-                paint_type,
-                ..
-            } => {
-                let bbox = *bbox;
-                let step = [*x_step, *y_step];
-                // An empty cell or a zero repeat step tiles nothing.
-                if validate_geometry(&bbox, step).is_err() {
-                    return Ok(PatternPaint::Nothing);
-                }
-                if !fits_offscreen_recording(&bbox) {
-                    return Ok(PatternPaint::Color);
-                }
-
-                // The cell of an uncolored pattern is painted in the color selected
-                // together with the pattern.
-                let cell_color = match paint_type {
-                    PaintType::Colored => None,
-                    PaintType::Uncolored => Some(self.state.paint_color(target)),
-                };
-
-                if let Some((cached, cached_transform, cached_color, shader)) =
-                    &self.tiling_shader_cache
-                    && Arc::ptr_eq(cached, &pattern)
-                    && *cached_transform == transform
-                    && *cached_color == cell_color
-                {
-                    return Ok(PatternPaint::Shader(Shader::TilingPatternImage(
-                        shader.clone(),
-                    )));
-                }
-                let shader = self.record_tiling_shader(
-                    content_stream,
-                    resources.get()?,
-                    bbox,
-                    step,
-                    transform,
-                    cell_color,
-                )?;
-                self.tiling_shader_cache =
-                    Some((Arc::clone(&pattern), transform, cell_color, shader.clone()));
-                Ok(PatternPaint::Shader(Shader::TilingPatternImage(shader)))
-            }
-        }
-    }
-
-    /// Records a tiling pattern's cell and prepares the shader that repeats it.
-    ///
-    /// A `cell_color` marks an uncolored pattern: the cell is painted in that color, and
-    /// the cell's own color operators are skipped.
-    ///
-    /// # Errors
-    /// Returns an error if recording the cell fails or the tiling geometry is invalid.
-    fn record_tiling_shader(
-        &mut self,
-        content_stream: &ContentStream,
-        resources: Arc<Resources>,
-        bbox: Rect,
-        step: [f32; 2],
-        transform: Transform,
-        cell_color: Option<Color>,
-    ) -> Result<TilingShader, PdfCanvasError> {
-        let mut uncolored_filter = PdfOperatorVariant::sets_color;
-        let filter: Option<&mut dyn FnMut(&PdfOperatorVariant) -> bool> = match cell_color {
-            Some(_) => Some(&mut uncolored_filter),
-            None => None,
-        };
-        let recording_canvas = self.record_content_stream(
-            content_stream,
-            None,
-            &bbox,
-            Some(resources),
-            filter,
-            cell_color,
-        )?;
-
-        Ok(
-            match TilingShader::new(Arc::new(recording_canvas), transform, bbox, step) {
-                // A cell too costly to replay, such as one built from deeply
-                // nested patterns, paints nothing instead of failing the page.
-                Err(TilingShaderError::ReplayLimitExceeded) => TilingShader::new(
-                    Arc::new(RecordingCanvas::new(bbox.width(), bbox.height())),
-                    transform,
-                    bbox,
-                    step,
-                )?,
-                shader => shader?,
-            },
-        )
-    }
-
-    /// Draws a path using the specified paint mode and fill type, applying any active shader or pattern.
-    ///
-    /// # Parameters
-    ///
-    /// - `path`: The path to draw.
-    /// - `mode`: The paint mode (fill, stroke, or fill and stroke).
-    /// - `fill_type`: The fill rule to use.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the paint mode is not implemented or if pattern computation fails.
-    pub(crate) fn draw_path(
-        &mut self,
-        path: &CanvasPath<'_>,
-        mode: PaintMode,
-        fill_type: PathFillType,
-    ) -> Result<(), PdfCanvasError> {
-        let paint = self.prepare_paint(mode)?;
-        self.paint_prepared(path, fill_type, &paint)
-    }
-
-    /// Works out the fill and stroke `mode` applies from the current graphics state.
-    ///
-    /// # Errors
-    /// Returns an error if pattern computation fails or the dash pattern is invalid.
-    pub(crate) fn prepare_paint(
-        &mut self,
-        mode: PaintMode,
-    ) -> Result<PreparedPaint, PdfCanvasError> {
-        let fill = match mode {
-            PaintMode::Fill | PaintMode::FillAndStroke => self.prepare_fill()?,
-            PaintMode::Stroke => None,
-        };
-        let stroke = match mode {
-            PaintMode::Stroke | PaintMode::FillAndStroke => self.prepare_stroke()?,
-            PaintMode::Fill => None,
-        };
-        Ok(PreparedPaint {
-            fill,
-            stroke,
-            blend_mode: self.state.paint.blend_mode,
-        })
-    }
-
-    /// Works out the current fill, or `None` when the fill pattern leaves no marks.
-    fn prepare_fill(&mut self) -> Result<Option<FillPaint>, PdfCanvasError> {
-        let shader = match self.compute_shader(PaintTarget::Fill)? {
-            PatternPaint::Nothing => return Ok(None),
-            pattern_paint => pattern_paint.into_shader(),
-        };
-        let paint = &self.state.paint;
-        Ok(Some(FillPaint {
-            color: paint.fill_color,
-            shader,
-            clip: self.pattern_bbox_clip(PaintTarget::Fill)?,
-        }))
-    }
-
-    /// Works out the current stroke, or `None` when the stroke pattern leaves no marks.
-    fn prepare_stroke(&mut self) -> Result<Option<StrokePaint>, PdfCanvasError> {
-        let shader = match self.compute_shader(PaintTarget::Stroke)? {
-            PatternPaint::Nothing => return Ok(None),
-            pattern_paint => pattern_paint.into_shader(),
-        };
-        let scale = self.state.transform.area_scale();
-        let dash_pattern = self.scaled_dash_pattern(scale)?;
-        let state = &self.state;
-        Ok(Some(StrokePaint {
-            color: state.paint.stroke_color,
-            line_width: state.paint.line_width * scale,
-            style: StrokeStyle::new(&state.paint, &state.transform, dash_pattern),
-            shader,
-            clip: self.pattern_bbox_clip(PaintTarget::Stroke)?,
-        }))
-    }
-
-    /// Paints `path` with `paint` through the current soft mask.
-    ///
-    /// # Errors
-    /// Propagates backend failures.
-    pub(crate) fn paint_prepared(
-        &mut self,
-        path: &CanvasPath<'_>,
-        fill_type: PathFillType,
-        paint: &PreparedPaint,
-    ) -> Result<(), PdfCanvasError> {
-        self.with_soft_mask(|backend| paint.paint(backend, path, fill_type))
-    }
-
-    /// Returns the current dash pattern scaled by `scale` into stroke space, or `None` for
-    /// a solid stroke.
-    ///
-    /// The last result is reused while the paint keeps the same pattern at the same scale.
-    ///
-    /// # Errors
-    /// Returns an error if the scaled intervals are invalid.
-    fn scaled_dash_pattern(
-        &mut self,
-        scale: f32,
-    ) -> Result<Option<Arc<DashPattern>>, PdfCanvasError> {
-        let Some(source) = &self.state.paint.dash_pattern else {
-            return Ok(None);
-        };
-        if let Some((cached_source, cached_scale, scaled)) = &self.scaled_dash_cache
-            && Arc::ptr_eq(cached_source, source)
-            && cached_scale.to_bits() == scale.to_bits()
-        {
-            return Ok(Some(Arc::clone(scaled)));
-        }
-        let scaled = Arc::new(source.scaled(scale)?);
-        self.scaled_dash_cache = Some((Arc::clone(source), scale, Arc::clone(&scaled)));
-        Ok(Some(scaled))
-    }
-
     /// Borrows the backend for one painting operation with the currently selected mask.
     ///
     /// Callers prepare PDF state before this boundary so the callback needs only the backend.
@@ -721,7 +431,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     ///
     /// This updates only the fill alpha component in the current graphics state.
     pub fn set_non_stroking_alpha(&mut self, alpha: AlphaConstant) -> Result<(), PdfCanvasError> {
-        self.state.paint.fill_color.a = alpha.value();
+        self.state.paint.set_fill_alpha(alpha);
         Ok(())
     }
 
@@ -729,7 +439,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     ///
     /// This updates only the stroke alpha component in the current graphics state.
     pub fn set_stroking_alpha(&mut self, alpha: AlphaConstant) -> Result<(), PdfCanvasError> {
-        self.state.paint.stroke_color.a = alpha.value();
+        self.state.paint.set_stroke_alpha(alpha);
         Ok(())
     }
 

@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::{BlendMode, DashPattern, LineCap, LineJoin, TextRenderingMode, color::Color};
+use crate::{
+    AlphaConstant, BlendMode, DashPattern, LineCap, LineJoin, TextRenderingMode, color::Color,
+};
 
 // The PDF specification's initial graphics state sets both stroking and non-stroking colors to
 // black.
@@ -38,6 +40,26 @@ pub struct CanvasPaint {
 }
 
 impl CanvasPaint {
+    /// Returns the stroking alpha constant (`CA`).
+    pub const fn stroke_alpha(&self) -> AlphaConstant {
+        AlphaConstant::new(self.stroke_color.a)
+    }
+
+    /// Returns the non-stroking alpha constant (`ca`).
+    pub const fn fill_alpha(&self) -> AlphaConstant {
+        AlphaConstant::new(self.fill_color.a)
+    }
+
+    /// Replaces the stroking alpha constant (`CA`) while keeping the stroking color.
+    pub const fn set_stroke_alpha(&mut self, alpha: AlphaConstant) {
+        self.stroke_color = self.stroke_color.with_alpha(alpha.value());
+    }
+
+    /// Replaces the non-stroking alpha constant (`ca`) while keeping the non-stroking color.
+    pub const fn set_fill_alpha(&mut self, alpha: AlphaConstant) {
+        self.fill_color = self.fill_color.with_alpha(alpha.value());
+    }
+
     /// Replaces the stroking color while keeping the current stroking alpha constant.
     ///
     /// PDF colors carry no alpha; the alpha constant (`CA`) is a separate graphics state

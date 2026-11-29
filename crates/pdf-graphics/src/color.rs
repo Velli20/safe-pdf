@@ -47,6 +47,11 @@ impl Color {
         self.with_alpha(1.0)
     }
 
+    /// Returns whether the color is fully opaque, covering whatever lies beneath it.
+    pub fn is_opaque(&self) -> bool {
+        self.a >= 1.0
+    }
+
     /// Returns whether every channel, alpha included, is finite and within `[0.0, 1.0]`.
     pub fn is_valid(&self) -> bool {
         [self.r, self.g, self.b, self.a]

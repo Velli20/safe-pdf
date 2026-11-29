@@ -1,7 +1,7 @@
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult};
 
 use pdf_content_stream::ContentStream;
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::{color::Color, rect::Rect, transform::Transform};
 use pdf_shading::model::Shading;
 
 use crate::{
@@ -69,32 +69,52 @@ impl FromPdfObject for TilingType {
     }
 }
 
+/// A tiling pattern, which consists of a small graphical figure (a "pattern cell")
+/// that is replicated at fixed intervals to fill an area.
+pub struct TilingPattern {
+    /// Specifies how the pattern's color is determined.
+    pub paint_type: PaintType,
+    /// Controls how the spacing of tiles is adjusted.
+    pub tiling_type: TilingType,
+    /// The bounding box of the pattern cell, defining its size.
+    pub bbox: Rect,
+    /// The horizontal spacing between adjacent tiles.
+    pub x_step: f32,
+    /// The vertical spacing between adjacent tiles.
+    pub y_step: f32,
+    /// An optional transformation matrix to be applied to the pattern.
+    pub matrix: Option<Transform>,
+    /// A dictionary of resources required by the pattern's content stream.
+    pub resources: ObjectHandle<Resources>,
+    /// The content stream that defines the graphics of the pattern cell.
+    pub content_stream: ContentStream,
+}
+
+impl TilingPattern {
+    /// Returns the horizontal and vertical spacing between adjacent tiles.
+    pub const fn step(&self) -> [f32; 2] {
+        [self.x_step, self.y_step]
+    }
+
+    /// Returns the color the cell is painted in when the pattern is selected together
+    /// with `color`: `color` itself for an uncolored pattern, or `None` for a colored
+    /// pattern, whose cell sets its own colors.
+    pub const fn cell_color(&self, color: Color) -> Option<Color> {
+        match self.paint_type {
+            PaintType::Colored => None,
+            PaintType::Uncolored => Some(color),
+        }
+    }
+}
+
 /// Represents a PDF Pattern object, which can be either a tiling pattern or a shading pattern.
 ///
 /// Patterns are used as "colors" for filling or stroking paths, allowing for repeating
 /// graphical figures or smooth color transitions (gradients) to be used.
 #[allow(clippy::large_enum_variant)]
 pub enum Pattern {
-    /// A tiling pattern, which consists of a small graphical figure (a "pattern cell")
-    /// that is replicated at fixed intervals to fill an area.
-    Tiling {
-        /// Specifies how the pattern's color is determined.
-        paint_type: PaintType,
-        /// Controls how the spacing of tiles is adjusted.
-        tiling_type: TilingType,
-        /// The bounding box of the pattern cell, defining its size.
-        bbox: Rect,
-        /// The horizontal spacing between adjacent tiles.
-        x_step: f32,
-        /// The vertical spacing between adjacent tiles.
-        y_step: f32,
-        /// An optional transformation matrix to be applied to the pattern.
-        matrix: Option<Transform>,
-        /// A dictionary of resources required by the pattern's content stream.
-        resources: ObjectHandle<Resources>,
-        /// The content stream that defines the graphics of the pattern cell.
-        content_stream: ContentStream,
-    },
+    /// A tiling pattern, which replicates a pattern cell at fixed intervals.
+    Tiling(TilingPattern),
     /// A shading pattern, which defines a smooth transition between colors across an area.
     Shading {
         /// The shading object that defines the gradient fill.
@@ -110,7 +130,9 @@ impl Pattern {
     /// Returns the matrix mapping pattern space into the parent stream's default user space.
     pub fn matrix(&self) -> Option<&Transform> {
         match self {
-            Self::Tiling { matrix, .. } | Self::Shading { matrix, .. } => matrix.as_ref(),
+            Self::Tiling(TilingPattern { matrix, .. }) | Self::Shading { matrix, .. } => {
+                matrix.as_ref()
+            }
         }
     }
 }
@@ -133,7 +155,7 @@ impl FromPdfObject for Pattern {
                 let resources = entries
                     .optional::<ObjectHandle<Resources>>(b"Resources")?
                     .unwrap_or_else(|| ObjectHandle::from(Resources::default()));
-                Ok(Pattern::Tiling {
+                Ok(Pattern::Tiling(TilingPattern {
                     paint_type,
                     tiling_type,
                     bbox,
@@ -142,7 +164,7 @@ impl FromPdfObject for Pattern {
                     matrix,
                     resources,
                     content_stream: context.decode::<ContentStream>()?,
-                })
+                }))
             }
             PatternType::Shading => Ok(Pattern::Shading {
                 shading: entries.required::<Shading>(b"Shading")?,

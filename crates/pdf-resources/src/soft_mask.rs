@@ -29,13 +29,18 @@ impl FromPdfObject for SoftMask {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.dictionary()?;
         let SoftMaskGroup(shape) = context.required(b"G")?;
+        let mask_type = context.required(b"S")?;
+        let backdrop = match mask_type {
+            MaskMode::Luminosity => context.lenient::<Color>(b"BC"),
+            _ => None,
+        };
         Ok(Self {
-            mask_type: context.required(b"S")?,
+            mask_type,
             shape,
             transfer: context
                 .optional::<TransferTable>(b"TR")?
                 .and_then(TransferTable::into_lookup),
-            backdrop: context.lenient::<Color>(b"BC"),
+            backdrop,
         })
     }
 }

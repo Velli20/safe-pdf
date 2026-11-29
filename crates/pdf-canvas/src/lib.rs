@@ -13,6 +13,10 @@ mod canvas_graphics_state_ops;
 mod canvas_marked_content_ops;
 /// Dispatch of parsed content-stream operators to their handlers.
 mod canvas_operator_dispatch;
+/// Fill and stroke preparation from the graphics state, and path painting.
+mod canvas_paint_ops;
+/// Shaders for shading and tiling patterns selected as colors.
+mod canvas_pattern_ops;
 /// Soft-mask recording from an `ExtGState` `/SMask`.
 mod canvas_soft_mask;
 /// PDF graphics-state values retained across saved states.
@@ -29,6 +33,8 @@ pub mod error;
 pub mod font_selection;
 /// Decoded image rasters shared across renders.
 pub mod image_cache;
+/// A cache of the last value computed, reused while its key repeats.
+mod last_entry_cache;
 /// Validated mask descriptions and portable coverage preparation.
 pub mod mask_layer;
 /// Hiding of marked-content sequences whose optional content is off.
@@ -45,7 +51,7 @@ pub mod pdf_canvas;
 mod prepared_paint;
 /// Flat command recording and scoped replay.
 pub mod recording_canvas;
-/// Shading operators and shared paint preparation.
+/// The shading operator (`sh`).
 mod shading;
 /// Backend-neutral stroke metadata.
 pub mod stroke_style;

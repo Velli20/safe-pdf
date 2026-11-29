@@ -7,7 +7,11 @@ use pdf_object_reader::{
     stream::StreamObject,
 };
 
-use pdf_resources::{pattern::Pattern, resource::Resource, resources::Resources};
+use pdf_resources::{
+    pattern::{Pattern, TilingPattern},
+    resource::Resource,
+    resources::Resources,
+};
 use pdf_shading::model::Shading;
 
 fn object_id(number: usize) -> ObjectId {
@@ -759,14 +763,14 @@ fn self_referential_pattern_resources_resolve_lazily() {
 
     let pattern = resources.pattern("Self").expect("pattern should resolve");
     assert!(
-        matches!(pattern.as_ref(), Pattern::Tiling { .. }),
+        matches!(pattern.as_ref(), Pattern::Tiling(_)),
         "expected the self-referential pattern to stay usable"
     );
 
-    let Pattern::Tiling {
+    let Pattern::Tiling(TilingPattern {
         resources: nested_resources,
         ..
-    } = pattern.as_ref()
+    }) = pattern.as_ref()
     else {
         return;
     };
@@ -778,7 +782,7 @@ fn self_referential_pattern_resources_resolve_lazily() {
         .expect("lazy nested pattern lookup should resolve");
 
     assert!(
-        matches!(nested_pattern.as_ref(), Pattern::Tiling { .. }),
+        matches!(nested_pattern.as_ref(), Pattern::Tiling(_)),
         "expected the nested self-reference to resolve to the same pattern type"
     );
     assert!(

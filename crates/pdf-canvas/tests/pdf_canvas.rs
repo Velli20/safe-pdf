@@ -18,7 +18,7 @@ use pdf_object_reader::{
 use pdf_resources::{
     external_graphics_state::{ExternalGraphicsState, ExternalGraphicsStateKey},
     form::{FormGroup, FormXObject},
-    pattern::{PaintType, Pattern, TilingType},
+    pattern::{PaintType, Pattern, TilingPattern, TilingType},
     resource::Resource,
     resources::Resources,
     soft_mask::SoftMask,
@@ -373,7 +373,7 @@ fn image_mask_paints_the_fill_pattern_through_its_stencil() {
             pdf_object_reader::stream::StreamObject::new(1, 0, dictionary, vec![0b1010_0000]),
         ))
         .expect("image mask XObject should be read");
-    let pattern = Resource::Pattern(ObjectHandle::from(Pattern::Tiling {
+    let pattern = Resource::Pattern(ObjectHandle::from(Pattern::Tiling(TilingPattern {
         paint_type: PaintType::Colored,
         tiling_type: TilingType::ConstantSpacing,
         bbox: Rect::new(4.0, 4.0),
@@ -382,7 +382,7 @@ fn image_mask_paints_the_fill_pattern_through_its_stencil() {
         matrix: None,
         resources: ObjectHandle::from(Resources::default()),
         content_stream: content_stream(3, b"1 0 0 rg 0 0 4 4 re f"),
-    }));
+    })));
     let resources = Arc::new(Resources {
         patterns: HashMap::from([(PdfName::from(b"P0"), pattern)]),
         xobjects: HashMap::from([(PdfName::from(b"Im"), ObjectHandle::from(mask))]),

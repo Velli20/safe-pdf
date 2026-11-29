@@ -1,6 +1,8 @@
 //! PDF graphics-state values retained across saved states.
 use pdf_graphics::{CanvasPaint, color::Color, transform::Transform};
-use pdf_resources::{resources::Resources, transfer_function::ColorTransferTables};
+use pdf_resources::{
+    pattern::Pattern, resources::Resources, transfer_function::ColorTransferTables,
+};
 use std::sync::Arc;
 
 use crate::{
@@ -37,6 +39,18 @@ pub(crate) struct CanvasState {
 }
 
 impl CanvasState {
+    /// Returns the transform that maps `pattern` space into logical device space.
+    ///
+    /// Patterns are anchored to their parent stream's default user space,
+    /// independently of later `cm` operators. Paths already use logical
+    /// device coordinates, so shaders are prepared in the same coordinates.
+    pub(crate) fn pattern_transform(&self, pattern: &Pattern) -> Transform {
+        let transform = self.pattern_parent_transform;
+        pattern
+            .matrix()
+            .map_or(transform, |matrix| transform.post_concatenated(matrix))
+    }
+
     /// Returns the color space and pattern selected for `target`.
     pub(crate) const fn current_color(&self, target: PaintTarget) -> &CurrentColor {
         match target {

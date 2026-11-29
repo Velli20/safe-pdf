@@ -55,7 +55,7 @@ pub enum LineJoin {
 }
 
 /// Specifies how a path should be painted in PDF graphics operations.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum PaintMode {
     /// Fill the interior of the path.
     #[default]
@@ -64,6 +64,18 @@ pub enum PaintMode {
     Stroke,
     /// Fill the interior and stroke the outline of the path.
     FillAndStroke,
+}
+
+impl PaintMode {
+    /// Returns whether the mode fills the path's interior.
+    pub const fn fills(self) -> bool {
+        matches!(self, Self::Fill | Self::FillAndStroke)
+    }
+
+    /// Returns whether the mode strokes the path's outline.
+    pub const fn strokes(self) -> bool {
+        matches!(self, Self::Stroke | Self::FillAndStroke)
+    }
 }
 
 /// Determines the rule used to define the "inside" region of a path for filling operations.
@@ -96,6 +108,26 @@ pub enum TextRenderingMode {
     FillStrokeAndClip,
     /// Add glyph outlines to the text clip without painting them.
     Clip,
+}
+
+impl TextRenderingMode {
+    /// Returns how the mode paints glyph outlines, or `None` when it paints nothing.
+    pub const fn paint_mode(self) -> Option<PaintMode> {
+        match self {
+            Self::Fill | Self::FillAndClip => Some(PaintMode::Fill),
+            Self::Stroke | Self::StrokeAndClip => Some(PaintMode::Stroke),
+            Self::FillAndStroke | Self::FillStrokeAndClip => Some(PaintMode::FillAndStroke),
+            Self::Invisible | Self::Clip => None,
+        }
+    }
+
+    /// Returns whether the mode adds glyph outlines to the text clip.
+    pub const fn clips(self) -> bool {
+        matches!(
+            self,
+            Self::FillAndClip | Self::StrokeAndClip | Self::FillStrokeAndClip | Self::Clip
+        )
+    }
 }
 
 /// Represents the pixel format of image data in PDF graphics.
