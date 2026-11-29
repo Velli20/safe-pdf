@@ -3,10 +3,6 @@
 use pdf_graphics::{point::Point, rect::Rect};
 use std::sync::OnceLock;
 
-pub use crate::document_text_selection::{
-    DocumentTextSelection, SelectionBatch, SelectionPoint, SelectionSpan, TextSelectionError,
-    TextSelectionResult,
-};
 pub use pdf_canvas::text::TextGlyph;
 
 /// Ordered text layout for one rendered page size.
@@ -17,17 +13,39 @@ pub struct PageTextLayout {
     index: OnceLock<SpatialIndex>,
 }
 
-/// A spatial acceleration structure over valid glyph bounds.
-#[derive(Debug, Clone, Default)]
+/// A bounding-volume hierarchy over the glyphs with valid bounds.
+#[derive(Debug, Clone)]
 struct SpatialIndex {
+    /// Nodes in post-order; children precede their parent.
     nodes: Vec<IndexNode>,
+    /// The root node, or `None` when no glyph has valid bounds.
+    root: Option<usize>,
 }
 
-/// An internal spatial-index node containing either a glyph or two children.
+/// A spatial-index node.
 #[derive(Debug, Clone)]
-struct IndexNode {
+enum IndexNode {
+    /// A single glyph.
+    Leaf { bounds: Rect, glyph: usize },
+    /// Two subtrees and the union of their bounds.
+    Branch {
+        bounds: Rect,
+        left: usize,
+        right: usize,
+    },
+}
+
+/// A glyph with valid bounds, as the index is built from.
+#[derive(Debug, Clone, Copy)]
+struct IndexEntry {
+    glyph: usize,
     bounds: Rect,
-    children: Option<(usize, usize)>,
+}
+
+/// The nearest glyph found so far during a hit test.
+#[derive(Debug, Clone, Copy)]
+struct NearestGlyph {
+    distance: f32,
     glyph: usize,
 }
 
@@ -42,6 +60,15 @@ pub struct TextHit {
 pub struct TextSelection {
     start: usize,
     end: usize,
+}
+
+/// A selected glyph's bounds and its index in content-stream order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlyphBounds {
+    /// The glyph's index in [`PageTextLayout::glyphs`].
+    pub index: usize,
+    /// The glyph's bounds in device space.
+    pub bounds: Rect,
 }
 
 impl PageTextLayout {
@@ -71,19 +98,16 @@ impl PageTextLayout {
         self.selection_from_indices(anchor.index, focus.index)
     }
 
-    /// Builds a normalized inclusive selection from glyph indices.
-    pub fn selection_from_indices(&self, anchor: usize, focus: usize) -> Option<TextSelection> {
+    /// Builds a normalized inclusive selection from glyph indices, clamped to the layout.
+    pub(crate) fn selection_from_indices(
+        &self,
+        anchor: usize,
+        focus: usize,
+    ) -> Option<TextSelection> {
         let last_index = self.glyphs.len().checked_sub(1)?;
         let start = anchor.min(focus).min(last_index);
         let end = anchor.max(focus).min(last_index);
         Some(TextSelection { start, end })
-    }
-
-    /// Returns highlight rectangles for a selection.
-    pub fn selection_rects(&self, selection: TextSelection) -> Vec<Rect> {
-        self.selection_bounds(selection)
-            .map(|(_, bounds)| bounds)
-            .collect()
     }
 
     /// Returns copied text for a selection.
@@ -91,7 +115,7 @@ impl PageTextLayout {
         let mut result = String::new();
         let mut previous: Option<&TextGlyph> = None;
 
-        for (_, glyph) in self.selected_glyphs(selection) {
+        for glyph in self.selected_glyphs(selection).map(|(_, glyph)| glyph) {
             if let Some(prev) = previous
                 && is_new_line(prev, glyph)
                 && !result.ends_with('\n')
@@ -105,13 +129,14 @@ impl PageTextLayout {
         result
     }
 
-    /// Iterates valid highlight bounds with their original glyph indices.
-    pub(super) fn selection_bounds(
-        &self,
-        selection: TextSelection,
-    ) -> impl Iterator<Item = (usize, Rect)> {
+    /// Iterates the highlight bounds of the selected glyphs that have valid bounds.
+    pub fn selection_bounds(&self, selection: TextSelection) -> impl Iterator<Item = GlyphBounds> {
         self.selected_glyphs(selection)
-            .filter_map(|(index, glyph)| glyph.bounds.is_valid().then_some((index, glyph.bounds)))
+            .filter(|(_, glyph)| glyph.bounds.is_valid())
+            .map(|(index, glyph)| GlyphBounds {
+                index,
+                bounds: glyph.bounds,
+            })
     }
 
     /// Iterates the clamped inclusive selection, preserving original glyph indices.
@@ -140,75 +165,86 @@ impl SpatialIndex {
             .iter()
             .enumerate()
             .filter(|(_, g)| g.bounds.is_valid())
-            .map(|(i, g)| (i, g.bounds))
+            .map(|(glyph, g)| IndexEntry {
+                glyph,
+                bounds: g.bounds,
+            })
             .collect();
-        let mut result = Self { nodes: Vec::new() };
-        if !entries.is_empty() {
-            result.build(&mut entries);
-        }
-        result
+        let mut index = Self {
+            nodes: Vec::with_capacity(entries.len().saturating_mul(2)),
+            root: None,
+        };
+        index.root = index.build(&mut entries);
+        index
     }
 
-    /// Recursively builds a balanced binary index and returns the root node.
-    fn build(&mut self, entries: &mut [(usize, Rect)]) -> usize {
-        let bounds = entries.iter().fold(
-            Rect {
-                left: f32::INFINITY,
-                top: f32::INFINITY,
-                right: f32::NEG_INFINITY,
-                bottom: f32::NEG_INFINITY,
-            },
-            |a, (_, b)| Rect {
-                left: a.left.min(b.left),
-                top: a.top.min(b.top),
-                right: a.right.max(b.right),
-                bottom: a.bottom.max(b.bottom),
-            },
-        );
-        let index = self.nodes.len();
-        self.nodes.push(IndexNode {
-            bounds,
-            children: None,
-            glyph: entries.first().map(|v| v.0).unwrap_or_default(),
-        });
-        if entries.len() > 1 {
-            entries.sort_by(|a, b| {
-                if bounds.width() > bounds.height() {
-                    a.1.left.total_cmp(&b.1.left)
-                } else {
-                    a.1.top.total_cmp(&b.1.top)
-                }
-            });
+    /// Recursively builds a balanced subtree over `entries` and returns its root node.
+    fn build(&mut self, entries: &mut [IndexEntry]) -> Option<usize> {
+        let bounds = entries
+            .iter()
+            .map(|entry| entry.bounds)
+            .reduce(|a, b| a.union(&b))?;
+        let node = if let [entry] = &*entries {
+            IndexNode::Leaf {
+                bounds,
+                glyph: entry.glyph,
+            }
+        } else {
+            if bounds.width() > bounds.height() {
+                entries.sort_by(|a, b| a.bounds.left.total_cmp(&b.bounds.left));
+            } else {
+                entries.sort_by(|a, b| a.bounds.top.total_cmp(&b.bounds.top));
+            }
             let mid = entries.len() / 2;
             let (left, right) = entries.split_at_mut(mid);
-            let children = (self.build(left), self.build(right));
-            if let Some(node) = self.nodes.get_mut(index) {
-                node.children = Some(children);
+            IndexNode::Branch {
+                bounds,
+                left: self.build(left)?,
+                right: self.build(right)?,
             }
-        }
-        index
+        };
+        let index = self.nodes.len();
+        self.nodes.push(node);
+        Some(index)
     }
 
     /// Returns the containing or nearest indexed glyph for a device-space point.
     fn hit(&self, point: Point) -> Option<usize> {
-        let mut stack = vec![0];
-        let mut best: Option<(f32, usize)> = None;
+        let mut stack = vec![self.root?];
+        let mut best: Option<NearestGlyph> = None;
         while let Some(index) = stack.pop() {
             let Some(node) = self.nodes.get(index) else {
                 continue;
             };
-            let distance = node.bounds.distance(point);
-            if best.is_some_and(|(d, _)| distance > d) {
+            let distance = node.bounds().distance(point);
+            if best.is_some_and(|best| distance > best.distance) {
                 continue;
             }
-            if let Some((a, b)) = node.children {
-                stack.push(b);
-                stack.push(a);
-            } else if best.is_none_or(|(d, i)| distance < d || (distance == d && node.glyph < i)) {
-                best = Some((distance, node.glyph));
+            match *node {
+                IndexNode::Branch { left, right, .. } => {
+                    stack.push(right);
+                    stack.push(left);
+                }
+                IndexNode::Leaf { glyph, .. } => {
+                    if best.is_none_or(|best| {
+                        distance < best.distance
+                            || (distance == best.distance && glyph < best.glyph)
+                    }) {
+                        best = Some(NearestGlyph { distance, glyph });
+                    }
+                }
             }
         }
-        best.map(|(_, i)| i)
+        best.map(|best| best.glyph)
+    }
+}
+
+impl IndexNode {
+    /// Returns the bounds covering this node's glyphs.
+    fn bounds(&self) -> Rect {
+        match *self {
+            Self::Leaf { bounds, .. } | Self::Branch { bounds, .. } => bounds,
+        }
     }
 }
 
@@ -216,13 +252,6 @@ impl TextHit {
     /// Returns the underlying glyph index in content-stream order.
     pub fn index(self) -> usize {
         self.index
-    }
-}
-
-impl TextSelection {
-    /// Returns the inclusive glyph-index range.
-    pub fn range(self) -> (usize, usize) {
-        (self.start, self.end)
     }
 }
 
@@ -281,7 +310,7 @@ mod tests {
             .selection_between(TextHit { index: 1 }, TextHit { index: 0 })
             .expect("selection should exist");
 
-        assert_eq!(selection.range(), (0, 1));
+        assert_eq!(selection, TextSelection { start: 0, end: 1 });
         assert_eq!(layout.selected_text(selection), "ab");
     }
 
@@ -297,7 +326,7 @@ mod tests {
             .selection_from_indices(usize::MAX, 0)
             .expect("selection should exist");
 
-        assert_eq!(selection.range(), (0, 1));
+        assert_eq!(selection, TextSelection { start: 0, end: 1 });
     }
 
     #[test]

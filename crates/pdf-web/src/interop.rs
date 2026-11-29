@@ -56,14 +56,14 @@ impl WebAnnotationSnapshot {
     }
 }
 
-/// A changed page's custom-selection highlights, separate from the content canvas.
+/// The selection highlights of one page whose selection changed.
 #[wasm_bindgen]
 pub struct WebSelectionBatch {
     batch: SelectionBatch,
 }
 
 impl WebSelectionBatch {
-    /// Wraps geometry produced from the existing renderer text layout.
+    /// Wraps a renderer selection batch for export.
     pub fn from_batch(batch: SelectionBatch) -> Self {
         Self { batch }
     }
@@ -92,37 +92,35 @@ impl WebSelectionBatch {
         vec![size.width, size.height]
     }
 
-    /// Returns stable highlight IDs, one per exported rectangle, for host element reuse.
+    /// Returns one stable highlight ID per rectangle, for host element reuse.
     pub fn keys(&self) -> Vec<u32> {
-        self.batch.keys().to_vec()
+        self.batch.highlights().iter().map(|h| h.key).collect()
     }
 
-    /// Returns packed `[left,top,right,bottom]` in the cached layout's device space.
-    /// Empty batches clear old highlights. Host CSS transforms retain display rotation;
-    /// bounds preserve current TextGlyph accuracy rather than inventing glyph outlines.
-    /// The host ignores pointer events on highlights and batches writes once per frame.
+    /// Returns packed `[left,top,right,bottom]` glyph bounds in the layout's device
+    /// space. An empty batch clears the page's highlights.
     pub fn bounds(&self) -> Vec<f32> {
         self.batch
-            .bounds()
+            .highlights()
             .iter()
-            .flat_map(|r| [r.left, r.top, r.right, r.bottom])
+            .flat_map(|h| [h.bounds.left, h.bounds.top, h.bounds.right, h.bounds.bottom])
             .collect()
     }
 }
 
-/// Main-thread selection facade; the Rust document layer supplies PageTextLayout instances.
+/// JS-facing document text selection; the Rust document layer installs page layouts.
 #[wasm_bindgen]
 pub struct WebSelectionController {
     selection: DocumentTextSelection,
 }
 
 impl WebSelectionController {
-    /// Exposes a Rust-populated cache to the host framework.
+    /// Wraps a document text selection for export.
     pub fn from_selection(selection: DocumentTextSelection) -> Self {
         Self { selection }
     }
 
-    /// Installs existing extracted text as a page becomes available; no duplicate text model.
+    /// Installs `page`'s text layout under `revision`.
     pub fn install_layout(
         &mut self,
         page: u32,
@@ -132,6 +130,13 @@ impl WebSelectionController {
     ) -> WebResult<()> {
         self.selection
             .install_layout(page, revision, size, layout)
+            .map_err(WebError::from)
+    }
+
+    /// Returns the revision of `page`'s installed layout, or `None` when it has none.
+    pub fn installed_revision(&self, page: u32) -> WebResult<Option<u32>> {
+        self.selection
+            .installed_revision(page)
             .map_err(WebError::from)
     }
 }
@@ -144,33 +149,25 @@ impl WebSelectionController {
         self.selection
             .hit_test(page, pdf_graphics::point::Point::new(x, y))
             .map_err(WebError::from)
-            .and_then(|hit| match hit {
-                Some(hit) => Ok(vec![
-                    hit.page,
-                    hit.layout_revision,
-                    u32::try_from(hit.glyph_index)
-                        .map_err(|_| crate::error::WebError::ResourceLimit)?,
-                ]),
-                None => Ok(Vec::new()),
+            .map(|hit| {
+                hit.map(|hit| vec![hit.page, hit.layout_revision, hit.glyph_index])
+                    .unwrap_or_default()
             })
             .map_err(js_error)
     }
 
     /// Sets anchor/focus triples or clears with empty input; validates lengths and revisions.
     pub fn select(&mut self, endpoints: Vec<u32>) -> Result<u32, JsValue> {
-        let point = |page, layout_revision, index| -> Result<SelectionPoint, JsValue> {
-            Ok(SelectionPoint {
-                page,
-                layout_revision,
-                glyph_index: usize::try_from(index)
-                    .map_err(|_| js_error(crate::error::WebError::ResourceLimit))?,
-            })
+        let point = |page, layout_revision, glyph_index| SelectionPoint {
+            page,
+            layout_revision,
+            glyph_index,
         };
-        let span = match endpoints.as_slice() {
+        let span = match *endpoints.as_slice() {
             [] => None,
             [a, ar, ai, b, br, bi] => Some(SelectionSpan {
-                anchor: point(*a, *ar, *ai)?,
-                focus: point(*b, *br, *bi)?,
+                anchor: point(a, ar, ai),
+                focus: point(b, br, bi),
             }),
             _ => {
                 return Err(js_error(crate::error::WebError::InvalidInput(
@@ -202,7 +199,7 @@ impl WebSelectionController {
             .map_err(js_error)
     }
 
-    /// Returns Unicode using the existing renderer's selection/copy behavior.
+    /// Returns the selected text, with a newline between pages.
     pub fn selected_text(&self) -> Result<String, JsValue> {
         self.selection
             .selected_text()
@@ -210,7 +207,7 @@ impl WebSelectionController {
             .map_err(js_error)
     }
 
-    /// Releases one cache entry; dependent selections become explicitly stale.
+    /// Releases `page`'s layout; a selection covering it is invalidated.
     pub fn evict_page(&mut self, page: u32) -> Result<(), JsValue> {
         self.selection
             .evict_page(page)

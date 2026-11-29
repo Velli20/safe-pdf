@@ -15,11 +15,12 @@ pub mod page_cache;
 pub mod text_selection;
 mod variable_text;
 
-pub use page_cache::PageRecordingCache;
-pub use text_selection::{
-    DocumentTextSelection, PageTextLayout, SelectionBatch, SelectionPoint, SelectionSpan,
-    TextGlyph, TextHit, TextSelection, TextSelectionError, TextSelectionResult,
+pub use document_text_selection::{
+    DocumentTextSelection, SelectionBatch, SelectionHighlight, SelectionPoint, SelectionSpan,
+    TextSelectionError, TextSelectionResult,
 };
+pub use page_cache::PageRecordingCache;
+pub use text_selection::{GlyphBounds, PageTextLayout, TextGlyph, TextHit, TextSelection};
 
 /// A page's drawing commands and selectable text captured in one render pass.
 #[derive(Clone)]
