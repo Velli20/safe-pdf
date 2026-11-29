@@ -12,7 +12,7 @@ use pdf_object_reader::{
     pdf_name::PdfName, stream::StreamObject,
 };
 use pdf_resources::{
-    pattern::{PaintType, Pattern, TilingType},
+    pattern::{PaintType, Pattern, TilingPattern, TilingType},
     resource::Resource,
     resources::Resources,
 };
@@ -108,7 +108,7 @@ fn tiling_fill_stream(count: usize) -> ContentStream {
 
 /// Resources holding a colored tiling pattern `P0` whose cell draws two squares.
 fn tiling_resources() -> Arc<Resources> {
-    let pattern = Pattern::Tiling {
+    let pattern = Pattern::Tiling(TilingPattern {
         paint_type: PaintType::Colored,
         tiling_type: TilingType::ConstantSpacing,
         bbox: Rect::new(4.0, 4.0),
@@ -117,7 +117,7 @@ fn tiling_resources() -> Arc<Resources> {
         matrix: None,
         resources: ObjectHandle::from(Resources::default()),
         content_stream: parse(String::from("1 0 0 rg 0 0 2 2 re f 2 2 2 2 re f")),
-    };
+    });
     Arc::new(Resources {
         patterns: HashMap::from([(
             PdfName::from(b"P0"),

@@ -170,7 +170,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let clips = rendering_mode.clips();
         // Hidden content paints nothing, so its outlines need no paint.
         let paint = match rendering_mode.paint_mode() {
-            Some(mode) if !self.content_hidden() => Some(self.prepare_paint(mode)?),
+            Some(mode) if !self.content_hidden() => self.prepare_paint(mode)?,
             _ => None,
         };
         Ok(match paint {

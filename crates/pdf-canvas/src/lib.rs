@@ -13,6 +13,10 @@ mod canvas_graphics_state_ops;
 mod canvas_marked_content_ops;
 /// Dispatch of parsed content-stream operators to their handlers.
 mod canvas_operator_dispatch;
+/// Fill and stroke preparation from the graphics state, and path painting.
+mod canvas_paint_ops;
+/// Shaders for shading and tiling patterns selected as colors.
+mod canvas_pattern_ops;
 /// Soft-mask recording from an `ExtGState` `/SMask`.
 mod canvas_soft_mask;
 /// PDF graphics-state values retained across saved states.
@@ -39,13 +43,15 @@ pub use pdf_graphics::viewport::{CanvasViewport, PageViewport, ViewportError};
 /// Path geometry.
 mod path_geometry;
 pub use path_geometry::CanvasPath;
+/// The last pattern shader prepared, reused while the pattern paints unchanged.
+mod pattern_shader_cache;
 /// PDF operator interpretation and painting orchestration.
 pub mod pdf_canvas;
 /// Fill and stroke paint prepared once for one or more paths.
 mod prepared_paint;
 /// Flat command recording and scoped replay.
 pub mod recording_canvas;
-/// Shading operators and shared paint preparation.
+/// The shading operator (`sh`).
 mod shading;
 /// Backend-neutral stroke metadata.
 pub mod stroke_style;

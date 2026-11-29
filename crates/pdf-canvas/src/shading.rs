@@ -1,18 +1,13 @@
-//! Shading operators and shared paint preparation.
+//! The shading operator (`sh`).
 use crate::CanvasPath;
-use std::sync::Arc;
 
-use pdf_graphics::{
-    PathFillType,
-    pdf_path::PdfPath,
-    transform::{Transform, TransformError},
-};
-use pdf_shading::model::Shading;
+use pdf_graphics::{PathFillType, pdf_path::PdfPath};
 
 use crate::{
-    canvas_backend::{CanvasBackend, Shader},
+    canvas_backend::CanvasBackend,
     error::PdfCanvasError,
     pdf_canvas::PdfCanvas,
+    prepared_paint::{PaintSource, PatternShader},
 };
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
@@ -42,52 +37,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             }
         };
 
-        let fill_color = state.paint.fill_color;
         let blend_mode = state.paint.blend_mode;
-        let mat = state.transform;
-        let bbox_clip = shading_bbox_clip(&shading, &mat)?;
-        let shader = Some(Shader::Shading(shading.paint(&mat, false)?));
+        let source = PaintSource {
+            color: state.paint.fill_color,
+            pattern: Some(PatternShader::shading(&shading, &state.transform, false)?),
+        };
 
         self.with_soft_mask(|backend| {
-            with_clip(backend, bbox_clip.as_ref(), |backend| {
-                backend.fill_path(
-                    &path,
-                    PathFillType::Winding,
-                    fill_color,
-                    shader.as_ref(),
-                    blend_mode,
-                )
-            })
+            source.fill(backend, &path, PathFillType::Winding, blend_mode)
         })
     }
-}
-
-/// Returns the shading's `/BBox` mapped through `transform` into device space.
-pub(crate) fn shading_bbox_clip(
-    shading: &Shading,
-    transform: &Transform,
-) -> Result<Option<CanvasPath<'static>>, TransformError> {
-    shading
-        .bbox()
-        .map(|bbox| CanvasPath::shared(Arc::new(PdfPath::from(bbox)), *transform))
-        .transpose()
-}
-
-/// Runs `paint` with the backend clipped to `clip`, restoring the clip afterwards.
-pub(crate) fn with_clip<B: CanvasBackend + ?Sized>(
-    backend: &mut B,
-    clip: Option<&CanvasPath<'_>>,
-    paint: impl FnOnce(&mut B) -> Result<(), PdfCanvasError>,
-) -> Result<(), PdfCanvasError> {
-    let Some(clip) = clip else {
-        return paint(backend);
-    };
-    backend.save()?;
-    let result = backend
-        .set_clip_region(clip, PathFillType::Winding)
-        .and_then(|()| paint(backend));
-    backend.restore()?;
-    result
 }
 
 #[cfg(test)]
