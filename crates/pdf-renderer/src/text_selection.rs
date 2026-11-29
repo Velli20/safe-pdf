@@ -255,12 +255,18 @@ impl TextHit {
     }
 }
 
-/// Detects a line break from the vertical gap relative to the glyph heights.
+/// Fraction of the shorter glyph's height two glyphs must share vertically to be on one
+/// line. Half tolerates superscripts and mixed font sizes while separating wrapped lines,
+/// whose ascender-to-descender cells touch or overlap only slightly.
+const SAME_LINE_OVERLAP: f32 = 0.5;
+
+/// Detects a line break when two consecutive glyphs barely overlap vertically, in either
+/// direction, so wrapped lines and column jumps both start a new line.
 fn is_new_line(previous: &TextGlyph, current: &TextGlyph) -> bool {
-    let previous_height = previous.bounds.height().abs().max(1.0);
-    let current_height = current.bounds.height().abs().max(1.0);
-    let threshold = previous_height.max(current_height) * 0.6;
-    current.bounds.top > previous.bounds.bottom + threshold
+    let overlap = previous.bounds.bottom.min(current.bounds.bottom)
+        - previous.bounds.top.max(current.bounds.top);
+    let shorter = previous.bounds.height().min(current.bounds.height());
+    overlap < shorter * SAME_LINE_OVERLAP
 }
 
 #[cfg(test)]
