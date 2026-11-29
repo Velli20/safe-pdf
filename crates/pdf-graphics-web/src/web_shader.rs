@@ -10,7 +10,7 @@ use crate::{
     surface::Surface,
     surface_pool::byte_size,
     web_canvas_backend::WebCanvasBackend,
-    web_paint,
+    web_paint, web_path,
 };
 use num_traits::ToPrimitive;
 use pdf_canvas::{
@@ -155,18 +155,13 @@ impl<'a> PatternTile<'a> {
 
 impl WebCanvasBackend {
     /// Returns the pixel-aligned part of the backing store that filling `path` can
-    /// paint, grown by one pixel for anti-aliased edges, or `None` when it paints none.
+    /// paint inside the current clip, grown by one pixel for anti-aliased edges, or
+    /// `None` when it paints none.
     pub(crate) fn fill_region(&self, path: &CanvasPath<'_>) -> WebResult<Option<Rect>> {
-        let Some(bounds) = path.bounds(self.viewport.device_to_backing())? else {
-            return Ok(None);
-        };
-        let grown = Rect {
-            left: bounds.left.floor() - 1.0,
-            top: bounds.top.floor() - 1.0,
-            right: bounds.right.ceil() + 1.0,
-            bottom: bounds.bottom.ceil() + 1.0,
-        };
-        Ok(grown.intersection(&raster_bounds(self.viewport.backing_size())?))
+        let cover = web_path::pixel_cover(path, self.viewport.device_to_backing())?;
+        Ok(cover
+            .intersection(&raster_bounds(self.viewport.backing_size())?)
+            .and_then(|region| self.state.clip_region(region)))
     }
 
     /// Repeats a period raster across `region`, unless that raster would hold at least

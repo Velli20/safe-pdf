@@ -279,10 +279,10 @@ impl CanvasBackend for WebCanvasBackend {
         path: &CanvasPath<'_>,
         rule: PathFillType,
     ) -> Result<(), PdfCanvasError> {
-        let path = web_path::prepare(path)?;
-        let rule = winding(rule);
-        self.context.clip_with_path_2d_and_winding(&path, rule);
-        self.state.clips.push(Clip { path, rule });
+        let clip = Clip::new(path, winding(rule), self.viewport.device_to_backing())?;
+        self.context
+            .clip_with_path_2d_and_winding(&clip.path, clip.rule);
+        self.state.clips.push(clip);
         Ok(())
     }
 
