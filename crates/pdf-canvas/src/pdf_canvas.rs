@@ -205,6 +205,15 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         Rect::new(self.canvas.width(), self.canvas.height())
     }
 
+    /// Returns the device surface mapped back through the CTM into user space, or `None`
+    /// when the CTM is singular.
+    pub(crate) fn visible_user_rect(&self) -> Option<Rect> {
+        self.state
+            .transform
+            .inverse_map_rect(&self.device_rect())
+            .ok()
+    }
+
     /// Runs a form's content stream under `matrix`, clipped to the form's bounds and
     /// drawn with its resources.
     pub(crate) fn render_form(

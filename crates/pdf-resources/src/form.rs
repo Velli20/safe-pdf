@@ -22,6 +22,15 @@ pub struct FormXObject {
     pub group: Option<FormGroup>,
 }
 
+impl FormXObject {
+    /// Returns the `/BBox` mapped through `/Matrix` into the user space the form is
+    /// invoked in, or `None` when the form has no `/BBox`.
+    pub fn bounds(&self) -> Option<Rect> {
+        let bbox = self.bbox.as_ref()?;
+        Some(self.matrix.map_or(*bbox, |matrix| matrix.map_rect(bbox)))
+    }
+}
+
 /// A form's `/Group` dictionary, whose `/S` names the kind of group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormGroup {
