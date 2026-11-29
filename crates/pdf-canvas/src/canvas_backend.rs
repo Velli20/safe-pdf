@@ -3,8 +3,8 @@ use pdf_graphics::{BlendMode, Image, PathFillType, color::Color, transform::Tran
 use pdf_shading::paint::ShadingPaint;
 
 use crate::{
-    CanvasPath, error::PdfCanvasError, mask_layer::MaskLayer, stroke_style::StrokeStyle,
-    tiling_shader::TilingShader,
+    CanvasPath, error::PdfCanvasError, group_layer::GroupLayer, mask_layer::MaskLayer,
+    stroke_style::StrokeStyle, tiling_shader::TilingShader,
 };
 
 /// Represents a shader used for advanced fill and stroke operations in PDF rendering.
@@ -159,25 +159,28 @@ pub trait CanvasBackend {
         Self: Sized,
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>;
 
-    /// Paints content into an isolated layer, then composites the layer as one object
-    /// with the constant `alpha` and `blend_mode`.
+    /// Paints a group's content, then composites it onto the backdrop as one object as
+    /// `layer` describes.
+    ///
+    /// When [`GroupLayer::paints_over_backdrop`] holds, the content starts from a copy of
+    /// the pixels beneath it and its result replaces them, interpolated by `alpha` and the
+    /// mask coverage, so the backdrop is unchanged wherever nothing was painted. Otherwise
+    /// the content starts from a transparent layer that is masked, then composited with
+    /// `alpha` and `blend_mode`.
     ///
     /// Painting failures discard the layer. The callback must balance its own
     /// saves/restores and must not restore caller-owned state.
     ///
-    /// The default implementation paints directly onto this backend, ignoring `alpha`
-    /// and `blend_mode`, for backends without layers.
-    fn with_group_layer<F>(
-        &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
+    /// The default implementation paints directly onto this backend through the mask,
+    /// ignoring `alpha` and `blend_mode`, for backends without layers.
+    fn with_group_layer<F>(&mut self, layer: &GroupLayer, paint: F) -> Result<(), PdfCanvasError>
     where
         Self: Sized,
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
-        let _ = (alpha, blend_mode);
-        paint(self)
+        match &layer.mask {
+            Some(mask) => self.with_mask_layer(mask, paint),
+            None => paint(self),
+        }
     }
 }

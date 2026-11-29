@@ -32,18 +32,27 @@ pub(crate) struct IsolatedMask<'a> {
 
 impl<'a> IsolatedMask<'a> {
     pub(crate) fn new(parent: &'a WebCanvasBackend, mask: &MaskLayer) -> WebResult<Self> {
-        let coverage = mask.render_coverage(&mut MaskTarget {
-            parent,
-            _retained: None,
-        })?;
-        let content = parent.surfaces.acquire(parent.viewport.backing_size())?;
-        let backend = Self::content_backend(parent, &content, mask)?;
-        Ok(Self {
-            parent,
-            backend,
-            content,
-            coverage,
-        })
+        let coverage = parent.mask_coverage(mask)?;
+        let content = match parent.surfaces.acquire(parent.viewport.backing_size()) {
+            Ok(content) => content,
+            Err(error) => {
+                parent.surfaces.recycle(coverage);
+                return Err(error);
+            }
+        };
+        match parent.isolated_within_mask(&content, mask) {
+            Ok(backend) => Ok(Self {
+                parent,
+                backend,
+                content,
+                coverage,
+            }),
+            Err(error) => {
+                parent.surfaces.recycle(content);
+                parent.surfaces.recycle(coverage);
+                Err(error)
+            }
+        }
     }
 
     /// Paints the content, then composites it onto the parent through the coverage.
@@ -73,13 +82,25 @@ impl<'a> IsolatedMask<'a> {
         parent.surfaces.recycle(coverage);
         result
     }
+}
 
-    fn content_backend(
-        parent: &WebCanvasBackend,
+impl WebCanvasBackend {
+    /// Renders the coverage of `mask` onto a full backing-size surface.
+    pub(crate) fn mask_coverage(&self, mask: &MaskLayer) -> Result<Surface, PdfCanvasError> {
+        mask.render_coverage(&mut MaskTarget {
+            parent: self,
+            _retained: None,
+        })
+    }
+
+    /// Creates a child backend on `content` with this backend's clips and the bounds of
+    /// `mask`, outside which masked content cannot show.
+    pub(crate) fn isolated_within_mask(
+        &self,
         content: &Surface,
         mask: &MaskLayer,
     ) -> WebResult<WebCanvasBackend> {
-        let mut backend = parent.isolated_on(content)?;
+        let mut backend = self.isolated_on(content)?;
         let bounds = PdfPath::from(&Rect::new(
             mask.recording().width(),
             mask.recording().height(),

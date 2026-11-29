@@ -5,6 +5,7 @@ use pdf_canvas::CanvasPath;
 use pdf_canvas::{
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::MaskLayer,
     recording_canvas::RecordingCanvas,
     stroke_style::StrokeStyle,
@@ -39,6 +40,8 @@ pub struct ObservingCanvas {
     /// Each mask's recording size and the fill colors it paints.
     pub masks: Vec<(f32, f32, Vec<Color>)>,
     pub group_layers: Vec<(f32, Option<BlendMode>)>,
+    /// Number of group layers painted over a copy of their backdrop.
+    pub backdrop_groups: usize,
     pub knockout_strokes: usize,
 }
 
@@ -173,18 +176,20 @@ impl CanvasBackend for ObservingCanvas {
         paint(self)
     }
 
-    /// Observes one group layer's compositing and forwards its painting callback.
-    fn with_group_layer<F>(
-        &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
+    /// Observes one group layer's compositing and forwards its painting callback
+    /// through its mask.
+    fn with_group_layer<F>(&mut self, layer: &GroupLayer, paint: F) -> Result<(), PdfCanvasError>
     where
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
-        self.group_layers.push((alpha, blend_mode));
-        paint(self)
+        self.group_layers.push((layer.alpha, layer.blend_mode));
+        if layer.paints_over_backdrop() {
+            self.backdrop_groups += 1;
+        }
+        match &layer.mask {
+            Some(mask) => self.with_mask_layer(mask, paint),
+            None => paint(self),
+        }
     }
 }
 

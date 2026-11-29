@@ -4,6 +4,7 @@ use crate::{
     CanvasPath,
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     shading::with_clip,
     stroke_style::StrokeStyle,
 };
@@ -62,10 +63,19 @@ impl PreparedPaint {
     ) -> Result<(), PdfCanvasError> {
         match (&self.fill, &self.stroke) {
             (Some(fill), Some(stroke)) if stroke.color.a < 1.0 || self.is_blended() => backend
-                .with_group_layer(1.0, self.blend_mode, |backend| {
-                    fill.paint(backend, path, fill_type, None)?;
-                    stroke.paint_knockout(backend, path)
-                }),
+                .with_group_layer(
+                    &GroupLayer {
+                        alpha: 1.0,
+                        blend_mode: self.blend_mode,
+                        mask: None,
+                        isolated: true,
+                        bounds: None,
+                    },
+                    |backend| {
+                        fill.paint(backend, path, fill_type, None)?;
+                        stroke.paint_knockout(backend, path)
+                    },
+                ),
             (fill, stroke) => {
                 if let Some(fill) = fill {
                     fill.paint(backend, path, fill_type, self.blend_mode)?;

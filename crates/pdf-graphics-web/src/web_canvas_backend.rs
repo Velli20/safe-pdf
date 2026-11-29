@@ -10,7 +10,7 @@ use crate::{
     error::{WebCanvasBackendError as Error, WebResult},
     surface::{Surface, context},
     surface_pool::{SurfacePool, byte_size},
-    web_group::IsolatedGroup,
+    web_group::{BackdropGroup, IsolatedGroup},
     web_image::ImageDraw,
     web_mask::IsolatedMask,
     web_paint, web_path,
@@ -20,6 +20,7 @@ use pdf_canvas::{
     CanvasPath, CanvasViewport,
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::MaskLayer,
     recording_canvas::RecordingCanvas,
     stroke_style::{StrokeStyle, device_stroke_width},
@@ -150,6 +151,11 @@ impl WebCanvasBackend {
         };
         backend.reset_scopes()?;
         Ok(backend)
+    }
+
+    /// Returns the browser canvas holding this backend's pixels.
+    pub(crate) fn canvas(&self) -> &web_sys::HtmlCanvasElement {
+        &self.canvas
     }
 
     /// Draws on a backing-size temporary surface under this backend's mapping and clips.
@@ -313,16 +319,26 @@ impl CanvasBackend for WebCanvasBackend {
         IsolatedMask::new(self, mask)?.paint(paint)
     }
 
-    fn with_group_layer<F>(
-        &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
+    fn with_group_layer<F>(&mut self, layer: &GroupLayer, paint: F) -> Result<(), PdfCanvasError>
     where
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
-        IsolatedGroup::new(self)?.paint(alpha, blend_mode.as_ref(), paint)
+        let mask = layer.mask.as_ref().filter(|mask| !mask.is_passthrough());
+        if layer.paints_over_backdrop() {
+            return match BackdropGroup::new(self, mask, layer.bounds.as_ref())? {
+                Some(group) => group.paint(layer.alpha, paint),
+                // No backing pixel can change, so there is nothing to paint.
+                None => Ok(()),
+            };
+        }
+        IsolatedGroup::new(self)?.paint(
+            layer.alpha,
+            layer.blend_mode.as_ref(),
+            |backend| match mask {
+                Some(mask) => backend.with_mask_layer(mask, paint),
+                None => paint(backend),
+            },
+        )
     }
 }
 

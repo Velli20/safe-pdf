@@ -6,6 +6,7 @@ use crate::{
     CanvasPath,
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::MaskLayer,
     stroke_style::StrokeStyle,
     verb_buffer::{VerbBuffer, VerbRange},
@@ -133,10 +134,8 @@ enum RecordingCommand {
     },
     /// Content composited as one layer occupies the following `len` commands.
     Group {
-        /// Constant opacity applied to the composited layer.
-        alpha: f32,
-        /// Compositing operation of the layer onto its backdrop.
-        blend_mode: Option<BlendMode>,
+        /// How the layer is composited onto its backdrop.
+        layer: GroupLayer,
         /// Number of following commands belonging to this body, including nested headers.
         len: usize,
     },
@@ -360,15 +359,11 @@ impl RecordingCanvas {
                             .with_mask_layer(mask, |backend| self.replay_commands(body, backend))?;
                         commands = rest;
                     }
-                    Group {
-                        alpha,
-                        blend_mode,
-                        len,
-                    } => {
+                    Group { layer, len } => {
                         let (body, rest) = commands
                             .split_at_checked(*len)
                             .ok_or(RecordingError::InvalidLayerBody)?;
-                        backend.with_group_layer(*alpha, *blend_mode, |backend| {
+                        backend.with_group_layer(layer, |backend| {
                             self.replay_commands(body, backend)
                         })?;
                         commands = rest;
@@ -588,24 +583,26 @@ impl CanvasBackend for RecordingCanvas {
         Ok(())
     }
 
-    /// Appends a group body in-place and removes it entirely if painting or validation fails.
-    fn with_group_layer<F>(
-        &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
+    /// Appends a group body in-place and removes it entirely if painting or validation
+    /// fails. A pass-through mask is dropped, as `with_mask_layer` drops it.
+    fn with_group_layer<F>(&mut self, layer: &GroupLayer, paint: F) -> Result<(), PdfCanvasError>
     where
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
+        let mut layer = layer.clone();
+        layer.mask = layer.mask.filter(|mask| !mask.is_passthrough());
+        let mask = layer.mask.clone();
         self.record_body(
             RecordingCommand::Group {
-                alpha,
-                blend_mode,
+                layer,
                 len: usize::MAX,
             },
             paint,
-        )
+        )?;
+        if let Some(mask) = mask {
+            self.nest(mask.recording(), mask.recording().replay_cost());
+        }
+        Ok(())
     }
 }
 
