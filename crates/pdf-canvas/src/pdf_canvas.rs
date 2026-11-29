@@ -1,9 +1,11 @@
 //! PDF operator interpretation and painting orchestration.
 use std::{collections::HashMap, sync::Arc};
 
-use crate::canvas_paint_ops::ScaledDashCache;
+use crate::canvas_paint_ops::ScaledDashKey;
+use crate::canvas_pattern_ops::{PatternKey, TilingCellKey};
 use crate::font_selection::FontSelection;
-use crate::pattern_shader_cache::PatternShaderCache;
+use crate::last_entry_cache::LastEntryCache;
+use crate::prepared_paint::PatternShader;
 use crate::{
     CanvasPath, canvas_backend::CanvasBackend, canvas_state::CanvasState,
     content_stream_render_state::ContentStreamRenderState, error::PdfCanvasError,
@@ -15,8 +17,8 @@ use pdf_document::page::PdfPage;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontError, FontFaceId, GlyphGeometry, GlyphId, PdfFontSpec, Standard14Font};
 use pdf_graphics::{
-    AlphaConstant, BlendMode, Image, PaintMode, PathFillType, color::Color, pdf_path::PdfPath,
-    rect::Rect, size::Size, transform::Transform,
+    AlphaConstant, BlendMode, DashPattern, Image, PaintMode, PathFillType, color::Color,
+    pdf_path::PdfPath, rect::Rect, size::Size, transform::Transform,
 };
 use pdf_optional_content::OptionalContentState;
 
@@ -57,14 +59,14 @@ pub struct PdfCanvas<'a, B: CanvasBackend> {
     /// Scalable outlines reused by repeated glyphs during this page render.
     glyph_cache: HashMap<(FontFaceId, GlyphId), Arc<PdfPath>>,
     /// The last shading-pattern shader and its `/BBox` clip.
-    pub(crate) shading_shaders: PatternShaderCache,
+    pub(crate) shading_shaders: LastEntryCache<PatternKey, PatternShader>,
     /// The last tiling-pattern shader.
     ///
     /// Kept apart from [`Self::shading_shaders`] so that alternating patterns do not
     /// re-record tiling cells.
-    pub(crate) tiling_shaders: PatternShaderCache,
+    pub(crate) tiling_shaders: LastEntryCache<TilingCellKey, PatternShader>,
     /// The last dash pattern scaled into stroke space.
-    pub(crate) scaled_dashes: ScaledDashCache,
+    pub(crate) scaled_dashes: LastEntryCache<ScaledDashKey, Arc<DashPattern>>,
     /// The current graphics state.
     pub(crate) state: CanvasState,
     /// Graphics states saved by `save`, innermost last.
@@ -142,9 +144,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             font_cache: HashMap::new(),
             image_cache: Arc::default(),
             glyph_cache: HashMap::new(),
-            shading_shaders: PatternShaderCache::default(),
-            tiling_shaders: PatternShaderCache::default(),
-            scaled_dashes: ScaledDashCache::default(),
+            shading_shaders: LastEntryCache::default(),
+            tiling_shaders: LastEntryCache::default(),
+            scaled_dashes: LastEntryCache::default(),
             state,
             saved_states: Vec::new(),
             restore_floor: 0,
@@ -310,9 +312,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             font_cache: std::mem::take(&mut self.font_cache),
             image_cache: Arc::clone(&self.image_cache),
             glyph_cache: std::mem::take(&mut self.glyph_cache),
-            shading_shaders: PatternShaderCache::default(),
-            tiling_shaders: PatternShaderCache::default(),
-            scaled_dashes: ScaledDashCache::default(),
+            shading_shaders: LastEntryCache::default(),
+            tiling_shaders: LastEntryCache::default(),
+            scaled_dashes: LastEntryCache::default(),
             state: initial_state,
             saved_states: Vec::new(),
             restore_floor: 0,

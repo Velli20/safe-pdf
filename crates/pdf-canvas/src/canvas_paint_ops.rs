@@ -12,49 +12,19 @@ use crate::{
     stroke_style::StrokeStyle,
 };
 
-/// The last dash pattern scaled into stroke space, reused while strokes keep the same
-/// dash at the same scale.
-#[derive(Default)]
-pub(crate) struct ScaledDashCache {
-    /// The cached scaled pattern and what it was scaled from, or `None` before the first.
-    entry: Option<ScaledDash>,
-}
-
-/// A dash pattern scaled into stroke space and the inputs it was scaled from.
-struct ScaledDash {
+/// What a dash pattern was scaled from: the graphics state's pattern and the factor.
+pub(crate) struct ScaledDashKey {
     /// The graphics state's dash pattern.
     ///
     /// Holding the pattern keeps its address unique, so pointer equality identifies it.
     source: Arc<DashPattern>,
     /// The factor the intervals were scaled by.
     scale: f32,
-    /// The scaled pattern.
-    scaled: Arc<DashPattern>,
 }
 
-impl ScaledDashCache {
-    /// Returns `source` scaled by `scale`, reusing the last result when both match it.
-    ///
-    /// # Errors
-    /// Returns an error if the scaled intervals are invalid.
-    fn scaled(
-        &mut self,
-        source: &Arc<DashPattern>,
-        scale: f32,
-    ) -> Result<Arc<DashPattern>, PdfCanvasError> {
-        if let Some(entry) = &self.entry
-            && Arc::ptr_eq(&entry.source, source)
-            && entry.scale.to_bits() == scale.to_bits()
-        {
-            return Ok(Arc::clone(&entry.scaled));
-        }
-        let scaled = Arc::new(source.scaled(scale)?);
-        self.entry = Some(ScaledDash {
-            source: Arc::clone(source),
-            scale,
-            scaled: Arc::clone(&scaled),
-        });
-        Ok(scaled)
+impl PartialEq for ScaledDashKey {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.source, &other.source) && self.scale.to_bits() == other.scale.to_bits()
     }
 }
 
@@ -106,8 +76,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             return Ok(None);
         };
         let scale = self.state.transform.area_scale();
-        let dash_pattern = match &self.state.paint.dash_pattern {
-            Some(dash) => Some(self.scaled_dashes.scaled(dash, scale)?),
+        let dash_pattern = match self.state.paint.dash_pattern.clone() {
+            Some(dash) => Some(self.scaled_dash(dash, scale)?),
             None => None,
         };
         let state = &self.state;
@@ -116,6 +86,25 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             line_width: state.paint.line_width * scale,
             style: StrokeStyle::new(&state.paint, &state.transform, dash_pattern),
         }))
+    }
+
+    /// Returns `source` scaled by `scale` into stroke space, reusing the last result
+    /// while strokes keep the same dash at the same scale.
+    ///
+    /// # Errors
+    /// Returns an error if the scaled intervals are invalid.
+    fn scaled_dash(
+        &mut self,
+        source: Arc<DashPattern>,
+        scale: f32,
+    ) -> Result<Arc<DashPattern>, PdfCanvasError> {
+        let key = ScaledDashKey { source, scale };
+        if let Some(scaled) = self.scaled_dashes.get(&key) {
+            return Ok(Arc::clone(scaled));
+        }
+        let scaled = Arc::new(key.source.scaled(scale)?);
+        self.scaled_dashes.insert(key, Arc::clone(&scaled));
+        Ok(scaled)
     }
 
     /// Paints `path` with `paint` through the current soft mask.

@@ -37,12 +37,6 @@ use crate::{
 /// lands on the top edge of the placed image.
 const IMAGE_SPACE_Y_FLIP: Transform = Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, 1.0);
 
-/// The opacity an image mask's coverage is recorded with.
-///
-/// The recording becomes an alpha mask layer, so the stencil's own samples are the only
-/// opacity it should carry.
-const STENCIL_ALPHA: AlphaConstant = AlphaConstant::OPAQUE;
-
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Invokes (renders) an XObject by name from the current resource dictionary.
     ///
@@ -281,11 +275,11 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let coverage = stencil_image(image, [0, 0, 0])?;
         let transform = self.image_transform()?;
         let mut recording = RecordingCanvas::new(self.canvas.width(), self.canvas.height());
+        // The recording becomes an alpha mask, so the stencil's samples are its only opacity.
+        let opaque = AlphaConstant::OPAQUE.value();
         match inline_image {
-            true => {
-                recording.draw_inline_image(&coverage, None, STENCIL_ALPHA.value(), transform)?
-            }
-            false => recording.draw_image(&coverage, None, STENCIL_ALPHA.value(), transform)?,
+            true => recording.draw_inline_image(&coverage, None, opaque, transform)?,
+            false => recording.draw_image(&coverage, None, opaque, transform)?,
         }
         Ok(MaskLayer::new(
             Arc::new(recording),

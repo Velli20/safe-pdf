@@ -15,6 +15,33 @@ use crate::{
     tiling_shader::{TilingShader, TilingShaderError, validate_geometry},
 };
 
+/// What a pattern shader was prepared for: the pattern and its pattern-space to
+/// device-space transform.
+pub(crate) struct PatternKey {
+    /// The pattern the shader paints.
+    ///
+    /// Holding the pattern keeps its address unique, so pointer equality identifies it.
+    pattern: Arc<Pattern>,
+    /// The transform the shader was prepared under.
+    transform: Transform,
+}
+
+impl PartialEq for PatternKey {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pattern, &other.pattern) && self.transform == other.transform
+    }
+}
+
+/// What a tiling shader was recorded for: the pattern, and the color an uncolored cell
+/// was painted in.
+#[derive(PartialEq)]
+pub(crate) struct TilingCellKey {
+    /// The pattern and its transform.
+    pattern: PatternKey,
+    /// The color an uncolored cell was painted in; `None` for a colored pattern.
+    cell_color: Option<Color>,
+}
+
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Works out what `target` paints with: the current color, through the active
     /// pattern if any, or `None` when the pattern leaves no marks.
@@ -52,13 +79,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         shading: &Shading,
         transform: Transform,
     ) -> Result<PatternShader, PdfCanvasError> {
-        if let Some(shader) = self.shading_shaders.get(pattern, &transform, None) {
+        let key = PatternKey {
+            pattern: Arc::clone(pattern),
+            transform,
+        };
+        if let Some(shader) = self.shading_shaders.get(&key) {
             return Ok(shader.clone());
         }
         // A shading pattern paints its `/Background`, which the `sh` operator ignores.
         let shader = PatternShader::shading(shading, &transform, true)?;
-        self.shading_shaders
-            .insert(Arc::clone(pattern), transform, None, shader.clone());
+        self.shading_shaders.insert(key, shader.clone());
         Ok(shader)
     }
 
@@ -100,7 +130,14 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         transform: Transform,
         cell_color: Option<Color>,
     ) -> Result<PatternShader, PdfCanvasError> {
-        if let Some(shader) = self.tiling_shaders.get(pattern, &transform, cell_color) {
+        let key = TilingCellKey {
+            pattern: PatternKey {
+                pattern: Arc::clone(pattern),
+                transform,
+            },
+            cell_color,
+        };
+        if let Some(shader) = self.tiling_shaders.get(&key) {
             return Ok(shader.clone());
         }
         let shader = PatternShader {
@@ -109,8 +146,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             ),
             clip: None,
         };
-        self.tiling_shaders
-            .insert(Arc::clone(pattern), transform, cell_color, shader.clone());
+        self.tiling_shaders.insert(key, shader.clone());
         Ok(shader)
     }
 
@@ -142,14 +178,15 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             cell_color,
         )?;
         let bbox = tiling.bbox;
-        match TilingShader::new(Arc::new(cell), transform, bbox, tiling.step()) {
+        let step = tiling.step();
+        match TilingShader::new(Arc::new(cell), transform, bbox, step) {
             Err(TilingShaderError::ReplayLimitExceeded) => {
                 let blank_cell = RecordingCanvas::new(bbox.width(), bbox.height());
                 Ok(TilingShader::new(
                     Arc::new(blank_cell),
                     transform,
                     bbox,
-                    tiling.step(),
+                    step,
                 )?)
             }
             shader => Ok(shader?),

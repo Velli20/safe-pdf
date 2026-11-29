@@ -12,12 +12,6 @@ use crate::{
     stroke_style::StrokeStyle,
 };
 
-/// The opacity a knockout group composites with.
-///
-/// The fill and the stroke inside the group already carry their own alpha, so the group
-/// itself adds none.
-const KNOCKOUT_GROUP_ALPHA: AlphaConstant = AlphaConstant::OPAQUE;
-
 /// The marks a path-painting operation makes, worked out from the graphics state once
 /// and reusable for every path painted while that state holds, such as the glyphs of one
 /// text run.
@@ -131,7 +125,9 @@ impl PreparedPaint {
             fill.fill(backend, path, fill_type, self.blend_mode)?;
             return stroke.paint(backend, path, self.blend_mode);
         }
-        backend.with_group_layer(KNOCKOUT_GROUP_ALPHA.value(), self.blend_mode, |backend| {
+        // The fill and the stroke already carry their own alpha, so the group adds none.
+        let opaque = AlphaConstant::OPAQUE.value();
+        backend.with_group_layer(opaque, self.blend_mode, |backend| {
             fill.fill(backend, path, fill_type, None)?;
             stroke.paint_knockout(backend, path)
         })

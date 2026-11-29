@@ -33,6 +33,8 @@ pub mod error;
 pub mod font_selection;
 /// Decoded image rasters shared across renders.
 pub mod image_cache;
+/// A cache of the last value computed, reused while its key repeats.
+mod last_entry_cache;
 /// Validated mask descriptions and portable coverage preparation.
 pub mod mask_layer;
 /// Hiding of marked-content sequences whose optional content is off.
@@ -43,8 +45,6 @@ pub use pdf_graphics::viewport::{CanvasViewport, PageViewport, ViewportError};
 /// Path geometry.
 mod path_geometry;
 pub use path_geometry::CanvasPath;
-/// The last pattern shader prepared, reused while the pattern paints unchanged.
-mod pattern_shader_cache;
 /// PDF operator interpretation and painting orchestration.
 pub mod pdf_canvas;
 /// Fill and stroke paint prepared once for one or more paths.

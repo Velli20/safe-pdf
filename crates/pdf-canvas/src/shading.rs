@@ -38,10 +38,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         };
 
         let blend_mode = state.paint.blend_mode;
-        let source = PaintSource {
-            color: state.paint.fill_color,
-            pattern: Some(PatternShader::shading(&shading, &state.transform, false)?),
-        };
+        let source = PaintSource::patterned(
+            state.paint.fill_color,
+            PatternShader::shading(&shading, &state.transform, false)?,
+        );
 
         self.with_soft_mask(|backend| {
             source.fill(backend, &path, PathFillType::Winding, blend_mode)
