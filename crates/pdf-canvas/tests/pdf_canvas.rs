@@ -35,7 +35,7 @@ fn render(
         ..PdfPage::default()
     };
     let mut canvas = PdfCanvas::new(recording, &page, None, bundled_font_system())?;
-    canvas.render_content_stream(stream, None, None, resources, None)
+    canvas.render_content_stream(stream, None, None, resources)
 }
 
 fn form_resource(name: &str, stream: ContentStream) -> Resources {
@@ -209,14 +209,14 @@ fn releases_render_state_after_an_operator_error() {
     let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())
         .expect("canvas should be constructed");
 
-    let result = canvas.render_content_stream(&failing, None, None, None, None);
+    let result = canvas.render_content_stream(&failing, None, None, None);
     assert!(matches!(
         result,
         Err(pdf_canvas::error::PdfCanvasError::PageResourcesMissing)
     ));
 
     canvas
-        .render_content_stream(&recursive, None, None, Some(Arc::clone(&resources)), None)
+        .render_content_stream(&recursive, None, None, Some(Arc::clone(&resources)))
         .expect("the stream should be admitted again after an error");
     drop(canvas);
 

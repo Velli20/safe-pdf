@@ -55,7 +55,6 @@ impl PdfRenderer {
                 Some(matrix),
                 form.bbox.as_ref(),
                 resources,
-                None,
             )?;
         }
         Ok(())

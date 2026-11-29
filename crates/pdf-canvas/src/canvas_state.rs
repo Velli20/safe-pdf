@@ -12,6 +12,18 @@ use crate::{
     text_state::TextState,
 };
 
+/// Whether the content being drawn chooses its own colors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ContentColoring {
+    /// Color and color-space operators take effect.
+    #[default]
+    Colored,
+    /// The content is painted in a color chosen outside of it, as in uncolored tiling
+    /// pattern cells and Type 3 glyphs started with `d1`, so its color and color-space
+    /// operators are ignored. Form XObjects drawn from such content inherit this.
+    Uncolored,
+}
+
 /// Represents the complete graphics state for a PDF canvas, including
 /// transformation, color, stroke, text, and pattern information.
 #[derive(Clone)]
@@ -36,6 +48,8 @@ pub(crate) struct CanvasState {
     pub stroke: CurrentColor,
     /// The current color space and pattern for non-stroking operations.
     pub fill: CurrentColor,
+    /// Whether color operators of the current content take effect.
+    pub coloring: ContentColoring,
 }
 
 impl CanvasState {
@@ -98,6 +112,7 @@ impl Default for CanvasState {
             resources: None,
             stroke: CurrentColor::default(),
             fill: CurrentColor::default(),
+            coloring: ContentColoring::Colored,
         }
     }
 }
