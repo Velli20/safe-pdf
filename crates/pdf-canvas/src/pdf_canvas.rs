@@ -224,11 +224,11 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     pub(crate) fn render_form(
         &mut self,
         form: &FormXObject,
-        matrix: Option<Transform>,
+        matrix: Transform,
     ) -> Result<(), PdfCanvasError> {
         self.render_content_stream(
             &form.content_stream,
-            matrix,
+            Some(matrix),
             form.bbox.as_ref(),
             form.resources
                 .as_ref()

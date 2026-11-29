@@ -448,7 +448,7 @@ fn dictionary_only_form_xobjects_are_loaded_as_empty_forms() {
     assert_eq!(bbox.bottom, 40.0);
     assert_eq!(
         form.matrix,
-        Some(Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0))
+        Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0)
     );
     assert!(form.content_stream.operators.is_empty());
 }
