@@ -28,6 +28,7 @@ use crate::{
     canvas_backend::{CanvasBackend, Shader},
     current_color::PaintTarget,
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::MaskLayer,
     pdf_canvas::{PatternPaint, PdfCanvas},
     recording_canvas::RecordingCanvas,
@@ -107,25 +108,32 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// contents are recorded first because a layer's callback holds only the backend.
     ///
     /// An `isolated` group's contents composite against a transparent backdrop rather than
-    /// the page, so they always get their own layer: a blend mode inside the group must not
-    /// meet what lies beneath it. A non-isolated group composited with the Normal blend
-    /// mode starts from a copy of what lies beneath it instead, so a blend mode inside the
-    /// group meets the real backdrop even under a soft mask or alpha constant.
+    /// the page, so a blend mode inside the group must not meet what lies beneath it. A
+    /// non-isolated group's contents meet the real backdrop, even under a soft mask or
+    /// alpha constant.
     fn render_transparency_group(
         &mut self,
         form: &FormXObject,
         isolated: bool,
     ) -> Result<(), PdfCanvasError> {
+        let bounds = self.group_bounds(form)?;
         let state = &self.state;
-        let alpha = state.paint.fill_color.a;
-        let blend_mode = state
-            .paint
-            .blend_mode
-            .filter(|mode| *mode != BlendMode::Normal);
-        let mask = state.soft_mask.clone();
+        let layer = GroupLayer {
+            alpha: state.paint.fill_color.a,
+            blend_mode: state
+                .paint
+                .blend_mode
+                .filter(|mode| *mode != BlendMode::Normal),
+            mask: state
+                .soft_mask
+                .clone()
+                .filter(|mask| !mask.is_passthrough()),
+            isolated,
+            bounds,
+        };
         // A non-isolated group's contents painted straight onto the backdrop composite
         // the same way.
-        if !isolated && mask.is_none() && alpha >= 1.0 && blend_mode.is_none() {
+        if layer.paints_over_backdrop() && layer.mask.is_none() && layer.alpha >= 1.0 {
             return self.render_form(form, form.matrix);
         }
         // A nested canvas restarts its optional content, so hidden content stops here.
@@ -142,17 +150,23 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let group = self.record_nested(size, initial_state, text_glyphs, |canvas| {
             canvas.render_form(form, form.matrix)
         })?;
-        if !isolated && blend_mode.is_none() {
-            return self
-                .canvas
-                .with_backdrop_layer(alpha, mask.as_ref(), |backend| group.replay(backend));
-        }
-        // The layer encloses the mask so that its blend mode meets the real backdrop.
         self.canvas
-            .with_group_layer(alpha, blend_mode, |backend| match &mask {
-                Some(mask) => backend.with_mask_layer(mask, |backend| group.replay(backend)),
-                None => group.replay(backend),
-            })
+            .with_group_layer(&layer, |backend| group.replay(backend))
+    }
+
+    /// Returns the device-space bounds of a form's bounding box, which bound its group
+    /// layer.
+    ///
+    /// The contents are clipped to the box, and pixels a group leaves transparent do not
+    /// change the backdrop, so the layer needs to cover no more than the box.
+    fn group_bounds(&self, form: &FormXObject) -> Result<Option<Rect>, PdfCanvasError> {
+        let Some(bbox) = form.bbox.as_ref() else {
+            return Ok(None);
+        };
+        let transform = form.matrix.map_or(self.state.transform, |matrix| {
+            self.state.transform.post_concatenated(&matrix)
+        });
+        Ok(PdfPath::from(bbox).bounds(&transform)?)
     }
 
     /// Decodes inline image samples before applying the current painting state; an inline

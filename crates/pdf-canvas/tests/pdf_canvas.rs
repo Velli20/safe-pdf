@@ -418,9 +418,12 @@ fn soft_masked_non_isolated_group_paints_over_its_backdrop() {
     .expect("soft-masked group should render");
 
     let observer = replay(&recording);
-    assert_eq!(observer.backdrop_layers, vec![(1.0, true)]);
+    assert_eq!(observer.backdrop_groups, 1);
     assert_eq!(observer.begin_mask_count, 1);
-    assert_eq!(observer.group_layers, vec![(1.0, Some(BlendMode::Screen))]);
+    assert_eq!(
+        observer.group_layers,
+        vec![(1.0, None), (1.0, Some(BlendMode::Screen))]
+    );
 }
 
 #[test]

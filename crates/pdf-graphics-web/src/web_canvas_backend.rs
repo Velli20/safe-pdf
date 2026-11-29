@@ -20,6 +20,7 @@ use pdf_canvas::{
     CanvasPath, CanvasViewport,
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::MaskLayer,
     recording_canvas::RecordingCanvas,
     stroke_style::{StrokeStyle, device_stroke_width},
@@ -51,7 +52,7 @@ impl Default for WebCanvasOptions {
 /// saves are restored within each draw call and never enter that stack. Mask and
 /// pattern replays use separate backends sharing this backend's surface budget.
 pub struct WebCanvasBackend {
-    pub(crate) canvas: web_sys::HtmlCanvasElement,
+    canvas: web_sys::HtmlCanvasElement,
     pub(crate) context: CanvasRenderingContext2d,
     pub(crate) viewport: CanvasViewport,
     pub(crate) state: BackendState,
@@ -150,6 +151,11 @@ impl WebCanvasBackend {
         };
         backend.reset_scopes()?;
         Ok(backend)
+    }
+
+    /// Returns the browser canvas holding this backend's pixels.
+    pub(crate) fn canvas(&self) -> &web_sys::HtmlCanvasElement {
+        &self.canvas
     }
 
     /// Draws on a backing-size temporary surface under this backend's mapping and clips.
@@ -313,29 +319,26 @@ impl CanvasBackend for WebCanvasBackend {
         IsolatedMask::new(self, mask)?.paint(paint)
     }
 
-    fn with_group_layer<F>(
-        &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
+    fn with_group_layer<F>(&mut self, layer: &GroupLayer, paint: F) -> Result<(), PdfCanvasError>
     where
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
-        IsolatedGroup::new(self)?.paint(alpha, blend_mode.as_ref(), paint)
-    }
-
-    fn with_backdrop_layer<F>(
-        &mut self,
-        alpha: f32,
-        mask: Option<&MaskLayer>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
-    {
-        let mask = mask.filter(|mask| !mask.is_passthrough());
-        BackdropGroup::new(self, mask)?.paint(alpha, paint)
+        let mask = layer.mask.as_ref().filter(|mask| !mask.is_passthrough());
+        if layer.paints_over_backdrop() {
+            return match BackdropGroup::new(self, mask, layer.bounds.as_ref())? {
+                Some(group) => group.paint(layer.alpha, paint),
+                // No backing pixel can change, so there is nothing to paint.
+                None => Ok(()),
+            };
+        }
+        IsolatedGroup::new(self)?.paint(
+            layer.alpha,
+            layer.blend_mode.as_ref(),
+            |backend| match mask {
+                Some(mask) => backend.with_mask_layer(mask, paint),
+                None => paint(backend),
+            },
+        )
     }
 }
 

@@ -27,6 +27,8 @@ mod current_color;
 pub mod error;
 /// The font a `Tf` operand selects by resource name.
 pub mod font_selection;
+/// Compositing parameters of transparency groups.
+pub mod group_layer;
 /// Decoded image rasters shared across renders.
 pub mod image_cache;
 /// Validated mask descriptions and portable coverage preparation.

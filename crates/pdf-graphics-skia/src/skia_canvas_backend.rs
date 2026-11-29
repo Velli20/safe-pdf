@@ -4,6 +4,7 @@ use pdf_canvas::{
     CanvasPath,
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::{CoverageTarget, MaskLayer},
     stroke_style::{StrokeStyle, device_stroke_width},
     tiling_shader::TilingShader,
@@ -30,6 +31,9 @@ pub enum SkiaCanvasBackendError {
     /// Replaying mask content failed.
     #[error(transparent)]
     Canvas(#[from] PdfCanvasError),
+    /// A native blender could not be created.
+    #[error("failed to create {0} blender")]
+    BlenderCreationFailed(String),
     #[error("failed to allocate raster surface for {kind} ({width}x{height})")]
     /// A native raster surface could not be allocated.
     SurfaceAllocationFailed {
@@ -85,6 +89,21 @@ impl From<SkiaCanvasBackendError> for PdfCanvasError {
         }
     }
 }
+
+/// Turns a group's result painted over its backdrop (`src`) back into the result alone,
+/// given the backdrop (`dst`), in premultiplied color.
+///
+/// The result over the backdrop is `src = Y + (1 − Y.a)·dst`, and the result's alpha
+/// follows from the alphas, `1 − Y.a = (1 − src.a) / (1 − dst.a)`. Over an opaque
+/// backdrop any share gives the same composite, so none is removed.
+const REMOVE_BACKDROP: &str = "
+half4 main(half4 src, half4 dst) {
+    half rest = dst.a < 1.0 ? saturate((1.0 - src.a) / (1.0 - dst.a)) : 0.0;
+    half4 removed = src - rest * dst;
+    half alpha = saturate(removed.a);
+    return half4(clamp(removed.rgb, 0.0, alpha), alpha);
+}
+";
 
 /// Borrows a Skia surface; native canvas state remains the sole rendering-state stack.
 pub struct SkiaCanvasBackend<'a> {
@@ -690,66 +709,74 @@ impl CanvasBackend for SkiaCanvasBackend<'_> {
     {
         self.paint_masked(
             mask,
+            1.0,
             skia_safe::canvas::SaveLayerFlags::empty(),
             paint_content,
         )
     }
 
-    /// Paints content into a layer that is composited with `alpha` and `blend_mode`.
+    /// Paints content into a transparent layer, or over a copy of the backdrop when
+    /// [`GroupLayer::paints_over_backdrop`] holds, and composites it as `layer` describes.
     fn with_group_layer<F>(
         &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
+        layer: &GroupLayer,
         paint_content: F,
     ) -> Result<(), PdfCanvasError>
     where
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
-        let mut paint = skia_safe::Paint::default();
-        paint.set_alpha_f(alpha.clamp(0.0, 1.0));
-        if let Some(mode) = blend_mode {
-            paint.set_blend_mode(to_skia_blend_mode(mode));
+        let canvas = self.surface.canvas();
+        let parent = canvas.save_count();
+        canvas.save();
+        // Whole pixels keep the bounds from weighting the layer at its edges.
+        if let Some(bounds) = &layer.bounds {
+            let bounds = skia_safe::Rect::new(bounds.left, bounds.top, bounds.right, bounds.bottom);
+            canvas.clip_irect(
+                skia_safe::RoundOut::<skia_safe::IRect>::round_out(&bounds),
+                skia_safe::ClipOp::Intersect,
+            );
         }
-        self.paint_layer(
-            &paint,
-            skia_safe::canvas::SaveLayerFlags::empty(),
-            paint_content,
-        )
-    }
-
-    /// Starts each layer from the pixels beneath it. Layers composite source-over, which
-    /// equals interpolating from the backdrop to the content wherever the backdrop is
-    /// opaque.
-    fn with_backdrop_layer<F>(
-        &mut self,
-        alpha: f32,
-        mask: Option<&MaskLayer>,
-        paint_content: F,
-    ) -> Result<(), PdfCanvasError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
-    {
-        let flags = skia_safe::canvas::SaveLayerFlags::INIT_WITH_PREVIOUS;
-        let paint_masked = |backend: &mut Self| match mask {
-            Some(mask) => backend.paint_masked(mask, flags, paint_content),
-            None => paint_content(backend),
-        };
-        // An opaque layer starting from the backdrop composites back unchanged.
-        if alpha >= 1.0 {
-            return paint_masked(self);
-        }
-        let mut paint = skia_safe::Paint::default();
-        paint.set_alpha_f(alpha.clamp(0.0, 1.0));
-        self.paint_layer(&paint, flags, paint_masked)
+        let result = self.paint_group(layer, paint_content);
+        self.surface.canvas().restore_to_count(parent);
+        result
     }
 }
 
 impl SkiaCanvasBackend<'_> {
+    /// Paints a group within the current clip and composites it as `layer` describes.
+    fn paint_group<F>(&mut self, layer: &GroupLayer, paint_content: F) -> Result<(), PdfCanvasError>
+    where
+        F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
+    {
+        let alpha = layer.alpha.clamp(0.0, 1.0);
+        let mask = layer.mask.as_ref().filter(|mask| !mask.is_passthrough());
+        if layer.paints_over_backdrop() {
+            return self.paint_over_backdrop(alpha, mask, paint_content);
+        }
+        let transparent = skia_safe::canvas::SaveLayerFlags::empty();
+        match (mask, layer.blend_mode) {
+            // Coverage and opacity both scale a source-over layer, so one layer applies both.
+            (Some(mask), None) => self.paint_masked(mask, alpha, transparent, paint_content),
+            (mask, blend_mode) => {
+                let mut paint = skia_safe::Paint::default();
+                paint.set_alpha_f(alpha);
+                if let Some(mode) = blend_mode {
+                    paint.set_blend_mode(to_skia_blend_mode(mode));
+                }
+                self.paint_layer(&paint, transparent, |backend| match mask {
+                    Some(mask) => backend.paint_masked(mask, 1.0, transparent, paint_content),
+                    None => paint_content(backend),
+                })
+            }
+        }
+    }
+
     /// Paints content into a layer created with `flags`, keeps it only where `mask`
-    /// covers it, and composites it source-over.
+    /// covers it, weighted by `alpha`, and composites it source-over.
     fn paint_masked<F>(
         &mut self,
         mask: &MaskLayer,
+        alpha: f32,
         flags: skia_safe::canvas::SaveLayerFlags,
         paint_content: F,
     ) -> Result<(), PdfCanvasError>
@@ -797,12 +824,73 @@ impl SkiaCanvasBackend<'_> {
             canvas.reset_matrix();
             let mut paint = skia_safe::Paint::default();
             paint.set_blend_mode(skia_safe::BlendMode::DstIn);
+            paint.set_alpha_f(alpha);
             canvas.draw_image(coverage, (origin.left, origin.top), Some(&paint));
         } else {
             canvas.clear(skia_safe::Color::TRANSPARENT);
         }
         canvas.restore_to_count(parent);
         result
+    }
+
+    /// Paints content over a copy of the pixels beneath it, then replaces them with
+    /// `k·G + (1 − k)·B`, where `G` is the painted result, `B` the backdrop and `k` the
+    /// `alpha` times the coverage of `mask`.
+    ///
+    /// The backdrop is unchanged wherever nothing is painted, whether or not it is
+    /// opaque.
+    fn paint_over_backdrop<F>(
+        &mut self,
+        alpha: f32,
+        mask: Option<&MaskLayer>,
+        paint_content: F,
+    ) -> Result<(), PdfCanvasError>
+    where
+        F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
+    {
+        let backdrop = skia_safe::canvas::SaveLayerFlags::INIT_WITH_PREVIOUS;
+        match mask {
+            // Source-over weights the backdrop by the layer's own alpha, which already
+            // includes the backdrop, so the backdrop is removed before masking.
+            Some(mask) => self.paint_masked(mask, alpha, backdrop, |backend| {
+                backend.remove_backdrop(paint_content)
+            }),
+            // An opaque result starting from the backdrop composites back unchanged.
+            None if alpha >= 1.0 => paint_content(self),
+            None => {
+                let interpolate =
+                    skia_safe::Blender::arithmetic(0.0, alpha, 1.0 - alpha, 0.0, true).ok_or(
+                        SkiaCanvasBackendError::BlenderCreationFailed("arithmetic".into()),
+                    )?;
+                let mut paint = skia_safe::Paint::default();
+                paint.set_blender(interpolate);
+                self.paint_layer(&paint, backdrop, paint_content)
+            }
+        }
+    }
+
+    /// Paints content over a copy of the pixels beneath it, then leaves in their place
+    /// what an isolated layer would hold: the result with the backdrop removed.
+    ///
+    /// Compositing that source-over onto the backdrop restores the painted result, so
+    /// masking it weights the result against the backdrop by the coverage.
+    fn remove_backdrop<F>(&mut self, paint_content: F) -> Result<(), PdfCanvasError>
+    where
+        F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
+    {
+        let blender = skia_safe::RuntimeEffect::make_for_blender(REMOVE_BACKDROP, None)
+            .map_err(SkiaCanvasBackendError::BlenderCreationFailed)?
+            .make_blender(skia_safe::Data::new_empty(), None)
+            .ok_or(SkiaCanvasBackendError::BlenderCreationFailed(
+                "backdrop removal".into(),
+            ))?;
+        let mut paint = skia_safe::Paint::default();
+        paint.set_blender(blender);
+        self.paint_layer(
+            &paint,
+            skia_safe::canvas::SaveLayerFlags::INIT_WITH_PREVIOUS,
+            paint_content,
+        )
     }
 
     /// Paints content into a layer created with `flags`, composited with `paint`.

@@ -6,6 +6,7 @@ use crate::{
     CanvasPath,
     canvas_backend::{CanvasBackend, Shader},
     error::PdfCanvasError,
+    group_layer::GroupLayer,
     mask_layer::MaskLayer,
     stroke_style::StrokeStyle,
     verb_buffer::{VerbBuffer, VerbRange},
@@ -131,21 +132,10 @@ enum RecordingCommand {
         /// Number of following commands belonging to this body, including nested headers.
         len: usize,
     },
-    /// Content painted over a copy of its backdrop occupies the following `len` commands.
-    BackdropGroup {
-        /// Constant opacity weighting the layer against its backdrop.
-        alpha: f32,
-        /// Coverage weighting the layer against its backdrop.
-        mask: Option<MaskLayer>,
-        /// Number of following commands belonging to this body, including nested headers.
-        len: usize,
-    },
     /// Content composited as one layer occupies the following `len` commands.
     Group {
-        /// Constant opacity applied to the composited layer.
-        alpha: f32,
-        /// Compositing operation of the layer onto its backdrop.
-        blend_mode: Option<BlendMode>,
+        /// How the layer is composited onto its backdrop.
+        layer: GroupLayer,
         /// Number of following commands belonging to this body, including nested headers.
         len: usize,
     },
@@ -369,24 +359,11 @@ impl RecordingCanvas {
                             .with_mask_layer(mask, |backend| self.replay_commands(body, backend))?;
                         commands = rest;
                     }
-                    Group {
-                        alpha,
-                        blend_mode,
-                        len,
-                    } => {
+                    Group { layer, len } => {
                         let (body, rest) = commands
                             .split_at_checked(*len)
                             .ok_or(RecordingError::InvalidLayerBody)?;
-                        backend.with_group_layer(*alpha, *blend_mode, |backend| {
-                            self.replay_commands(body, backend)
-                        })?;
-                        commands = rest;
-                    }
-                    BackdropGroup { alpha, mask, len } => {
-                        let (body, rest) = commands
-                            .split_at_checked(*len)
-                            .ok_or(RecordingError::InvalidLayerBody)?;
-                        backend.with_backdrop_layer(*alpha, mask.as_ref(), |backend| {
+                        backend.with_group_layer(layer, |backend| {
                             self.replay_commands(body, backend)
                         })?;
                         commands = rest;
@@ -436,9 +413,7 @@ fn validate_commands(mut commands: &[RecordingCommand]) -> Result<(), RecordingE
             RecordingCommand::Restore => {
                 saves = saves.checked_sub(1).ok_or(RecordingError::UnbalancedSave)?
             }
-            RecordingCommand::Mask { len, .. }
-            | RecordingCommand::Group { len, .. }
-            | RecordingCommand::BackdropGroup { len, .. } => {
+            RecordingCommand::Mask { len, .. } | RecordingCommand::Group { len, .. } => {
                 let (body, rest) = commands
                     .split_at_checked(*len)
                     .ok_or(RecordingError::InvalidLayerBody)?;
@@ -608,42 +583,18 @@ impl CanvasBackend for RecordingCanvas {
         Ok(())
     }
 
-    /// Appends a group body in-place and removes it entirely if painting or validation fails.
-    fn with_group_layer<F>(
-        &mut self,
-        alpha: f32,
-        blend_mode: Option<BlendMode>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
+    /// Appends a group body in-place and removes it entirely if painting or validation
+    /// fails. A pass-through mask is dropped, as `with_mask_layer` drops it.
+    fn with_group_layer<F>(&mut self, layer: &GroupLayer, paint: F) -> Result<(), PdfCanvasError>
     where
         F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
     {
+        let mut layer = layer.clone();
+        layer.mask = layer.mask.filter(|mask| !mask.is_passthrough());
+        let mask = layer.mask.clone();
         self.record_body(
             RecordingCommand::Group {
-                alpha,
-                blend_mode,
-                len: usize::MAX,
-            },
-            paint,
-        )
-    }
-
-    /// Appends a backdrop group body in-place and removes it entirely if painting or
-    /// validation fails. A pass-through mask is dropped, as `with_mask_layer` drops it.
-    fn with_backdrop_layer<F>(
-        &mut self,
-        alpha: f32,
-        mask: Option<&MaskLayer>,
-        paint: F,
-    ) -> Result<(), PdfCanvasError>
-    where
-        F: FnOnce(&mut Self) -> Result<(), PdfCanvasError>,
-    {
-        let mask = mask.filter(|mask| !mask.is_passthrough());
-        self.record_body(
-            RecordingCommand::BackdropGroup {
-                alpha,
-                mask: mask.cloned(),
+                layer,
                 len: usize::MAX,
             },
             paint,
@@ -680,9 +631,6 @@ impl RecordingCanvas {
                     len: recorded_len, ..
                 }
                 | RecordingCommand::Group {
-                    len: recorded_len, ..
-                }
-                | RecordingCommand::BackdropGroup {
                     len: recorded_len, ..
                 },
             ) = self.commands.get_mut(start)
