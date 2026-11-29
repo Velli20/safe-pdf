@@ -8,6 +8,7 @@ use pdf_object_reader::{
 };
 
 use pdf_resources::{
+    form::FormXObject,
     pattern::{Pattern, TilingPattern},
     resource::Resource,
     resources::Resources,
@@ -257,21 +258,17 @@ fn self_referential_tiling_pattern(object_number: usize) -> ObjectVariant {
     ))
 }
 
-fn form_content_stream_id(xobject: &Resource) -> Option<usize> {
+fn form(xobject: &Resource) -> Option<Arc<FormXObject>> {
     match xobject {
-        Resource::Form(form) => Some(form.get().ok()?.content_stream.id),
+        Resource::Form(form) => form.get().ok(),
         _ => None,
     }
 }
 
 #[test]
-fn cached_form_xobjects_keep_their_generated_ids() {
+fn cached_form_xobjects_are_shared() {
     let mut objects = ObjectCollection::default();
-    for (number, data) in [
-        (11, b"q".as_slice()),
-        (12, b"Q".as_slice()),
-        (13, b"q Q".as_slice()),
-    ] {
+    for (number, data) in [(11, b"q".as_slice()), (12, b"Q".as_slice())] {
         objects
             .insert(object_id(number), form_xobject_stream(number, data))
             .expect("form should insert");
@@ -289,41 +286,27 @@ fn cached_form_xobjects_keep_their_generated_ids() {
         .and_then(|handle| handle.get())
         .expect("xobjects should parse");
 
-    let shared_a =
-        form_content_stream_id(&parsed.xobject("SharedA").expect("SharedA should exist"))
-            .expect("SharedA should be a form XObject");
-    let shared_b =
-        form_content_stream_id(&parsed.xobject("SharedB").expect("SharedB should exist"))
-            .expect("SharedB should be a form XObject");
-    let distinct_id =
-        form_content_stream_id(&parsed.xobject("Distinct").expect("Distinct should exist"))
-            .expect("Distinct should be a form XObject");
+    let shared_a = form(&parsed.xobject("SharedA").expect("SharedA should exist"))
+        .expect("SharedA should be a form XObject");
+    let shared_b = form(&parsed.xobject("SharedB").expect("SharedB should exist"))
+        .expect("SharedB should be a form XObject");
+    let distinct = form(&parsed.xobject("Distinct").expect("Distinct should exist"))
+        .expect("Distinct should be a form XObject");
 
-    assert_eq!(shared_b, shared_a);
-    assert_ne!(distinct_id, shared_a);
+    assert!(Arc::ptr_eq(&shared_a, &shared_b));
+    assert!(!Arc::ptr_eq(&shared_a, &distinct));
 
     let parsed_again = reader
         .read_shared::<Resources>(resources.get(b"Resources").expect("resource entry"))
         .and_then(|handle| handle.get())
         .expect("cached xobjects should parse");
-    let shared_again = form_content_stream_id(
+    let shared_again = form(
         &parsed_again
             .xobject("SharedA")
             .expect("SharedA should exist"),
     )
     .expect("SharedA should be a form XObject");
-    assert_eq!(shared_again, shared_a);
-
-    let later_resources =
-        xobject_resources(vec![("Later", ObjectVariant::Reference(object_id(13)))]);
-    let later = reader
-        .read_shared::<Resources>(later_resources.get(b"Resources").expect("resource entry"))
-        .and_then(|handle| handle.get())
-        .expect("later xobject should parse");
-    let later_id = form_content_stream_id(&later.xobject("Later").expect("Later should exist"))
-        .expect("Later should be a form XObject");
-
-    assert_eq!(later_id, 2);
+    assert!(Arc::ptr_eq(&shared_again, &shared_a));
 }
 
 #[test]
@@ -467,7 +450,6 @@ fn dictionary_only_form_xobjects_are_loaded_as_empty_forms() {
         form.matrix,
         Some(Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0))
     );
-    assert_eq!(form.content_stream.id, 0);
     assert!(form.content_stream.operators.is_empty());
 }
 
@@ -583,8 +565,8 @@ fn cyclic_form_resources_resolve_lazily_without_recursing_forever() {
         nested_form.resources.is_some(),
         "lazy recursive /Resources links should remain available after the cycle resolves"
     );
-    assert_eq!(
-        nested_form.content_stream.id, form.content_stream.id,
+    assert!(
+        Arc::ptr_eq(&nested_form, &form),
         "recursive /Resources lookups should resolve to the cached form xobject"
     );
 }
@@ -647,7 +629,7 @@ fn mutually_recursive_form_xobjects_resolve_lazily() {
     };
     let back_to_first = back_to_first.get().expect("published form");
 
-    assert_eq!(back_to_first.content_stream.id, first.content_stream.id);
+    assert!(Arc::ptr_eq(&back_to_first, &first));
 }
 
 #[test]

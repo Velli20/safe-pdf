@@ -178,14 +178,14 @@ mod tests {
             .expect("soft mask should be present");
 
         assert_eq!(soft_mask.mask_type, MaskMode::Alpha);
-        assert_eq!(
+        assert!(
             soft_mask
                 .shape
                 .get()
                 .expect("published shape")
                 .content_stream
-                .id,
-            0
+                .operators
+                .is_empty()
         );
     }
 

@@ -46,7 +46,7 @@ impl pdf_object_reader::ObjectSource for MapResolver {
 }
 
 #[test]
-fn content_stream_read_returns_expected_operators_and_assigns_ids() {
+fn content_stream_read_returns_expected_operators() {
     let reader = pdf_object_reader::ObjectReader::new(EmptySource);
     let parsed = reader
         .read::<ContentStream>(&ObjectVariant::Stream(stream_object(
@@ -55,7 +55,6 @@ fn content_stream_read_returns_expected_operators_and_assigns_ids() {
         )))
         .expect("stream should parse");
 
-    assert_eq!(parsed.id, 0);
     assert!(matches!(
         parsed.operators.as_slice(),
         [
@@ -144,7 +143,7 @@ fn content_stream_read_skips_unknown_operator_and_recovers() {
 }
 
 #[test]
-fn optional_contents_preserves_allocator_for_missing_contents() {
+fn optional_contents_is_absent_for_missing_contents() {
     let page = Dictionary::default();
     let reader = pdf_object_reader::ObjectReader::new(EmptySource);
 
@@ -154,17 +153,10 @@ fn optional_contents_preserves_allocator_for_missing_contents() {
         .0;
 
     assert!(contents.is_none());
-    assert_eq!(
-        reader
-            .content_stream_ids()
-            .next_id()
-            .expect("id should still start at zero"),
-        0
-    );
 }
 
 #[test]
-fn optional_contents_parses_stream_arrays_and_allocates_monotonically() {
+fn optional_contents_parses_stream_arrays() {
     let contents = ObjectVariant::Array(
         vec![
             ObjectVariant::Reference(pdf_object_reader::object_id::ObjectId::new(1, 0)),
@@ -187,16 +179,10 @@ fn optional_contents_parses_stream_arrays_and_allocates_monotonically() {
         .0
         .expect("page should have a content stream");
 
-    assert_eq!(content_stream.id, 0);
     assert!(matches!(
         content_stream.operators.as_slice(),
         [MoveTo { x: 1.0, y: 2.0 }]
     ));
-
-    let next = reader
-        .read::<ContentStream>(&ObjectVariant::Stream(stream_object(3, b"q")))
-        .expect("follow-up stream should parse");
-    assert_eq!(next.id, 1);
 }
 
 #[test]
@@ -218,17 +204,10 @@ fn content_stream_read_rejects_non_stream_array_entries() {
             expected: pdf_object_reader::object_kind::ObjectKind::Stream,
             actual: pdf_object_reader::object_kind::ObjectKind::Integer,
         })));
-    assert_eq!(
-        reader
-            .content_stream_ids()
-            .next_id()
-            .expect("id should remain unconsumed"),
-        0
-    );
 }
 
 #[test]
-fn content_stream_read_skips_malformed_inline_image_and_consumes_an_id() {
+fn content_stream_read_skips_malformed_inline_image() {
     let reader = pdf_object_reader::ObjectReader::new(EmptySource);
     let parsed = reader
         .read::<ContentStream>(&ObjectVariant::Stream(stream_object(
@@ -237,27 +216,17 @@ fn content_stream_read_skips_malformed_inline_image_and_consumes_an_id() {
         )))
         .expect("malformed inline image should be skipped");
 
-    assert_eq!(parsed.id, 0);
     assert!(matches!(
         parsed.operators.as_slice(),
         [RestoreGraphicsState]
     ));
-    assert_eq!(
-        reader
-            .content_stream_ids()
-            .next_id()
-            .expect("next id should advance"),
-        1
-    );
 }
 
 #[test]
 fn content_stream_is_plain_data_after_parsing() {
     let content_stream = ContentStream {
         operators: vec![PdfOperatorVariant::SaveGraphicsState],
-        id: 9,
     };
 
-    assert_eq!(content_stream.id, 9);
     assert_eq!(content_stream.operators.len(), 1);
 }

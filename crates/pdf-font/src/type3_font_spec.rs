@@ -10,10 +10,7 @@ use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, inline_bytes::InlineBytes,
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Normalized Type 3 font whose glyph programs remain owned by the PDF layer.
 #[derive(Clone)]
@@ -39,15 +36,17 @@ pub struct Type3FontSpec {
 pub struct CharProcedures {
     /// Opaque procedure handles indexed by glyph name.
     pub handles: Arc<BTreeMap<GlyphName, GlyphId>>,
-    /// Parsed PDF content streams indexed by their opaque handles.
-    streams: Arc<HashMap<GlyphId, ContentStream>>,
+    /// Parsed PDF content streams; a handle is its procedure's index.
+    streams: Arc<[ContentStream]>,
 }
 
 impl CharProcedures {
     /// Resolves a glyph handle to its PDF content stream.
     #[must_use]
     pub fn get(&self, glyph: GlyphId) -> Option<&ContentStream> {
-        self.streams.get(&glyph)
+        usize::try_from(glyph.0)
+            .ok()
+            .and_then(|index| self.streams.get(index))
     }
 }
 
@@ -56,19 +55,19 @@ impl FromPdfObject for CharProcedures {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.dictionary()?;
         let mut handles = BTreeMap::new();
-        let mut streams = HashMap::new();
-        for name in context.keys() {
-            // Every procedure shares the font's traversal and document-wide stream IDs.
+        let mut streams = Vec::new();
+        for (index, name) in context.keys().enumerate() {
+            // Every procedure shares the font's traversal.
             let stream: ContentStream = context.required(name)?;
-            let handle = GlyphId::try_from(stream.id).map_err(|_| {
-                FontError::InvalidDescendantFonts("Type 3 content stream ID does not fit u32")
+            let handle = GlyphId::try_from(index).map_err(|_| {
+                FontError::InvalidDescendantFonts("Type 3 procedure count does not fit u32")
             })?;
             handles.insert(GlyphName(InlineBytes::from_bytes(name)), handle);
-            streams.insert(handle, stream);
+            streams.push(stream);
         }
         Ok(Self {
             handles: Arc::new(handles),
-            streams: Arc::new(streams),
+            streams: streams.into(),
         })
     }
 }

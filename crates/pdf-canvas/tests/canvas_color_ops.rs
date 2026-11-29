@@ -10,7 +10,7 @@ use pdf_graphics::{color::Color, rect::Rect};
 use pdf_text_engine::bundled_font_system;
 
 fn render(data: &[u8]) -> Result<RecordingCanvas, PdfCanvasError> {
-    let stream = content_stream(1, data);
+    let stream = content_stream(data);
     let page = PdfPage {
         media_box: Some(Rect::new(100.0, 100.0)),
         ..PdfPage::default()

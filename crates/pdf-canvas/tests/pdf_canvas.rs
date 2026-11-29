@@ -38,6 +38,15 @@ fn render(
     canvas.render_content_stream(stream, None, None, resources)
 }
 
+/// The form XObject named `name` in `resources`.
+fn form(resources: &Resources, name: &str) -> Arc<FormXObject> {
+    let resource = resources.xobject(name).expect("the form should exist");
+    let Resource::Form(form) = resource.as_ref() else {
+        unreachable!("{name} should be a form XObject");
+    };
+    form.get().expect("form should be published")
+}
+
 fn form_resource(name: &str, stream: ContentStream) -> Resources {
     Resources {
         xobjects: HashMap::from([(
@@ -115,7 +124,7 @@ fn inline_image() -> InlineImage {
 
 #[test]
 fn draw_path_forwards_dash_pattern_to_backend() {
-    let stream = content_stream(1, b"[4 2] 1 d 0 0 m 10 0 l S");
+    let stream = content_stream(b"[4 2] 1 d 0 0 m 10 0 l S");
     let mut recording = RecordingCanvas::new(100.0, 100.0);
 
     render(&mut recording, &stream, None).expect("content stream should render");
@@ -135,20 +144,14 @@ fn draw_path_forwards_dash_pattern_to_backend() {
 
 #[test]
 fn does_not_reenter_an_active_stream() {
-    let root = content_stream(1, b"/Self Do");
-    let resources = Arc::new(form_resource(
-        "Self",
-        ContentStream {
-            operators: root.operators.clone(),
-            id: root.id,
-        },
-    ));
+    let resources = Arc::new(form_resource("Self", content_stream(b"/Self Do")));
+    let root = &form(&resources, "Self").content_stream;
     let mut recording = RecordingCanvas::new(100.0, 100.0);
 
-    render(&mut recording, &root, Some(Arc::clone(&resources)))
+    render(&mut recording, root, Some(Arc::clone(&resources)))
         .expect("a self-referencing stream should render once");
-    render(&mut recording, &root, Some(Arc::clone(&resources)))
-        .expect("active IDs should be released after rendering");
+    render(&mut recording, root, Some(Arc::clone(&resources)))
+        .expect("active streams should be released after rendering");
 
     let observer = replay(&recording);
     assert_eq!(observer.save_count, 2);
@@ -157,17 +160,11 @@ fn does_not_reenter_an_active_stream() {
 
 #[test]
 fn does_not_reenter_an_active_stream_from_branches() {
-    let root = content_stream(2, b"/Self Do /Self Do");
-    let resources = Arc::new(form_resource(
-        "Self",
-        ContentStream {
-            operators: root.operators.clone(),
-            id: root.id,
-        },
-    ));
+    let resources = Arc::new(form_resource("Self", content_stream(b"/Self Do /Self Do")));
+    let root = &form(&resources, "Self").content_stream;
     let mut recording = RecordingCanvas::new(100.0, 100.0);
 
-    render(&mut recording, &root, Some(Arc::clone(&resources)))
+    render(&mut recording, root, Some(Arc::clone(&resources)))
         .expect("a branching self-reference should render once");
 
     let observer = replay(&recording);
@@ -176,9 +173,9 @@ fn does_not_reenter_an_active_stream_from_branches() {
 }
 
 #[test]
-fn still_renders_nested_streams_with_distinct_ids() {
-    let root = content_stream(1, b"/Child Do");
-    let child = content_stream(2, b"q Q");
+fn still_renders_distinct_nested_streams() {
+    let root = content_stream(b"/Child Do");
+    let child = content_stream(b"q Q");
     let resources = Arc::new(form_resource("Child", child));
     let mut recording = RecordingCanvas::new(100.0, 100.0);
 
@@ -192,15 +189,8 @@ fn still_renders_nested_streams_with_distinct_ids() {
 
 #[test]
 fn releases_render_state_after_an_operator_error() {
-    let failing = content_stream(7, b"/Missing Do");
-    let recursive = content_stream(7, b"/Self Do");
-    let resources = Arc::new(form_resource(
-        "Self",
-        ContentStream {
-            operators: recursive.operators.clone(),
-            id: recursive.id,
-        },
-    ));
+    let resources = Arc::new(form_resource("Self", content_stream(b"/Self Do")));
+    let recursive = &form(&resources, "Self").content_stream;
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     let page = PdfPage {
         media_box: Some(Rect::new(100.0, 100.0)),
@@ -209,14 +199,15 @@ fn releases_render_state_after_an_operator_error() {
     let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())
         .expect("canvas should be constructed");
 
-    let result = canvas.render_content_stream(&failing, None, None, None);
+    // Without resources, `/Self` is missing and the stream fails.
+    let result = canvas.render_content_stream(recursive, None, None, None);
     assert!(matches!(
         result,
         Err(pdf_canvas::error::PdfCanvasError::PageResourcesMissing)
     ));
 
     canvas
-        .render_content_stream(&recursive, None, None, Some(Arc::clone(&resources)))
+        .render_content_stream(recursive, None, None, Some(Arc::clone(&resources)))
         .expect("the stream should be admitted again after an error");
     drop(canvas);
 
@@ -227,7 +218,7 @@ fn releases_render_state_after_an_operator_error() {
 
 #[test]
 fn unavailable_image_xobject_is_a_no_op() {
-    let stream = content_stream(1, b"/Im Do");
+    let stream = content_stream(b"/Im Do");
     let resources = Arc::new(Resources {
         xobjects: HashMap::from([(
             PdfName::from(b"Im"),
@@ -268,8 +259,8 @@ fn inline_image_render_path_matches_image_xobject_path() {
         ..Default::default()
     });
 
-    let xobject_stream = content_stream(1, b"/GS gs 2 0 0 3 10 20 cm /Im Do");
-    let mut inline_stream = content_stream(2, b"/GS gs 2 0 0 3 10 20 cm");
+    let xobject_stream = content_stream(b"/GS gs 2 0 0 3 10 20 cm /Im Do");
+    let mut inline_stream = content_stream(b"/GS gs 2 0 0 3 10 20 cm");
     inline_stream
         .operators
         .push(PdfOperatorVariant::InlineImage(Arc::new(inline_image())));
@@ -331,7 +322,7 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
         bbox: Some(Rect::new(10.0, 10.0)),
         matrix: None,
         resources: None,
-        content_stream: content_stream(3, b"q Q"),
+        content_stream: content_stream(b"q Q"),
         group: Some(FormGroup::Transparency { isolated: false }),
     };
     let graphics_state =
@@ -354,7 +345,7 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     render(
         &mut recording,
-        &content_stream(4, b"/GS0 gs 10 0 0 10 0 0 cm /Im Do"),
+        &content_stream(b"/GS0 gs 10 0 0 10 0 0 cm /Im Do"),
         Some(resources),
     )
     .expect("soft-masked image should render");
@@ -381,7 +372,7 @@ fn image_mask_paints_the_fill_pattern_through_its_stencil() {
         y_step: 4.0,
         matrix: None,
         resources: ObjectHandle::from(Resources::default()),
-        content_stream: content_stream(3, b"1 0 0 rg 0 0 4 4 re f"),
+        content_stream: content_stream(b"1 0 0 rg 0 0 4 4 re f"),
     })));
     let resources = Arc::new(Resources {
         patterns: HashMap::from([(PdfName::from(b"P0"), pattern)]),
@@ -392,7 +383,7 @@ fn image_mask_paints_the_fill_pattern_through_its_stencil() {
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     render(
         &mut recording,
-        &content_stream(4, b"/Pattern cs /P0 scn 10 0 0 10 0 0 cm /Im Do"),
+        &content_stream(b"/Pattern cs /P0 scn 10 0 0 10 0 0 cm /Im Do"),
         Some(resources),
     )
     .expect("pattern-filled image mask should render");

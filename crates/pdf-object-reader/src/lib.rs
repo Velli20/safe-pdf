@@ -3,10 +3,9 @@
 //! # Reading model
 //!
 //! An [`ObjectReader`] owns one immutable document snapshot, raw and typed
-//! caches, and content-stream IDs. Each [`ReadSession`] owns an independent active
-//! traversal. Domain types implement [`FromPdfObject`] and receive one
-//! [`ObjectContext`], which combines the current value with nested reads and
-//! content-stream IDs. Dictionary, array, and stream contexts preserve this
+//! caches. Each [`ReadSession`] owns an independent active traversal. Domain types
+//! implement [`FromPdfObject`] and receive one [`ObjectContext`], which combines the
+//! current value with nested reads. Dictionary, array, and stream contexts preserve this
 //! traversal. A decoder that dispatches on its own entries reads them through
 //! [`ObjectContext::entries`] and then decodes the same object as another type with
 //! [`ObjectContext::decode`] (or [`ObjectContext::reborrow`] for more than one), which
@@ -18,10 +17,9 @@
 //! decoder. The reader owns indirect values, and graph edges use weak handles.
 //! Source and decoder code must never execute while a cache lock is held.
 //!
-//! # Content-stream IDs and dictionary decoding
+//! # Dictionary decoding
 //!
-//! Every reader owns an atomic allocator shared across its sessions. This
-//! example uses the allocator from a one-context decoder.
+//! A one-context decoder reads its entries through the dictionary context.
 //!
 //! ```no_run
 //! use pdf_object_reader::{
@@ -31,7 +29,7 @@
 //!
 //! struct PageInfo {
 //!     rotation: f64,
-//!     content_id: usize,
+//!     user_unit: f64,
 //! }
 //!
 //! impl FromPdfObject for PageInfo {
@@ -39,12 +37,8 @@
 //!     {
 //!         let mut dictionary = context.dictionary()?;
 //!         let rotation = dictionary.optional(b"Rotate")?.unwrap_or(0.0);
-//!         let content_id = dictionary.content_stream_ids().next_id().map_err(|source| {
-//!             pdf_object_reader::ObjectReadError::Decode {
-//!                 target: "PageInfo", source: Box::new(source),
-//!             }
-//!         })?;
-//!         Ok(Self { rotation, content_id })
+//!         let user_unit = dictionary.optional(b"UserUnit")?.unwrap_or(1.0);
+//!         Ok(Self { rotation, user_unit })
 //!     }
 //! }
 //!
@@ -141,7 +135,6 @@
 
 /// Completed raw caching and internal typed-cache coordination.
 pub mod cache;
-mod content_stream_id_allocator;
 /// Object-bound interfaces for reading typed child values.
 pub mod context;
 /// The one-context client decoding trait and built-in conversions.
@@ -176,7 +169,6 @@ pub mod source;
 pub mod string_kind;
 
 pub use cache::{ConcurrentObjectCache, ConcurrentObjectCacheError, ObjectCache};
-pub use content_stream_id_allocator::{ContentStreamIdAllocator, ContentStreamIdExhausted};
 pub use context::{ArrayContext, DictionaryContext, ObjectContext, StreamContext};
 pub use decode::FromPdfObject;
 pub use error::{BoxedError, ObjectReadError, ReadLocation, ReadResult};
