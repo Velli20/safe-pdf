@@ -78,6 +78,11 @@ impl PreparedPaint {
         }
     }
 
+    /// Returns whether the paint leaves no marks: it neither fills nor strokes.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.fill.is_none() && self.stroke.is_none()
+    }
+
     /// Returns whether the paint blends with what lies beneath it instead of covering it.
     fn is_blended(&self) -> bool {
         self.blend_mode
@@ -90,7 +95,7 @@ impl FillPaint {
     ///
     /// # Errors
     /// Propagates backend failures.
-    fn paint<B: CanvasBackend + ?Sized>(
+    pub(crate) fn paint<B: CanvasBackend + ?Sized>(
         &self,
         backend: &mut B,
         path: &CanvasPath<'_>,

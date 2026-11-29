@@ -42,17 +42,24 @@ pub(crate) enum PatternPaint {
     /// No pattern applies; paint with the current color.
     Color,
     /// Paint through the pattern's shader.
-    Shader(Shader),
+    Shader {
+        /// The shader to paint through.
+        shader: Shader,
+        /// The device-space clip of a shading pattern's `/BBox`.
+        clip: Option<CanvasPath<'static>>,
+    },
     /// The pattern's cell or repeat step is empty, so painting leaves no marks.
     Nothing,
 }
 
 impl PatternPaint {
-    /// Returns the shader to paint through, or `None` to paint the current color.
-    pub(crate) fn into_shader(self) -> Option<Shader> {
+    /// Returns the shader to paint through (`None` to paint the current color) and its
+    /// clip, or `None` when painting leaves no marks.
+    pub(crate) fn into_parts(self) -> Option<(Option<Shader>, Option<CanvasPath<'static>>)> {
         match self {
-            Self::Shader(shader) => Some(shader),
-            Self::Color | Self::Nothing => None,
+            Self::Color => Some((None, None)),
+            Self::Shader { shader, clip } => Some((Some(shader), clip)),
+            Self::Nothing => None,
         }
     }
 }
@@ -88,9 +95,9 @@ pub struct PdfCanvas<'a, B: CanvasBackend> {
     image_cache: Arc<ImageCache>,
     /// Scalable outlines reused by repeated glyphs during this page render.
     glyph_cache: HashMap<(FontFaceId, GlyphId), Arc<PdfPath>>,
-    /// The last shading-pattern shader, reused while the same pattern fills at the same
-    /// transform, such as across the glyphs of one text run.
-    pattern_shading_cache: Option<(Arc<Pattern>, Transform, Shader)>,
+    /// The last shading-pattern shader and its `/BBox` clip, reused while the same pattern
+    /// fills at the same transform, such as across the glyphs of one text run.
+    pattern_shading_cache: Option<(Arc<Pattern>, Transform, Shader, Option<CanvasPath<'static>>)>,
     /// The last tiling-pattern shader, with the pattern, pattern transform and cell color it
     /// was recorded for, reused while fills or strokes keep all three.
     ///
@@ -435,33 +442,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         Ok(outline)
     }
 
-    /// Returns the transform that maps `pattern` space into logical device space.
-    ///
-    /// Patterns are anchored to their parent stream's default user space,
-    /// independently of later `cm` operators. Paths already use logical
-    /// device coordinates, so shaders are prepared in the same coordinates.
-    fn pattern_transform(state: &CanvasState, pattern: &Pattern) -> Transform {
-        let transform = state.pattern_parent_transform;
-        pattern
-            .matrix()
-            .map_or(transform, |matrix| transform.post_concatenated(matrix))
-    }
-
-    /// Returns the device-space clip of the active shading pattern's `/BBox`, if any.
-    pub(crate) fn pattern_bbox_clip(
-        &self,
-        target: PaintTarget,
-    ) -> Result<Option<CanvasPath<'static>>, PdfCanvasError> {
-        let state = &self.state;
-        let pattern = state.current_color(target).pattern.as_deref();
-        Ok(match pattern {
-            Some(pattern @ Pattern::Shading { shading, .. }) => {
-                shading_bbox_clip(shading, &Self::pattern_transform(state, pattern))?
-            }
-            _ => None,
-        })
-    }
-
     /// Computes how the active pattern paints a fill or stroke.
     ///
     /// # Returns
@@ -475,20 +455,28 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         let Some(pattern) = state.current_color(target).pattern.clone() else {
             return Ok(PatternPaint::Color);
         };
-        let transform = Self::pattern_transform(state, &pattern);
+        let transform = state.pattern_transform(&pattern);
 
         match pattern.as_ref() {
             Pattern::Shading { shading, .. } => {
-                if let Some((cached, cached_transform, shader)) = &self.pattern_shading_cache
+                if let Some((cached, cached_transform, shader, clip)) = &self.pattern_shading_cache
                     && Arc::ptr_eq(cached, &pattern)
                     && *cached_transform == transform
                 {
-                    return Ok(PatternPaint::Shader(shader.clone()));
+                    return Ok(PatternPaint::Shader {
+                        shader: shader.clone(),
+                        clip: clip.clone(),
+                    });
                 }
                 let shader = Shader::Shading(shading.paint(&transform, true)?);
-                self.pattern_shading_cache =
-                    Some((Arc::clone(&pattern), transform, shader.clone()));
-                Ok(PatternPaint::Shader(shader))
+                let clip = shading_bbox_clip(shading, &transform)?;
+                self.pattern_shading_cache = Some((
+                    Arc::clone(&pattern),
+                    transform,
+                    shader.clone(),
+                    clip.clone(),
+                ));
+                Ok(PatternPaint::Shader { shader, clip })
             }
             Pattern::Tiling {
                 bbox,
@@ -522,9 +510,10 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
                     && *cached_transform == transform
                     && *cached_color == cell_color
                 {
-                    return Ok(PatternPaint::Shader(Shader::TilingPatternImage(
-                        shader.clone(),
-                    )));
+                    return Ok(PatternPaint::Shader {
+                        shader: Shader::TilingPatternImage(shader.clone()),
+                        clip: None,
+                    });
                 }
                 let shader = self.record_tiling_shader(
                     content_stream,
@@ -536,7 +525,10 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
                 )?;
                 self.tiling_shader_cache =
                     Some((Arc::clone(&pattern), transform, cell_color, shader.clone()));
-                Ok(PatternPaint::Shader(Shader::TilingPatternImage(shader)))
+                Ok(PatternPaint::Shader {
+                    shader: Shader::TilingPatternImage(shader),
+                    clip: None,
+                })
             }
         }
     }
@@ -615,13 +607,15 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         &mut self,
         mode: PaintMode,
     ) -> Result<PreparedPaint, PdfCanvasError> {
-        let fill = match mode {
-            PaintMode::Fill | PaintMode::FillAndStroke => self.prepare_fill()?,
-            PaintMode::Stroke => None,
+        let fill = if mode.fills() {
+            self.prepare_fill()?
+        } else {
+            None
         };
-        let stroke = match mode {
-            PaintMode::Stroke | PaintMode::FillAndStroke => self.prepare_stroke()?,
-            PaintMode::Fill => None,
+        let stroke = if mode.strokes() {
+            self.prepare_stroke()?
+        } else {
+            None
         };
         Ok(PreparedPaint {
             fill,
@@ -631,24 +625,21 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     }
 
     /// Works out the current fill, or `None` when the fill pattern leaves no marks.
-    fn prepare_fill(&mut self) -> Result<Option<FillPaint>, PdfCanvasError> {
-        let shader = match self.compute_shader(PaintTarget::Fill)? {
-            PatternPaint::Nothing => return Ok(None),
-            pattern_paint => pattern_paint.into_shader(),
+    pub(crate) fn prepare_fill(&mut self) -> Result<Option<FillPaint>, PdfCanvasError> {
+        let Some((shader, clip)) = self.compute_shader(PaintTarget::Fill)?.into_parts() else {
+            return Ok(None);
         };
-        let paint = &self.state.paint;
         Ok(Some(FillPaint {
-            color: paint.fill_color,
+            color: self.state.paint.fill_color,
             shader,
-            clip: self.pattern_bbox_clip(PaintTarget::Fill)?,
+            clip,
         }))
     }
 
     /// Works out the current stroke, or `None` when the stroke pattern leaves no marks.
     fn prepare_stroke(&mut self) -> Result<Option<StrokePaint>, PdfCanvasError> {
-        let shader = match self.compute_shader(PaintTarget::Stroke)? {
-            PatternPaint::Nothing => return Ok(None),
-            pattern_paint => pattern_paint.into_shader(),
+        let Some((shader, clip)) = self.compute_shader(PaintTarget::Stroke)?.into_parts() else {
+            return Ok(None);
         };
         let scale = self.state.transform.area_scale();
         let dash_pattern = self.scaled_dash_pattern(scale)?;
@@ -658,11 +649,13 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             line_width: state.paint.line_width * scale,
             style: StrokeStyle::new(&state.paint, &state.transform, dash_pattern),
             shader,
-            clip: self.pattern_bbox_clip(PaintTarget::Stroke)?,
+            clip,
         }))
     }
 
     /// Paints `path` with `paint` through the current soft mask.
+    ///
+    /// A paint that leaves no marks skips the soft mask's layer.
     ///
     /// # Errors
     /// Propagates backend failures.
@@ -672,6 +665,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         fill_type: PathFillType,
         paint: &PreparedPaint,
     ) -> Result<(), PdfCanvasError> {
+        if paint.is_empty() {
+            return Ok(());
+        }
         self.with_soft_mask(|backend| paint.paint(backend, path, fill_type))
     }
 

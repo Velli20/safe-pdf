@@ -24,14 +24,8 @@ use pdf_resources::{
 };
 
 use crate::{
-    CanvasPath,
-    canvas_backend::{CanvasBackend, Shader},
-    current_color::PaintTarget,
-    error::PdfCanvasError,
-    mask_layer::MaskLayer,
-    pdf_canvas::{PatternPaint, PdfCanvas},
-    recording_canvas::RecordingCanvas,
-    shading::with_clip,
+    CanvasPath, canvas_backend::CanvasBackend, error::PdfCanvasError, mask_layer::MaskLayer,
+    pdf_canvas::PdfCanvas, prepared_paint::FillPaint, recording_canvas::RecordingCanvas,
 };
 
 /// Maps image space onto the PDF unit square.
@@ -206,12 +200,12 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         inline_image: bool,
     ) -> Result<(), PdfCanvasError> {
         if image.pixel_format == PixelFormat::Alpha8 {
-            match self.compute_shader(PaintTarget::Fill)? {
-                PatternPaint::Shader(shader) => {
-                    return self.paint_image_mask_with_pattern(image, inline_image, &shader);
-                }
-                PatternPaint::Nothing => return Ok(()),
-                PatternPaint::Color => {}
+            // A fill pattern that leaves no marks paints nothing.
+            let Some(fill) = self.prepare_fill()? else {
+                return Ok(());
+            };
+            if fill.shader.is_some() {
+                return self.paint_image_mask_with_pattern(image, inline_image, &fill);
             }
             let [r, g, b, _] = self.state.paint.fill_color.to_rgba8();
             let stencil = stencil_image(image, [r, g, b])?;
@@ -249,7 +243,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         Ok(self.state.transform.post_concatenated(&IMAGE_SPACE_Y_FLIP))
     }
 
-    /// Paints the fill pattern's `shader` where the image mask's coverage paints.
+    /// Paints the pattern `fill` where the image mask's coverage paints.
     ///
     /// The image's unit square is filled with the pattern, as a path fill would be, inside
     /// a mask layer whose alpha is the stencil.
@@ -257,25 +251,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         &mut self,
         image: &Image,
         inline_image: bool,
-        shader: &Shader,
+        fill: &FillPaint,
     ) -> Result<(), PdfCanvasError> {
-        let clip = self.pattern_bbox_clip(PaintTarget::Fill)?;
         let stencil = self.image_mask_layer(image, inline_image)?;
         let state = &self.state;
         let unit_square = PdfPath::from(&Rect::new(1.0, 1.0));
         let area = CanvasPath::transformed(&unit_square, state.transform)?;
-        let (color, blend_mode) = (state.paint.fill_color, state.paint.blend_mode);
+        let blend_mode = state.paint.blend_mode;
         self.with_soft_mask(|backend| {
             backend.with_mask_layer(&stencil, |backend| {
-                with_clip(backend, clip.as_ref(), |backend| {
-                    backend.fill_path(
-                        &area,
-                        PathFillType::Winding,
-                        color,
-                        Some(shader),
-                        blend_mode,
-                    )
-                })
+                fill.paint(backend, &area, PathFillType::Winding, blend_mode)
             })
         })
     }
