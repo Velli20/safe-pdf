@@ -193,10 +193,7 @@ impl<'a> ValueLayout<'a> {
                 .chain([Op::EndMarkedContent])
                 .collect(),
         };
-        Some(ContentStream {
-            operators,
-            id: content.id,
-        })
+        Some(ContentStream { operators })
     }
 
     /// `text` encoded in the `/DA` font, with its advance; `None` when the font has no

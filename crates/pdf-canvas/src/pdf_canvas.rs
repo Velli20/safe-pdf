@@ -540,7 +540,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         bbox: Option<&Rect>,
         resources: Option<Arc<Resources>>,
     ) -> Result<(), PdfCanvasError> {
-        let Some(invocation) = self.content_stream_render_state.enter(content_stream.id) else {
+        let Some(invocation) = self.content_stream_render_state.enter(content_stream) else {
             // A refused stream is a successful no-op so a cycle or excessive
             // nesting cannot abort the rest of the page.
             return Ok(());

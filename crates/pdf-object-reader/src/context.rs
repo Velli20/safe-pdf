@@ -1,10 +1,9 @@
-//! Object-bound decoding contexts that carry content-stream IDs and recursive access.
+//! Object-bound decoding contexts that carry recursive access.
 //!
 //! A context owns a cheap model handle and borrows the current traversal.
 //! Reborrowing child contexts prevents independent mutable access to that
 //! traversal while a child is active.
 
-use crate::ContentStreamIdAllocator;
 use crate::decode::FromPdfObject;
 use crate::error::{ObjectReadError, ReadLocation, ReadResult};
 use crate::handle::ObjectHandle;
@@ -619,11 +618,6 @@ macro_rules! context_access {
             /// Reborrows the active traversal for decoders that take an access directly.
             pub fn access(&mut self) -> &mut A {
                 self.access
-            }
-
-            /// Returns the reader's shared content-stream ID allocator.
-            pub fn content_stream_ids(&self) -> &ContentStreamIdAllocator {
-                self.access.content_stream_ids()
             }
 
             /// Eagerly decodes an indirect object within the current traversal.

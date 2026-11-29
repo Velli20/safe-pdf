@@ -190,9 +190,9 @@ impl CanvasBackend for ObservingCanvas {
 
 #[allow(dead_code)]
 /// Builds a parsed content-stream fixture from operator bytes.
-pub fn content_stream(object_number: usize, data: &[u8]) -> ContentStream {
+pub fn content_stream(data: &[u8]) -> ContentStream {
     let stream = StreamObject::new(
-        object_number,
+        1,
         0,
         Dictionary::from_iter(std::collections::BTreeMap::<
             Vec<u8>,
@@ -201,11 +201,9 @@ pub fn content_stream(object_number: usize, data: &[u8]) -> ContentStream {
         data.to_vec(),
     );
     let reader = pdf_object_reader::ObjectReader::new(EmptySource);
-    let mut content_stream = reader
+    reader
         .read::<ContentStream>(&ObjectVariant::Stream(stream))
-        .expect("content stream should parse");
-    content_stream.id = object_number;
-    content_stream
+        .expect("content stream should parse")
 }
 
 /// Replays a recording into an observer for assertions on drawing behavior.

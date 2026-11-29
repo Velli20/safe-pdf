@@ -63,11 +63,8 @@ impl FromPdfObject for FormXObject {
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
         let content_stream = match context.object() {
-            // Dictionary-only forms still receive an ID, but have no drawing operators.
-            ObjectVariant::Dictionary(_) => ContentStream {
-                operators: Vec::new(),
-                id: context.content_stream_ids().next_id()?,
-            },
+            // Dictionary-only forms have no drawing operators.
+            ObjectVariant::Dictionary(_) => ContentStream::default(),
             _ => context.reborrow().decode::<ContentStream>()?,
         };
         // Both stream-backed and dictionary-only forms expose the same metadata.
@@ -198,7 +195,6 @@ mod tests {
             form.matrix,
             Some(Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0))
         );
-        assert_eq!(form.content_stream.id, 0);
         assert!(form.content_stream.operators.is_empty());
     }
 }

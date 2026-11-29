@@ -21,7 +21,7 @@ use pdf_graphics::{color::Color, interval::Interval, rect::Rect, transform::Tran
 /// Decodes a resolved PDF value using one object-bound context.
 ///
 /// Implement this trait on client-owned types. The context exposes the current
-/// value, typed child reads, content-stream IDs, and cycle-protected access.
+/// value, typed child reads, and cycle-protected access.
 /// Implementations should use context reads for recursion rather than starting
 /// fresh sessions.
 ///

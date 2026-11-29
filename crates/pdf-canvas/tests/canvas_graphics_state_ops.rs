@@ -50,7 +50,7 @@ fn graphics_state_resource(params: Vec<ExternalGraphicsStateKey>) -> Resources {
 #[test]
 fn unmatched_restore_graphics_state_is_ignored() {
     let resources = Arc::new(Resources::default());
-    let stream = content_stream(1, b"Q q Q Q");
+    let stream = content_stream(b"Q q Q Q");
 
     let recording = render(&stream, &resources).expect("unmatched restores should be ignored");
 
@@ -68,7 +68,7 @@ fn external_graphics_state_dash_pattern_is_used_for_strokes() {
                 .expect("dash pattern should be present"),
         )),
     ]));
-    let stream = content_stream(1, b"/GS0 gs 0 0 m 10 0 l S");
+    let stream = content_stream(b"/GS0 gs 0 0 m 10 0 l S");
 
     let recording = render(&stream, &resources).expect("content stream should render");
 
@@ -95,10 +95,7 @@ fn soft_mask_form_with_zero_area_bbox_is_ignored() {
         }),
         matrix: None,
         resources: None,
-        content_stream: ContentStream {
-            operators: Vec::new(),
-            id: 2,
-        },
+        content_stream: ContentStream::default(),
         group: None,
     };
     let resources = Arc::new(graphics_state_resource(vec![
@@ -109,7 +106,7 @@ fn soft_mask_form_with_zero_area_bbox_is_ignored() {
             shape: form.into(),
         }))),
     ]));
-    let stream = content_stream(1, b"/GS0 gs");
+    let stream = content_stream(b"/GS0 gs");
 
     let recording = render(&stream, &resources).expect("zero-area soft mask should be ignored");
 
@@ -128,7 +125,7 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
         }),
         matrix: None,
         resources: None,
-        content_stream: content_stream(2, b"0 0 10 10 re f"),
+        content_stream: content_stream(b"0 0 10 10 re f"),
         group: Some(FormGroup::Transparency { isolated: false }),
     };
     let group = FormXObject {
@@ -137,7 +134,7 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
         resources: Some(pdf_object_reader::ObjectHandle::from(
             graphics_state_resource(vec![ExternalGraphicsStateKey::SoftMask(None)]),
         )),
-        content_stream: content_stream(3, b"/GS0 gs 0 0 5 5 re f 5 5 5 5 re f"),
+        content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f 5 5 5 5 re f"),
         group: Some(FormGroup::Transparency { isolated: false }),
     };
     let mut resources = graphics_state_resource(vec![ExternalGraphicsStateKey::SoftMask(Some(
@@ -152,7 +149,7 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
         PdfName::from(b"Fm0"),
         pdf_object_reader::ObjectHandle::from(Resource::from(group)),
     )]);
-    let stream = content_stream(1, b"/GS0 gs /Fm0 Do");
+    let stream = content_stream(b"/GS0 gs /Fm0 Do");
 
     let recording = render(&stream, &Arc::new(resources)).expect("masked group should render");
 
@@ -174,7 +171,7 @@ fn luminosity_soft_mask_backdrop_covers_the_area_outside_the_group() {
         }),
         matrix: None,
         resources: None,
-        content_stream: content_stream(2, b"0 g 0 0 10 10 re f"),
+        content_stream: content_stream(b"0 g 0 0 10 10 re f"),
         group: Some(FormGroup::Transparency { isolated: false }),
     };
     let resources = Arc::new(graphics_state_resource(vec![
@@ -185,7 +182,7 @@ fn luminosity_soft_mask_backdrop_covers_the_area_outside_the_group() {
             shape: mask_group.into(),
         }))),
     ]));
-    let stream = content_stream(1, b"/GS0 gs 0 0 100 100 re f");
+    let stream = content_stream(b"/GS0 gs 0 0 100 100 re f");
 
     let recording = render(&stream, &resources).expect("masked fill should render");
 
@@ -212,7 +209,7 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
                 ExternalGraphicsStateKey::BlendMode(BlendMode::Normal),
             ]),
         )),
-        content_stream: content_stream(2, b"/GS0 gs 0 0 5 5 re f"),
+        content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
         group: Some(FormGroup::Transparency { isolated: false }),
     };
     let mut resources = graphics_state_resource(vec![
@@ -223,7 +220,7 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
         PdfName::from(b"Fm0"),
         pdf_object_reader::ObjectHandle::from(Resource::from(group)),
     )]);
-    let stream = content_stream(1, b"/GS0 gs /Fm0 Do");
+    let stream = content_stream(b"/GS0 gs /Fm0 Do");
 
     let recording = render(&stream, &Arc::new(resources)).expect("group should render");
 
@@ -245,7 +242,7 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
                 BlendMode::SoftLight,
             )]),
         )),
-        content_stream: content_stream(2, b"/GS0 gs 0 0 5 5 re f"),
+        content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
         group: Some(FormGroup::Transparency { isolated: true }),
     };
     let mut resources = graphics_state_resource(Vec::new());
@@ -253,7 +250,7 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
         PdfName::from(b"Fm0"),
         pdf_object_reader::ObjectHandle::from(Resource::from(group)),
     )]);
-    let stream = content_stream(1, b"/Fm0 Do");
+    let stream = content_stream(b"/Fm0 Do");
 
     let recording = render(&stream, &Arc::new(resources)).expect("group should render");
 
@@ -268,7 +265,7 @@ fn fill_and_stroke_with_translucent_stroke_knocks_out_the_fill() {
     let resources = graphics_state_resource(vec![ExternalGraphicsStateKey::StrokingAlpha(
         AlphaConstant::new(0.75),
     )]);
-    let stream = content_stream(1, b"/GS0 gs 0 0 5 5 re B");
+    let stream = content_stream(b"/GS0 gs 0 0 5 5 re B");
 
     let recording = render(&stream, &Arc::new(resources)).expect("path should render");
 

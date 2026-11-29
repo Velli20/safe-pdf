@@ -154,15 +154,6 @@ impl From<crate::object_error::ObjectError> for ObjectReadError {
     }
 }
 
-impl From<crate::ContentStreamIdExhausted> for ObjectReadError {
-    fn from(source: crate::ContentStreamIdExhausted) -> Self {
-        Self::Decode {
-            target: "PDF content stream",
-            source: Box::new(source),
-        }
-    }
-}
-
 impl ObjectReadError {
     /// Returns whether the read failed on a cyclic reference, at any container depth.
     pub fn is_cyclic_reference(&self) -> bool {

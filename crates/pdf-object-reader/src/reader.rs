@@ -4,7 +4,6 @@ use std::any::TypeId;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
-use crate::ContentStreamIdAllocator;
 use crate::cache::Reservation;
 use crate::cache::{ConcurrentObjectCache, ObjectCache, TypedObjectCache};
 use crate::context::{DictionaryContext, ObjectContext};
@@ -44,13 +43,12 @@ impl Default for ReadLimits {
     }
 }
 
-/// Owns one immutable document snapshot, its caches, and content-stream IDs.
+/// Owns one immutable document snapshot and its caches.
 ///
 /// A reader is shareable when its components are `Send + Sync`. Sessions keep
 /// their own traversal state; the reader never holds a cache lock while invoking
 /// a source or a decoder. The typed cache is private and lives with this reader.
 ///
-/// Content-stream IDs are unique across all sessions of this reader.
 /// Configuration affecting decoded values must remain stable for the reader's
 /// lifetime. Use a new reader for a different snapshot or configuration, and
 /// distinct decoder newtypes for different interpretations of the same object.
@@ -59,28 +57,26 @@ impl Default for ReadLimits {
 /// snapshot. It must not reuse entries from other documents with overlapping IDs.
 pub struct ObjectReader<S, C = ConcurrentObjectCache> {
     source: S,
-    content_stream_ids: ContentStreamIdAllocator,
     raw_cache: C,
     typed_cache: TypedObjectCache,
     limits: ReadLimits,
 }
 
 impl<S> ObjectReader<S> {
-    /// Creates a reader with empty caches, default limits, and fresh content IDs.
+    /// Creates a reader with empty caches and default limits.
     pub fn new(source: S) -> Self {
         Self::with_components(source, ConcurrentObjectCache::new(), ReadLimits::default())
     }
 }
 
 impl<S, C> ObjectReader<S, C> {
-    /// Configures storage, raw caching, and traversal limits with fresh content IDs.
+    /// Configures storage, raw caching, and traversal limits.
     ///
     /// A fresh typed cache is always created; typed entries cannot be injected
     /// from another reader or another snapshot.
     pub fn with_components(source: S, raw_cache: C, limits: ReadLimits) -> Self {
         Self {
             source,
-            content_stream_ids: ContentStreamIdAllocator::new(),
             raw_cache,
             typed_cache: TypedObjectCache::new(),
             limits,
@@ -92,17 +88,12 @@ impl<S, C> ObjectReader<S, C> {
         &self.source
     }
 
-    /// Returns the atomic content-stream ID allocator shared by every session.
-    pub fn content_stream_ids(&self) -> &ContentStreamIdAllocator {
-        &self.content_stream_ids
-    }
-
     /// Returns the decoding depth limit.
     pub fn limits(&self) -> ReadLimits {
         self.limits
     }
 
-    /// Starts a fresh traversal while retaining this reader's caches and content IDs.
+    /// Starts a fresh traversal while retaining this reader's caches.
     pub fn session(&self) -> ReadSession<'_, S, C> {
         ReadSession {
             reader: self,
@@ -175,11 +166,6 @@ where
 /// Custom implementations can support alternate reading strategies or tests
 /// without changing domain decoders.
 pub trait ObjectAccess {
-    /// Returns the content-stream ID allocator shared by this traversal.
-    ///
-    /// Implementations must return the same allocator throughout nested reads.
-    fn content_stream_ids(&self) -> &ContentStreamIdAllocator;
-
     /// Acquires a raw indirect object without recursively resolving its contents.
     fn load_object(&mut self, id: ObjectId) -> ReadResult<PdfObject>;
 
@@ -251,10 +237,6 @@ where
     S: ObjectSource,
     C: ObjectCache,
 {
-    fn content_stream_ids(&self) -> &ContentStreamIdAllocator {
-        self.reader.content_stream_ids()
-    }
-
     fn load_object(&mut self, id: ObjectId) -> ReadResult<PdfObject> {
         if let Some(object) =
             self.reader
