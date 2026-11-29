@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use pdf_color_space::color_space::ColorSpace;
 use pdf_graphics::{
     BlendMode, Image, MaskMode, PathFillType, PixelFormat, pdf_path::PdfPath, rect::Rect,
     transform::Transform,
@@ -164,8 +165,9 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             Err(error) if error.is_unreadable_data() => return Ok(()),
             Err(error) => return Err(PdfCanvasError::InvalidImageData(error.to_string())),
         };
+        let overprints = self.image_overprints(image.color_space());
 
-        self.render_decoded_image(&decoded, true)
+        self.render_decoded_image(&decoded, true, overprints)
     }
 }
 
@@ -179,10 +181,18 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let Some(image) = self.decode_image_xobject(xobject)? else {
             return Ok(());
         };
+        let overprints = self.image_overprints(xobject.color_space());
         if xobject.has_soft_mask() {
-            return self.without_soft_mask(|canvas| canvas.render_decoded_image(&image, false));
+            return self.without_soft_mask(|canvas| {
+                canvas.render_decoded_image(&image, false, overprints)
+            });
         }
-        self.render_decoded_image(&image, false)
+        self.render_decoded_image(&image, false, overprints)
+    }
+
+    /// Returns whether a color image whose samples are in `color_space` overprints.
+    fn image_overprints(&self, color_space: Option<&ColorSpace>) -> bool {
+        color_space.is_some_and(|space| self.state.overprints_space(PaintTarget::Fill, space))
     }
 
     /// Runs `paint` with the graphics state's soft mask set aside, then restores it.
@@ -196,14 +206,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         result
     }
 
-    /// Paints a decoded image through the current transfer function.
+    /// Paints a decoded image through the current transfer function, with the Darken
+    /// blend mode when its colors `overprint`.
     ///
     /// An image mask's coverage is painted in the current non-stroking color, which may
-    /// be a pattern.
+    /// be a pattern, and overprints as that color does.
     fn render_decoded_image(
         &mut self,
         image: &Image,
         inline_image: bool,
+        overprints: bool,
     ) -> Result<(), PdfCanvasError> {
         if image.pixel_format == PixelFormat::Alpha8 {
             match self.compute_shader(PaintTarget::Fill)? {
@@ -215,26 +227,28 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             }
             let [r, g, b, _] = self.state.paint.fill_color.to_rgba8();
             let stencil = stencil_image(image, [r, g, b])?;
-            return self.render_decoded_image(&stencil, inline_image);
+            let overprints = self.state.overprints(PaintTarget::Fill);
+            return self.render_decoded_image(&stencil, inline_image, overprints);
         }
         if let Some(tables) = self.state.transfer.as_deref() {
             let transferred = transfer_colors(image, tables)?;
-            return self.draw_decoded_image(&transferred, inline_image);
+            return self.draw_decoded_image(&transferred, inline_image, overprints);
         }
-        self.draw_decoded_image(image, inline_image)
+        self.draw_decoded_image(image, inline_image, overprints)
     }
 
-    /// Draws a color image under the current transform, blend mode, alpha and soft mask.
+    /// Draws a color image under the current transform, alpha and soft mask, with the
+    /// current blend mode, or Darken when it `overprints`.
     fn draw_decoded_image(
         &mut self,
         image: &Image,
         inline_image: bool,
+        overprints: bool,
     ) -> Result<(), PdfCanvasError> {
         let transform = self.image_transform()?;
-        let paint = &self.state.paint;
-        let blend_mode = paint.blend_mode;
+        let blend_mode = self.state.paint_blend_mode(overprints);
         // Images paint with the non-stroking alpha constant (`ca`).
-        let alpha = paint.fill_color.a;
+        let alpha = self.state.paint.fill_color.a;
         self.with_soft_mask(|backend| {
             if inline_image {
                 backend.draw_inline_image(image, blend_mode, alpha, transform)
@@ -264,7 +278,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let state = &self.state;
         let unit_square = PdfPath::from(&Rect::new(1.0, 1.0));
         let area = CanvasPath::transformed(&unit_square, state.transform)?;
-        let (color, blend_mode) = (state.paint.fill_color, state.paint.blend_mode);
+        let color = state.paint.fill_color;
+        let blend_mode = state.paint_blend_mode(state.overprints(PaintTarget::Fill));
         self.with_soft_mask(|backend| {
             backend.with_mask_layer(&stencil, |backend| {
                 with_clip(backend, clip.as_ref(), |backend| {

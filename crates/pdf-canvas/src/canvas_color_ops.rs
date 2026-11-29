@@ -18,6 +18,20 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let current = self.state.current_color_mut(target);
         current.pattern = None;
         current.space = space;
+        current.zero_component = false;
+        Ok(())
+    }
+
+    /// Handles `K`/`k`: selects DeviceCMYK and a color in it, noting whether a component is
+    /// zero for the nonzero overprint mode.
+    pub(crate) fn set_cmyk_color(
+        &mut self,
+        target: PaintTarget,
+        [c, m, y, k]: [f32; 4],
+    ) -> Result<(), PdfCanvasError> {
+        let color = Color::from_cmyk(c, m, y, k);
+        self.set_device_color(target, ColorSpace::DeviceCMYK, color)?;
+        self.state.current_color_mut(target).zero_component = [c, m, y, k].contains(&0.0);
         Ok(())
     }
 
@@ -29,6 +43,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     ) -> Result<(), PdfCanvasError> {
         let current = self.state.current_color_mut(target);
         current.pattern = None;
+        current.zero_component = components.contains(&0.0);
         let color = current.space.color_from_operands(components)?;
         self.state.set_paint_color(target, color);
         Ok(())
@@ -82,8 +97,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             // Per PDF spec §8.6.8 selecting a device space also sets the current color to
             // its initial value.
             Some(ColorSpace::DeviceCMYK) => {
-                let black = Color::from_cmyk(0.0, 0.0, 0.0, 1.0);
-                return self.set_device_color(target, ColorSpace::DeviceCMYK, black);
+                return self.set_cmyk_color(target, [0.0, 0.0, 0.0, 1.0]);
             }
             Some(space @ (ColorSpace::DeviceGray | ColorSpace::DeviceRGB)) => {
                 return self.set_device_color(target, space, Color::from_gray(0.0));
@@ -95,6 +109,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             let current = self.state.current_color_mut(target);
             current.pattern = None;
             current.space = space;
+            current.zero_component = false;
         }
         Ok(())
     }

@@ -7,6 +7,7 @@ use crate::{
     CanvasPath,
     current_color::{CurrentColor, PaintTarget},
     mask_layer::MaskLayer,
+    overprint::Overprint,
     text_state::TextState,
 };
 
@@ -22,6 +23,8 @@ pub(crate) struct CanvasState {
     pub soft_mask: Option<MaskLayer>,
     /// Transfer tables applied to painted image colors; `None` leaves them unchanged.
     pub transfer: Option<Arc<ColorTransferTables>>,
+    /// Whether strokes and other painting overprint, and the overprint mode.
+    pub overprint: Overprint,
     /// Paint properties used for paths and text glyphs.
     pub paint: CanvasPaint,
     /// The current text state, encapsulating font, size, and text matrix.
@@ -78,6 +81,7 @@ impl Default for CanvasState {
             pattern_parent_transform: Transform::identity(),
             soft_mask: None,
             transfer: None,
+            overprint: Overprint::default(),
             paint: CanvasPaint::default(),
             text_state: TextState::default(),
             clip_path: None,

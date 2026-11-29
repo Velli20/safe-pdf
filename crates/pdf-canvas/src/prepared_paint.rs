@@ -16,7 +16,8 @@ pub(crate) struct PreparedPaint {
     pub(crate) fill: Option<FillPaint>,
     /// The stroke, or `None` when the operation does not stroke or the stroke leaves no marks.
     pub(crate) stroke: Option<StrokePaint>,
-    /// The blend mode of both the fill and the stroke, or `None` for normal compositing.
+    /// The graphics state's blend mode, or `None` for normal compositing; a fill or stroke
+    /// that overprints composites with its own blend mode instead.
     pub(crate) blend_mode: Option<BlendMode>,
 }
 
@@ -28,6 +29,9 @@ pub(crate) struct FillPaint {
     pub(crate) shader: Option<Shader>,
     /// The device-space clip of a shading pattern's `/BBox`.
     pub(crate) clip: Option<CanvasPath<'static>>,
+    /// The blend mode the fill composites with: Darken when it overprints, otherwise the
+    /// graphics state's.
+    pub(crate) blend_mode: Option<BlendMode>,
 }
 
 /// How a prepared stroke paints.
@@ -42,6 +46,9 @@ pub(crate) struct StrokePaint {
     pub(crate) shader: Option<Shader>,
     /// The device-space clip of a shading pattern's `/BBox`.
     pub(crate) clip: Option<CanvasPath<'static>>,
+    /// The blend mode the stroke composites with: Darken when it overprints, otherwise the
+    /// graphics state's.
+    pub(crate) blend_mode: Option<BlendMode>,
 }
 
 impl PreparedPaint {
@@ -68,10 +75,10 @@ impl PreparedPaint {
                 }),
             (fill, stroke) => {
                 if let Some(fill) = fill {
-                    fill.paint(backend, path, fill_type, self.blend_mode)?;
+                    fill.paint(backend, path, fill_type, fill.blend_mode)?;
                 }
                 if let Some(stroke) = stroke {
-                    stroke.paint(backend, path, self.blend_mode)?;
+                    stroke.paint(backend, path)?;
                 }
                 Ok(())
             }
@@ -110,7 +117,7 @@ impl FillPaint {
 }
 
 impl StrokePaint {
-    /// Strokes `path` on `backend` with `blend_mode`.
+    /// Strokes `path` on `backend` with the stroke's blend mode.
     ///
     /// # Errors
     /// Propagates backend failures.
@@ -118,7 +125,6 @@ impl StrokePaint {
         &self,
         backend: &mut B,
         path: &CanvasPath<'_>,
-        blend_mode: Option<BlendMode>,
     ) -> Result<(), PdfCanvasError> {
         with_clip(backend, self.clip.as_ref(), |backend| {
             backend.stroke_path(
@@ -127,7 +133,7 @@ impl StrokePaint {
                 self.line_width,
                 &self.style,
                 self.shader.as_ref(),
-                blend_mode,
+                self.blend_mode,
             )
         })
     }

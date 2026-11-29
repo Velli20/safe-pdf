@@ -636,11 +636,12 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             PatternPaint::Nothing => return Ok(None),
             pattern_paint => pattern_paint.into_shader(),
         };
-        let paint = &self.state.paint;
+        let state = &self.state;
         Ok(Some(FillPaint {
-            color: paint.fill_color,
+            color: state.paint.fill_color,
             shader,
             clip: self.pattern_bbox_clip(PaintTarget::Fill)?,
+            blend_mode: state.paint_blend_mode(state.overprints(PaintTarget::Fill)),
         }))
     }
 
@@ -659,6 +660,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             style: StrokeStyle::new(&state.paint, &state.transform, dash_pattern),
             shader,
             clip: self.pattern_bbox_clip(PaintTarget::Stroke)?,
+            blend_mode: state.paint_blend_mode(state.overprints(PaintTarget::Stroke)),
         }))
     }
 

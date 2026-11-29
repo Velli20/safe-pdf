@@ -92,6 +92,12 @@ impl PdfImage {
         self.metadata.image_mask
     }
 
+    /// Returns the color space the samples are in; `None` for a stencil mask, or a JPX
+    /// image that takes its color space from its own data.
+    pub fn color_space(&self) -> Option<&ColorSpace> {
+        self.metadata.color_space.as_ref()
+    }
+
     /// Returns shared ownership of the payload bytes: filtered for an inline image,
     /// still encoded for an image XObject.
     pub fn shared_data(&self) -> Bytes {
