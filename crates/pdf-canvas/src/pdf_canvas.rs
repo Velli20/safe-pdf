@@ -7,12 +7,15 @@ use crate::font_selection::FontSelection;
 use crate::last_entry_cache::LastEntryCache;
 use crate::prepared_paint::PatternShader;
 use crate::{
-    CanvasPath, canvas_backend::CanvasBackend, canvas_state::CanvasState,
-    content_stream_render_state::ContentStreamRenderState, error::PdfCanvasError,
-    recording_canvas::RecordingCanvas, text::TextGlyph,
+    CanvasPath,
+    canvas_backend::CanvasBackend,
+    canvas_state::{CanvasState, ContentColoring},
+    content_stream_render_state::ContentStreamRenderState,
+    error::PdfCanvasError,
+    recording_canvas::RecordingCanvas,
+    text::TextGlyph,
 };
 use pdf_content_stream::ContentStream;
-use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_document::page::PdfPage;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontError, FontFaceId, GlyphGeometry, GlyphId, PdfFontSpec, Standard14Font};
@@ -231,7 +234,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
                 .as_ref()
                 .map(|resources| resources.get())
                 .transpose()?,
-            None,
         )
     }
 
@@ -260,9 +262,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// - `bbox`: The content-space bounding box that clips the stream and, mapped through
     ///   `mat`, sizes the recording surface.
     /// - `resources`: Optional resource dictionary for resolving fonts, patterns, etc.
-    /// - `filter`: Optional filter function to skip certain operations.
     /// - `cell_color`: Optional initial fill and stroke color, used by uncolored tiling
-    ///   patterns whose cell is painted in the color selected with the pattern.
+    ///   patterns whose cell is painted in the color selected with the pattern; the cell's
+    ///   own color operators are then ignored.
     ///
     /// # Errors
     ///
@@ -274,7 +276,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         mat: Option<Transform>,
         bbox: &Rect,
         resources: Option<Arc<Resources>>,
-        filter: Option<&mut (dyn FnMut(&PdfOperatorVariant) -> bool + '_)>,
         cell_color: Option<Color>,
     ) -> Result<RecordingCanvas, PdfCanvasError> {
         let size = mat.map_or(*bbox, |mat| mat.map_rect(bbox)).size();
@@ -282,10 +283,11 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         if let Some(color) = cell_color {
             initial_state.paint.set_fill_color(color);
             initial_state.paint.set_stroke_color(color);
+            initial_state.coloring = ContentColoring::Uncolored;
         }
         // Render the form's content stream into the mask canvas.
         self.record_nested(size, initial_state, None, |canvas| {
-            canvas.render_content_stream(content_stream, mat, Some(bbox), resources, filter)
+            canvas.render_content_stream(content_stream, mat, Some(bbox), resources)
         })
     }
 
@@ -527,7 +529,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// - `mat`: Optional transformation matrix to apply.
     /// - `bbox`: Optional bounding box to clip the rendering.
     /// - `resources`: Optional resource dictionary to use for rendering.
-    /// - `filter`: Optional filter function to skip certain operations.
     ///
     /// # Errors
     ///
@@ -538,7 +539,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         mat: Option<Transform>,
         bbox: Option<&Rect>,
         resources: Option<Arc<Resources>>,
-        filter: Option<&mut (dyn FnMut(&PdfOperatorVariant) -> bool + '_)>,
     ) -> Result<(), PdfCanvasError> {
         let Some(invocation) = self.content_stream_render_state.enter(content_stream.id) else {
             // A refused stream is a successful no-op so a cycle or excessive
@@ -546,8 +546,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             return Ok(());
         };
 
-        let result =
-            self.render_admitted_content_stream(content_stream, mat, bbox, resources, filter);
+        let result = self.render_admitted_content_stream(content_stream, mat, bbox, resources);
 
         // Release admission state even when setup or an operator returned an
         // error, allowing later streams to render normally on this canvas.
@@ -566,7 +565,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         mat: Option<Transform>,
         bbox: Option<&Rect>,
         resources: Option<Arc<Resources>>,
-        mut filter: Option<&mut (dyn FnMut(&PdfOperatorVariant) -> bool + '_)>,
     ) -> Result<(), PdfCanvasError> {
         let depth = self.saved_states.len();
         let marked_content_depth = self
@@ -599,9 +597,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             }
 
             for op in &content_stream.operators {
-                if filter.as_mut().is_some_and(|filter| filter(op)) {
-                    continue;
-                }
                 self.apply_operator(op)?;
             }
 

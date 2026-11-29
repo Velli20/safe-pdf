@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{color::Color, transform::Transform};
 use pdf_resources::pattern::{Pattern, TilingPattern};
 use pdf_shading::model::Shading;
@@ -164,17 +163,11 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         transform: Transform,
         cell_color: Option<Color>,
     ) -> Result<TilingShader, PdfCanvasError> {
-        let mut uncolored_filter = PdfOperatorVariant::sets_color;
-        let filter: Option<&mut dyn FnMut(&PdfOperatorVariant) -> bool> = match cell_color {
-            Some(_) => Some(&mut uncolored_filter),
-            None => None,
-        };
         let cell = self.record_content_stream(
             &tiling.content_stream,
             None,
             &tiling.bbox,
             Some(tiling.resources.get()?),
-            filter,
             cell_color,
         )?;
         let bbox = tiling.bbox;

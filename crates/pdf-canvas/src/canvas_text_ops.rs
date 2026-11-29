@@ -1,5 +1,6 @@
 use crate::CanvasPath;
 use crate::canvas_backend::CanvasBackend;
+use crate::canvas_state::ContentColoring;
 use crate::error::PdfCanvasError;
 use crate::pdf_canvas::PdfCanvas;
 use crate::prepared_paint::PreparedPaint;
@@ -267,13 +268,6 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             procedure.operators.first(),
             Some(PdfOperatorVariant::SetCharWidthAndBoundingBox { .. })
         );
-        let mut filter = |operator: &PdfOperatorVariant| {
-            matches!(
-                operator,
-                PdfOperatorVariant::SetCharWidth { .. }
-                    | PdfOperatorVariant::SetCharWidthAndBoundingBox { .. }
-            ) || (uncolored && operator.sets_color())
-        };
 
         // The text engine supplies a complete glyph-to-device transform. A
         // Type 3 procedure is executed through the regular content-stream
@@ -283,13 +277,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         self.save()?;
         let state = &mut self.state;
         state.transform = Transform::identity();
-        let result = self.render_content_stream(
-            procedure,
-            Some(*transform),
-            None,
-            resources,
-            Some(&mut filter),
-        );
+        if uncolored {
+            state.coloring = ContentColoring::Uncolored;
+        }
+        let result = self.render_content_stream(procedure, Some(*transform), None, resources);
         let restore_result = self.restore();
         result.and(restore_result)
     }

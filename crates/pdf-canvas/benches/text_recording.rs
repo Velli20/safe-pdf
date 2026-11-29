@@ -140,13 +140,7 @@ fn benchmark(c: &mut Criterion) {
                         PdfCanvas::new(&mut recording, &page, None, Arc::clone(&font_system))
                             .expect("canvas should initialize");
                     canvas
-                        .render_content_stream(
-                            &stream,
-                            None,
-                            None,
-                            Some(Arc::clone(&resources)),
-                            None,
-                        )
+                        .render_content_stream(&stream, None, None, Some(Arc::clone(&resources)))
                         .expect("text should render");
                 });
             },
@@ -161,13 +155,7 @@ fn benchmark(c: &mut Criterion) {
                             .expect("canvas should initialize")
                             .with_text_recording();
                     canvas
-                        .render_content_stream(
-                            &stream,
-                            None,
-                            None,
-                            Some(Arc::clone(&resources)),
-                            None,
-                        )
+                        .render_content_stream(&stream, None, None, Some(Arc::clone(&resources)))
                         .expect("text should render");
                     black_box(canvas.take_text_glyphs());
                 });

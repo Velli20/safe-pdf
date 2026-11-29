@@ -18,7 +18,7 @@ fn render(data: &[u8]) -> Result<RecordingCanvas, PdfCanvasError> {
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     {
         let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())?;
-        canvas.render_content_stream(&stream, None, None, None, None)?;
+        canvas.render_content_stream(&stream, None, None, None)?;
     }
     Ok(recording)
 }

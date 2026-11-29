@@ -177,7 +177,7 @@ fn benchmark(c: &mut Criterion) {
                     PdfCanvas::new(&mut recording, &page, None, Arc::clone(&font_system))
                         .expect("canvas should initialize");
                 canvas
-                    .render_content_stream(&stream, None, None, resources.clone(), None)
+                    .render_content_stream(&stream, None, None, resources.clone())
                     .expect("stream should render");
             });
         });

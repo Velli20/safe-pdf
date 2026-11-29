@@ -4,16 +4,16 @@ use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{PaintMode, PathFillType, color::Color};
 
 use crate::{
-    canvas_backend::CanvasBackend, current_color::PaintTarget, error::PdfCanvasError,
-    pdf_canvas::PdfCanvas,
+    canvas_backend::CanvasBackend, canvas_state::ContentColoring, current_color::PaintTarget,
+    error::PdfCanvasError, pdf_canvas::PdfCanvas,
 };
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Applies one content-stream operator to the canvas.
     ///
     /// Operators without a visual effect on this canvas (compatibility sections, Type 3 glyph
-    /// metrics, rendering intent and flatness) are accepted and ignored. Type 3 glyph procedures
-    /// filter out `d0`/`d1` before dispatch and apply the uncolored-glyph rule of `d1` there.
+    /// metrics, rendering intent and flatness) are accepted and ignored. Color operators are
+    /// ignored while the current content is uncolored.
     pub(crate) fn apply_operator(&mut self, op: &PdfOperatorVariant) -> Result<(), PdfCanvasError> {
         match op {
             PdfOperatorVariant::LineTo { x, y } => {
@@ -98,36 +98,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 self.pending_clip = Some(PathFillType::EvenOdd);
                 Ok(())
             }
-            PdfOperatorVariant::SetGrayFill { gray } => self.set_device_color(
-                PaintTarget::Fill,
-                ColorSpace::DeviceGray,
-                Color::from_gray(*gray),
-            ),
-            PdfOperatorVariant::SetGrayStroke { gray } => self.set_device_color(
-                PaintTarget::Stroke,
-                ColorSpace::DeviceGray,
-                Color::from_gray(*gray),
-            ),
-            PdfOperatorVariant::SetRGBFill { r, g, b } => self.set_device_color(
-                PaintTarget::Fill,
-                ColorSpace::DeviceRGB,
-                Color::from_rgb(*r, *g, *b),
-            ),
-            PdfOperatorVariant::SetRGBStroke { r, g, b } => self.set_device_color(
-                PaintTarget::Stroke,
-                ColorSpace::DeviceRGB,
-                Color::from_rgb(*r, *g, *b),
-            ),
-            PdfOperatorVariant::SetCMYKFill { c, m, y, k } => self.set_device_color(
-                PaintTarget::Fill,
-                ColorSpace::DeviceCMYK,
-                Color::from_cmyk(*c, *m, *y, *k),
-            ),
-            PdfOperatorVariant::SetCMYKStroke { c, m, y, k } => self.set_device_color(
-                PaintTarget::Stroke,
-                ColorSpace::DeviceCMYK,
-                Color::from_cmyk(*c, *m, *y, *k),
-            ),
+            PdfOperatorVariant::SetGrayFill { .. }
+            | PdfOperatorVariant::SetGrayStroke { .. }
+            | PdfOperatorVariant::SetRGBFill { .. }
+            | PdfOperatorVariant::SetRGBStroke { .. }
+            | PdfOperatorVariant::SetCMYKFill { .. }
+            | PdfOperatorVariant::SetCMYKStroke { .. }
+            | PdfOperatorVariant::SetStrokeColorSpace { .. }
+            | PdfOperatorVariant::SetNonStrokingColorSpace { .. }
+            | PdfOperatorVariant::SetStrokingColor(_)
+            | PdfOperatorVariant::SetNonStrokingColor(_) => self.apply_color_operator(op),
             PdfOperatorVariant::SetLineWidth { width } => self.set_line_width(*width),
             PdfOperatorVariant::SetLineCapStyle { style } => self.set_line_cap(*style),
             PdfOperatorVariant::SetLineJoinStyle { style } => self.set_line_join(*style),
@@ -186,6 +166,54 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             PdfOperatorVariant::InvokeXObject { name } => self.invoke_xobject(name),
             PdfOperatorVariant::InlineImage(image) => self.paint_inline_image(image),
             PdfOperatorVariant::PaintShading { name } => self.paint_shading(name),
+            PdfOperatorVariant::BeginCompatibility
+            | PdfOperatorVariant::EndCompatibility
+            | PdfOperatorVariant::SetCharWidthAndBoundingBox { .. }
+            | PdfOperatorVariant::SetCharWidth { .. }
+            | PdfOperatorVariant::SetRenderingIntent { .. }
+            | PdfOperatorVariant::SetFlatnessTolerance { .. } => Ok(()),
+        }
+    }
+
+    /// Applies a color or color-space operator, unless the current content is uncolored.
+    ///
+    /// Uncolored content is painted in a color chosen outside of it, so its own color
+    /// operators are ignored. Operators that do not set a color are ignored here too.
+    fn apply_color_operator(&mut self, op: &PdfOperatorVariant) -> Result<(), PdfCanvasError> {
+        if self.state.coloring == ContentColoring::Uncolored {
+            return Ok(());
+        }
+        match op {
+            PdfOperatorVariant::SetGrayFill { gray } => self.set_device_color(
+                PaintTarget::Fill,
+                ColorSpace::DeviceGray,
+                Color::from_gray(*gray),
+            ),
+            PdfOperatorVariant::SetGrayStroke { gray } => self.set_device_color(
+                PaintTarget::Stroke,
+                ColorSpace::DeviceGray,
+                Color::from_gray(*gray),
+            ),
+            PdfOperatorVariant::SetRGBFill { r, g, b } => self.set_device_color(
+                PaintTarget::Fill,
+                ColorSpace::DeviceRGB,
+                Color::from_rgb(*r, *g, *b),
+            ),
+            PdfOperatorVariant::SetRGBStroke { r, g, b } => self.set_device_color(
+                PaintTarget::Stroke,
+                ColorSpace::DeviceRGB,
+                Color::from_rgb(*r, *g, *b),
+            ),
+            PdfOperatorVariant::SetCMYKFill { c, m, y, k } => self.set_device_color(
+                PaintTarget::Fill,
+                ColorSpace::DeviceCMYK,
+                Color::from_cmyk(*c, *m, *y, *k),
+            ),
+            PdfOperatorVariant::SetCMYKStroke { c, m, y, k } => self.set_device_color(
+                PaintTarget::Stroke,
+                ColorSpace::DeviceCMYK,
+                Color::from_cmyk(*c, *m, *y, *k),
+            ),
             PdfOperatorVariant::SetStrokeColorSpace { name } => {
                 self.set_color_space(PaintTarget::Stroke, name)
             }
@@ -204,12 +232,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 }
                 None => self.set_color(PaintTarget::Fill, &color.components),
             },
-            PdfOperatorVariant::BeginCompatibility
-            | PdfOperatorVariant::EndCompatibility
-            | PdfOperatorVariant::SetCharWidthAndBoundingBox { .. }
-            | PdfOperatorVariant::SetCharWidth { .. }
-            | PdfOperatorVariant::SetRenderingIntent { .. }
-            | PdfOperatorVariant::SetFlatnessTolerance { .. } => Ok(()),
+            _ => Ok(()),
         }
     }
 }

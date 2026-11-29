@@ -30,7 +30,7 @@ fn render(
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     {
         let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())?;
-        canvas.render_content_stream(stream, None, None, Some(Arc::clone(resources)), None)?;
+        canvas.render_content_stream(stream, None, None, Some(Arc::clone(resources)))?;
     }
     Ok(recording)
 }
