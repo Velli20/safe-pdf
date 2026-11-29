@@ -141,7 +141,12 @@ impl Application {
                 .text_layout
                 .as_ref()
                 .zip(self.selection)
-                .map(|(layout, selection)| layout.selection_rects(selection))
+                .map(|(layout, selection)| {
+                    layout
+                        .selection_bounds(selection)
+                        .map(|glyph| glyph.bounds)
+                        .collect::<Vec<_>>()
+                })
                 .unwrap_or_default();
             let mut backend = SkiaCanvasBackend {
                 surface: &mut self.surface,

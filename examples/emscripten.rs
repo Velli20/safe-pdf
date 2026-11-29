@@ -153,11 +153,8 @@ pub unsafe extern "C" fn sk_load_pdf(data_ptr: *const u8, data_len: usize) -> i3
             PAGE_CACHE.with(|cache| {
                 cache.borrow_mut().clear();
             });
-            let pages = (0..document.page_count())
-                .filter_map(|page| u32::try_from(page).ok())
-                .collect::<Vec<_>>();
-            let selection = match DocumentTextSelection::new(&pages) {
-                Ok(selection) => selection,
+            let selection = match u32::try_from(document.page_count()) {
+                Ok(page_count) => DocumentTextSelection::new(page_count),
                 Err(e) => {
                     eprintln!("Failed to create text selection: {e:?}");
                     return -1;
@@ -467,10 +464,10 @@ pub unsafe extern "C" fn sk_select(endpoints: *const u32, len: usize) -> i32 {
         // SAFETY: The caller guarantees `endpoints` references `len` initialized values.
         unsafe { std::slice::from_raw_parts(endpoints, len) }
     };
-    let point = |page: u32, layout_revision: u32, index: u32| SelectionPoint {
+    let point = |page: u32, layout_revision: u32, glyph_index: u32| SelectionPoint {
         page,
         layout_revision,
-        glyph_index: index as usize,
+        glyph_index,
     };
     let span = match *values {
         [] => None,
@@ -529,11 +526,11 @@ pub unsafe extern "C" fn sk_build_selection_updates(
                 "layout_revision": batch.layout_revision(),
                 "selection_revision": batch.selection_revision(),
                 "device_size": [batch.device_size().width, batch.device_size().height],
-                "keys": batch.keys(),
+                "keys": batch.highlights().iter().map(|h| h.key).collect::<Vec<u32>>(),
                 "bounds": batch
-                    .bounds()
+                    .highlights()
                     .iter()
-                    .flat_map(|r| [r.left, r.top, r.right, r.bottom])
+                    .flat_map(|h| [h.bounds.left, h.bounds.top, h.bounds.right, h.bounds.bottom])
                     .collect::<Vec<f32>>(),
             })
         })

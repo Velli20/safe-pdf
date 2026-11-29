@@ -1,6 +1,8 @@
-//! Indexed, revisioned selection over the renderer's existing [`PageTextLayout`].
+//! Text selection spanning the pages of a document, versioned with revisions.
 //!
-//! Layout ingestion and selection remain independent of browser drawing:
+//! Each page's [`PageTextLayout`] is installed under a layout revision. A selection is
+//! a [`SelectionSpan`] between two glyphs, possibly on different pages, and every
+//! change advances a selection revision so a host can redraw only pages that changed:
 //! ```no_run
 //! use std::sync::Arc;
 //! use pdf_graphics::size::Size;
@@ -18,54 +20,133 @@
 
 use crate::text_selection::{PageTextLayout, TextSelection};
 use pdf_graphics::{point::Point, rect::Rect, size::Size};
-use std::sync::Arc;
+use std::{ops::RangeInclusive, sync::Arc};
 use thiserror::Error;
 
-/// Errors produced while managing revisioned document text selection.
+/// Errors produced while managing document text selection.
 #[derive(Debug, Error)]
 pub enum TextSelectionError {
-    /// A page identity, layout dimension, point, or glyph index is invalid.
-    #[error("invalid text selection input: {0}")]
-    InvalidInput(&'static str),
-    /// A revision or glyph index cannot be represented by the selection model.
+    /// The page number is not below the document's page count.
+    #[error("page {0} is not in the document")]
+    UnknownPage(u32),
+    /// A layout's device size is not finite and positive.
+    #[error("text layout device size must be finite and positive")]
+    InvalidDeviceSize,
+    /// A hit-test point has a non-finite coordinate.
+    #[error("selection point is not finite")]
+    NonFinitePoint,
+    /// A selection endpoint names a glyph past the end of its page's layout.
+    #[error("glyph index is outside the page's text layout")]
+    GlyphOutOfRange,
+    /// The page has no text layout, because none was installed or it was evicted.
+    #[error("page {0} has no installed text layout")]
+    LayoutUnavailable(u32),
+    /// A layout or endpoint revision is older than the installed layout's.
+    #[error("stale text layout revision")]
+    StaleRevision,
+    /// A different layout is already installed under the same revision.
+    #[error("a different text layout is installed at this revision")]
+    ConflictingLayout,
+    /// The current selection was invalidated by a layout change and must be reselected.
+    #[error("text selection was invalidated by a layout change")]
+    SelectionInvalidated,
+    /// The requested selection revision has not been issued yet.
+    #[error("selection revision {0} has not been issued")]
+    FutureRevision(u32),
+    /// A revision or glyph index does not fit in 32 bits.
     #[error("text selection resource limit exceeded")]
     ResourceLimit,
-    /// A layout, endpoint, or requested update belongs to an obsolete revision.
-    #[error("stale text selection revision")]
-    StaleRevision,
 }
 
-/// Result returned by revisioned document text-selection operations.
+/// Result returned by document text-selection operations.
 pub type TextSelectionResult<T> = Result<T, TextSelectionError>;
 
-/// A cross-page endpoint adding identity/revision to the existing layout's glyph index.
+/// A selection endpoint: one glyph of one page's layout revision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionPoint {
-    /// Document page index.
+    /// Zero-based document page index.
     pub page: u32,
-    /// Layout revision assigning this glyph index.
+    /// Revision of the layout `glyph_index` refers to.
     pub layout_revision: u32,
-    /// Inclusive index into PageTextLayout::glyphs, preserving current selection semantics.
-    pub glyph_index: usize,
+    /// Index into [`PageTextLayout::glyphs`]; the glyph itself is selected.
+    pub glyph_index: u32,
 }
 
-/// Direction-preserving custom selection; page ranges use existing TextSelection values.
+impl SelectionPoint {
+    /// Returns whether this endpoint comes no later than `other` in document order.
+    fn precedes(&self, other: &Self) -> bool {
+        self.page < other.page || (self.page == other.page && self.glyph_index <= other.glyph_index)
+    }
+
+    /// Returns the glyph index as a layout index.
+    fn glyph(&self) -> usize {
+        usize::try_from(self.glyph_index).unwrap_or(usize::MAX)
+    }
+}
+
+/// A selection between two endpoints, keeping the direction it was made in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionSpan {
-    /// Initial pointer or keyboard anchor.
+    /// Where the selection started.
     pub anchor: SelectionPoint,
-    /// Current pointer or keyboard focus.
+    /// Where the selection currently ends.
     pub focus: SelectionPoint,
 }
 
-/// Changed-page highlight output in the retained layout's original device coordinates.
+impl SelectionSpan {
+    /// Returns the endpoint that comes first in document order.
+    fn start(&self) -> &SelectionPoint {
+        if self.anchor.precedes(&self.focus) {
+            &self.anchor
+        } else {
+            &self.focus
+        }
+    }
+
+    /// Returns the endpoint that comes last in document order.
+    fn end(&self) -> &SelectionPoint {
+        if self.anchor.precedes(&self.focus) {
+            &self.focus
+        } else {
+            &self.anchor
+        }
+    }
+
+    /// Returns the pages the selection covers.
+    fn pages(&self) -> RangeInclusive<u32> {
+        self.start().page..=self.end().page
+    }
+
+    /// Returns the part of the selection on `page`, which must be within [`Self::pages`].
+    fn selection_on(&self, page: u32, layout: &PageTextLayout) -> Option<TextSelection> {
+        let start = self.start();
+        let end = self.end();
+        let first = if page == start.page { start.glyph() } else { 0 };
+        let last = if page == end.page {
+            end.glyph()
+        } else {
+            usize::MAX
+        };
+        layout.selection_from_indices(first, last)
+    }
+}
+
+/// One highlighted glyph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectionHighlight {
+    /// The glyph's index in its page layout, stable across selection changes.
+    pub key: u32,
+    /// The glyph's bounds in the layout's device space.
+    pub bounds: Rect,
+}
+
+/// The highlights of one page whose selection changed.
 pub struct SelectionBatch {
     page: u32,
     layout_revision: u32,
     selection_revision: u32,
     device_size: Size,
-    keys: Vec<u32>,
-    bounds: Vec<Rect>,
+    highlights: Vec<SelectionHighlight>,
 }
 
 impl SelectionBatch {
@@ -84,64 +165,107 @@ impl SelectionBatch {
         self.selection_revision
     }
 
-    /// Returns the retained layout's logical device dimensions.
+    /// Returns the device size the layout was recorded at.
     pub fn device_size(&self) -> Size {
         self.device_size
     }
 
-    /// Returns stable highlight identifiers in the same order as the bounds.
-    pub fn keys(&self) -> &[u32] {
-        &self.keys
-    }
-
-    /// Returns highlight rectangles in the retained layout's device space.
-    pub fn bounds(&self) -> &[Rect] {
-        &self.bounds
+    /// Returns the page's highlights; an empty batch clears the page's highlights.
+    pub fn highlights(&self) -> &[SelectionHighlight] {
+        &self.highlights
     }
 }
 
-/// A retained page layout and its revision-dependent selection state.
-struct RetainedLayout {
-    page: u32,
+/// A page's installed layout and its part of the current selection.
+struct PageSlot {
     revision: u32,
     device_size: Size,
-    layout: Arc<PageTextLayout>,
+    /// `None` once the layout is evicted; the revision stays to order reinstalls.
+    layout: Option<Arc<PageTextLayout>>,
     selection: Option<TextSelection>,
+    /// Selection revision at which this page's highlights last changed.
     last_changed_revision: u32,
-    available: bool,
 }
 
-/// Cached custom selection, preserving existing glyph bounds and Unicode copy behavior.
+impl PageSlot {
+    /// Sets the page's selection, recording `revision` when it changes.
+    fn set_selection(&mut self, selection: Option<TextSelection>, revision: u32) {
+        if self.selection != selection {
+            self.selection = selection;
+            self.last_changed_revision = revision;
+        }
+    }
+
+    /// Returns the page's highlights at `selection_revision`.
+    fn batch(&self, page: u32, selection_revision: u32) -> TextSelectionResult<SelectionBatch> {
+        let highlights = match self.selection {
+            Some(selection) => self
+                .layout
+                .iter()
+                .flat_map(|layout| layout.selection_bounds(selection))
+                .map(|glyph| {
+                    Ok(SelectionHighlight {
+                        key: u32::try_from(glyph.index)
+                            .map_err(|_| TextSelectionError::ResourceLimit)?,
+                        bounds: glyph.bounds,
+                    })
+                })
+                .collect::<TextSelectionResult<_>>()?,
+            None => Vec::new(),
+        };
+        Ok(SelectionBatch {
+            page,
+            layout_revision: self.revision,
+            selection_revision,
+            device_size: self.device_size,
+            highlights,
+        })
+    }
+}
+
+/// A page whose layout is installed.
+struct InstalledPage<'a> {
+    revision: u32,
+    layout: &'a PageTextLayout,
+    selection: Option<TextSelection>,
+}
+
+/// The document's selection.
+#[derive(Debug, PartialEq)]
+enum SelectionState {
+    /// Nothing is selected.
+    Empty,
+    /// A selection over installed layouts.
+    Active(SelectionSpan),
+    /// A layout the selection covered was replaced or evicted.
+    Invalidated,
+}
+
+/// Text selection over the pages of one document.
 ///
-/// Layouts/indexes survive display zoom; their device dimensions are retained for
-/// mapping to CSS. Selection never invokes PDF rendering or browser font measurement.
-/// Index queries return glyph indices; range construction and copied text reuse
-/// PageTextLayout rather than defining another extraction/selection implementation.
+/// Layouts are installed per page in device coordinates and kept across display zoom.
+/// Selecting never renders: hit testing, highlights and copied text all come from the
+/// installed [`PageTextLayout`]s.
 pub struct DocumentTextSelection {
-    pages: Vec<u32>,
-    layouts: Vec<RetainedLayout>,
-    selected: Option<SelectionSpan>,
-    stale: bool,
+    pages: Vec<Option<PageSlot>>,
+    state: SelectionState,
     revision: u32,
 }
 
 impl DocumentTextSelection {
-    /// Establishes document order, rejecting duplicate page identities.
-    pub fn new(page_order: &[u32]) -> TextSelectionResult<Self> {
-        let mut unique = std::collections::BTreeSet::new();
-        if page_order.iter().any(|p| !unique.insert(*p)) {
-            return Err(TextSelectionError::InvalidInput("duplicate page"));
-        }
-        Ok(Self {
-            pages: page_order.to_vec(),
-            layouts: Vec::new(),
-            selected: None,
-            stale: false,
+    /// Creates an empty selection for a document of `page_count` pages.
+    pub fn new(page_count: u32) -> Self {
+        Self {
+            pages: (0..page_count).map(|_| None).collect(),
+            state: SelectionState::Empty,
             revision: 0,
-        })
+        }
     }
 
-    /// Installs an immutable layout and builds its spatial index once per revision.
+    /// Installs `page`'s layout under `revision`.
+    ///
+    /// Reinstalling the same layout at the same revision does nothing. A newer revision
+    /// replaces the layout and invalidates a selection covering the page.
     pub fn install_layout(
         &mut self,
         page: u32,
@@ -149,247 +273,230 @@ impl DocumentTextSelection {
         device_size: Size,
         layout: Arc<PageTextLayout>,
     ) -> TextSelectionResult<()> {
-        self.page_position(page)?;
+        let index = self.index(page)?;
         if !device_size.validate() {
-            return Err(TextSelectionError::InvalidInput("layout dimensions"));
+            return Err(TextSelectionError::InvalidDeviceSize);
         }
-        if let Some(old) = self.layouts.iter().find(|v| v.page == page) {
+        if let Some(old) = self.slot(page)? {
             if revision < old.revision {
                 return Err(TextSelectionError::StaleRevision);
             }
-            if revision == old.revision && old.available {
-                return if Arc::ptr_eq(&layout, &old.layout) && device_size == old.device_size {
+            if revision == old.revision
+                && let Some(current) = &old.layout
+            {
+                return if Arc::ptr_eq(&layout, current) && device_size == old.device_size {
                     Ok(())
                 } else {
-                    Err(TextSelectionError::StaleRevision)
+                    Err(TextSelectionError::ConflictingLayout)
                 };
             }
         }
         let next = self.next_revision()?;
         self.invalidate_page(page, next);
-        self.layouts.retain(|v| v.page != page);
-        self.layouts.push(RetainedLayout {
-            page,
-            revision,
-            device_size,
-            layout,
-            selection: None,
-            last_changed_revision: next,
-            available: true,
-        });
+        if let Some(slot) = self.pages.get_mut(index) {
+            *slot = Some(PageSlot {
+                revision,
+                device_size,
+                layout: Some(layout),
+                selection: None,
+                last_changed_revision: next,
+            });
+        }
         self.revision = next;
         Ok(())
     }
 
-    /// Finds a containing or nearest glyph in retained layout coordinates.
-    pub fn hit_test(&self, page: u32, point: Point) -> TextSelectionResult<Option<SelectionPoint>> {
-        if !point.x.is_finite() || !point.y.is_finite() {
-            return Err(TextSelectionError::InvalidInput("selection point"));
-        }
-        let layout = self.layout(page)?;
-        Ok(layout.layout.hit_test(point).map(|hit| SelectionPoint {
-            page,
-            layout_revision: layout.revision,
-            glyph_index: hit.index(),
-        }))
+    /// Returns the revision of `page`'s installed layout, or `None` when it has none.
+    pub fn installed_revision(&self, page: u32) -> TextSelectionResult<Option<u32>> {
+        Ok(self
+            .slot(page)?
+            .filter(|slot| slot.layout.is_some())
+            .map(|slot| slot.revision))
     }
 
-    /// Updates selection atomically; missing intermediate layouts and stale endpoints fail.
+    /// Finds the glyph containing `point`, or the nearest one, in device coordinates.
+    pub fn hit_test(&self, page: u32, point: Point) -> TextSelectionResult<Option<SelectionPoint>> {
+        if !point.x.is_finite() || !point.y.is_finite() {
+            return Err(TextSelectionError::NonFinitePoint);
+        }
+        let installed = self.installed(page)?;
+        installed
+            .layout
+            .hit_test(point)
+            .map(|hit| {
+                Ok(SelectionPoint {
+                    page,
+                    layout_revision: installed.revision,
+                    glyph_index: u32::try_from(hit.index())
+                        .map_err(|_| TextSelectionError::ResourceLimit)?,
+                })
+            })
+            .transpose()
+    }
+
+    /// Replaces the selection, or clears it with `None`, and returns the new selection
+    /// revision. Fails without changing anything when an endpoint is stale or a page
+    /// the span covers has no layout.
     pub fn select(&mut self, span: Option<SelectionSpan>) -> TextSelectionResult<u32> {
-        if self.selected == span && !self.stale {
+        let state = span.map_or(SelectionState::Empty, SelectionState::Active);
+        if self.state == state {
             return Ok(self.revision);
         }
-        let ranges = if let Some(span) = &span {
-            self.ranges(span)?
-        } else {
-            Vec::new()
+        let span = match &state {
+            SelectionState::Active(span) => {
+                self.validate(span)?;
+                Some(span)
+            }
+            SelectionState::Empty | SelectionState::Invalidated => None,
         };
         let next = self.next_revision()?;
-        for layout in &mut self.layouts {
-            let selection = ranges
-                .iter()
-                .find(|(page, _)| *page == layout.page)
-                .and_then(|(_, range)| *range);
-            if selection != layout.selection {
-                layout.selection = selection;
-                layout.last_changed_revision = next;
-            }
+        for (page, slot) in (0u32..).zip(&mut self.pages) {
+            let Some(slot) = slot else {
+                continue;
+            };
+            let selection = span
+                .filter(|span| span.pages().contains(&page))
+                .and_then(|span| {
+                    let layout = slot.layout.as_deref()?;
+                    span.selection_on(page, layout)
+                });
+            slot.set_selection(selection, next);
         }
-        self.selected = span;
-        self.stale = false;
+        self.state = state;
         self.revision = next;
         Ok(next)
     }
 
-    /// Returns packed geometry only for visible pages changed since the supplied revision.
+    /// Returns highlights for each distinct page of `visible` whose selection changed
+    /// after selection revision `since`, or for every visible page when `since` is `None`.
     pub fn updates(
         &self,
         visible: &[u32],
         since: Option<u32>,
     ) -> TextSelectionResult<Vec<SelectionBatch>> {
-        if since.is_some_and(|v| v > self.revision) {
-            return Err(TextSelectionError::StaleRevision);
+        if let Some(since) = since.filter(|since| *since > self.revision) {
+            return Err(TextSelectionError::FutureRevision(since));
         }
-        let mut seen = std::collections::BTreeSet::new();
-        let mut output = Vec::new();
-        for page in visible {
-            self.page_position(*page)?;
-            if !seen.insert(*page) {
-                continue;
-            }
-            let Some(layout) = self.layouts.iter().find(|v| v.page == *page) else {
+        let mut batches: Vec<SelectionBatch> = Vec::new();
+        for &page in visible {
+            let Some(slot) = self.slot(page)? else {
                 continue;
             };
-            if since.is_some_and(|v| layout.last_changed_revision <= v) {
+            let unchanged = since.is_some_and(|since| slot.last_changed_revision <= since);
+            if unchanged || batches.iter().any(|batch| batch.page == page) {
                 continue;
             }
-            let mut keys = Vec::new();
-            let mut bounds = Vec::new();
-            if let Some(selection) = layout.selection {
-                for (index, rect) in layout.layout.selection_bounds(selection) {
-                    keys.push(u32::try_from(index).map_err(|_| TextSelectionError::ResourceLimit)?);
-                    bounds.push(rect);
-                }
-            }
-            output.push(SelectionBatch {
-                page: *page,
-                layout_revision: layout.revision,
-                selection_revision: self.revision,
-                device_size: layout.device_size,
-                keys,
-                bounds,
-            });
+            batches.push(slot.batch(page, self.revision)?);
         }
-        Ok(output)
+        Ok(batches)
     }
 
-    /// Copies Unicode using PageTextLayout and newlines between document pages.
+    /// Returns the selected text, with a newline between pages.
     pub fn selected_text(&self) -> TextSelectionResult<String> {
-        if self.stale {
-            return Err(TextSelectionError::StaleRevision);
-        }
-        let Some(span) = &self.selected else {
-            return Ok(String::new());
+        let span = match &self.state {
+            SelectionState::Empty => return Ok(String::new()),
+            SelectionState::Invalidated => return Err(TextSelectionError::SelectionInvalidated),
+            SelectionState::Active(span) => span,
         };
-        let mut text = Vec::new();
-        for (page, selection) in self.ranges(span)? {
-            text.push(
-                selection
-                    .map(|s| self.layout(page).map(|v| v.layout.selected_text(s)))
-                    .transpose()?
-                    .unwrap_or_default(),
-            );
-        }
-        Ok(text.join("\n"))
+        let pages = span
+            .pages()
+            .map(|page| {
+                let installed = self.installed(page)?;
+                Ok(installed
+                    .selection
+                    .map(|selection| installed.layout.selected_text(selection))
+                    .unwrap_or_default())
+            })
+            .collect::<TextSelectionResult<Vec<_>>>()?;
+        Ok(pages.join("\n"))
     }
 
-    /// Releases glyph/index storage and invalidates a dependent selection.
+    /// Releases `page`'s layout and invalidates a selection covering the page.
     pub fn evict_page(&mut self, page: u32) -> TextSelectionResult<()> {
-        self.page_position(page)?;
+        let index = self.index(page)?;
         let next = self.next_revision()?;
         self.invalidate_page(page, next);
-        if let Some(layout) = self.layouts.iter_mut().find(|v| v.page == page) {
-            layout.layout = Arc::new(PageTextLayout::default());
-            layout.available = false;
-            layout.last_changed_revision = next;
+        if let Some(Some(slot)) = self.pages.get_mut(index) {
+            slot.layout = None;
+            slot.selection = None;
+            slot.last_changed_revision = next;
         }
         self.revision = next;
         Ok(())
     }
 
-    /// Returns a page's position in document order.
-    fn page_position(&self, page: u32) -> TextSelectionResult<usize> {
-        self.pages
-            .iter()
-            .position(|v| *v == page)
-            .ok_or(TextSelectionError::InvalidInput("unknown page"))
+    /// Returns `page`'s index into the page slots.
+    fn index(&self, page: u32) -> TextSelectionResult<usize> {
+        usize::try_from(page)
+            .ok()
+            .filter(|index| *index < self.pages.len())
+            .ok_or(TextSelectionError::UnknownPage(page))
     }
 
-    /// Returns the available retained layout for a known page.
-    fn layout(&self, page: u32) -> TextSelectionResult<&RetainedLayout> {
-        self.page_position(page)?;
-        self.layouts
-            .iter()
-            .find(|v| v.page == page && v.available)
-            .ok_or(TextSelectionError::StaleRevision)
+    /// Returns `page`'s slot, or `None` when no layout was ever installed.
+    fn slot(&self, page: u32) -> TextSelectionResult<Option<&PageSlot>> {
+        let index = self.index(page)?;
+        Ok(self.pages.get(index).and_then(Option::as_ref))
     }
 
-    /// Returns the next representable selection revision.
+    /// Returns `page`'s installed layout.
+    fn installed(&self, page: u32) -> TextSelectionResult<InstalledPage<'_>> {
+        let slot = self
+            .slot(page)?
+            .ok_or(TextSelectionError::LayoutUnavailable(page))?;
+        let layout = slot
+            .layout
+            .as_deref()
+            .ok_or(TextSelectionError::LayoutUnavailable(page))?;
+        Ok(InstalledPage {
+            revision: slot.revision,
+            layout,
+            selection: slot.selection,
+        })
+    }
+
+    /// Returns the next selection revision.
     fn next_revision(&self) -> TextSelectionResult<u32> {
         self.revision
             .checked_add(1)
             .ok_or(TextSelectionError::ResourceLimit)
     }
 
-    /// Resolves a direction-preserving document span into normalized page ranges.
-    fn ranges(
-        &self,
-        span: &SelectionSpan,
-    ) -> TextSelectionResult<Vec<(u32, Option<TextSelection>)>> {
+    /// Checks that both endpoints are current and every covered page has a layout.
+    fn validate(&self, span: &SelectionSpan) -> TextSelectionResult<()> {
         for endpoint in [&span.anchor, &span.focus] {
-            let layout = self.layout(endpoint.page)?;
-            if layout.revision != endpoint.layout_revision {
+            let installed = self.installed(endpoint.page)?;
+            if installed.revision != endpoint.layout_revision {
                 return Err(TextSelectionError::StaleRevision);
             }
-            if endpoint.glyph_index >= layout.layout.glyphs().len() {
-                return Err(TextSelectionError::InvalidInput("glyph index"));
+            if endpoint.glyph() >= installed.layout.glyphs().len() {
+                return Err(TextSelectionError::GlyphOutOfRange);
             }
         }
-        let a = self.page_position(span.anchor.page)?;
-        let b = self.page_position(span.focus.page)?;
-        let (start, end) = if (a, span.anchor.glyph_index) <= (b, span.focus.glyph_index) {
-            (&span.anchor, &span.focus)
-        } else {
-            (&span.focus, &span.anchor)
-        };
-        let mut result = Vec::new();
-        for page in self
-            .pages
-            .iter()
-            .skip(a.min(b))
-            .take(a.abs_diff(b).saturating_add(1))
-        {
-            let layout = self.layout(*page)?;
-            let first = if *page == start.page {
-                start.glyph_index
-            } else {
-                0
-            };
-            let last = if *page == end.page {
-                end.glyph_index
-            } else {
-                layout.layout.glyphs().len().saturating_sub(1)
-            };
-            result.push((*page, layout.layout.selection_from_indices(first, last)));
-        }
-        Ok(result)
+        span.pages()
+            .try_for_each(|page| self.installed(page).map(drop))
     }
 
-    /// Invalidates selection state that depends on a replaced or evicted page.
+    /// Invalidates the selection when it covers `page`, clearing every page's highlights.
     fn invalidate_page(&mut self, page: u32, next: u32) {
-        let affected = self.selected.as_ref().is_some_and(|span| {
-            let a = self.pages.iter().position(|v| *v == span.anchor.page);
-            let b = self.pages.iter().position(|v| *v == span.focus.page);
-            let p = self.pages.iter().position(|v| *v == page);
-            matches!((a,b,p),(Some(a),Some(b),Some(p)) if (a.min(b)..=a.max(b)).contains(&p))
-        });
-        if affected {
-            self.selected = None;
-            self.stale = true;
-            for layout in &mut self.layouts {
-                if layout.selection.take().is_some() {
-                    layout.last_changed_revision = next;
-                }
-            }
+        let SelectionState::Active(span) = &self.state else {
+            return;
+        };
+        if !span.pages().contains(&page) {
+            return;
+        }
+        self.state = SelectionState::Invalidated;
+        for slot in self.pages.iter_mut().flatten() {
+            slot.set_selection(None, next);
         }
     }
 }
 
 #[cfg(test)]
-/// Tests revisioned cross-page selection, invalidation, and indexed hit testing.
+/// Tests cross-page selection, invalidation, and incremental updates.
 mod tests {
     use super::*;
-    /// Creates a retained layout with equally spaced glyphs on one line.
+    /// Creates a layout with equally spaced glyphs on one line.
     fn layout(text: &str) -> Arc<PageTextLayout> {
         Arc::new(PageTextLayout::new(
             text.chars()
@@ -408,7 +515,7 @@ mod tests {
     }
 
     /// Creates an endpoint for the initial revision of a page layout.
-    fn point(page: u32, index: usize) -> SelectionPoint {
+    fn point(page: u32, index: u32) -> SelectionPoint {
         SelectionPoint {
             page,
             layout_revision: 1,
@@ -419,37 +526,37 @@ mod tests {
     #[test]
     /// Checks reverse cross-page copying and incremental highlight updates.
     fn reverse_cross_page_copy_and_dirty_batches() {
-        let mut selection = DocumentTextSelection::new(&[7, 3]).unwrap();
+        let mut selection = DocumentTextSelection::new(2);
         selection
-            .install_layout(7, 1, Size::new(100.0, 100.0), layout("abc"))
+            .install_layout(0, 1, Size::new(100.0, 100.0), layout("abc"))
             .unwrap();
         selection
-            .install_layout(3, 1, Size::new(100.0, 100.0), layout("de"))
+            .install_layout(1, 1, Size::new(100.0, 100.0), layout("de"))
             .unwrap();
         let revision = selection
             .select(Some(SelectionSpan {
-                anchor: point(3, 1),
-                focus: point(7, 1),
+                anchor: point(1, 1),
+                focus: point(0, 1),
             }))
             .unwrap();
         assert_eq!(selection.selected_text().unwrap(), "bc\nde");
-        assert_eq!(selection.updates(&[7, 3], None).unwrap().len(), 2);
+        assert_eq!(selection.updates(&[0, 1], None).unwrap().len(), 2);
         assert!(
             selection
-                .updates(&[7, 3], Some(revision))
+                .updates(&[0, 1], Some(revision))
                 .unwrap()
                 .is_empty()
         );
         selection.select(None).unwrap();
-        let cleared = selection.updates(&[7, 3], Some(revision)).unwrap();
+        let cleared = selection.updates(&[0, 1], Some(revision)).unwrap();
         assert_eq!(cleared.len(), 2);
-        assert!(cleared.iter().all(|b| b.bounds.is_empty()));
+        assert!(cleared.iter().all(|b| b.highlights.is_empty()));
     }
 
     #[test]
     /// Checks that eviction invalidates copying and clears dependent highlights.
     fn eviction_invalidates_selection_and_clears_retained_pages() {
-        let mut selection = DocumentTextSelection::new(&[0, 1]).unwrap();
+        let mut selection = DocumentTextSelection::new(2);
         for page in [0, 1] {
             selection
                 .install_layout(page, 1, Size::new(100.0, 100.0), layout("abc"))
@@ -464,14 +571,14 @@ mod tests {
         selection.evict_page(1).unwrap();
         assert!(matches!(
             selection.selected_text(),
-            Err(TextSelectionError::StaleRevision)
+            Err(TextSelectionError::SelectionInvalidated)
         ));
         assert!(
             selection
                 .updates(&[0, 1], Some(revision))
                 .unwrap()
                 .iter()
-                .all(|b| b.bounds.is_empty())
+                .all(|b| b.highlights.is_empty())
         );
         selection.select(None).unwrap();
         assert_eq!(selection.selected_text().unwrap(), "");
@@ -480,7 +587,7 @@ mod tests {
     #[test]
     /// Checks that selection fails when an intermediate page has no layout.
     fn missing_intermediate_layout_is_not_silently_skipped() {
-        let mut selection = DocumentTextSelection::new(&[0, 1, 2]).unwrap();
+        let mut selection = DocumentTextSelection::new(3);
         for page in [0, 2] {
             selection
                 .install_layout(page, 1, Size::new(100.0, 100.0), layout("a"))
@@ -499,7 +606,7 @@ mod tests {
     #[test]
     /// Checks that obsolete revisions and invalid glyph indices are rejected.
     fn rejects_stale_or_out_of_bounds_endpoints() {
-        let mut selection = DocumentTextSelection::new(&[0]).unwrap();
+        let mut selection = DocumentTextSelection::new(1);
         selection
             .install_layout(0, 1, Size::new(100.0, 100.0), layout("a"))
             .unwrap();

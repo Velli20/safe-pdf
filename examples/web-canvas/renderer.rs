@@ -44,7 +44,6 @@ pub struct WebDocument {
     renderer: WebPageRenderer,
     overlay: WebAnnotationOverlay,
     selection: WebSelectionController,
-    layouts: BTreeMap<u32, u32>,
     viewports: BTreeMap<u32, WebViewport>,
     content_revision: u32,
     viewport_revision: u32,
@@ -67,10 +66,7 @@ impl WebDocument {
                 pdf_text_engine::bundled_font_system(),
             )),
             overlay,
-            selection: WebSelectionController::from_selection(
-                DocumentTextSelection::new(&(0..count).collect::<Vec<_>>()).map_err(error)?,
-            ),
-            layouts: BTreeMap::new(),
+            selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
             viewports: BTreeMap::new(),
             content_revision: 1,
             viewport_revision: 0,
@@ -320,7 +316,6 @@ impl WebDocument {
     pub fn evict_page(&mut self, page: u32) -> Result<(), JsValue> {
         self.overlay.remove_page(page);
         self.selection.evict_page(page)?;
-        self.layouts.remove(&page);
         self.viewports.remove(&page);
         Ok(())
     }
@@ -357,7 +352,11 @@ impl WebDocument {
                 &mut self.overlay,
             )
             .map_err(error)?;
-        if self.layouts.get(&page_index) != Some(&self.content_revision) {
+        let installed = self
+            .selection
+            .installed_revision(page_index)
+            .map_err(error)?;
+        if installed != Some(self.content_revision) {
             self.selection
                 .install_layout(
                     page_index,
@@ -366,7 +365,6 @@ impl WebDocument {
                     Arc::clone(&output.text_layout),
                 )
                 .map_err(error)?;
-            self.layouts.insert(page_index, self.content_revision);
         }
         self.viewports.insert(page_index, viewport);
         Ok(WebAnnotationSnapshot::from_snapshot(output.annotations))
