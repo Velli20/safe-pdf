@@ -98,20 +98,6 @@ impl PdfRenderer {
 ///
 /// Returns `None` when the transformed box has no area.
 fn appearance_matrix(form: &FormXObject, rect: &Rect) -> Option<Transform> {
-    let matrix = form.matrix.unwrap_or_default();
-    let bbox = matrix.map_rect(form.bbox.as_ref()?);
-    let (width, height) = (bbox.width(), bbox.height());
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let (sx, sy) = (rect.width() / width, rect.height() / height);
-    let to_rect = Transform::from_row(
-        sx,
-        0.0,
-        0.0,
-        sy,
-        rect.left - bbox.left * sx,
-        rect.top - bbox.top * sy,
-    );
-    Some(to_rect.post_concatenated(&matrix))
+    let to_rect = form.bounds()?.transform_onto(rect)?;
+    Some(to_rect.post_concatenated(&form.matrix.unwrap_or_default()))
 }

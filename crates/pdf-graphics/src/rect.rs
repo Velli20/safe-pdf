@@ -196,9 +196,26 @@ impl Rect<f32> {
             .hypot((self.top - p.y).max(0.0).max(p.y - self.bottom))
     }
 
-    /// Returns the scale transform produced by dividing this rectangle's size by another.
-    pub fn scale(&self, other: &Self) -> Transform {
-        Transform::from_scale(self.width() / other.width(), self.height() / other.height())
+    /// Returns the axis-aligned transform mapping this rectangle's edges onto `target`'s.
+    ///
+    /// A `target` whose `top` lies below its `bottom` flips the vertical axis. Returns
+    /// `None` when this rectangle's width or height is not finite and positive.
+    pub fn transform_onto(&self, target: &Self) -> Option<Transform> {
+        let (width, height) = (self.width(), self.height());
+        let has_area = |extent: f32| extent.is_finite() && extent > 0.0;
+        if !has_area(width) || !has_area(height) {
+            return None;
+        }
+        let sx = target.width() / width;
+        let sy = target.height() / height;
+        Some(Transform::from_row(
+            sx,
+            0.0,
+            0.0,
+            sy,
+            target.left - self.left * sx,
+            target.top - self.top * sy,
+        ))
     }
 }
 
@@ -320,11 +337,14 @@ mod tests {
     }
 
     #[test]
-    fn scale_returns_size_ratio_transform() {
-        let rect = Rect::new(40.0, 15.0);
-        let other = Rect::new(10.0, 5.0);
+    fn transform_onto_returns_size_ratio_transform() {
+        let rect = Rect::new(10.0, 5.0);
+        let other = Rect::new(40.0, 15.0);
 
-        assert_eq!(rect.scale(&other), Transform::from_scale(4.0, 3.0));
+        assert_eq!(
+            rect.transform_onto(&other),
+            Some(Transform::from_scale(4.0, 3.0))
+        );
     }
 
     #[test]

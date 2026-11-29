@@ -53,16 +53,16 @@ impl PageViewport {
             return Err(ViewportError::Bounds);
         }
         let unrotated = device_size.quarter_turned(rotation);
-        let sx = unrotated.width / bounds.width();
-        let sy = unrotated.height / bounds.height();
-        let base = Transform::from_row(
-            sx,
-            0.0,
-            0.0,
-            -sy,
-            -bounds.left * sx,
-            unrotated.height + bounds.top * sy,
-        );
+        // PDF y grows upward, device y downward: the page's top edge lands at the bottom.
+        let flipped_device = Rect {
+            left: 0.0,
+            top: unrotated.height,
+            right: unrotated.width,
+            bottom: 0.0,
+        };
+        let base = bounds
+            .transform_onto(&flipped_device)
+            .ok_or(ViewportError::Bounds)?;
         let turn =
             Transform::from_quarter_turn(rotation, device_size).ok_or(ViewportError::Bounds)?;
         let page_to_device = InvertibleTransform::new(turn.post_concatenated(&base))?;
