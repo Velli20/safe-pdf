@@ -25,7 +25,7 @@ use pdf_canvas::{
     stroke_style::{StrokeStyle, device_stroke_width},
 };
 use pdf_graphics::{
-    BlendMode, Image, PathFillType, color::Color, size::Size, transform::Transform,
+    BlendMode, Image, PathFillType, color::Color, rect::Rect, size::Size, transform::Transform,
 };
 use web_sys::{CanvasPattern, CanvasRenderingContext2d, CanvasWindingRule, Path2d};
 
@@ -234,7 +234,15 @@ impl CanvasBackend for WebCanvasBackend {
         shader: Option<&Shader>,
         mode: Option<BlendMode>,
     ) -> Result<(), PdfCanvasError> {
-        PreparedPath::new(self, path, color, shader, mode, None)?
+        // A shader is sampled only where the fill can paint.
+        let region = match shader {
+            Some(_) => match self.fill_region(path)? {
+                Some(region) => Some(region),
+                None => return Ok(()),
+            },
+            None => None,
+        };
+        PreparedPath::new(self, path, color, shader, mode, None, region.as_ref())?
             .fill(rule)
             .map_err(Into::into)
     }
@@ -345,8 +353,9 @@ impl WebCanvasBackend {
                 shader,
                 mode,
                 Some(style.transform),
+                None,
             )?,
-            None => PreparedPath::new(self, path, color, shader, mode, None)?,
+            None => PreparedPath::new(self, path, color, shader, mode, None, None)?,
         })
     }
 }
@@ -393,9 +402,10 @@ impl<'a> PreparedPath<'a> {
         shader: Option<&Shader>,
         mode: Option<BlendMode>,
         transform: Option<Transform>,
+        region: Option<&Rect>,
     ) -> WebResult<Self> {
         let geometry = web_path::prepare(path)?;
-        let paint = PathPaint::new(backend, color, shader, mode, transform.as_ref())?;
+        let paint = PathPaint::new(backend, color, shader, mode, transform.as_ref(), region)?;
         Ok(Self {
             context: &backend.context,
             viewport: &backend.viewport,
@@ -481,10 +491,11 @@ impl PathPaint {
         shader: Option<&Shader>,
         mode: Option<BlendMode>,
         transform: Option<&Transform>,
+        region: Option<&Rect>,
     ) -> WebResult<Self> {
         let source = match shader {
             Some(shader) => {
-                let raster = ShaderRaster::new(backend, shader)?;
+                let raster = ShaderRaster::new(backend, shader, region)?;
                 let device_to_backing = backend.viewport.device_to_backing();
                 // A pattern is sampled under the transform active when it paints.
                 let mapping = match transform {

@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use pdf_graphics::{
+    BoundsAccumulator,
     pdf_path::{PathVerb, PdfPath},
     point::Point,
     rect::Rect,
@@ -172,6 +173,37 @@ impl<'a> CanvasPath<'a> {
         }))
     }
 
+    /// Returns conservative bounds of the mapped endpoints and control points under
+    /// `to_pixels`, or `None` for empty geometry.
+    pub fn bounds(&self, to_pixels: &Transform) -> Result<Option<Rect>, TransformError> {
+        let mut bounds = BoundsAccumulator::new();
+        for verb in self.verbs() {
+            match verb? {
+                PathVerb::MoveTo { x, y } | PathVerb::LineTo { x, y } => {
+                    bounds.include(to_pixels.try_map_point(Point::new(x, y))?);
+                }
+                PathVerb::QuadTo { x1, y1, x2, y2 } => {
+                    bounds.include(to_pixels.try_map_point(Point::new(x1, y1))?);
+                    bounds.include(to_pixels.try_map_point(Point::new(x2, y2))?);
+                }
+                PathVerb::CubicTo {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    x3,
+                    y3,
+                } => {
+                    bounds.include(to_pixels.try_map_point(Point::new(x1, y1))?);
+                    bounds.include(to_pixels.try_map_point(Point::new(x2, y2))?);
+                    bounds.include(to_pixels.try_map_point(Point::new(x3, y3))?);
+                }
+                PathVerb::Close => {}
+            }
+        }
+        Ok(bounds.finish())
+    }
+
     /// Borrows the same source geometry with `transform` applied after this path's mapping.
     ///
     /// The mappings are composed rather than applied in turn, so no intermediate path is
@@ -214,5 +246,35 @@ impl CanvasPath<'static> {
             geometry: Geometry::Shared(path),
             transform: Some(transform),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small shaded glyph outline maps to tight pixel bounds, so its shading raster
+    /// covers only those pixels; empty geometry has no bounds.
+    #[test]
+    fn bounds_cover_mapped_points_of_small_path() {
+        let mut glyph = PdfPath::default();
+        glyph.move_to(1.0, 1.0);
+        glyph.curve_to(1.0, 3.0, 4.0, 4.0, 5.0, 2.0);
+        glyph.line_to(2.0, 0.5);
+        glyph.close();
+        let path =
+            CanvasPath::transformed(&glyph, Transform::from_translate(100.0, 200.0)).unwrap();
+        let to_pixels = Transform::from_scale(2.0, 2.0);
+        assert_eq!(
+            path.bounds(&to_pixels).unwrap(),
+            Some(Rect {
+                left: 202.0,
+                top: 401.0,
+                right: 210.0,
+                bottom: 408.0,
+            })
+        );
+        let empty = PdfPath::default();
+        assert_eq!(CanvasPath::device(&empty).bounds(&to_pixels).unwrap(), None);
     }
 }

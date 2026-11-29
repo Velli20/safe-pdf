@@ -14,41 +14,61 @@ use crate::{
 };
 use num_traits::ToPrimitive;
 use pdf_canvas::{
-    CanvasViewport,
+    CanvasPath, CanvasViewport,
     canvas_backend::Shader,
     error::PdfCanvasError,
     tiling_shader::{TileRaster, TilingShader, TilingShaderError},
 };
-use pdf_graphics::{rect::Rect, size::Size, transform::Transform};
+use pdf_graphics::{point::Point, rect::Rect, size::Size, transform::Transform};
 use pdf_shading::paint::ShadingPaint;
 use web_sys::{CanvasPattern, CanvasRenderingContext2d};
 
 const MAX_TILE_COUNT: i64 = 1_000_000;
 
-/// A shader sampled across the complete backing store, distinct from a repeat tile.
+/// A shader sampled across a region of the backing store, distinct from a repeat tile.
 pub(crate) struct ShaderRaster {
     surface: Surface,
+    /// Backing-store position of the raster's top-left pixel.
+    origin: Point,
 }
 
 impl ShaderRaster {
-    pub(crate) fn new(backend: &WebCanvasBackend, shader: &Shader) -> WebResult<Self> {
+    /// Samples `shader` over `region`, a pixel-aligned part of the backing store, or
+    /// over the whole backing store when no region is given.
+    pub(crate) fn new(
+        backend: &WebCanvasBackend,
+        shader: &Shader,
+        region: Option<&Rect>,
+    ) -> WebResult<Self> {
         match shader {
-            Shader::Shading(paint) => Self::shading(backend, paint),
+            Shader::Shading(paint) => Self::shading(backend, paint, region),
             Shader::TilingPatternImage(pattern) => backend.tiling_raster(pattern),
         }
     }
 
-    fn shading(backend: &WebCanvasBackend, paint: &ShadingPaint) -> WebResult<Self> {
-        let size = backend.viewport.backing_size();
+    fn shading(
+        backend: &WebCanvasBackend,
+        paint: &ShadingPaint,
+        region: Option<&Rect>,
+    ) -> WebResult<Self> {
+        let bounds = match region {
+            Some(region) => *region,
+            None => raster_bounds(backend.viewport.backing_size())?,
+        };
+        let size = Size::new(
+            bounds.width().to_u32().ok_or(Error::ResourceLimit)?,
+            bounds.height().to_u32().ok_or(Error::ResourceLimit)?,
+        );
         let paint = paint.with_parent_transform(backend.viewport.device_to_backing());
         let _scratch = backend.surfaces.scratch(byte_size(size)?)?;
         let image = pdf_shading::pixel_processor::rasterize_shading(
             &paint,
-            &raster_bounds(size)?,
+            &bounds,
             [size.width, size.height],
         )?;
         Ok(Self {
             surface: backend.surfaces.upload(&image)?,
+            origin: Point::new(bounds.left, bounds.top),
         })
     }
 
@@ -60,9 +80,12 @@ impl ShaderRaster {
         let pattern = context
             .create_pattern_with_html_canvas_element(self.surface.canvas(), "no-repeat")?
             .ok_or(Error::InvalidInput("pattern creation"))?;
-        // The raster already uses backing coordinates. Cancel the context's
-        // device mapping when Canvas samples it as a path pattern.
-        pattern.set_transform(&web_paint::matrix(&mapping.try_inverse()?)?);
+        // The raster already uses backing coordinates, offset by its origin. Cancel the
+        // context's device mapping when Canvas samples it as a path pattern.
+        let placement = mapping
+            .try_inverse()?
+            .post_concatenated(&Transform::from_translate(self.origin.x, self.origin.y));
+        pattern.set_transform(&web_paint::matrix(&placement)?);
         Ok(pattern)
     }
 }
@@ -126,11 +149,29 @@ impl<'a> PatternTile<'a> {
             )?;
         }
         self.parent.surfaces.recycle(self.surface);
-        Ok(ShaderRaster { surface: output })
+        Ok(ShaderRaster {
+            surface: output,
+            origin: Point::default(),
+        })
     }
 }
 
 impl WebCanvasBackend {
+    /// Returns the pixel-aligned part of the backing store that filling `path` can
+    /// paint, grown by one pixel for anti-aliased edges, or `None` when it paints none.
+    pub(crate) fn fill_region(&self, path: &CanvasPath<'_>) -> WebResult<Option<Rect>> {
+        let Some(bounds) = path.bounds(self.viewport.device_to_backing())? else {
+            return Ok(None);
+        };
+        let grown = Rect {
+            left: bounds.left.floor() - 1.0,
+            top: bounds.top.floor() - 1.0,
+            right: bounds.right.ceil() + 1.0,
+            bottom: bounds.bottom.ceil() + 1.0,
+        };
+        Ok(grown.intersection(&raster_bounds(self.viewport.backing_size())?))
+    }
+
     /// Repeats a period raster, unless that raster would hold at least as many pixels
     /// as the backing store; then the visible cells are replayed in place.
     fn tiling_raster(&self, pattern: &TilingShader) -> WebResult<ShaderRaster> {
@@ -164,7 +205,10 @@ impl WebCanvasBackend {
             pattern,
             &transforms,
         )?;
-        Ok(ShaderRaster { surface })
+        Ok(ShaderRaster {
+            surface,
+            origin: Point::default(),
+        })
     }
 
     /// Replays the cell recording onto `surface` once per cell translation, composed
