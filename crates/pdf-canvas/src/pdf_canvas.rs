@@ -20,14 +20,14 @@ use pdf_document::page::PdfPage;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontError, FontFaceId, GlyphGeometry, GlyphId, PdfFontSpec, Standard14Font};
 use pdf_graphics::{
-    AlphaConstant, BlendMode, DashPattern, Image, PaintMode, PathFillType, color::Color,
-    pdf_path::PdfPath, rect::Rect, size::Size, transform::Transform,
+    DashPattern, PaintMode, PathFillType, color::Color, pdf_path::PdfPath, rect::Rect, size::Size,
+    transform::Transform,
 };
 use pdf_optional_content::OptionalContentState;
 
 use crate::image_cache::ImageCache;
 use crate::optional_content_filter::OptionalContentFilter;
-use pdf_resources::{form::FormXObject, image_xobject::ImageXObject, resources::Resources};
+use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 /// Interprets PDF operators and prepares device-space painting for a borrowed backend.
@@ -58,7 +58,7 @@ pub struct PdfCanvas<'a, B: CanvasBackend> {
     font_cache: HashMap<FontKey, Arc<PdfFontHandle>>,
     /// Decoded image XObjects, shared with nested canvases and, through
     /// [`Self::with_image_cache`], with other renders.
-    image_cache: Arc<ImageCache>,
+    pub(crate) image_cache: Arc<ImageCache>,
     /// Scalable outlines reused by repeated glyphs during this page render.
     glyph_cache: HashMap<(FontFaceId, GlyphId), Arc<PdfPath>>,
     /// The last shading-pattern shader and its `/BBox` clip.
@@ -381,14 +381,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         Ok(handle)
     }
 
-    /// Decodes an image XObject unless the image cache holds its raster.
-    pub(crate) fn decode_image_xobject(
-        &self,
-        image: &Arc<ImageXObject>,
-    ) -> Result<Option<Arc<Image>>, PdfCanvasError> {
-        self.image_cache.get_or_decode(image)
-    }
-
     /// Returns a page-scoped cached scalable outline.
     pub(crate) fn glyph_outline(
         &mut self,
@@ -427,28 +419,6 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             Some(mask) => self.canvas.with_mask_layer(mask, paint),
             None => paint(self.canvas),
         }
-    }
-
-    /// Sets the alpha value for subsequent non-stroking paint operations.
-    ///
-    /// This updates only the fill alpha component in the current graphics state.
-    pub fn set_non_stroking_alpha(&mut self, alpha: AlphaConstant) -> Result<(), PdfCanvasError> {
-        self.state.paint.set_fill_alpha(alpha);
-        Ok(())
-    }
-
-    /// Sets the alpha value for subsequent stroking paint operations.
-    ///
-    /// This updates only the stroke alpha component in the current graphics state.
-    pub fn set_stroking_alpha(&mut self, alpha: AlphaConstant) -> Result<(), PdfCanvasError> {
-        self.state.paint.set_stroke_alpha(alpha);
-        Ok(())
-    }
-
-    /// Sets the blend mode for subsequent paint operations.
-    pub fn set_blend_mode(&mut self, blend_mode: Option<BlendMode>) -> Result<(), PdfCanvasError> {
-        self.state.paint.blend_mode = blend_mode;
-        Ok(())
     }
 
     /// Ends the current path: paints it (if `paint` is given), then intersects the clip with

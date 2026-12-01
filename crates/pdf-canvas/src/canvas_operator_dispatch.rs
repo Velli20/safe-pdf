@@ -1,7 +1,7 @@
 //! Dispatch of parsed content-stream operators to their canvas handlers.
 use pdf_color_space::color_space::ColorSpace;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::{PaintMode, PathFillType, color::Color};
+use pdf_graphics::{PaintMode, PathFillType, color::Color, transform::Transform};
 
 use crate::{
     canvas_backend::CanvasBackend, canvas_state::ContentColoring, current_color::PaintTarget,
@@ -108,10 +108,22 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             | PdfOperatorVariant::SetNonStrokingColorSpace { .. }
             | PdfOperatorVariant::SetStrokingColor(_)
             | PdfOperatorVariant::SetNonStrokingColor(_) => self.apply_color_operator(op),
-            PdfOperatorVariant::SetLineWidth { width } => self.set_line_width(*width),
-            PdfOperatorVariant::SetLineCapStyle { style } => self.set_line_cap(*style),
-            PdfOperatorVariant::SetLineJoinStyle { style } => self.set_line_join(*style),
-            PdfOperatorVariant::SetMiterLimit { limit } => self.set_miter_limit(*limit),
+            PdfOperatorVariant::SetLineWidth { width } => {
+                self.state.paint.line_width = *width;
+                Ok(())
+            }
+            PdfOperatorVariant::SetLineCapStyle { style } => {
+                self.state.paint.line_cap = *style;
+                Ok(())
+            }
+            PdfOperatorVariant::SetLineJoinStyle { style } => {
+                self.state.paint.line_join = *style;
+                Ok(())
+            }
+            PdfOperatorVariant::SetMiterLimit { limit } => {
+                self.state.paint.miter_limit = *limit;
+                Ok(())
+            }
             PdfOperatorVariant::SetDashPattern { array, phase } => {
                 self.set_dash_pattern(array, *phase)
             }
@@ -120,19 +132,48 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             }
             PdfOperatorVariant::SaveGraphicsState => self.save(),
             PdfOperatorVariant::RestoreGraphicsState => self.restore(),
-            PdfOperatorVariant::ConcatMatrix { matrix } => self.concat_matrix(matrix),
-            PdfOperatorVariant::BeginMarkedContent { tag } => self.begin_marked_content(tag),
+            PdfOperatorVariant::ConcatMatrix { matrix } => {
+                // `cm` post-multiplies the CTM: CTM_new = CTM_old × M.
+                self.state.transform.post_concat(matrix);
+                Ok(())
+            }
+            PdfOperatorVariant::BeginMarkedContent { tag } => {
+                if let Some(filter) = &mut self.optional_content {
+                    filter.begin(tag, || None);
+                }
+                Ok(())
+            }
             PdfOperatorVariant::BeginMarkedContentWithProps(op) => {
                 self.begin_marked_content_with_properties(op.tag(), op.properties())
             }
-            PdfOperatorVariant::EndMarkedContent => self.end_marked_content(),
-            PdfOperatorVariant::BeginText => self.begin_text_object(),
-            PdfOperatorVariant::EndText => self.end_text_object(),
-            PdfOperatorVariant::MoveTextPosition { tx, ty } => self.move_text_position(*tx, *ty),
-            PdfOperatorVariant::MoveTextPositionAndSetLeading { tx, ty } => {
-                self.move_text_position_and_set_leading(*tx, *ty)
+            PdfOperatorVariant::EndMarkedContent => {
+                if let Some(filter) = &mut self.optional_content {
+                    filter.end();
+                }
+                Ok(())
             }
-            PdfOperatorVariant::SetTextMatrix { matrix } => self.set_text_matrix(matrix),
+            PdfOperatorVariant::BeginText => {
+                self.state.text_state.set_matrices(Transform::identity());
+                // Clear any stale clip accumulator (guards against a missing ET from a prior object).
+                self.pending_text_clip = None;
+                Ok(())
+            }
+            PdfOperatorVariant::EndText => self.end_text_object(),
+            PdfOperatorVariant::MoveTextPosition { tx, ty } => {
+                self.state.text_state.move_line_position(*tx, *ty);
+                Ok(())
+            }
+            PdfOperatorVariant::MoveTextPositionAndSetLeading { tx, ty } => {
+                // `TD` sets the leading to `-ty`, then acts as `Td`.
+                let text_state = &mut self.state.text_state;
+                text_state.leading = -*ty;
+                text_state.move_line_position(*tx, *ty);
+                Ok(())
+            }
+            PdfOperatorVariant::SetTextMatrix { matrix } => {
+                self.state.text_state.set_matrices(*matrix);
+                Ok(())
+            }
             PdfOperatorVariant::MoveToNextLine => self.move_to_start_of_next_line(),
             PdfOperatorVariant::ShowText { text } => {
                 self.render_text_items(std::slice::from_ref(text))
@@ -157,12 +198,23 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             }
             PdfOperatorVariant::SetWordSpacing { spacing } => self.set_word_spacing(*spacing),
             PdfOperatorVariant::SetHorizontalScaling { scale } => {
-                self.set_horizontal_text_scaling(*scale)
+                // `Tz` gives the scaling as a percentage.
+                self.state.text_state.style.horizontal_scale = *scale / 100.0;
+                Ok(())
             }
-            PdfOperatorVariant::SetLeading { leading } => self.set_text_leading(*leading),
+            PdfOperatorVariant::SetLeading { leading } => {
+                self.state.text_state.leading = *leading;
+                Ok(())
+            }
             PdfOperatorVariant::SetFont { name, size } => self.set_font_and_size(name, *size),
-            PdfOperatorVariant::SetRenderingMode { mode } => self.set_text_rendering_mode(*mode),
-            PdfOperatorVariant::SetTextRise { rise } => self.set_text_rise(*rise),
+            PdfOperatorVariant::SetRenderingMode { mode } => {
+                self.state.paint.rendering_mode = *mode;
+                Ok(())
+            }
+            PdfOperatorVariant::SetTextRise { rise } => {
+                self.state.text_state.style.rise = *rise;
+                Ok(())
+            }
             PdfOperatorVariant::InvokeXObject { name } => self.invoke_xobject(name),
             PdfOperatorVariant::InlineImage(image) => self.paint_inline_image(image),
             PdfOperatorVariant::PaintShading { name } => self.paint_shading(name),

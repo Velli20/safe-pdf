@@ -13,46 +13,10 @@ use pdf_text_engine::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
 use std::sync::Arc;
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
-    /// Handles `Td`: offsets the start of the next line.
-    pub(crate) fn move_text_position(&mut self, tx: f32, ty: f32) -> Result<(), PdfCanvasError> {
-        self.state.text_state.move_line_position(tx, ty);
-        Ok(())
-    }
-
-    /// Handles `TD`: sets the leading to `-ty` and offsets the next line.
-    pub(crate) fn move_text_position_and_set_leading(
-        &mut self,
-        tx: f32,
-        ty: f32,
-    ) -> Result<(), PdfCanvasError> {
-        // TD: Set leading to -ty, then perform Td(tx, ty)
-        let neg_ty = -ty;
-        self.state.text_state.leading = neg_ty;
-        self.move_text_position(tx, ty)
-    }
-
-    /// Handles `Tm`: sets the text and text line matrices.
-    pub(crate) fn set_text_matrix(&mut self, transform: &Transform) -> Result<(), PdfCanvasError> {
-        self.state.text_state.set_matrices(*transform);
-        Ok(())
-    }
-
     /// Handles `T*`: moves to the start of the next line.
     pub(crate) fn move_to_start_of_next_line(&mut self) -> Result<(), PdfCanvasError> {
         // T*: Move to start of next line using current leading: Tlm = Tlm * T(0, -Tl); Tm = Tlm.
         self.state.text_state.move_to_next_line();
-        Ok(())
-    }
-}
-
-impl<B: CanvasBackend> PdfCanvas<'_, B> {
-    /// Handles `BT`: resets the text matrices.
-    pub(crate) fn begin_text_object(&mut self) -> Result<(), PdfCanvasError> {
-        let state = &mut self.state;
-        state.text_state.matrix = Transform::identity();
-        state.text_state.line_matrix = Transform::identity();
-        // Clear any stale clip accumulator (guards against a missing ET from a prior object).
-        self.pending_text_clip = None;
         Ok(())
     }
 
@@ -68,9 +32,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         }
         Ok(())
     }
-}
 
-impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Handles `Tc`: sets the character spacing.
     pub(crate) fn set_character_spacing(&mut self, spacing: f32) -> Result<(), PdfCanvasError> {
         self.state.text_state.style.character_spacing = spacing;
@@ -80,22 +42,6 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Handles `Tw`: sets the word spacing.
     pub(crate) fn set_word_spacing(&mut self, spacing: f32) -> Result<(), PdfCanvasError> {
         self.state.text_state.style.word_spacing = spacing;
-        Ok(())
-    }
-
-    /// Handles `Tz`: sets the horizontal scaling from a percentage.
-    pub(crate) fn set_horizontal_text_scaling(
-        &mut self,
-        scale_percent: f32,
-    ) -> Result<(), PdfCanvasError> {
-        self.state.text_state.style.horizontal_scale = scale_percent / 100.0;
-        Ok(())
-    }
-
-    /// Handles `TL`: sets the text leading.
-    pub(crate) fn set_text_leading(&mut self, leading: f32) -> Result<(), PdfCanvasError> {
-        // TL sets the text leading parameter
-        self.state.text_state.leading = leading;
         Ok(())
     }
 
@@ -112,21 +58,6 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         text_state.font = Some(handle);
         text_state.resources = nested_resources;
         text_state.style.font_size = size;
-        Ok(())
-    }
-
-    /// Handles `Tr`: sets the text rendering mode.
-    pub(crate) fn set_text_rendering_mode(
-        &mut self,
-        mode: TextRenderingMode,
-    ) -> Result<(), PdfCanvasError> {
-        self.state.paint.rendering_mode = mode;
-        Ok(())
-    }
-
-    /// Handles `Ts`: sets the text rise.
-    pub(crate) fn set_text_rise(&mut self, rise: f32) -> Result<(), PdfCanvasError> {
-        self.state.text_state.style.rise = rise;
         Ok(())
     }
 }
