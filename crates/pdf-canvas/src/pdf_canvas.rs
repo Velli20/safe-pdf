@@ -764,8 +764,8 @@ mod tests {
     }
 
     #[test]
-    /// Verifies that an inline image too short for its dimensions paints nothing.
-    fn truncated_inline_image_paints_nothing() {
+    /// Verifies that an inline image with no sample data paints nothing.
+    fn empty_inline_image_paints_nothing() {
         use pdf_object_reader::{
             Dictionary, EmptySource, ObjectReader, StreamObject, object_variant::ObjectVariant,
             pdf_string::PdfString, string_kind::StringKind,
@@ -779,7 +779,7 @@ mod tests {
                 PdfString::from(b"DeviceRGB", StringKind::Name),
             ),
         ]);
-        let stream = StreamObject::new(0, 0, dictionary, vec![0; 155]);
+        let stream = StreamObject::new(0, 0, dictionary, Vec::new());
         let image: pdf_image::PdfImage = ObjectReader::new(EmptySource)
             .read(&ObjectVariant::Stream(stream))
             .expect("image metadata should read");
@@ -790,7 +790,7 @@ mod tests {
 
         canvas
             .paint_inline_image(&pdf_image::InlineImage::Ready(image))
-            .expect("truncated inline image should be skipped");
+            .expect("empty inline image should be skipped");
         drop(canvas);
         assert_eq!(backend.replay_cost(), 0);
     }

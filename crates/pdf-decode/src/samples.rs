@@ -17,9 +17,7 @@ pub fn decode_sample_codes(
 
     match layout {
         SampleLayout::Contiguous { sample_count } => {
-            let total_bits = sample_count.saturating_mul(bits_per_sample);
-            let expected_bytes = total_bits.div_ceil(8);
-            ensure_len(data, expected_bytes)?;
+            ensure_len(data, layout.byte_len(bits_per_sample))?;
             decode_contiguous_samples(data, bits_per_sample, sample_count)
         }
         SampleLayout::RowAligned {
@@ -30,8 +28,7 @@ pub fn decode_sample_codes(
             let samples_per_row = width.saturating_mul(samples_per_pixel);
             let bits_per_row = samples_per_row.saturating_mul(bits_per_sample);
             let bytes_per_row = bits_per_row.div_ceil(8);
-            let expected_bytes = height.saturating_mul(bytes_per_row);
-            ensure_len(data, expected_bytes)?;
+            ensure_len(data, layout.byte_len(bits_per_sample))?;
 
             let total_samples = width
                 .saturating_mul(height)
