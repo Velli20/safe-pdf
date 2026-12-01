@@ -785,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_normalized_non_dct_cmyk_still_rejects_rgb_sized_samples() {
+    fn decode_normalized_non_dct_cmyk_pads_rgb_sized_samples_as_cmyk() {
         let dictionary = Dictionary::from_iter(BTreeMap::from([
             (Vec::from(b"BitsPerComponent"), ObjectVariant::Integer(8)),
             (
@@ -799,19 +799,34 @@ mod tests {
             (Vec::from(b"Width"), ObjectVariant::Integer(2)),
         ]));
 
-        let err = decode(
+        let short = decode(
             StreamObject::new(1, 0, dictionary.clone(), vec![10, 20, 30, 40, 50, 60]),
             None,
         )
-        .expect_err("non-DCT CMYK image data should still require four components");
+        .expect("short CMYK image data should be padded");
+        let padded = decode(
+            StreamObject::new(1, 0, dictionary, vec![10, 20, 30, 40, 50, 60, 0, 0]),
+            None,
+        )
+        .expect("complete CMYK image data should decode");
 
-        assert!(matches!(
-            err,
-            PdfImageError::TruncatedImageData {
-                expected_bytes: 8,
-                actual_bytes: 6
-            }
-        ));
+        assert_eq!(short.data, padded.data);
+    }
+
+    #[test]
+    fn decode_normalized_indexed_image_pads_missing_samples_with_zero() {
+        let image = decode(
+            StreamObject::new(1, 0, indexed_dictionary(8), vec![2, 3]),
+            None,
+        )
+        .expect("an image cut short should draw the samples it has");
+
+        assert_eq!(
+            image.data.as_ref(),
+            &[
+                30, 31, 32, 255, 40, 41, 42, 255, 10, 11, 12, 255, 10, 11, 12, 255
+            ]
+        );
     }
 
     #[test]

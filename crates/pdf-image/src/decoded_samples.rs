@@ -354,6 +354,17 @@ impl DecodedSamples {
             height: metadata.size.height(),
             samples_per_pixel,
         };
+        // A filter that fails partway, or a stream cut short, still draws the rows it
+        // decoded; the samples it lacks are zero, as in PDFium. An image with no data at
+        // all stays unreadable.
+        let expected_bytes = layout.byte_len(metadata.bits_per_component);
+        let raw_data = if !raw_data.is_empty() && raw_data.len() < expected_bytes {
+            let mut padded = BytesMut::from(raw_data);
+            padded.resize(expected_bytes, 0);
+            padded.freeze()
+        } else {
+            raw_data
+        };
         if metadata.bits_per_component > 8 {
             return Self::decode_wide_sample_codes(&raw_data, metadata.bits_per_component, layout);
         }
