@@ -92,6 +92,24 @@ pub struct SampledFunction {
     samples: Vec<f32>,
 }
 
+impl SampledFunction {
+    /// Returns how many samples of the table the first input's `/Encode` interval spans.
+    ///
+    /// That many evenly spaced inputs reach every sample the function interpolates
+    /// between along that input. A function without inputs spans no samples.
+    pub fn sample_resolution(&self) -> usize {
+        self.axes.first().map_or(0, |axis| {
+            axis.encode
+                .span()
+                .abs()
+                .ceil()
+                .to_usize()
+                .map_or(axis.last, |span| span.min(axis.last))
+                .saturating_add(1)
+        })
+    }
+}
+
 impl FunctionImpl for SampledFunction {
     /// Interpolates using a sampled function (Type 0).
     ///

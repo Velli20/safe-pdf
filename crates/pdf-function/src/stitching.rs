@@ -36,6 +36,14 @@ impl StitchingFunction {
     pub fn bounds(&self) -> &[f32] {
         &self.bounds
     }
+
+    /// Returns the sum of the sub-functions' sample resolutions.
+    pub fn sample_resolution(&self) -> usize {
+        self.segments
+            .iter()
+            .map(|(function, _)| function.sample_resolution())
+            .fold(0, usize::saturating_add)
+    }
 }
 
 impl FunctionImpl for StitchingFunction {
