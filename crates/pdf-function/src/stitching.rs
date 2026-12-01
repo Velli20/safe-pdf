@@ -1,5 +1,3 @@
-use std::cmp::Ordering;
-
 use pdf_graphics::interval::Interval;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
@@ -32,9 +30,28 @@ impl StitchingFunction {
         Interval::new(b0, b1)
     }
 
-    /// Returns the boundary values dividing the domain into sub-domains.
-    pub fn bounds(&self) -> &[f32] {
-        &self.bounds
+    /// Returns the inputs where the function may change abruptly, in increasing order.
+    ///
+    /// These are the `/Bounds` and, for each segment, its sub-function's own
+    /// breakpoints mapped back from the segment's encode interval into its
+    /// sub-domain, so the steps of nested stitching functions are included.
+    pub fn breakpoints(&self) -> Vec<f32> {
+        let mut breakpoints = Vec::with_capacity(self.bounds.len());
+        for (index, (function, encode)) in self.segments.iter().enumerate() {
+            let subdomain = self.subdomain(index);
+            let nested = function
+                .breakpoints()
+                .into_iter()
+                .map(|x| encode.remap(x, &subdomain))
+                .filter(|x| subdomain.min < *x && *x < subdomain.max);
+            if encode.min > encode.max {
+                breakpoints.extend(nested.rev());
+            } else {
+                breakpoints.extend(nested);
+            }
+            breakpoints.extend(self.bounds.get(index));
+        }
+        breakpoints
     }
 
     /// Returns the sum of the sub-functions' sample resolutions.
@@ -69,15 +86,9 @@ impl FunctionImpl for StitchingFunction {
         // Clamp input to domain
         let x_clamped = self.domain.clamp(x);
 
-        // Find which sub-function to use via binary search on bounds.
-        // SAFETY: NaN-free bounds checked above; partial_cmp always returns Some.
-        let index = match self
-            .bounds
-            .binary_search_by(|b| b.partial_cmp(&x_clamped).unwrap_or(Ordering::Less))
-        {
-            Ok(pos) => pos.saturating_add(1), // Exact match: use next segment
-            Err(pos) => pos,
-        };
+        // Sub-domains are `Bounds[k-1] <= x < Bounds[k]`, so an input on a bound, or on
+        // a run of equal bounds, selects the segment after the last such bound.
+        let index = self.bounds.partition_point(|b| *b <= x_clamped);
 
         // Map the input from this segment's sub-domain onto its encode interval
         let (func, encode) = self
