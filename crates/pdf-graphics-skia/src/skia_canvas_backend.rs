@@ -443,6 +443,28 @@ impl SkiaCanvasBackend<'_> {
         Ok(true)
     }
 
+    /// Clips to `path` without anti-aliasing, widened outward to whole pixels, when it is a
+    /// rectangle aligned with the pixel grid, so a band thinner than a pixel keeps every
+    /// pixel it touches fully. Returns whether the path was such a rectangle.
+    fn clip_pixel_rect(&mut self, path: &CanvasPath<'_>) -> Result<bool, PdfCanvasError> {
+        let canvas = self.surface.canvas();
+        let to_pixels = from_skia_matrix(&canvas.local_to_device_as_3x3());
+        let Some(rect) = path.axis_aligned_rect(&to_pixels)? else {
+            return Ok(false);
+        };
+        let pixels: skia_safe::IRect = skia_safe::RoundOut::round_out(&skia_safe::Rect::new(
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+        ));
+        canvas.clip_region(
+            &skia_safe::Region::from_rect(pixels),
+            skia_safe::ClipOp::Intersect,
+        );
+        Ok(true)
+    }
+
     /// Strokes device-space geometry with `blend_mode` as Skia's compositing operation, in
     /// the style's stroke space when the CTM scales unevenly or shears.
     fn draw_stroke(
@@ -609,6 +631,9 @@ impl CanvasBackend for SkiaCanvasBackend<'_> {
         path: &CanvasPath<'_>,
         mode: PathFillType,
     ) -> Result<(), PdfCanvasError> {
+        if self.clip_pixel_rect(path)? {
+            return Ok(());
+        }
         let mut sk_path = to_skia_path(path, true)?;
         sk_path.set_fill_type(to_skia_fill_type(mode));
         self.surface.canvas().clip_path(&sk_path, None, Some(true));
@@ -980,6 +1005,45 @@ mod tests {
             .unwrap();
         assert_eq!(pixel(backend.surface, 12, 12), [0, 0, 255, 255]);
         assert_eq!(backend.surface.canvas().save_count(), count);
+    }
+
+    /// A rectangular clip thinner than a pixel keeps the whole pixels it touches.
+    #[test]
+    fn sub_pixel_rect_clip_covers_touched_pixels() {
+        use pdf_canvas::canvas_backend::CanvasBackend;
+        use pdf_graphics::{PathFillType, color::Color, pdf_path::PdfPath, rect::Rect};
+        let mut surface = skia_safe::surfaces::raster_n32_premul((16, 16)).unwrap();
+        surface.canvas().clear(skia_safe::Color::WHITE);
+        let mut backend = super::SkiaCanvasBackend {
+            surface: &mut surface,
+            width: 16.0,
+            height: 16.0,
+        };
+        let band = Rect {
+            left: 2.0,
+            top: 4.5,
+            right: 10.0,
+            bottom: 5.25,
+        };
+        backend
+            .set_clip_region(
+                &CanvasPath::device(&PdfPath::from(&band)),
+                PathFillType::Winding,
+            )
+            .unwrap();
+        backend
+            .fill_path(
+                &CanvasPath::device(&PdfPath::from(&Rect::new(16.0, 16.0))),
+                PathFillType::Winding,
+                Color::from_rgb(0.0, 0.0, 1.0),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(pixel(backend.surface, 5, 3), [255, 255, 255, 255]);
+        assert_eq!(pixel(backend.surface, 5, 4), [0, 0, 255, 255]);
+        assert_eq!(pixel(backend.surface, 5, 5), [0, 0, 255, 255]);
+        assert_eq!(pixel(backend.surface, 5, 6), [255, 255, 255, 255]);
     }
 
     #[test]
