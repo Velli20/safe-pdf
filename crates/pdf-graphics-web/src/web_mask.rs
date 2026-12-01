@@ -7,7 +7,7 @@ use crate::{
     surface::Surface,
     surface_pool::byte_size,
     web_canvas_backend::{SavedContext, WebCanvasBackend},
-    web_paint, web_path,
+    web_paint,
 };
 use pdf_canvas::{
     CanvasPath,
@@ -84,13 +84,14 @@ impl<'a> IsolatedMask<'a> {
             mask.recording().width(),
             mask.recording().height(),
         ));
-        let bounds = web_path::prepare(&CanvasPath::transformed(&bounds, *mask.transform())?)?;
-        backend.context.clip_with_path_2d(&bounds);
+        let clip = Clip::new(
+            &CanvasPath::transformed(&bounds, *mask.transform())?,
+            web_sys::CanvasWindingRule::Nonzero,
+            backend.viewport.device_to_backing(),
+        )?;
+        backend.context.clip_with_path_2d(&clip.path);
         // Retain the mask bounds when nested masks copy their inherited clipping.
-        backend.state.clips.push(Clip {
-            path: bounds,
-            rule: web_sys::CanvasWindingRule::Nonzero,
-        });
+        backend.state.clips.push(clip);
         Ok(backend)
     }
 }
