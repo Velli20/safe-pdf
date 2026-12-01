@@ -137,6 +137,19 @@ impl Function {
             }
         }
     }
+
+    /// Returns how many evenly spaced inputs across the domain resolve the function's detail.
+    ///
+    /// A sampled function needs one input per sample it spans, and a stitching function
+    /// the sum of its sub-functions' needs. Exponential and PostScript calculator functions
+    /// have no sample table and return zero.
+    pub fn sample_resolution(&self) -> usize {
+        match self {
+            Function::Sampled(function) => function.sample_resolution(),
+            Function::Stitching(function) => function.sample_resolution(),
+            Function::Exponential(_) | Function::PostScriptCalculator(_) => 0,
+        }
+    }
 }
 
 /// Ensures the underlying stream contains at least `expected` bytes.

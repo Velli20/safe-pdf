@@ -20,15 +20,20 @@ pub struct ColorStops {
 }
 
 impl ColorStops {
-    /// Number of color stops sampled when converting a function to gradient stops.
-    const DEFAULT_NUM_COLOR_STOPS: u16 = 16;
+    /// Fewest evenly spaced color stops sampled from a function.
+    const MIN_COLOR_STOPS: u16 = 16;
+
+    /// Most evenly spaced color stops sampled from a function with a detailed sample table.
+    const MAX_COLOR_STOPS: u16 = 256;
 
     /// Samples a shading function across a shading domain into discrete color stops.
     ///
     /// The function is sampled at evenly spaced positions and on both sides of each
     /// breakpoint inside the domain, so a stitching function keeps every segment
     /// however many it has. Both samples of a breakpoint share its position, which
-    /// makes the handover a hard edge.
+    /// makes the handover a hard edge. A function with a sample table gets one
+    /// position per sample, up to [`Self::MAX_COLOR_STOPS`], so a table that
+    /// repeats a pattern many times is not aliased by a coarse grid.
     pub fn from_function(
         function: &Function,
         color_space: &ColorSpace,
@@ -38,9 +43,11 @@ impl ColorStops {
             return Err(PdfShadingError::InvalidDomain(domain));
         }
 
+        let grid_len = u16::try_from(function.sample_resolution())
+            .unwrap_or(Self::MAX_COLOR_STOPS)
+            .clamp(Self::MIN_COLOR_STOPS, Self::MAX_COLOR_STOPS);
         let breakpoints = function.breakpoints();
-        let capacity = usize::from(Self::DEFAULT_NUM_COLOR_STOPS)
-            .saturating_add(breakpoints.len().saturating_mul(2));
+        let capacity = usize::from(grid_len).saturating_add(breakpoints.len().saturating_mul(2));
         let mut positions = Vec::with_capacity(capacity);
         let mut colors = Vec::with_capacity(capacity);
         let mut sample = |t: f32, x: f32| -> Result<(), PdfShadingError> {
@@ -50,10 +57,8 @@ impl ColorStops {
             Ok(())
         };
 
-        let denominator = f32::from(Self::DEFAULT_NUM_COLOR_STOPS - 1);
-        let mut grid = (0..Self::DEFAULT_NUM_COLOR_STOPS)
-            .map(|i| f32::from(i) / denominator)
-            .peekable();
+        let denominator = f32::from(grid_len.saturating_sub(1));
+        let mut grid = (0..grid_len).map(|i| f32::from(i) / denominator).peekable();
         // Malformed /Bounds may be out of order; breakpoints behind the last one are
         // skipped so the positions stay sorted.
         let mut last = 0.0;
@@ -183,6 +188,56 @@ mod tests {
         assert_eq!(stops.positions.last(), Some(&1.0));
         assert_eq!(stops.colors.first(), Some(&Color::from_rgb(0.2, 0.2, 0.2)));
         assert_eq!(stops.colors.last(), Some(&Color::from_rgb(0.8, 0.8, 0.8)));
+    }
+
+    #[test]
+    fn detailed_sample_table_is_not_aliased() {
+        use pdf_object_reader::{
+            Dictionary, EmptySource, ObjectReader, StreamObject, object_variant::ObjectVariant,
+            pdf_array::PdfArray,
+        };
+
+        // Eight troughs of a 64-sample triangle wave in a 512-sample table.
+        let samples: Vec<u8> = (0..512u16)
+            .map(|i| u8::try_from((i % 64).abs_diff(32) * 8).unwrap_or(u8::MAX))
+            .collect();
+        let numbers = |values: &[i64]| {
+            ObjectVariant::Array(PdfArray::new(
+                values
+                    .iter()
+                    .copied()
+                    .map(ObjectVariant::Integer)
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let dictionary = Dictionary::from_iter([
+            (Vec::from(b"FunctionType"), ObjectVariant::Integer(0)),
+            (Vec::from(b"Domain"), numbers(&[0, 1])),
+            (Vec::from(b"Range"), numbers(&[0, 1])),
+            (Vec::from(b"Size"), numbers(&[512])),
+            (Vec::from(b"BitsPerSample"), ObjectVariant::Integer(8)),
+        ]);
+        let stream = ObjectVariant::Stream(StreamObject::new(1, 0, dictionary, samples));
+        let function = ObjectReader::new(EmptySource)
+            .read::<Function>(&stream)
+            .unwrap();
+
+        let stops =
+            ColorStops::from_function(&function, &ColorSpace::DeviceGray, Interval::UNIT).unwrap();
+
+        for trough in 0..8u8 {
+            let center = (32.0 + 64.0 * f32::from(trough)) / 511.0;
+            assert!(
+                stops
+                    .positions
+                    .iter()
+                    .zip(stops.colors.iter())
+                    .any(
+                        |(position, color)| (position - center).abs() < 1.0 / 64.0 && color.r < 0.1
+                    ),
+                "trough {trough} is missing from the stops"
+            );
+        }
     }
 
     #[test]
