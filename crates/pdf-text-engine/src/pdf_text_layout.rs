@@ -375,7 +375,9 @@ fn fallback_fit(
 /// faces try their explicit PDF selector first, then use the first Unicode scalar as a recovery
 /// path. Without an explicit selector, a one-byte code is looked up in the face's code-keyed cmap
 /// subtables or built-in encoding: before Unicode for a symbolic font, whose codes address that
-/// mapping directly, and after it otherwise. The PDF font's own built-in encoding answers
+/// mapping directly, and after it otherwise. A symbolic font's encoding name that the face cannot
+/// resolve, as in a TrueType subset with only code-keyed cmaps and no `post` names, falls back to
+/// that same code lookup before Unicode. The PDF font's own built-in encoding answers
 /// `.notdef` for codes it leaves unassigned, so a symbolic font never draws a glyph guessed from
 /// the code's Unicode. A substitute's encoding is unrelated to the PDF's codes, so a code it
 /// leaves unassigned is left to Unicode and fallback instead.
@@ -395,6 +397,13 @@ fn select_glyph(
     if prefer_unicode && let Some(glyph) = unicode_glyph() {
         return Some(glyph);
     }
+    let code_glyph = || {
+        (decoded.source_code.byte_len() == 1)
+            .then(|| u8::try_from(decoded.source_code.value()).ok())
+            .flatten()
+            .and_then(|code| face.glyph_for_code(code))
+            .filter(|glyph| !prefer_unicode || *glyph != GlyphId(0))
+    };
     let selected = match &decoded.selector {
         GlyphSelector::GlyphId(_) | GlyphSelector::Cid(_)
             if prefer_unicode && !decoded.unicode.as_slice().is_empty() =>
@@ -402,16 +411,11 @@ fn select_glyph(
             None
         }
         GlyphSelector::GlyphId(glyph) => Some(*glyph),
-        GlyphSelector::GlyphName(name) => face.glyph_for_name(name),
+        GlyphSelector::GlyphName(name) => face
+            .glyph_for_name(name)
+            .or_else(|| (symbolic && !prefer_unicode).then(code_glyph).flatten()),
         GlyphSelector::Cid(Cid(cid)) => Some(GlyphId(*cid)),
         GlyphSelector::Unspecified => {
-            let code_glyph = || {
-                (decoded.source_code.byte_len() == 1)
-                    .then(|| u8::try_from(decoded.source_code.value()).ok())
-                    .flatten()
-                    .and_then(|code| face.glyph_for_code(code))
-                    .filter(|glyph| !prefer_unicode || *glyph != GlyphId(0))
-            };
             return if symbolic {
                 code_glyph().or_else(unicode_glyph)
             } else {
