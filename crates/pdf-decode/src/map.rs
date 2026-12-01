@@ -37,9 +37,15 @@ impl DecodeMap {
             return Vec::new();
         }
 
+        // A range maps at most 256 distinct bytes, so map each once rather than per sample.
+        let tables: Vec<[u8; 256]> = self
+            .ranges
+            .iter()
+            .map(|range| range.byte_table(sample_max, output_max))
+            .collect();
         let mut out = Vec::with_capacity(samples.len());
-        for (sample, range) in samples.iter().zip(self.ranges.iter().cycle()) {
-            out.push(range.map_byte(*sample, sample_max, output_max));
+        for (sample, table) in samples.iter().zip(tables.iter().cycle()) {
+            out.push(table.get(usize::from(*sample)).copied().unwrap_or(u8::MAX));
         }
         out
     }

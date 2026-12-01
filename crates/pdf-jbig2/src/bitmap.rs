@@ -347,6 +347,9 @@ impl BitmapCompositor for DefaultCompositor {
             .checked_mul(u64::from(source.height))
             .ok_or(Jbig2Error::Overflow("composition work"))?;
         budget.charge(LimitKind::Work, work)?;
+        let Some(columns) = ColumnSpan::new(placement.x, source.width, destination.width) else {
+            return Ok(());
+        };
         for sy in 0..source.height {
             let dy = placement.y.checked_add(i64::from(sy));
             let Some(dy) = dy.and_then(|value| u32::try_from(value).ok()) else {
@@ -355,32 +358,100 @@ impl BitmapCompositor for DefaultCompositor {
             if dy >= destination.height {
                 continue;
             }
-            for sx in 0..source.width {
-                let dx = placement.x.checked_add(i64::from(sx));
-                let Some(dx) = dx.and_then(|value| u32::try_from(value).ok()) else {
-                    continue;
-                };
-                if dx >= destination.width {
-                    continue;
-                }
-                let src = source
-                    .pixel(sx, sy)
-                    .ok_or(Jbig2Error::InvalidBitmap("source pixel"))?;
-                let dst = destination
-                    .as_ref()
-                    .pixel(dx, dy)
-                    .ok_or(Jbig2Error::InvalidBitmap("destination pixel"))?;
-                let value = match placement.operator {
-                    CombinationOperator::Or => dst | src,
-                    CombinationOperator::And => dst & src,
-                    CombinationOperator::Xor => dst ^ src,
-                    CombinationOperator::Xnor => dst == src,
-                    CombinationOperator::Replace => src,
-                };
-                destination.set_pixel(dx, dy, value)?;
-            }
+            let source_row = source
+                .row(sy)
+                .ok_or(Jbig2Error::InvalidBitmap("source row"))?;
+            let destination_row = destination
+                .row_mut(dy)
+                .ok_or(Jbig2Error::InvalidBitmap("destination row"))?;
+            columns.combine(destination_row, source_row, placement);
         }
         Ok(())
+    }
+}
+
+/// Destination columns `start..end` a placed source row covers, clipped to the
+/// destination.
+struct ColumnSpan {
+    start: u32,
+    end: u32,
+}
+
+impl ColumnSpan {
+    /// Clip a source of `width` columns placed at `x` to a destination of
+    /// `destination_width` columns, or `None` when nothing overlaps.
+    fn new(x: i64, width: u32, destination_width: u32) -> Option<Self> {
+        let start = u32::try_from(x.max(0)).ok()?;
+        let end = x
+            .saturating_add(i64::from(width))
+            .min(i64::from(destination_width));
+        let end = u32::try_from(end).ok()?;
+        (start < end).then_some(Self { start, end })
+    }
+
+    /// Combine one source row into one destination row, a destination byte at a time.
+    fn combine(&self, destination: &mut [u8], source: &[u8], placement: Placement) {
+        let first = self.start / 8;
+        let last = self.end.saturating_sub(1) / 8;
+        for index in first..=last {
+            let byte_start = index.saturating_mul(8);
+            let Some(target) = usize::try_from(index)
+                .ok()
+                .and_then(|index| destination.get_mut(index))
+            else {
+                continue;
+            };
+            let low = self.start.max(byte_start).saturating_sub(byte_start);
+            let high = self
+                .end
+                .min(byte_start.saturating_add(8))
+                .saturating_sub(byte_start);
+            // Columns low..high of this byte, most significant bit first.
+            let mask =
+                0xff_u8.checked_shr(low).unwrap_or(0) & !0xff_u8.checked_shr(high).unwrap_or(0);
+            let pixels = source_byte(source, i64::from(byte_start).saturating_sub(placement.x));
+            let combined = match placement.operator {
+                CombinationOperator::Or => *target | pixels,
+                CombinationOperator::And => *target & pixels,
+                CombinationOperator::Xor => *target ^ pixels,
+                CombinationOperator::Xnor => !(*target ^ pixels),
+                CombinationOperator::Replace => pixels,
+            };
+            *target = (*target & !mask) | (combined & mask);
+        }
+    }
+}
+
+/// Return eight source pixels starting at `column`, most significant bit first, with
+/// columns outside the row's storage reading as white.
+fn source_byte(row: &[u8], column: i64) -> u8 {
+    let byte = |index: i64| {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| row.get(index))
+            .copied()
+            .unwrap_or(0)
+    };
+    let index = column.div_euclid(8);
+    let shift = u32::try_from(column.rem_euclid(8)).unwrap_or(0);
+    let pair = u16::from_be_bytes([byte(index), byte(index.saturating_add(1))]);
+    let [high, _] = pair.wrapping_shl(shift).to_be_bytes();
+    high
+}
+
+impl<'a> BitmapRef<'a> {
+    /// Borrow row `y`'s storage.
+    fn row(self, y: u32) -> Option<&'a [u8]> {
+        let start = usize::try_from(y).ok()?.checked_mul(self.stride)?;
+        self.bytes.get(start..start.checked_add(self.stride)?)
+    }
+}
+
+impl Bitmap {
+    /// Borrow row `y`'s storage mutably.
+    fn row_mut(&mut self, y: u32) -> Option<&mut [u8]> {
+        let start = usize::try_from(y).ok()?.checked_mul(self.stride)?;
+        self.bytes.get_mut(start..start.checked_add(self.stride)?)
     }
 }
 
@@ -404,6 +475,136 @@ impl Bitmap {
         } else {
             *byte &= !mask;
         }
+        Ok(())
+    }
+}
+
+/// One row being decoded, writable, with the finished rows above it readable.
+///
+/// Context modelling reads neighbors from packed bytes directly, so decoding a
+/// row costs no per-pixel offset arithmetic or bounds errors.
+pub(crate) struct DecodingRow<'a> {
+    /// Rows above the decoding row, top to bottom.
+    above: &'a [u8],
+    /// The decoding row's bytes.
+    current: &'a mut [u8],
+    /// Byte distance between consecutive row starts.
+    stride: usize,
+    /// Pixel width of every row.
+    width: u32,
+}
+
+impl<'a> DecodingRow<'a> {
+    /// Return the finished row `rows_up` rows above, or `None` above the bitmap.
+    pub(crate) fn above(&self, rows_up: u32) -> Option<&'a [u8]> {
+        let rows = self.above.len().checked_div(self.stride)?;
+        let index = rows.checked_sub(usize::try_from(rows_up).ok()?)?;
+        let start = index.checked_mul(self.stride)?;
+        self.above.get(start..start.checked_add(self.stride)?)
+    }
+
+    /// Return the pixel at `column` of `row`, with columns and rows outside the
+    /// bitmap reading as white.
+    pub(crate) fn sample(&self, row: Option<&[u8]>, column: i64) -> u32 {
+        row.map_or(0, |row| sample_row(row, self.width, column))
+    }
+
+    /// Return the pixel `rows_up` rows above and `dx` columns right of column `x`,
+    /// white outside the bitmap; zero rows up is the decoding row.
+    pub(crate) fn sample_at(&self, rows_up: u32, x: u32, dx: i8) -> u32 {
+        let column = i64::from(x).saturating_add(i64::from(dx));
+        match rows_up {
+            0 => self.sample_current(column),
+            rows_up => self.sample(self.above(rows_up), column),
+        }
+    }
+
+    /// Return the pixel at `column` of the decoding row, white outside it.
+    #[inline]
+    pub(crate) fn sample_current(&self, column: i64) -> u32 {
+        sample_row(self.current, self.width, column)
+    }
+
+    /// Store eight decoded pixels as the decoding row's byte `index`.
+    #[inline]
+    pub(crate) fn store_byte(&mut self, index: u32, pixels: u8) {
+        if let Some(byte) = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.current.get_mut(index))
+        {
+            *byte = pixels;
+        }
+    }
+
+    /// Return the pixel width of the row.
+    pub(crate) fn width(&self) -> u32 {
+        self.width
+    }
+}
+
+/// Read one pixel of a packed row, white outside `0..width`.
+#[inline]
+fn sample_row(row: &[u8], width: u32, column: i64) -> u32 {
+    let Ok(x) = u32::try_from(column) else {
+        return 0;
+    };
+    if x >= width {
+        return 0;
+    }
+    usize::try_from(x / 8)
+        .ok()
+        .and_then(|index| row.get(index))
+        .map_or(0, |byte| u32::from(byte & (0x80_u8 >> (x % 8)) != 0))
+}
+
+impl Bitmap {
+    /// Borrow row `y` for decoding, with the rows above it readable.
+    pub(crate) fn decoding_row(&mut self, y: u32) -> Result<DecodingRow<'_>> {
+        if y >= self.height {
+            return Err(Jbig2Error::InvalidBitmap("row outside bitmap"));
+        }
+        let start = usize::try_from(y)
+            .map_err(|_| Jbig2Error::Overflow("pixel row"))?
+            .checked_mul(self.stride)
+            .ok_or(Jbig2Error::Overflow("pixel offset"))?;
+        let end = start
+            .checked_add(self.stride)
+            .ok_or(Jbig2Error::Overflow("pixel offset"))?;
+        let rows = self
+            .bytes
+            .get_mut(..end)
+            .ok_or(Jbig2Error::InvalidBitmap("row storage"))?;
+        let (above, current) = rows.split_at_mut(start);
+        Ok(DecodingRow {
+            above,
+            current,
+            stride: self.stride,
+            width: self.width,
+        })
+    }
+
+    /// Replicate the row above `y` into row `y`; the first row stays white.
+    pub(crate) fn copy_previous_row(&mut self, y: u32) -> Result<()> {
+        let Some(previous) = y.checked_sub(1) else {
+            return Ok(());
+        };
+        if y >= self.height {
+            return Err(Jbig2Error::InvalidBitmap("row outside bitmap"));
+        }
+        let start = usize::try_from(previous)
+            .map_err(|_| Jbig2Error::Overflow("pixel row"))?
+            .checked_mul(self.stride)
+            .ok_or(Jbig2Error::Overflow("pixel offset"))?;
+        let end = start
+            .checked_add(self.stride)
+            .ok_or(Jbig2Error::Overflow("pixel offset"))?;
+        if end
+            .checked_add(self.stride)
+            .is_none_or(|limit| limit > self.bytes.len())
+        {
+            return Err(Jbig2Error::InvalidBitmap("row storage"));
+        }
+        self.bytes.copy_within(start..end, end);
         Ok(())
     }
 }
