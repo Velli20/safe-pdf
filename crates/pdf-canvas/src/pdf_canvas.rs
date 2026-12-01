@@ -10,7 +10,7 @@ use crate::{
     CanvasPath,
     canvas_backend::CanvasBackend,
     canvas_state::{CanvasState, ContentColoring},
-    content_stream_render_state::ContentStreamRenderState,
+    content_stream_render_state::{ContentStreamInvocation, ContentStreamRenderState},
     error::PdfCanvasError,
     recording_canvas::RecordingCanvas,
     text::TextGlyph,
@@ -26,7 +26,7 @@ use pdf_graphics::{
 use pdf_optional_content::OptionalContentState;
 
 use crate::image_cache::ImageCache;
-use crate::optional_content_filter::OptionalContentFilter;
+use crate::optional_content_filter::{MarkedContentScope, OptionalContentFilter};
 use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
@@ -84,6 +84,23 @@ pub struct PdfCanvas<'a, B: CanvasBackend> {
     pub(crate) optional_content: Option<OptionalContentFilter<'a>>,
     /// Resources whose fonts `Tf` selects when the current resources lack the name.
     pub(crate) fallback_fonts: Option<Arc<Resources>>,
+}
+
+/// The caller's state that a nested content stream sets aside while it draws.
+struct ContentStreamFrame {
+    /// The stream's admission, released when it ends.
+    invocation: ContentStreamInvocation,
+    /// Number of saved states when the stream started; the stream ends restored to it.
+    saved_depth: usize,
+    /// The caller's restore floor.
+    outer_restore_floor: usize,
+    /// The caller's pending text clip.
+    ///
+    /// A Type 3 glyph procedure runs inside the caller's text object; its own text
+    /// objects must neither clear nor apply the caller's pending text clip.
+    outer_text_clip: Option<PdfPath>,
+    /// The caller's marked-content nesting; `None` when nothing can be hidden.
+    marked_content: Option<MarkedContentScope>,
 }
 
 /// Identifies a loaded font in the canvas font cache.
@@ -248,9 +265,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// bottom-left) into a typical device space, this method renders into a coordinate system
     /// whose origin is the **top-left** (device-style, like Skia).
     ///
-    /// Concretely, the recording is the size of `bbox` mapped through `mat` and starts in
-    /// the stream's content space mapped only by `mat`, without a Y-axis flip; clipping to
-    /// `bbox` is applied by `render_content_stream` after `mat`.
+    /// Concretely, the recording is the size of `bbox` mapped through `matrix` and starts in
+    /// the stream's content space mapped only by `matrix`, without a Y-axis flip; clipping to
+    /// `bbox` is applied by `render_content_stream` after `matrix`.
     ///
     /// This matches the expectation that the consumer of the resulting `RecordingCanvas`
     /// (e.g. a shader/mask client in the backend) also uses a top-left-origin coordinate system.
@@ -258,9 +275,9 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// # Parameters
     ///
     /// - `content_stream`: The content stream containing the PDF operators to execute.
-    /// - `mat`: Optional additional matrix (applied like a PDF `cm` / XObject `/Matrix`).
+    /// - `matrix`: Optional additional matrix (applied like a PDF `cm` / XObject `/Matrix`).
     /// - `bbox`: The content-space bounding box that clips the stream and, mapped through
-    ///   `mat`, sizes the recording surface.
+    ///   `matrix`, sizes the recording surface.
     /// - `resources`: Optional resource dictionary for resolving fonts, patterns, etc.
     /// - `cell_color`: Optional initial fill and stroke color, used by uncolored tiling
     ///   patterns whose cell is painted in the color selected with the pattern; the cell's
@@ -273,12 +290,12 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     pub(crate) fn record_content_stream(
         &mut self,
         content_stream: &ContentStream,
-        mat: Option<Transform>,
+        matrix: Option<Transform>,
         bbox: &Rect,
         resources: Option<Arc<Resources>>,
         cell_color: Option<Color>,
     ) -> Result<RecordingCanvas, PdfCanvasError> {
-        let size = mat.map_or(*bbox, |mat| mat.map_rect(bbox)).size();
+        let size = matrix.map_or(*bbox, |matrix| matrix.map_rect(bbox)).size();
         let mut initial_state = CanvasState::default();
         if let Some(color) = cell_color {
             initial_state.paint.set_fill_color(color);
@@ -287,7 +304,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         }
         // Render the form's content stream into the mask canvas.
         self.record_nested(size, initial_state, None, |canvas| {
-            canvas.render_content_stream(content_stream, mat, Some(bbox), resources)
+            canvas.render_content_stream(content_stream, matrix, Some(bbox), resources)
         })
     }
 
@@ -493,11 +510,15 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
 
     /// Renders a sequence of PDF content stream operations onto the canvas.
     ///
+    /// The stream draws in its own graphics state: its restores cannot pop states saved
+    /// by the caller, and states it saved without restoring are restored when it ends.
+    /// A stream that would nest too deeply or re-enter itself draws nothing.
+    ///
     /// # Parameters
     ///
     /// - `content_stream`: The content stream containing the PDF operators to execute.
-    /// - `mat`: Optional transformation matrix to apply.
-    /// - `bbox`: Optional bounding box to clip the rendering.
+    /// - `matrix`: Optional matrix concatenated onto the CTM, like a form's `/Matrix`.
+    /// - `bbox`: Optional bounding box, in the stream's space, that clips the rendering.
     /// - `resources`: Optional resource dictionary to use for rendering.
     ///
     /// # Errors
@@ -506,83 +527,86 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     pub fn render_content_stream(
         &mut self,
         content_stream: &ContentStream,
-        mat: Option<Transform>,
+        matrix: Option<Transform>,
         bbox: Option<&Rect>,
         resources: Option<Arc<Resources>>,
     ) -> Result<(), PdfCanvasError> {
-        let Some(invocation) = self.content_stream_render_state.enter(content_stream) else {
-            // A refused stream is a successful no-op so a cycle or excessive
-            // nesting cannot abort the rest of the page.
+        // A refused stream is a successful no-op so a cycle or excessive nesting cannot
+        // abort the rest of the page.
+        let Some(frame) = self.enter_content_stream(content_stream)? else {
             return Ok(());
         };
-
-        let result = self.render_admitted_content_stream(content_stream, mat, bbox, resources);
-
-        // Release admission state even when setup or an operator returned an
-        // error, allowing later streams to render normally on this canvas.
-        self.content_stream_render_state.exit(invocation);
-
-        result
+        let result = self.run_content_stream(content_stream, matrix, bbox, resources);
+        let exit_result = self.exit_content_stream(frame);
+        result.and(exit_result)
     }
 
-    /// Renders an admitted content stream and balances graphics state on exit.
+    /// Admits `content_stream` and saves the state its caller gets back when it ends.
     ///
-    /// Restores in the stream cannot pop states saved by its caller, and states the
-    /// stream saved without restoring are restored when it ends.
-    fn render_admitted_content_stream(
+    /// Returns `None` when the stream is refused.
+    fn enter_content_stream(
         &mut self,
         content_stream: &ContentStream,
-        mat: Option<Transform>,
+    ) -> Result<Option<ContentStreamFrame>, PdfCanvasError> {
+        let Some(invocation) = self.content_stream_render_state.enter(content_stream) else {
+            return Ok(None);
+        };
+        let saved_depth = self.saved_states.len();
+        if let Err(error) = self.save() {
+            self.content_stream_render_state.exit(invocation);
+            return Err(error);
+        }
+        Ok(Some(ContentStreamFrame {
+            invocation,
+            saved_depth,
+            outer_restore_floor: std::mem::replace(
+                &mut self.restore_floor,
+                self.saved_states.len(),
+            ),
+            outer_text_clip: self.pending_text_clip.take(),
+            marked_content: self
+                .optional_content
+                .as_mut()
+                .map(OptionalContentFilter::enter_stream),
+        }))
+    }
+
+    /// Applies `matrix`, `bbox`, and `resources`, then runs the stream's operators.
+    fn run_content_stream(
+        &mut self,
+        content_stream: &ContentStream,
+        matrix: Option<Transform>,
         bbox: Option<&Rect>,
         resources: Option<Arc<Resources>>,
     ) -> Result<(), PdfCanvasError> {
-        let depth = self.saved_states.len();
-        let marked_content_depth = self
-            .optional_content
-            .as_ref()
-            .map(OptionalContentFilter::depth);
-        self.save()?;
-        let outer_floor = std::mem::replace(&mut self.restore_floor, self.saved_states.len());
-        let outer_text_clip = self.pending_text_clip.take();
-
-        let result = (|| {
-            if let Some(mat) = mat {
-                // Concatenate the provided `XObject` matrix with the current CTM.
-                // PDF spec: invoking a form XObject with its /Matrix entry performs a
-                // concatenation like the 'cm' operator does. The operation is:
-                //   CTM' = CTM * FormMatrix
-                self.state.transform.post_concat(&mat);
-            }
-
-            let state = &mut self.state;
-            state.pattern_parent_transform = state.transform;
-
-            if let Some(bbox) = bbox {
-                // Set up a clipping path based on the bounding box.
-                self.set_clip_path(PdfPath::from(bbox), PathFillType::EvenOdd)?;
-            }
-
-            if let Some(resources) = resources {
-                self.state.resources = Some(resources);
-            }
-
-            for op in &content_stream.operators {
-                self.apply_operator(op)?;
-            }
-
-            Ok(())
-        })();
-        // A Type 3 glyph procedure runs inside the caller's text object; its own text
-        // objects must neither clear nor apply the caller's pending text clip.
-        self.pending_text_clip = outer_text_clip;
-
-        self.restore_floor = outer_floor;
-        // Marked-content sequences cannot span streams, so close any left open.
-        if let (Some(filter), Some(depth)) = (&mut self.optional_content, marked_content_depth) {
-            filter.close_to(depth);
+        if let Some(matrix) = matrix {
+            // Invoking a form with its /Matrix concatenates it like `cm`: CTM' = CTM * Matrix.
+            self.state.transform.post_concat(&matrix);
         }
-        let restore_result = self.restore_to(depth);
-        result.and(restore_result)
+        self.state.pattern_parent_transform = self.state.transform;
+        if let Some(bbox) = bbox {
+            self.set_clip_path(PdfPath::from(bbox), PathFillType::EvenOdd)?;
+        }
+        if let Some(resources) = resources {
+            self.state.resources = Some(resources);
+        }
+        for op in &content_stream.operators {
+            self.apply_operator(op)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the stream `frame` entered, giving the caller back its state, and releases
+    /// its admission even when restoring fails.
+    fn exit_content_stream(&mut self, frame: ContentStreamFrame) -> Result<(), PdfCanvasError> {
+        self.pending_text_clip = frame.outer_text_clip;
+        self.restore_floor = frame.outer_restore_floor;
+        if let (Some(filter), Some(scope)) = (&mut self.optional_content, frame.marked_content) {
+            filter.exit_stream(scope);
+        }
+        let result = self.restore_to(frame.saved_depth);
+        self.content_stream_render_state.exit(frame.invocation);
+        result
     }
 
     /// Restores saved graphics states until `depth` states remain saved.
