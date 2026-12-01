@@ -343,53 +343,40 @@ impl<'loader> ObjectLoader<'loader> {
         bound: StreamBound,
         queue: &mut ObjectLoadQueue,
     ) -> Result<(), PdfReaderError> {
-        match self.load_object(byte_offset, bound) {
-            Ok(Some(object_number)) => {
-                queue.mark_available(object_number);
-                Ok(())
+        let (identifier, object) = match self.parse_object(byte_offset, bound) {
+            Ok(parsed) => parsed,
+            Err(ParserError::ObjectError(ObjectError::FailedResolveObjectReference {
+                obj_num,
+            })) => {
+                queue.defer(byte_offset, obj_num);
+                return Ok(());
             }
-            Ok(None) => Ok(()),
-            Err(error) => self.handle_normal_object_error(byte_offset, error, queue),
+            Err(error) => {
+                self.diagnostics.push(PdfReadDiagnostic::new(
+                    PdfReadDiagnosticKind::ObjectParse,
+                    Some(byte_offset),
+                    None,
+                    error,
+                ));
+                return Ok(());
+            }
+        };
+        if let Some(object_number) = self.insert_object(byte_offset, identifier, object)? {
+            queue.mark_available(object_number);
         }
-    }
-
-    /// Applies retry, diagnostic, and fatal-error policy to a normal-object failure.
-    fn handle_normal_object_error(
-        &mut self,
-        byte_offset: usize,
-        error: PdfReaderError,
-        queue: &mut ObjectLoadQueue,
-    ) -> Result<(), PdfReaderError> {
-        if let Some(dependency) = error.unresolved_object_number() {
-            queue.defer(byte_offset, dependency);
-            return Ok(());
-        }
-        if !error.is_recoverable_optional_object_error() {
-            return Err(error);
-        }
-
-        self.diagnostics.push(PdfReadDiagnostic::new(
-            PdfReadDiagnosticKind::ObjectParse,
-            Some(byte_offset),
-            None,
-            error,
-        ));
         Ok(())
     }
 
-    /// Parses, decrypts, and inserts one normal indirect object.
+    /// Parses one normal indirect object at `byte_offset`.
     ///
-    /// The returned object number is used to wake dependent work. `None` means
-    /// that parsing was intentionally skipped after a recoverable decryption
-    /// failure or that the parsed value did not insert an addressable object.
-    fn load_object(
-        &mut self,
+    /// A stream whose indirect `/Length` is not loaded yet fails with
+    /// [`ObjectError::FailedResolveObjectReference`] naming that object.
+    fn parse_object(
+        &self,
         byte_offset: usize,
         bound: StreamBound,
-    ) -> Result<Option<usize>, PdfReaderError> {
-        let mut parser = PdfParser::from(self.input.as_ref())
-            .at_offset(byte_offset)
-            .map_err(PdfReaderError::from)?;
+    ) -> Result<(ObjectId, ObjectVariant), ParserError> {
+        let mut parser = PdfParser::from(self.input.as_ref()).at_offset(byte_offset)?;
         let identifier = parser.parse_indirect_object_id().ok_or(
             ParserError::ExpectedIndirectObjectDeclaration {
                 position: byte_offset,
@@ -406,7 +393,20 @@ impl<'loader> ObjectLoader<'loader> {
                 header.into_stream_in(self.input, body)?
             }
         };
+        Ok((identifier, object))
+    }
 
+    /// Decrypts and inserts one parsed normal indirect object.
+    ///
+    /// The returned object number is used to wake dependent work. `None` means
+    /// that the object was dropped after a recoverable decryption failure or that
+    /// the parsed value did not insert an addressable object.
+    fn insert_object(
+        &mut self,
+        byte_offset: usize,
+        identifier: ObjectId,
+        object: ObjectVariant,
+    ) -> Result<Option<usize>, PdfReaderError> {
         let Some(object) = self.decrypt(byte_offset, identifier, object) else {
             return Ok(None);
         };
