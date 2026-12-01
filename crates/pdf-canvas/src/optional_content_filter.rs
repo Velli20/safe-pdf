@@ -12,6 +12,18 @@ pub(crate) struct OptionalContentFilter<'a> {
     depth: usize,
     /// Depth of the outermost open sequence that hides its content.
     hidden_from: Option<usize>,
+    /// Number of open sequences that belong to the streams around the current one; an
+    /// `EMC` in the current stream cannot close them.
+    floor: usize,
+}
+
+/// The marked-content nesting of the stream that drew a nested content stream, restored
+/// when that nested stream ends.
+pub(crate) struct MarkedContentScope {
+    /// Number of sequences open when the nested stream started.
+    depth: usize,
+    /// The floor of the stream that drew the nested stream.
+    floor: usize,
 }
 
 impl<'a> OptionalContentFilter<'a> {
@@ -24,16 +36,13 @@ impl<'a> OptionalContentFilter<'a> {
             state,
             depth: 0,
             hidden_from: None,
+            floor: 0,
         }
     }
 
     /// Returns a filter over the same state with no open sequences, for a nested canvas.
     pub(crate) fn restarted(&self) -> Self {
-        Self {
-            state: self.state,
-            depth: 0,
-            hidden_from: None,
-        }
+        Self::new(self.state)
     }
 
     /// Opens a marked-content sequence tagged `tag`.
@@ -54,8 +63,12 @@ impl<'a> OptionalContentFilter<'a> {
         }
     }
 
-    /// Closes the innermost open sequence; an unbalanced close is ignored.
+    /// Closes the innermost open sequence; an unbalanced close, including one that would
+    /// close a sequence opened by an enclosing stream, is ignored.
     pub(crate) fn end(&mut self) {
+        if self.depth <= self.floor {
+            return;
+        }
         if self.hidden_from == Some(self.depth) {
             self.hidden_from = None;
         }
@@ -67,19 +80,27 @@ impl<'a> OptionalContentFilter<'a> {
         self.hidden_from.is_some()
     }
 
-    /// Returns the number of open sequences.
-    pub(crate) fn depth(&self) -> usize {
-        self.depth
+    /// Starts a nested content stream, whose `EMC` operators cannot close the sequences
+    /// open now.
+    pub(crate) fn enter_stream(&mut self) -> MarkedContentScope {
+        let scope = MarkedContentScope {
+            depth: self.depth,
+            floor: self.floor,
+        };
+        self.floor = self.depth;
+        scope
     }
 
-    /// Closes the sequences opened beyond `depth`, such as those a content stream left open.
-    pub(crate) fn close_to(&mut self, depth: usize) {
+    /// Ends the nested content stream started by [`Self::enter_stream`], closing the
+    /// sequences it left open, since marked-content sequences cannot span streams.
+    pub(crate) fn exit_stream(&mut self, scope: MarkedContentScope) {
         if self
             .hidden_from
-            .is_some_and(|hidden_from| hidden_from > depth)
+            .is_some_and(|hidden_from| hidden_from > scope.depth)
         {
             self.hidden_from = None;
         }
-        self.depth = self.depth.min(depth);
+        self.depth = self.depth.min(scope.depth);
+        self.floor = scope.floor;
     }
 }
