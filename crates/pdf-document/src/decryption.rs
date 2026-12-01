@@ -143,6 +143,24 @@ impl DocumentDecryptor {
         }
     }
 
+    /// Returns whether PDF encryption rules exempt this stream from decryption.
+    fn skips_stream(&self, dictionary: &Dictionary) -> bool {
+        // `/Type` is a PDF Name. Names are never encrypted, so they can be compared before
+        // decryption; a string of another kind is still ciphertext here and must not match.
+        match dictionary.get(b"Type") {
+            Some(ObjectVariant::String(name))
+                if name.kind() == pdf_object_reader::string_kind::StringKind::Name =>
+            {
+                match name.as_bytes() {
+                    b"XRef" => true,
+                    b"Metadata" => !self.encrypt_metadata,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Decrypts stream data for a specific object.
     ///
     /// # Arguments
@@ -176,7 +194,7 @@ impl DocumentDecryptor {
         &self,
         stream: StreamObject,
     ) -> Result<StreamObject, DecryptionError> {
-        if should_skip_stream_decryption(&stream.dictionary, self.encrypt_metadata) {
+        if self.skips_stream(&stream.dictionary) {
             return Ok(stream);
         }
 
@@ -326,21 +344,16 @@ impl DocumentDecryptor {
 /// Returns whether a dictionary represents a signature whose `/Contents` is not encrypted.
 fn is_signature_dictionary(dictionary: &Dictionary) -> bool {
     const SIGNATURE_KEYS: [&[u8]; 2] = [b"Type", b"FT"];
+    // `/Type` and `/FT` are PDF Names. Names are never encrypted, so they can be compared
+    // before decryption; a string of another kind is still ciphertext here and must not match.
     SIGNATURE_KEYS.into_iter().any(|key| {
         matches!(
             dictionary.get(key),
-            Some(ObjectVariant::String(value)) if value.as_bytes() == b"Sig"
+            Some(ObjectVariant::String(value))
+                if value.kind() == pdf_object_reader::string_kind::StringKind::Name
+                    && value.as_bytes() == b"Sig"
         )
     })
-}
-
-/// Returns whether PDF encryption rules exempt this stream from decryption.
-fn should_skip_stream_decryption(dictionary: &Dictionary, encrypt_metadata: bool) -> bool {
-    match dictionary.get(b"Type") {
-        Some(ObjectVariant::String(name)) if name.as_bytes() == b"XRef" => true,
-        Some(ObjectVariant::String(name)) if name.as_bytes() == b"Metadata" => !encrypt_metadata,
-        _ => false,
-    }
 }
 
 #[cfg(test)]
