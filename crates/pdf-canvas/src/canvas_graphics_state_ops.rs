@@ -1,47 +1,12 @@
 //! PDF graphics-state selection and save/restore operators.
 use std::sync::Arc;
 
-use pdf_graphics::{DashPattern, LineCap, LineJoin, transform::Transform};
+use pdf_graphics::DashPattern;
 use pdf_resources::{external_graphics_state::ExternalGraphicsStateKey, resource::Resource};
 
 use crate::{canvas_backend::CanvasBackend, error::PdfCanvasError, pdf_canvas::PdfCanvas};
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
-    /// Concatenates the supplied matrix with the current PDF transformation.
-    pub(crate) fn concat_matrix(&mut self, transform: &Transform) -> Result<(), PdfCanvasError> {
-        // PDF 'cm' operator: update the current transformation matrix (CTM) by
-        // concatenating the provided matrix [a b c d e f] onto the current CTM.
-        //
-        // With our `Transform` convention, `post_concat` performs a post-multiply:
-        //   CTM_new = CTM_old × M_incoming
-        self.state.transform.post_concat(transform);
-        Ok(())
-    }
-
-    /// Updates the width used for subsequent path strokes.
-    pub(crate) fn set_line_width(&mut self, width: f32) -> Result<(), PdfCanvasError> {
-        self.state.paint.line_width = width;
-        Ok(())
-    }
-
-    /// Updates the end-cap style used for subsequent path strokes.
-    pub(crate) fn set_line_cap(&mut self, cap_style: LineCap) -> Result<(), PdfCanvasError> {
-        self.state.paint.line_cap = cap_style;
-        Ok(())
-    }
-
-    /// Updates the corner-join style used for subsequent path strokes.
-    pub(crate) fn set_line_join(&mut self, line_join: LineJoin) -> Result<(), PdfCanvasError> {
-        self.state.paint.line_join = line_join;
-        Ok(())
-    }
-
-    /// Updates the maximum miter length relative to stroke width.
-    pub(crate) fn set_miter_limit(&mut self, miter_limit: f32) -> Result<(), PdfCanvasError> {
-        self.state.paint.miter_limit = miter_limit;
-        Ok(())
-    }
-
     /// Validates and stores dash intervals and their starting phase.
     pub(crate) fn set_dash_pattern(
         &mut self,
@@ -116,10 +81,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                     }
                 }
                 ExternalGraphicsStateKey::StrokingAlpha(alpha) => {
-                    self.set_stroking_alpha(*alpha)?;
+                    self.state.paint.set_stroke_alpha(*alpha);
                 }
                 ExternalGraphicsStateKey::NonStrokingAlpha(alpha) => {
-                    self.set_non_stroking_alpha(*alpha)?;
+                    self.state.paint.set_fill_alpha(*alpha);
                 }
                 ExternalGraphicsStateKey::Transfer(transfer) => {
                     self.state.transfer = transfer.clone();

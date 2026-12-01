@@ -171,7 +171,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// An image's own `/SMask` overrides the soft mask in the graphics state, so such an
     /// image is painted with only its own mask.
     fn render_image_xobject(&mut self, xobject: &Arc<ImageXObject>) -> Result<(), PdfCanvasError> {
-        let Some(image) = self.decode_image_xobject(xobject)? else {
+        let Some(image) = self.image_cache.get_or_decode(xobject)? else {
             return Ok(());
         };
         if xobject.has_soft_mask() {
