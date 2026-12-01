@@ -3,7 +3,7 @@ use bytes::Bytes;
 use crate::catalog::Catalog;
 use crate::diagnostic::PdfReadDiagnostic;
 use crate::document::PdfDocument;
-use crate::encrypt_objects::EncryptObjectLoader;
+use crate::encrypt_objects::EncryptObjectSource;
 use crate::encryption_context::EncryptionContext;
 use crate::error::PdfReaderError;
 use crate::object_loader::ObjectLoader;
@@ -39,7 +39,7 @@ impl PdfReader {
         let mut diagnostics = Vec::new();
         let encryption = EncryptionContext::from_trailer(
             &mut trailer,
-            &EncryptObjectLoader::new(&entries, &input),
+            &EncryptObjectSource::new(&entries, &input),
             password,
             &mut diagnostics,
         )?;

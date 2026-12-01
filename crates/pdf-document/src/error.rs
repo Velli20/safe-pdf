@@ -58,27 +58,6 @@ impl PdfReaderError {
             error => Self::DecryptionSetup(error.to_string()),
         }
     }
-
-    pub(crate) fn is_recoverable_optional_object_error(&self) -> bool {
-        match self {
-            Self::ParserError(_) => true,
-            Self::ObjectError(error) => matches!(error.error(), ObjectError::DecompressionError(_)),
-            _ => false,
-        }
-    }
-
-    /// Returns the missing object number when an object failure can be retried later.
-    pub(crate) fn unresolved_object_number(&self) -> Option<usize> {
-        match self {
-            PdfReaderError::ParserError(error) => match error.error() {
-                ParserError::ObjectError(ObjectError::FailedResolveObjectReference { obj_num }) => {
-                    Some(*obj_num)
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
 }
 
 impl From<pdf_object_reader::ObjectReadError> for PdfReaderError {

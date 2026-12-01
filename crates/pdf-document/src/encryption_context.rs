@@ -5,13 +5,13 @@
 //! any other object, because every later object may need decrypting.
 
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_id::ObjectId,
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, object_id::ObjectId,
     object_variant::ObjectVariant, pdf_string::PdfString, trailer::Trailer,
 };
 
 use crate::decryption::{DecryptionError, DocumentDecryptor};
 use crate::diagnostic::PdfReadDiagnostic;
-use crate::encrypt_objects::EncryptObjectLoader;
+use crate::encrypt_objects::EncryptObjectSource;
 use crate::error::PdfReaderError;
 
 /// Decrypts the objects of a document whose streams or strings are encrypted.
@@ -29,7 +29,7 @@ impl EncryptionContext {
     /// including when a malformed encryption dictionary was reported and ignored.
     pub(crate) fn from_trailer(
         trailer: &mut Trailer,
-        loader: &EncryptObjectLoader,
+        source: &EncryptObjectSource,
         password: Option<&[u8]>,
         diagnostics: &mut Vec<PdfReadDiagnostic>,
     ) -> Result<Option<Self>, PdfReaderError> {
@@ -40,14 +40,15 @@ impl EncryptionContext {
             ObjectVariant::Reference(identifier) => Some(*identifier),
             _ => None,
         };
-        let Some(encryption) = loader.load_dictionary(encrypt, dictionary, diagnostics)? else {
+        let Some(encryption) = source.load_dictionary(encrypt, diagnostics)? else {
             return Ok(None);
         };
         if encryption.leaves_streams_and_strings_unencrypted() {
             return Ok(None);
         }
 
-        let document_id = loader.required::<DocumentId>(&trailer.dictionary, b"ID")?;
+        let document_id =
+            ObjectReader::new(source).required::<DocumentId>(&trailer.dictionary, b"ID")?;
         let decryptor = DocumentDecryptor::new(
             &encryption,
             document_id.0.as_bytes(),
