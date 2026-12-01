@@ -128,12 +128,13 @@ impl Function {
     /// Returns the inputs where the function may change abruptly, in increasing order.
     ///
     /// These are the `/Bounds` of a stitching function, where one sub-function hands
-    /// over to the next. Other function types return an empty slice.
-    pub fn breakpoints(&self) -> &[f32] {
+    /// over to the next, together with the breakpoints of nested stitching functions
+    /// mapped into this function's domain. Other function types return none.
+    pub fn breakpoints(&self) -> Vec<f32> {
         match self {
-            Function::Stitching(function) => function.bounds(),
+            Function::Stitching(function) => function.breakpoints(),
             Function::Sampled(_) | Function::Exponential(_) | Function::PostScriptCalculator(_) => {
-                &[]
+                Vec::new()
             }
         }
     }

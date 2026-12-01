@@ -62,7 +62,7 @@ impl ColorStops {
         // Malformed /Bounds may be out of order; breakpoints behind the last one are
         // skipped so the positions stay sorted.
         let mut last = 0.0;
-        for &b in breakpoints {
+        for &b in &breakpoints {
             let Some(t) = domain
                 .normalize(b)
                 .filter(|_| domain.min < b && b < domain.max)
