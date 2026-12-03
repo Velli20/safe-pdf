@@ -41,6 +41,12 @@ pub enum ShadingSource {
         end: Point,
         /// Radius of the circle painted with the last stop.
         end_radius: f32,
+        /// Whether circles before the start and past the end are painted.
+        ///
+        /// Each point takes the circle with the largest parameter inside this domain,
+        /// so a non-extended end can expose a smaller circle that a larger one past the
+        /// end would otherwise hide.
+        extend: [bool; 2],
         /// The colors between both circles.
         stops: ColorStops,
     },
@@ -65,9 +71,10 @@ impl ShadingPaint {
     }
 
     /// Builds a validated radial-gradient paint with clamped colors from
-    /// `[x0, y0, r0, x1, y1, r1]`.
+    /// `[x0, y0, r0, x1, y1, r1]`, painting past each end that `extend` marks.
     pub fn radial_gradient(
         [x0, y0, start_radius, x1, y1, end_radius]: [f32; 6],
+        extend: [bool; 2],
         stops: &ColorStops,
         transform: Transform,
     ) -> Result<Self, ImageRasterError> {
@@ -76,6 +83,7 @@ impl ShadingPaint {
             start_radius,
             end: Point::new(x1, y1),
             end_radius,
+            extend,
             stops: stops.clamped(),
         };
         source.into_paint(transform)
@@ -153,6 +161,7 @@ impl ShadingSource {
                 end,
                 end_radius,
                 stops,
+                ..
             } => {
                 if *start_radius < 0.0
                     || *end_radius < 0.0
@@ -200,6 +209,7 @@ impl Shading {
             )?,
             Self::Radial { coords, gradient } => ShadingPaint::radial_gradient(
                 *coords,
+                gradient.extend,
                 &gradient.bounded_stops(use_background),
                 *transform,
             )?,
