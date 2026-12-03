@@ -2,7 +2,10 @@
 use std::sync::Arc;
 
 use pdf_graphics::DashPattern;
-use pdf_resources::{external_graphics_state::ExternalGraphicsStateKey, resource::Resource};
+use pdf_resources::{
+    external_graphics_state::{ExternalGraphicsStateFont, SoftMaskSelection},
+    resource::Resource,
+};
 
 use crate::{canvas_backend::CanvasBackend, error::PdfCanvasError, pdf_canvas::PdfCanvas};
 
@@ -29,67 +32,86 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             .clone()
             .ok_or(PdfCanvasError::PageResourcesMissing)?;
 
-        let Some(states) = resources.external_graphics_state(dict_name) else {
+        let Some(state) = resources.external_graphics_state(dict_name) else {
             // If the specified `ExtGState` is not found, the ignored parameters should not cause an error.
             return Ok(());
         };
 
-        for state in &states.params {
-            match state {
-                ExternalGraphicsStateKey::LineWidth(width) => self.state.paint.line_width = *width,
-                ExternalGraphicsStateKey::LineCap(cap) => {
-                    self.state.paint.line_cap = *cap;
-                }
-                ExternalGraphicsStateKey::LineJoin(join) => {
-                    self.state.paint.line_join = *join;
-                }
-                ExternalGraphicsStateKey::MiterLimit(miter) => {
-                    self.state.paint.miter_limit = *miter;
-                }
-                ExternalGraphicsStateKey::DashPattern(dash_pattern) => {
-                    self.state.paint.dash_pattern = Some(Arc::clone(dash_pattern));
-                }
-                ExternalGraphicsStateKey::Font(font, font_size) => {
-                    let resource = font.get()?;
-                    if let Resource::Font { font, resources } = resource.as_ref() {
-                        let handle = self.load_pdf_font(font)?;
-                        self.state.text_state.font = Some(handle);
-                        if let Some(resources) = resources {
-                            self.state.text_state.resources = Some(resources.get()?);
-                        }
-                    } else {
-                        return Err(PdfCanvasError::UnsupportedFeature(
-                            "ExtGState: Font resource is not a font".into(),
-                        ));
-                    }
+        let paint = &mut self.state.paint;
+        if let Some(width) = state.line_width {
+            paint.line_width = width;
+        }
+        if let Some(cap) = state.line_cap {
+            paint.line_cap = cap;
+        }
+        if let Some(join) = state.line_join {
+            paint.line_join = join;
+        }
+        if let Some(miter) = state.miter_limit {
+            paint.miter_limit = miter;
+        }
+        if let Some(dash_pattern) = &state.dash_pattern {
+            paint.dash_pattern = Some(Arc::clone(dash_pattern));
+        }
+        if let Some(mode) = state.blend_mode {
+            paint.blend_mode = Some(mode);
+        }
+        if let Some(alpha) = state.stroking_alpha {
+            paint.set_stroke_alpha(alpha);
+        }
+        if let Some(alpha) = state.non_stroking_alpha {
+            paint.set_fill_alpha(alpha);
+        }
+        if let Some(transfer) = &state.transfer {
+            self.state.transfer = transfer.tables.clone();
+        }
+        if let Some(font) = &state.font {
+            self.select_graphics_state_font(font)?;
+        }
+        if let Some(soft_mask) = &state.soft_mask {
+            self.select_graphics_state_soft_mask(soft_mask)?;
+        }
+        Ok(())
+    }
 
-                    self.state.text_state.style.font_size = *font_size;
-                }
-                ExternalGraphicsStateKey::BlendMode(mode) => {
-                    self.state.paint.blend_mode = Some(*mode);
-                }
-                ExternalGraphicsStateKey::SoftMask(smask) => {
-                    // Handle the `/SMask` entry from an `ExtGState` dictionary.
-                    if let Some(smask) = smask.as_ref() {
-                        let smask = smask.get()?;
-                        // An unusable mask leaves the current one in effect.
-                        if let Some(layer) = self.soft_mask_layer(&smask)? {
-                            self.state.soft_mask = Some(layer);
-                        }
-                    } else {
-                        self.state.soft_mask = None;
-                    }
-                }
-                ExternalGraphicsStateKey::StrokingAlpha(alpha) => {
-                    self.state.paint.set_stroke_alpha(*alpha);
-                }
-                ExternalGraphicsStateKey::NonStrokingAlpha(alpha) => {
-                    self.state.paint.set_fill_alpha(*alpha);
-                }
-                ExternalGraphicsStateKey::Transfer(transfer) => {
-                    self.state.transfer = transfer.clone();
+    /// Selects the font and size of an `ExtGState` `/Font` entry.
+    fn select_graphics_state_font(
+        &mut self,
+        font: &ExternalGraphicsStateFont,
+    ) -> Result<(), PdfCanvasError> {
+        let resource = font.font.get()?;
+        let Resource::Font {
+            font: pdf_font,
+            resources,
+        } = resource.as_ref()
+        else {
+            return Err(PdfCanvasError::UnsupportedFeature(
+                "ExtGState: Font resource is not a font".into(),
+            ));
+        };
+        let handle = self.load_pdf_font(pdf_font)?;
+        self.state.text_state.font = Some(handle);
+        if let Some(resources) = resources {
+            self.state.text_state.resources = Some(resources.get()?);
+        }
+        self.state.text_state.style.font_size = font.size;
+        Ok(())
+    }
+
+    /// Selects or removes the soft mask of an `ExtGState` `/SMask` entry, preparing its
+    /// recording. An unusable mask leaves the current one in effect.
+    fn select_graphics_state_soft_mask(
+        &mut self,
+        soft_mask: &SoftMaskSelection,
+    ) -> Result<(), PdfCanvasError> {
+        match soft_mask {
+            SoftMaskSelection::Mask(mask) => {
+                let mask = mask.get()?;
+                if let Some(layer) = self.soft_mask_layer(&mask)? {
+                    self.state.soft_mask = Some(layer);
                 }
             }
+            SoftMaskSelection::Remove => self.state.soft_mask = None,
         }
         Ok(())
     }

@@ -13,7 +13,7 @@ use pdf_graphics::{
 };
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_resources::{
-    external_graphics_state::{ExternalGraphicsState, ExternalGraphicsStateKey},
+    external_graphics_state::{ExternalGraphicsState, SoftMaskSelection},
     form::{FormXObject, TransparencyGroup},
     resource::Resource,
     resources::Resources,
@@ -37,13 +37,11 @@ fn render(
     Ok(recording)
 }
 
-fn graphics_state_resource(params: Vec<ExternalGraphicsStateKey>) -> Resources {
+fn graphics_state_resource(state: ExternalGraphicsState) -> Resources {
     Resources {
         ext_g_states: HashMap::from([(
             PdfName::from(b"GS0"),
-            Resource::ExternalGraphicsState(pdf_object_reader::ObjectHandle::from(
-                ExternalGraphicsState { params },
-            )),
+            Resource::ExternalGraphicsState(pdf_object_reader::ObjectHandle::from(state)),
         )]),
         ..Default::default()
     }
@@ -63,13 +61,14 @@ fn unmatched_restore_graphics_state_is_ignored() {
 
 #[test]
 fn external_graphics_state_dash_pattern_is_used_for_strokes() {
-    let resources = Arc::new(graphics_state_resource(vec![
-        ExternalGraphicsStateKey::DashPattern(Arc::new(
+    let resources = Arc::new(graphics_state_resource(ExternalGraphicsState {
+        dash_pattern: Some(Arc::new(
             DashPattern::new(vec![3.0, 1.0], 2.0)
                 .expect("dash pattern should be valid")
                 .expect("dash pattern should be present"),
         )),
-    ]));
+        ..Default::default()
+    }));
     let stream = content_stream(b"/GS0 gs 0 0 m 10 0 l S");
 
     let recording = render(&stream, &resources).expect("content stream should render");
@@ -100,14 +99,17 @@ fn soft_mask_form_with_zero_area_bbox_is_ignored() {
         content_stream: ContentStream::default(),
         group: None,
     };
-    let resources = Arc::new(graphics_state_resource(vec![
-        ExternalGraphicsStateKey::SoftMask(Some(pdf_object_reader::ObjectHandle::from(SoftMask {
-            mask_type: MaskMode::Alpha,
-            transfer: None,
-            backdrop: None,
-            shape: form.into(),
-        }))),
-    ]));
+    let resources = Arc::new(graphics_state_resource(ExternalGraphicsState {
+        soft_mask: Some(SoftMaskSelection::Mask(
+            pdf_object_reader::ObjectHandle::from(SoftMask {
+                mask_type: MaskMode::Alpha,
+                transfer: None,
+                backdrop: None,
+                shape: form.into(),
+            }),
+        )),
+        ..Default::default()
+    }));
     let stream = content_stream(b"/GS0 gs");
 
     let recording = render(&stream, &resources).expect("zero-area soft mask should be ignored");
@@ -134,19 +136,25 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
         bbox: None,
         matrix: Transform::default(),
         resources: Some(pdf_object_reader::ObjectHandle::from(
-            graphics_state_resource(vec![ExternalGraphicsStateKey::SoftMask(None)]),
+            graphics_state_resource(ExternalGraphicsState {
+                soft_mask: Some(SoftMaskSelection::Remove),
+                ..Default::default()
+            }),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f 5 5 5 5 re f"),
         group: Some(TransparencyGroup { isolated: false }),
     };
-    let mut resources = graphics_state_resource(vec![ExternalGraphicsStateKey::SoftMask(Some(
-        pdf_object_reader::ObjectHandle::from(SoftMask {
-            mask_type: MaskMode::Alpha,
-            transfer: None,
-            backdrop: None,
-            shape: mask_group.into(),
-        }),
-    ))]);
+    let mut resources = graphics_state_resource(ExternalGraphicsState {
+        soft_mask: Some(SoftMaskSelection::Mask(
+            pdf_object_reader::ObjectHandle::from(SoftMask {
+                mask_type: MaskMode::Alpha,
+                transfer: None,
+                backdrop: None,
+                shape: mask_group.into(),
+            }),
+        )),
+        ..Default::default()
+    });
     resources.xobjects = HashMap::from([(
         PdfName::from(b"Fm0"),
         pdf_object_reader::ObjectHandle::from(Resource::from(group)),
@@ -176,14 +184,17 @@ fn luminosity_soft_mask_backdrop_covers_the_area_outside_the_group() {
         content_stream: content_stream(b"0 g 0 0 10 10 re f"),
         group: Some(TransparencyGroup { isolated: false }),
     };
-    let resources = Arc::new(graphics_state_resource(vec![
-        ExternalGraphicsStateKey::SoftMask(Some(pdf_object_reader::ObjectHandle::from(SoftMask {
-            mask_type: MaskMode::Luminosity,
-            transfer: None,
-            backdrop: Some(Color::from_rgb(1.0, 1.0, 1.0)),
-            shape: mask_group.into(),
-        }))),
-    ]));
+    let resources = Arc::new(graphics_state_resource(ExternalGraphicsState {
+        soft_mask: Some(SoftMaskSelection::Mask(
+            pdf_object_reader::ObjectHandle::from(SoftMask {
+                mask_type: MaskMode::Luminosity,
+                transfer: None,
+                backdrop: Some(Color::from_rgb(1.0, 1.0, 1.0)),
+                shape: mask_group.into(),
+            }),
+        )),
+        ..Default::default()
+    }));
     let stream = content_stream(b"/GS0 gs 0 0 100 100 re f");
 
     let recording = render(&stream, &resources).expect("masked fill should render");
@@ -206,18 +217,20 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
         bbox: None,
         matrix: Transform::default(),
         resources: Some(pdf_object_reader::ObjectHandle::from(
-            graphics_state_resource(vec![
-                ExternalGraphicsStateKey::NonStrokingAlpha(AlphaConstant::new(1.0)),
-                ExternalGraphicsStateKey::BlendMode(BlendMode::Normal),
-            ]),
+            graphics_state_resource(ExternalGraphicsState {
+                non_stroking_alpha: Some(AlphaConstant::new(1.0)),
+                blend_mode: Some(BlendMode::Normal),
+                ..Default::default()
+            }),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
         group: Some(TransparencyGroup { isolated: false }),
     };
-    let mut resources = graphics_state_resource(vec![
-        ExternalGraphicsStateKey::NonStrokingAlpha(AlphaConstant::new(0.5)),
-        ExternalGraphicsStateKey::BlendMode(BlendMode::Screen),
-    ]);
+    let mut resources = graphics_state_resource(ExternalGraphicsState {
+        non_stroking_alpha: Some(AlphaConstant::new(0.5)),
+        blend_mode: Some(BlendMode::Screen),
+        ..Default::default()
+    });
     resources.xobjects = HashMap::from([(
         PdfName::from(b"Fm0"),
         pdf_object_reader::ObjectHandle::from(Resource::from(group)),
@@ -240,14 +253,15 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
         bbox: None,
         matrix: Transform::default(),
         resources: Some(pdf_object_reader::ObjectHandle::from(
-            graphics_state_resource(vec![ExternalGraphicsStateKey::BlendMode(
-                BlendMode::SoftLight,
-            )]),
+            graphics_state_resource(ExternalGraphicsState {
+                blend_mode: Some(BlendMode::SoftLight),
+                ..Default::default()
+            }),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
         group: Some(TransparencyGroup { isolated: true }),
     };
-    let mut resources = graphics_state_resource(Vec::new());
+    let mut resources = graphics_state_resource(ExternalGraphicsState::default());
     resources.xobjects = HashMap::from([(
         PdfName::from(b"Fm0"),
         pdf_object_reader::ObjectHandle::from(Resource::from(group)),
@@ -264,9 +278,10 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
 #[test]
 fn fill_and_stroke_with_translucent_stroke_knocks_out_the_fill() {
     // `B` paints like a knockout group: the 75% stroke replaces the fill beneath it.
-    let resources = graphics_state_resource(vec![ExternalGraphicsStateKey::StrokingAlpha(
-        AlphaConstant::new(0.75),
-    )]);
+    let resources = graphics_state_resource(ExternalGraphicsState {
+        stroking_alpha: Some(AlphaConstant::new(0.75)),
+        ..Default::default()
+    });
     let stream = content_stream(b"/GS0 gs 0 0 5 5 re B");
 
     let recording = render(&stream, &Arc::new(resources)).expect("path should render");
