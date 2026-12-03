@@ -2,8 +2,7 @@ use crate::{error::PdfPagesError, resource::Resource};
 use pdf_graphics::{Image, PixelFormat};
 use pdf_image::{PdfImage, PdfImageError};
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
-    pdf_name::PdfName,
+    FromPdfObject, NameOr, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
 use std::sync::Arc;
 
@@ -141,19 +140,12 @@ struct SoftMaskImage(Option<Arc<ImageXObject>>);
 
 impl FromPdfObject for SoftMaskImage {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let mut context = context.dictionary()?;
-        if !context.contains(b"SMask")
-            || context
-                .lenient::<PdfName>(b"SMask")
-                .is_some_and(|name| name.as_bytes() == b"None")
-        {
-            return Ok(Self(None));
-        }
-        match context.required::<Resource>(b"SMask") {
-            Ok(Resource::Image(image)) => Ok(Self(Some(image))),
-            Ok(Resource::UnavailableImage) => Ok(Self(None)),
+        match context.dictionary()?.optional::<NameOr<Resource>>(b"SMask") {
+            Ok(None | Some(NameOr::Value(Resource::UnavailableImage))) => Ok(Self(None)),
+            Ok(Some(NameOr::Name(name))) if name.as_bytes() == b"None" => Ok(Self(None)),
+            Ok(Some(NameOr::Value(Resource::Image(image)))) => Ok(Self(Some(image))),
             Err(error) if error.is_cyclic_reference() => Ok(Self(None)),
-            Ok(_) => Err(PdfPagesError::from(PdfImageError::InvalidSoftMaskXObject).into()),
+            Ok(Some(_)) => Err(PdfPagesError::from(PdfImageError::InvalidSoftMaskXObject).into()),
             Err(error) => Err(error),
         }
     }

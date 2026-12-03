@@ -1,6 +1,5 @@
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult,
-    object_variant::ObjectVariant,
+    FromPdfObject, NameOr, ObjectAccess, ObjectContext, ObjectHandle, ReadResult,
 };
 
 use crate::{
@@ -146,10 +145,10 @@ struct SoftMaskEntry(Option<ObjectHandle<SoftMask>>);
 
 impl FromPdfObject for SoftMaskEntry {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object() {
-            ObjectVariant::Dictionary(_) => Ok(Self(Some(context.shared()?))),
-            ObjectVariant::String(name) if name.as_bytes() == b"None" => Ok(Self(None)),
-            _ => Err(PdfPagesError::InvalidExtGStateSoftMask.into()),
+        match context.decode::<NameOr<ObjectHandle<SoftMask>>>()? {
+            NameOr::Value(mask) => Ok(Self(Some(mask))),
+            NameOr::Name(name) if name.as_bytes() == b"None" => Ok(Self(None)),
+            NameOr::Name(_) => Err(PdfPagesError::InvalidExtGStateSoftMask.into()),
         }
     }
 }
