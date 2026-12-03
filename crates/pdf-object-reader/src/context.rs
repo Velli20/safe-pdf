@@ -563,27 +563,6 @@ impl<'read, A: ObjectAccess + ?Sized> ArrayContext<'read, A> {
         }
         Ok(values)
     }
-
-    /// Narrows the context to the last `count` elements, for operand stacks whose consumer
-    /// takes its arguments from the top and ignores any below them.
-    ///
-    /// Reports an invalid length when fewer than `count` elements exist.
-    #[inline]
-    pub fn last(&mut self, count: usize) -> ReadResult<ArrayContext<'_, A>> {
-        let array = self
-            .array
-            .len()
-            .checked_sub(count)
-            .and_then(|start| self.array.get(start..))
-            .ok_or(crate::object_error::ObjectError::InvalidArrayLength {
-                expected: count,
-                found: self.array.len(),
-            })?;
-        Ok(ArrayContext {
-            array,
-            access: &mut *self.access,
-        })
-    }
 }
 
 /// Exposes a stream's metadata and bytes without applying filters.
