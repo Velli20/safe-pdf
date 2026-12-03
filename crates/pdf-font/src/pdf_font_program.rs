@@ -58,9 +58,11 @@ pub(crate) struct TrueTypeProgram(FontSource);
 /// CIDFontType0 program read from a FontDescriptor: CFF from FontFile3, or otherwise a classic
 /// Type 1 program from FontFile, whose glyph indices CIDs address directly.
 pub(crate) struct CidType0Program(FontSource);
-/// Simple-font CFF stream, either bare CFF or an OpenType container.
+/// Simple-font CFF stream, either bare CFF or an OpenType container. Data carrying the `OTTO`
+/// signature is an OpenType container whatever its `/Subtype` declares.
 struct SimpleCffProgram(FontSource);
-/// CID-keyed CFF stream, either bare CFF or an OpenType container.
+/// CID-keyed CFF stream, either bare CFF or an OpenType container. Data carrying the `OTTO`
+/// signature is an OpenType container whatever its `/Subtype` declares.
 struct CidCffProgram(FontSource);
 /// Raw Type 1 stream.
 struct RawType1Program(FontSource);
@@ -156,19 +158,24 @@ impl FromPdfObject for RawTrueTypeProgram {
 impl FromPdfObject for SimpleCffProgram {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.stream()?;
+        let data = context.stream().shared_data();
         let subtype = context.dictionary().optional::<PdfName>(b"Subtype")?;
-        let format = match subtype.as_deref().unwrap_or(b"OpenType") {
-            b"Type1C" | b"CIDFontType0C" => FontProgramFormat::Cff,
-            b"OpenType" => FontProgramFormat::OpenTypeCff,
-            other => {
-                return Err(FontError::UnsupportedFontSubtype {
-                    subtype: String::from_utf8_lossy(other).into_owned(),
+        let format = if data.starts_with(b"OTTO") {
+            FontProgramFormat::OpenTypeCff
+        } else {
+            match subtype.as_deref().unwrap_or(b"OpenType") {
+                b"Type1C" | b"CIDFontType0C" => FontProgramFormat::Cff,
+                b"OpenType" => FontProgramFormat::OpenTypeCff,
+                other => {
+                    return Err(FontError::UnsupportedFontSubtype {
+                        subtype: String::from_utf8_lossy(other).into_owned(),
+                    }
+                    .into());
                 }
-                .into());
             }
         };
         Ok(Self(FontSource::Memory {
-            data: context.stream().shared_data(),
+            data,
             format,
             face_index: 0,
         }))
@@ -180,19 +187,24 @@ impl FromPdfObject for CidCffProgram {
     /// Type1C is accepted for producers that use that label for CID-keyed data.
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.stream()?;
+        let data = context.stream().shared_data();
         let subtype = context.dictionary().optional::<PdfName>(b"Subtype")?;
-        let format = match subtype.as_deref().unwrap_or(b"OpenType") {
-            b"Type1C" | b"CIDFontType0C" => FontProgramFormat::CidCff,
-            b"OpenType" => FontProgramFormat::OpenTypeCff,
-            other => {
-                return Err(FontError::UnsupportedFontSubtype {
-                    subtype: String::from_utf8_lossy(other).into_owned(),
+        let format = if data.starts_with(b"OTTO") {
+            FontProgramFormat::OpenTypeCff
+        } else {
+            match subtype.as_deref().unwrap_or(b"OpenType") {
+                b"Type1C" | b"CIDFontType0C" => FontProgramFormat::CidCff,
+                b"OpenType" => FontProgramFormat::OpenTypeCff,
+                other => {
+                    return Err(FontError::UnsupportedFontSubtype {
+                        subtype: String::from_utf8_lossy(other).into_owned(),
+                    }
+                    .into());
                 }
-                .into());
             }
         };
         Ok(Self(FontSource::Memory {
-            data: context.stream().shared_data(),
+            data,
             format,
             face_index: 0,
         }))
@@ -261,6 +273,18 @@ mod tests {
 
         assert_eq!(format, FontProgramFormat::Cff);
         assert_eq!(data.as_ref(), b"raw-cff");
+    }
+
+    #[test]
+    fn type1c_with_open_type_signature_is_open_type_cff() {
+        let descriptor = descriptor_with_cff(b"Type1C", b"OTTO-cff");
+        let source = ObjectReader::new(EmptySource)
+            .read::<Type1Program>(&ObjectVariant::Dictionary(descriptor))
+            .expect("the OpenType source labelled Type1C should parse");
+        let (data, format) = memory_source(FontSource::from(source));
+
+        assert_eq!(format, FontProgramFormat::OpenTypeCff);
+        assert_eq!(data.as_ref(), b"OTTO-cff");
     }
 
     #[test]
