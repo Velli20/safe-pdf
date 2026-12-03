@@ -406,194 +406,223 @@ pub enum PdfOperatorVariant {
     SetNonStrokingColor(ColorOperands),
 }
 
+/// The most operands an operator with a fixed operand count takes (`c`, `cm`, `d1`, `Tm`).
+const MOST_FIXED_OPERANDS: usize = 6;
+
 impl PdfOperatorVariant {
     /// Reads the operator named `name` from the operands collected before it.
     ///
-    /// Returns `Ok(None)` for an unknown operator or one given the wrong number
-    /// of operands. Inline images (`BI`) carry their own grammar and are parsed
-    /// from the content stream instead.
-    pub fn read(name: &[u8], operands: &mut OperandContext<'_, '_>) -> ReadResult<Option<Self>> {
-        let operator = match (name, operands.array().len()) {
-            (b"\"", 3) => Self::SetSpacingMoveShowText {
-                word_spacing: operands.at(0)?,
-                char_spacing: operands.at(1)?,
-                text: PdfTextItem::Text(operands.at(2)?),
-            },
-            (b"'", 1) => Self::MoveNextLineShowText {
-                text: PdfTextItem::Text(operands.at(0)?),
-            },
-            (b"B", 0) => Self::FillAndStrokePathNonZero,
-            (b"B*", 0) => Self::FillAndStrokePathEvenOdd,
-            (b"BDC", 2) => {
-                Self::BeginMarkedContentWithProps(BeginMarkedContentWithProps::read(operands)?)
-            }
-            (b"BMC", 1) => Self::BeginMarkedContent {
-                tag: operands.at(0)?,
-            },
-            (b"BT", 0) => Self::BeginText,
-            (b"BX", 0) => Self::BeginCompatibility,
-            (b"CS", 1) => Self::SetStrokeColorSpace {
-                name: operands.at(0)?,
-            },
-            (b"Do", 1) => Self::InvokeXObject {
-                name: operands.at(0)?,
-            },
-            (b"EMC", 0) => Self::EndMarkedContent,
-            (b"ET", 0) => Self::EndText,
-            (b"EX", 0) => Self::EndCompatibility,
-            (b"F", 0) => Self::FillPathNonZero,
-            (b"G", 1) => Self::SetGrayStroke {
-                gray: operands.at(0)?,
-            },
-            (b"J", 1) => Self::SetLineCapStyle {
-                style: operands.at(0)?,
-            },
-            (b"K", 4) => operands
-                .read_array()
-                .map(|[c, m, y, k]| Self::SetCMYKStroke { c, m, y, k })?,
-            (b"M", 1) => Self::SetMiterLimit {
-                limit: operands.at(0)?,
-            },
-            (b"Q", 0) => Self::RestoreGraphicsState,
-            (b"RG", 3) => operands
-                .read_array()
-                .map(|[r, g, b]| Self::SetRGBStroke { r, g, b })?,
-            (b"S", 0) => Self::StrokePath,
-            (b"SC", _) => {
-                Self::SetStrokingColor(ColorOperands::read_without_pattern(operands, "SC")?)
-            }
-            (b"SCN", _) => Self::SetStrokingColor(ColorOperands::read(operands)?),
-            (b"T*", 0) => Self::MoveToNextLine,
-            (b"TD", 2) => operands
-                .read_array()
-                .map(|[tx, ty]| Self::MoveTextPositionAndSetLeading { tx, ty })?,
-            (b"TJ", 1) => Self::ShowTextArray {
-                elements: operands.at(0)?,
-            },
-            (b"TL", 1) => Self::SetLeading {
-                leading: operands.at(0)?,
-            },
-            (b"Tc", 1) => Self::SetCharacterSpacing {
-                spacing: operands.at(0)?,
-            },
-            (b"Td", 2) => operands
-                .read_array()
-                .map(|[tx, ty]| Self::MoveTextPosition { tx, ty })?,
-            (b"Tf", 2) => Self::SetFont {
-                name: operands.at(0)?,
-                size: operands.at(1)?,
-            },
-            (b"Tj", 1) => Self::ShowText {
-                text: PdfTextItem::Text(operands.at(0)?),
-            },
-            (b"Tm", 6) => Self::SetTextMatrix {
-                matrix: Transform::from(operands.read_array::<f32, 6>()?),
-            },
-            (b"Tr", 1) => Self::SetRenderingMode {
-                mode: operands.at(0)?,
-            },
-            (b"Ts", 1) => Self::SetTextRise {
-                rise: operands.at(0)?,
-            },
-            (b"Tw", 1) => Self::SetWordSpacing {
-                spacing: operands.at(0)?,
-            },
-            (b"Tz", 1) => Self::SetHorizontalScaling {
-                scale: operands.at(0)?,
-            },
-            (b"W", 0) => Self::ClipNonZero,
-            (b"W*", 0) => Self::ClipEvenOdd,
-            (b"b", 0) => Self::CloseFillAndStrokePathNonZero,
-            (b"b*", 0) => Self::CloseFillAndStrokePathEvenOdd,
-            (b"c", 6) => operands
-                .read_array()
-                .map(|[x1, y1, x2, y2, x3, y3]| Self::CurveTo {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    x3,
-                    y3,
-                })?,
-            (b"cm", 6) => Self::ConcatMatrix {
-                matrix: Transform::from(operands.read_array::<f32, 6>()?),
-            },
-            (b"cs", 1) => Self::SetNonStrokingColorSpace {
-                name: operands.at(0)?,
-            },
-            (b"d", 2) => Self::SetDashPattern {
-                array: operands.at(0)?,
-                phase: operands.at(1)?,
-            },
-            (b"d0", 2) => operands
-                .read_array()
-                .map(|[wx, wy]| Self::SetCharWidth { wx, wy })?,
-            (b"d1", 6) => operands.read_array().map(|[wx, wy, llx, lly, urx, ury]| {
-                Self::SetCharWidthAndBoundingBox {
-                    wx,
-                    wy,
-                    llx,
-                    lly,
-                    urx,
-                    ury,
+    /// Operands form a stack, so an operator that takes a fixed number of operands
+    /// reads them from the top and ignores any extra below them. Returns `Ok(None)`
+    /// for an unknown operator or one given too few operands. Inline images (`BI`)
+    /// carry their own grammar and are parsed from the content stream instead.
+    pub fn read(name: &[u8], stack: &mut OperandContext<'_, '_>) -> ReadResult<Option<Self>> {
+        let array = stack.array();
+        // Every operand first, which is the count a well-formed operation has. When
+        // no reading takes that many, retry with fewer from the top, from the most
+        // any operator takes, so the first reading that fits takes the last operands.
+        let mut count = array.len();
+        loop {
+            let top = array
+                .get(array.len().saturating_sub(count)..)
+                .unwrap_or_default();
+            let operands = &mut OperandContext::new(top, stack.access());
+            let operator = match (name, count) {
+                (b"\"", 3) => Self::SetSpacingMoveShowText {
+                    word_spacing: operands.at(0)?,
+                    char_spacing: operands.at(1)?,
+                    text: PdfTextItem::Text(operands.at(2)?),
+                },
+                (b"'", 1) => Self::MoveNextLineShowText {
+                    text: PdfTextItem::Text(operands.at(0)?),
+                },
+                (b"B", 0) => Self::FillAndStrokePathNonZero,
+                (b"B*", 0) => Self::FillAndStrokePathEvenOdd,
+                (b"BDC", 2) => {
+                    Self::BeginMarkedContentWithProps(BeginMarkedContentWithProps::read(operands)?)
                 }
-            })?,
-            (b"f", 0) => Self::FillPathNonZero,
-            (b"f*", 0) => Self::FillPathEvenOdd,
-            (b"g", 1) => Self::SetGrayFill {
-                gray: operands.at(0)?,
-            },
-            (b"gs", 1) => Self::SetGraphicsStateFromDict {
-                dict_name: operands.at(0)?,
-            },
-            (b"h", 0) => Self::ClosePath,
-            (b"i", 1) => Self::SetFlatnessTolerance {
-                tolerance: operands.at(0)?,
-            },
-            (b"j", 1) => Self::SetLineJoinStyle {
-                style: operands.at(0)?,
-            },
-            (b"k", 4) => operands
-                .read_array()
-                .map(|[c, m, y, k]| Self::SetCMYKFill { c, m, y, k })?,
-            (b"l", 2) => operands.read_array().map(|[x, y]| Self::LineTo { x, y })?,
-            (b"m", 2) => operands.read_array().map(|[x, y]| Self::MoveTo { x, y })?,
-            (b"n", 0) => Self::EndPath,
-            (b"q", 0) => Self::SaveGraphicsState,
-            (b"re", 4) => operands
-                .read_array()
-                .map(|[x, y, width, height]| Self::Rectangle {
-                    x,
-                    y,
-                    width,
-                    height,
+                (b"BMC", 1) => Self::BeginMarkedContent {
+                    tag: operands.at(0)?,
+                },
+                (b"BT", 0) => Self::BeginText,
+                (b"BX", 0) => Self::BeginCompatibility,
+                (b"CS", 1) => Self::SetStrokeColorSpace {
+                    name: operands.at(0)?,
+                },
+                (b"Do", 1) => Self::InvokeXObject {
+                    name: operands.at(0)?,
+                },
+                (b"EMC", 0) => Self::EndMarkedContent,
+                (b"ET", 0) => Self::EndText,
+                (b"EX", 0) => Self::EndCompatibility,
+                (b"F", 0) => Self::FillPathNonZero,
+                (b"G", 1) => Self::SetGrayStroke {
+                    gray: operands.at(0)?,
+                },
+                (b"J", 1) => Self::SetLineCapStyle {
+                    style: operands.at(0)?,
+                },
+                (b"K", 4) => operands
+                    .read_array()
+                    .map(|[c, m, y, k]| Self::SetCMYKStroke { c, m, y, k })?,
+                (b"M", 1) => Self::SetMiterLimit {
+                    limit: operands.at(0)?,
+                },
+                (b"Q", 0) => Self::RestoreGraphicsState,
+                (b"RG", 3) => {
+                    operands
+                        .read_array()
+                        .map(|[r, g, b]| Self::SetRGBStroke { r, g, b })?
+                }
+                (b"S", 0) => Self::StrokePath,
+                (b"SC", _) => {
+                    Self::SetStrokingColor(ColorOperands::read_without_pattern(operands, "SC")?)
+                }
+                (b"SCN", _) => Self::SetStrokingColor(ColorOperands::read(operands)?),
+                (b"T*", 0) => Self::MoveToNextLine,
+                (b"TD", 2) => operands
+                    .read_array()
+                    .map(|[tx, ty]| Self::MoveTextPositionAndSetLeading { tx, ty })?,
+                (b"TJ", 1) => Self::ShowTextArray {
+                    elements: operands.at(0)?,
+                },
+                (b"TL", 1) => Self::SetLeading {
+                    leading: operands.at(0)?,
+                },
+                (b"Tc", 1) => Self::SetCharacterSpacing {
+                    spacing: operands.at(0)?,
+                },
+                (b"Td", 2) => operands
+                    .read_array()
+                    .map(|[tx, ty]| Self::MoveTextPosition { tx, ty })?,
+                (b"Tf", 2) => Self::SetFont {
+                    name: operands.at(0)?,
+                    size: operands.at(1)?,
+                },
+                (b"Tj", 1) => Self::ShowText {
+                    text: PdfTextItem::Text(operands.at(0)?),
+                },
+                (b"Tm", 6) => Self::SetTextMatrix {
+                    matrix: Transform::from(operands.read_array::<f32, 6>()?),
+                },
+                (b"Tr", 1) => Self::SetRenderingMode {
+                    mode: operands.at(0)?,
+                },
+                (b"Ts", 1) => Self::SetTextRise {
+                    rise: operands.at(0)?,
+                },
+                (b"Tw", 1) => Self::SetWordSpacing {
+                    spacing: operands.at(0)?,
+                },
+                (b"Tz", 1) => Self::SetHorizontalScaling {
+                    scale: operands.at(0)?,
+                },
+                (b"W", 0) => Self::ClipNonZero,
+                (b"W*", 0) => Self::ClipEvenOdd,
+                (b"b", 0) => Self::CloseFillAndStrokePathNonZero,
+                (b"b*", 0) => Self::CloseFillAndStrokePathEvenOdd,
+                (b"c", 6) => {
+                    operands
+                        .read_array()
+                        .map(|[x1, y1, x2, y2, x3, y3]| Self::CurveTo {
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            x3,
+                            y3,
+                        })?
+                }
+                (b"cm", 6) => Self::ConcatMatrix {
+                    matrix: Transform::from(operands.read_array::<f32, 6>()?),
+                },
+                (b"cs", 1) => Self::SetNonStrokingColorSpace {
+                    name: operands.at(0)?,
+                },
+                (b"d", 2) => Self::SetDashPattern {
+                    array: operands.at(0)?,
+                    phase: operands.at(1)?,
+                },
+                (b"d0", 2) => operands
+                    .read_array()
+                    .map(|[wx, wy]| Self::SetCharWidth { wx, wy })?,
+                (b"d1", 6) => operands.read_array().map(|[wx, wy, llx, lly, urx, ury]| {
+                    Self::SetCharWidthAndBoundingBox {
+                        wx,
+                        wy,
+                        llx,
+                        lly,
+                        urx,
+                        ury,
+                    }
                 })?,
-            (b"rg", 3) => operands
-                .read_array()
-                .map(|[r, g, b]| Self::SetRGBFill { r, g, b })?,
-            (b"ri", 1) => Self::SetRenderingIntent {
-                intent: operands.at(0)?,
-            },
-            (b"s", 0) => Self::CloseStrokePath,
-            (b"sc", _) => {
-                Self::SetNonStrokingColor(ColorOperands::read_without_pattern(operands, "sc")?)
-            }
-            (b"scn", _) => Self::SetNonStrokingColor(ColorOperands::read(operands)?),
-            (b"sh", 1) => Self::PaintShading {
-                name: operands.at(0)?,
-            },
-            (b"v", 4) => operands
-                .read_array()
-                .map(|[x2, y2, x3, y3]| Self::CurveToV { x2, y2, x3, y3 })?,
-            (b"w", 1) => Self::SetLineWidth {
-                width: operands.at(0)?,
-            },
-            (b"y", 4) => operands
-                .read_array()
-                .map(|[x1, y1, x3, y3]| Self::CurveToY { x1, y1, x3, y3 })?,
-            _ => return Ok(None),
-        };
-        Ok(Some(operator))
+                (b"f", 0) => Self::FillPathNonZero,
+                (b"f*", 0) => Self::FillPathEvenOdd,
+                (b"g", 1) => Self::SetGrayFill {
+                    gray: operands.at(0)?,
+                },
+                (b"gs", 1) => Self::SetGraphicsStateFromDict {
+                    dict_name: operands.at(0)?,
+                },
+                (b"h", 0) => Self::ClosePath,
+                (b"i", 1) => Self::SetFlatnessTolerance {
+                    tolerance: operands.at(0)?,
+                },
+                (b"j", 1) => Self::SetLineJoinStyle {
+                    style: operands.at(0)?,
+                },
+                (b"k", 4) => operands
+                    .read_array()
+                    .map(|[c, m, y, k]| Self::SetCMYKFill { c, m, y, k })?,
+                (b"l", 2) => operands.read_array().map(|[x, y]| Self::LineTo { x, y })?,
+                (b"m", 2) => operands.read_array().map(|[x, y]| Self::MoveTo { x, y })?,
+                (b"n", 0) => Self::EndPath,
+                (b"q", 0) => Self::SaveGraphicsState,
+                (b"re", 4) => {
+                    operands
+                        .read_array()
+                        .map(|[x, y, width, height]| Self::Rectangle {
+                            x,
+                            y,
+                            width,
+                            height,
+                        })?
+                }
+                (b"rg", 3) => {
+                    operands
+                        .read_array()
+                        .map(|[r, g, b]| Self::SetRGBFill { r, g, b })?
+                }
+                (b"ri", 1) => Self::SetRenderingIntent {
+                    intent: operands.at(0)?,
+                },
+                (b"s", 0) => Self::CloseStrokePath,
+                (b"sc", _) => {
+                    Self::SetNonStrokingColor(ColorOperands::read_without_pattern(operands, "sc")?)
+                }
+                (b"scn", _) => Self::SetNonStrokingColor(ColorOperands::read(operands)?),
+                (b"sh", 1) => Self::PaintShading {
+                    name: operands.at(0)?,
+                },
+                (b"v", 4) => operands
+                    .read_array()
+                    .map(|[x2, y2, x3, y3]| Self::CurveToV { x2, y2, x3, y3 })?,
+                (b"w", 1) => Self::SetLineWidth {
+                    width: operands.at(0)?,
+                },
+                (b"y", 4) => operands
+                    .read_array()
+                    .map(|[x1, y1, x3, y3]| Self::CurveToY { x1, y1, x3, y3 })?,
+                _ if count == 0 => return Ok(None),
+                _ => {
+                    count = count
+                        .min(MOST_FIXED_OPERANDS.saturating_add(1))
+                        .saturating_sub(1);
+                    continue;
+                }
+            };
+            return Ok(Some(operator));
+        }
     }
 }
 
