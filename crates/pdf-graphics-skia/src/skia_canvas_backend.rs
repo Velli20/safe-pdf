@@ -12,7 +12,7 @@ use pdf_graphics::{
     BlendMode, DashPattern, Image, PathFillType, PixelFormat, color::Color, pdf_path::PathVerb,
     point::Point, size::Size, transform::Transform,
 };
-use pdf_shading::paint::ShadingSource;
+use pdf_shading::{color_stops::ColorStops, paint::ShadingSource};
 use skia_safe::{SamplingOptions, TileMode, gradient_shader::GradientShaderColors};
 
 /// Native allocation, conversion, and mask replay failures.
@@ -343,18 +343,15 @@ fn to_skia_shader(
                     start_radius,
                     end,
                     end_radius,
+                    extend: [_, extend_end],
                     stops,
                 } => (
-                    skia_safe::Shader::two_point_conical_gradient(
-                        to_skia_point(*start),
-                        *start_radius,
-                        to_skia_point(*end),
-                        *end_radius,
-                        GradientShaderColors::Colors(&to_skia_colors(&stops.colors)),
-                        Some(stops.positions.as_ref()),
-                        TileMode::Clamp,
-                        None,
-                        Some(&matrix),
+                    to_skia_radial_gradient(
+                        (*start, *start_radius),
+                        (*end, *end_radius),
+                        *extend_end,
+                        stops,
+                        &matrix,
                     ),
                     "two_point_conical_gradient",
                 ),
@@ -381,6 +378,52 @@ fn to_skia_shader(
         }
     };
     Ok(shader.ok_or(SkiaCanvasBackendError::ShaderCreationFailed { shader: name })?)
+}
+
+/// Creates the shader of a radial gradient from its start and end circles.
+///
+/// Skia paints each point with the circle of the largest parameter, even one past a
+/// non-extended end, whose transparent stop then hides a smaller circle through the
+/// same point. Without `extend_end`, the gradient is therefore layered over its
+/// reverse, whose largest parameter is the original's smallest, so that circle shows
+/// wherever the larger one falls past the end.
+fn to_skia_radial_gradient(
+    start: (Point, f32),
+    end: (Point, f32),
+    extend_end: bool,
+    stops: &ColorStops,
+    matrix: &skia_safe::Matrix,
+) -> Option<skia_safe::Shader> {
+    let gradient = two_point_conical(start, end, stops, matrix)?;
+    if extend_end {
+        return Some(gradient);
+    }
+    let reverse = two_point_conical(end, start, &stops.reversed(), matrix)?;
+    Some(skia_safe::shaders::blend(
+        skia_safe::BlendMode::SrcOver,
+        reverse,
+        gradient,
+    ))
+}
+
+/// Creates a two-point conical gradient between `(center, radius)` circles.
+fn two_point_conical(
+    (start, start_radius): (Point, f32),
+    (end, end_radius): (Point, f32),
+    stops: &ColorStops,
+    matrix: &skia_safe::Matrix,
+) -> Option<skia_safe::Shader> {
+    skia_safe::Shader::two_point_conical_gradient(
+        to_skia_point(start),
+        start_radius,
+        to_skia_point(end),
+        end_radius,
+        GradientShaderColors::Colors(&to_skia_colors(&stops.colors)),
+        Some(stops.positions.as_ref()),
+        TileMode::Clamp,
+        None,
+        Some(matrix),
+    )
 }
 
 fn to_skia_point(point: Point) -> skia_safe::Point {

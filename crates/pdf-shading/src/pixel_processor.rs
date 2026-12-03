@@ -20,9 +20,10 @@ use crate::paint::{ShadingPaint, ShadingSource};
 /// with the first row sampling nearest `bounds.top`.
 ///
 /// Gradient parameters past the stops take the nearest end stop's color.
-/// Radial samples without a valid circle intersection are transparent. Raster
-/// paints use nearest-neighbor sampling in source-pixel coordinates. Samples outside
-/// the source image's half-open bounds are transparent.
+/// Radial samples take the circle with the largest parameter inside the extended
+/// domain, falling back to the largest circle outside it; samples on no circle are
+/// transparent. Raster paints use nearest-neighbor sampling in source-pixel
+/// coordinates. Samples outside the source image's half-open bounds are transparent.
 ///
 /// # Errors
 ///
@@ -84,8 +85,9 @@ impl ShadingSource {
                 start_radius,
                 end,
                 end_radius,
+                extend,
                 stops,
-            } => radial_parameter((*start, *start_radius), (*end, *end_radius), point)
+            } => radial_parameter((*start, *start_radius), (*end, *end_radius), *extend, point)
                 .map(|t| stops.color_at(t).to_rgba8()),
             Self::RasterImage(image) => image.nearest_pixel(point.x, point.y),
         };
@@ -103,10 +105,14 @@ fn linear_parameter(start: Point, end: Point, point: Point) -> f64 {
 
 /// Returns the radial gradient parameter of the circle through `point`, if one exists.
 ///
-/// `start` and `end` hold each circle's center and radius.
+/// `start` and `end` hold each circle's center and radius. Later circles paint over
+/// earlier ones, so the largest parameter wins among those inside the domain `extend`
+/// allows. Without one inside, the largest parameter outside it is returned, whose
+/// color the bounded stops supply.
 fn radial_parameter(
     (start, start_radius): (Point, f32),
     (end, end_radius): (Point, f32),
+    [extend_start, extend_end]: [bool; 2],
     point: Point,
 ) -> Option<f64> {
     let [x, y] = offset(start, point);
@@ -128,13 +134,16 @@ fn radial_parameter(
     } else {
         return None;
     };
-    // Discard non-real solutions and circles with negative radius. When
-    // both roots survive, prefer the larger-radius circle: the smaller t
-    // for shrinking radii, otherwise the larger t (also used for equal radii).
-    roots
+    // Discard non-real solutions and circles with negative radius.
+    let circles = roots
         .into_iter()
-        .filter(|t| t.is_finite() && r + t * dr >= 0.0)
-        .reduce(|a, b| if dr < 0.0 { a.min(b) } else { a.max(b) })
+        .filter(|t| t.is_finite() && r + t * dr >= 0.0);
+    let in_domain = |t: &f64| (extend_start || *t >= 0.0) && (extend_end || *t <= 1.0);
+    circles
+        .clone()
+        .filter(in_domain)
+        .reduce(f64::max)
+        .or_else(|| circles.reduce(f64::max))
 }
 
 /// Returns the displacement between two points in the precision parameters are solved in.
@@ -173,6 +182,7 @@ mod tests {
                 start_radius: start_r,
                 end: Point::new(end_x, 0.0),
                 end_radius: end_r,
+                extend: [true; 2],
                 stops: stops(),
             },
             transform: Transform::identity(),
@@ -236,6 +246,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(image.data.as_ref(), &[128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn radial_falls_back_to_smaller_circle_inside_unextended_end() {
+        // A point start outside the end circle: (3, 0) lies on the circles at t = 0.75
+        // and t = 1.5, and only the first is painted when the end does not extend.
+        let source = ShadingSource::RadialGradient {
+            start: Point::new(0.0, 0.0),
+            start_radius: 0.0,
+            end: Point::new(3.0, 0.0),
+            end_radius: 1.0,
+            extend: [false; 2],
+            stops: stops().bounded([false; 2], Color::TRANSPARENT),
+        };
+        assert_eq!(source.sample(Point::new(3.0, 0.0)), [191, 191, 191, 255]);
     }
 
     #[test]

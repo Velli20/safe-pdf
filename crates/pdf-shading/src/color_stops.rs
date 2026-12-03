@@ -116,6 +116,22 @@ impl ColorStops {
         }
     }
 
+    /// Returns the stops mirrored around the middle, so position `p` moves to `1 - p`.
+    ///
+    /// A gradient drawn from its end to its start with these stops paints the same
+    /// colors as the original.
+    pub fn reversed(&self) -> Self {
+        Self {
+            colors: self.colors.iter().rev().copied().collect(),
+            positions: self
+                .positions
+                .iter()
+                .rev()
+                .map(|position| 1.0 - position)
+                .collect(),
+        }
+    }
+
     /// Returns the stops with every color channel clamped to `[0.0, 1.0]`.
     pub(crate) fn clamped(&self) -> Self {
         Self {
