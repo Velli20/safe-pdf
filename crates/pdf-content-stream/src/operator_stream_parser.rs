@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn read_operator_skips_malformed_fixed_arity_operator_without_consuming_buffer() {
+    fn read_operator_takes_last_operands_of_fixed_arity_operator_without_consuming_buffer() {
         let operands = vec![
             ObjectVariant::Integer(1),
             ObjectVariant::Integer(2),
@@ -246,7 +246,10 @@ mod tests {
             &mut ArrayContext::new(&operands, &mut reader.session()),
         );
 
-        assert!(matches!(operator, Ok(None)));
+        assert!(matches!(
+            operator,
+            Ok(Some(PdfOperatorVariant::MoveTo { x: 2.0, y: 3.0 }))
+        ));
         assert_eq!(operands.len(), 3);
         assert_eq!(operands.first(), Some(&ObjectVariant::Integer(1)));
     }
