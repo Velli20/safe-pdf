@@ -12,8 +12,11 @@ use std::sync::Arc;
 pub type ColorTransferTables = [[u8; 256]; 3];
 
 /// A graphics state's transfer function, which adjusts each device color component
-/// before it is painted. `None` when every component is left unchanged.
-pub(crate) struct ColorTransfer(pub Option<Arc<ColorTransferTables>>);
+/// before it is painted.
+pub struct ColorTransfer {
+    /// The lookup tables, or `None` when every component is left unchanged.
+    pub tables: Option<Arc<ColorTransferTables>>,
+}
 
 impl FromPdfObject for ColorTransfer {
     /// A single function applies to every component. An array lists one function per
@@ -30,9 +33,9 @@ impl FromPdfObject for ColorTransfer {
             [table; 3]
         };
         let identity = TransferTable::identity();
-        Ok(Self(
-            (!tables.iter().all(|table| *table == identity)).then(|| Arc::new(tables)),
-        ))
+        Ok(Self {
+            tables: (!tables.iter().all(|table| *table == identity)).then(|| Arc::new(tables)),
+        })
     }
 }
 

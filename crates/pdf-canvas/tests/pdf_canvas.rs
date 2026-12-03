@@ -16,7 +16,7 @@ use pdf_object_reader::{
     pdf_name::PdfName,
 };
 use pdf_resources::{
-    external_graphics_state::{ExternalGraphicsState, ExternalGraphicsStateKey},
+    external_graphics_state::{ExternalGraphicsState, SoftMaskSelection},
     form::{FormXObject, TransparencyGroup},
     pattern::{PaintType, Pattern, TilingPattern, TilingType},
     resource::Resource,
@@ -250,7 +250,8 @@ fn inline_image_render_path_matches_image_xobject_path() {
         .expect("image XObject should be read");
     let graphics_state = Resource::ExternalGraphicsState(pdf_object_reader::ObjectHandle::from(
         ExternalGraphicsState {
-            params: vec![ExternalGraphicsStateKey::BlendMode(BlendMode::Multiply)],
+            blend_mode: Some(BlendMode::Multiply),
+            ..Default::default()
         },
     ));
     let resources = Arc::new(Resources {
@@ -327,14 +328,13 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
     };
     let graphics_state =
         Resource::ExternalGraphicsState(ObjectHandle::from(ExternalGraphicsState {
-            params: vec![ExternalGraphicsStateKey::SoftMask(Some(
-                ObjectHandle::from(SoftMask {
-                    mask_type: MaskMode::Luminosity,
-                    transfer: None,
-                    backdrop: None,
-                    shape: empty_group.into(),
-                }),
-            ))],
+            soft_mask: Some(SoftMaskSelection::Mask(ObjectHandle::from(SoftMask {
+                mask_type: MaskMode::Luminosity,
+                transfer: None,
+                backdrop: None,
+                shape: empty_group.into(),
+            }))),
+            ..Default::default()
         }));
     let resources = Arc::new(Resources {
         ext_g_states: HashMap::from([(PdfName::from(b"GS0"), graphics_state)]),
