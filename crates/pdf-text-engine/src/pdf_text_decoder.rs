@@ -6,11 +6,11 @@
 //! without allocating an intermediate decoded-text collection.
 
 use crate::error::TextError;
-use crate::text::TextVector;
 use pdf_cmap::{Cid, CidMapping, PdfCode, ToUnicodeMap, UnicodeSequence, WritingMode};
 use pdf_font::{
     CidFontSpec, GlyphId, GlyphName, PdfFontSpec, PdfMetrics, SimpleEncoding, Type0FontSpec,
 };
+use pdf_graphics::point::Point;
 
 /// Borrowed glyph-selection data valid only while its font specification is borrowed.
 pub(crate) enum GlyphSelector<'a> {
@@ -33,12 +33,12 @@ pub(crate) struct DecodedGlyph<'a> {
     /// Text-extraction mapping associated with the source code.
     pub(crate) unicode: UnicodeSequence,
     /// PDF-specified advance in thousandths of a text-space unit.
-    pub(crate) pdf_advance: TextVector,
+    pub(crate) pdf_advance: Point,
     /// Whether `pdf_advance` comes from a width entry rather than the font's default width.
     pub(crate) explicit_width: bool,
     /// Position vector from the glyph's horizontal origin to its vertical origin, in
     /// thousandths of a text-space unit; zero in horizontal writing.
-    pub(crate) vertical_origin: TextVector,
+    pub(crate) vertical_origin: Point,
 }
 
 /// Decodes `bytes` and immediately passes each logical glyph to `consume`.
@@ -111,29 +111,16 @@ fn decode_type0_mapping(font: &Type0FontSpec, mapping: CidMapping) -> DecodedGly
     let metrics = &font.descendant.metrics;
     let width = metrics.explicit.get(mapping.cid.0);
     let w0 = width.unwrap_or(metrics.default);
-    let (pdf_advance, vertical_origin) = match font.encoding.writing_mode() {
-        WritingMode::Horizontal => (horizontal_advance(w0), TextVector::default()),
-        WritingMode::Vertical => {
-            let vertical = font.descendant.vertical.get(mapping.cid.0, w0);
-            (
-                TextVector {
-                    x: 0.0,
-                    y: vertical.w1y,
-                },
-                TextVector {
-                    x: vertical.vx,
-                    y: vertical.vy,
-                },
-            )
-        }
-    };
+    let vertical = (font.encoding.writing_mode() == WritingMode::Vertical)
+        .then(|| font.descendant.vertical.get(mapping.cid.0, w0));
     DecodedGlyph {
         source_code: mapping.source,
         selector: type0_selector(&font.descendant, mapping.cid),
         unicode: type0_unicode(font, mapping),
-        pdf_advance,
+        pdf_advance: vertical
+            .map_or_else(|| Point::new(w0, 0.0), |metric| Point::new(0.0, metric.w1y)),
         explicit_width: width.is_some(),
-        vertical_origin,
+        vertical_origin: vertical.map(|metric| metric.position).unwrap_or_default(),
     }
 }
 
@@ -234,15 +221,10 @@ fn decode_one_byte_mapping<'a>(
                     .map(Into::into)
             })
             .unwrap_or_else(|| char::from(code).into()),
-        pdf_advance: horizontal_advance(width.unwrap_or(metrics.default)),
+        pdf_advance: Point::new(width.unwrap_or(metrics.default), 0.0),
         explicit_width: width.is_some(),
-        vertical_origin: TextVector::default(),
+        vertical_origin: Point::default(),
     })
-}
-
-/// Advance of a horizontally written glyph with PDF width `width`.
-const fn horizontal_advance(width: f32) -> TextVector {
-    TextVector { x: width, y: 0.0 }
 }
 
 #[cfg(test)]
@@ -308,12 +290,11 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let vector = |x, y| TextVector { x, y };
         assert_eq!(
             glyphs,
             [
-                (vector(0.0, -1000.0), vector(500.0, 880.0)),
-                (vector(0.0, -500.0), vector(300.0, 700.0)),
+                (Point::new(0.0, -1000.0), Point::new(500.0, 880.0)),
+                (Point::new(0.0, -500.0), Point::new(300.0, 700.0)),
             ]
         );
     }

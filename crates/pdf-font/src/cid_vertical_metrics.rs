@@ -2,6 +2,7 @@
 
 use crate::{cid_metric_runs::CidMetricRuns, metric_run::MetricRun};
 use pdf_cmap::{CodeRanges, code_range};
+use pdf_graphics::point::Point;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 /// `/DW2` value used when a CID font omits it: `[vy w1y]`.
@@ -12,10 +13,8 @@ const DEFAULT_DW2: [f32; 2] = [880.0, -1000.0];
 pub struct VerticalMetric {
     /// Vertical displacement of the glyph (`w1y`), normally negative.
     pub w1y: f32,
-    /// Horizontal component of the position vector from horizontal to vertical origin.
-    pub vx: f32,
-    /// Vertical component of the position vector from horizontal to vertical origin.
-    pub vy: f32,
+    /// Position vector `(v1x, v1y)` from the glyph's horizontal origin to its vertical origin.
+    pub position: Point,
 }
 
 /// Vertical metrics a CID font declares for vertical writing.
@@ -54,11 +53,13 @@ impl CidVerticalMetrics {
                     let [vy, w1y] = self.default;
                     VerticalMetric {
                         w1y,
-                        vx: w0 / 2.0,
-                        vy,
+                        position: Point::new(w0 / 2.0, vy),
                     }
                 },
-                |[w1y, vx, vy]| VerticalMetric { w1y, vx, vy },
+                |[w1y, vx, vy]| VerticalMetric {
+                    w1y,
+                    position: Point::new(vx, vy),
+                },
             )
     }
 }

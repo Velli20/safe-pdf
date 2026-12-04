@@ -7,12 +7,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::{geometry::Translate, point::Point, rect::Rect, transform::Transform};
 
 use crate::error::TextError;
 use crate::pdf_text_decoder::{DecodedGlyph, GlyphSelector, decode_pdf_text};
 use crate::system::FontSystem;
-use crate::text::{GlyphRun, PdfTextItem, PdfTextRun, PositionedGlyph, TextLayout, TextVector};
+use crate::text::{GlyphRun, PdfTextItem, PdfTextRun, PositionedGlyph, TextLayout};
 use crate::text_style::TextStyle;
 use pdf_cmap::{Cid, PdfCode, WritingMode};
 use pdf_font::pdf_font_handle::PdfFontHandle;
@@ -60,7 +60,7 @@ pub(crate) fn visit_pdf<E>(
     system: &FontSystem,
     run: &PdfTextRun<'_>,
     visitor: impl FnMut(&Arc<dyn FontFace>, PositionedGlyph) -> Result<(), E>,
-) -> Result<TextVector, E>
+) -> Result<Point, E>
 where
     E: From<TextError>,
 {
@@ -87,7 +87,7 @@ struct PdfTextLayouter<'a, V> {
     /// Direction controlling advances and `TJ` adjustments.
     writing_mode: WritingMode,
     /// Current baseline position relative to the layout origin.
-    pen: TextVector,
+    pen: Point,
     /// Consumer receiving each final positioned glyph.
     visitor: V,
     /// Metrics cached for the most recently resolved face.
@@ -118,7 +118,7 @@ where
             font,
             style,
             writing_mode: font.spec().writing_mode(),
-            pen: TextVector::default(),
+            pen: Point::default(),
             visitor,
             current_metrics: None,
             fallback_cache: HashMap::new(),
@@ -171,27 +171,29 @@ where
         let needs_fallback_advance =
             resolved.uses_fallback_face(self.font) && self.writing_mode == WritingMode::Horizontal;
         let pdf_natural = natural_pdf_advance(self.font.spec(), decoded.pdf_advance);
-        let (natural, width_scale) = if needs_fallback_advance {
+        let fit = if needs_fallback_advance {
             match face.horizontal_advance(resolved.glyph_id) {
-                Ok(Some(advance)) => fallback_fit(
+                Ok(Some(advance)) => FallbackFit::new(
                     advance / units_per_em(face_metrics),
                     pdf_natural,
                     decoded.explicit_width,
                 ),
-                Ok(None) | Err(pdf_font::FontError::MissingGlyph { .. }) => (pdf_natural, 1.0),
+                Ok(None) | Err(pdf_font::FontError::MissingGlyph { .. }) => {
+                    FallbackFit::unscaled(pdf_natural)
+                }
                 Err(error) => return Err(E::from(TextError::from(error))),
             }
         } else {
-            (pdf_natural, 1.0)
+            FallbackFit::unscaled(pdf_natural)
         };
-        let advance = styled_advance(&decoded, natural, self.style, self.writing_mode);
+        let advance = styled_advance(&decoded, fit.natural, self.style, self.writing_mode);
         let origin = self.glyph_origin(&decoded);
         let transform = glyph_transform(
             self.font.spec(),
             face_metrics,
             self.style,
             origin,
-            width_scale,
+            fit.width_scale,
         );
         let bounds = glyph_bounds(face_metrics, self.style, origin, advance, self.writing_mode);
         let glyph = PositionedGlyph {
@@ -202,8 +204,7 @@ where
         };
 
         (self.visitor)(resolved.face_arc(self.font), glyph)?;
-        self.pen.x += advance.x;
-        self.pen.y += advance.y;
+        self.pen.translate(advance);
         Ok(())
     }
 
@@ -211,16 +212,21 @@ where
     ///
     /// A vertically written glyph is placed so its vertical origin, the position vector away from
     /// its horizontal origin, falls on the pen; a horizontal glyph sits on the pen.
-    fn glyph_origin(&self, decoded: &DecodedGlyph<'_>) -> TextVector {
-        let offset = natural_pdf_advance(self.font.spec(), decoded.vertical_origin);
-        TextVector {
-            x: self.pen.x - offset.x * self.style.font_size * self.style.horizontal_scale,
-            y: self.pen.y - offset.y * self.style.font_size,
+    fn glyph_origin(&self, decoded: &DecodedGlyph<'_>) -> Point {
+        match self.writing_mode {
+            WritingMode::Horizontal => self.pen,
+            WritingMode::Vertical => {
+                let offset = natural_pdf_advance(self.font.spec(), decoded.vertical_origin);
+                Point::new(
+                    self.pen.x - offset.x * self.style.font_size * self.style.horizontal_scale,
+                    self.pen.y - offset.y * self.style.font_size,
+                )
+            }
         }
     }
 
     /// Converts the accumulated state into the backend-independent layout result.
-    fn finish(self) -> TextVector {
+    fn finish(self) -> Point {
         self.pen
     }
 }
@@ -339,32 +345,43 @@ fn resolve_glyph(
     })
 }
 
-/// Chooses the advance and horizontal glyph scale for a glyph drawn from a fallback face.
-///
-/// `face_width` is the fallback glyph's advance in em units. When `fit_to_pdf_width` is set, the
-/// glyph advances by the PDF width and a glyph wider than it is compressed horizontally, so the
-/// substitute occupies exactly the space the PDF font reserved. Otherwise the face's own advance
-/// is kept so its outline retains its intended spacing.
-fn fallback_fit(
-    face_width: f32,
-    pdf_natural: TextVector,
-    fit_to_pdf_width: bool,
-) -> (TextVector, f32) {
-    if fit_to_pdf_width {
-        let scale = if pdf_natural.x > 0.0 && face_width > pdf_natural.x {
+/// Advance and horizontal glyph scale chosen for one glyph.
+struct FallbackFit {
+    /// Advance per unit of font size, before text-state spacing and scaling.
+    natural: Point,
+    /// Horizontal compression applied to the glyph outline.
+    width_scale: f32,
+}
+
+impl FallbackFit {
+    /// Keeps `natural` and draws the glyph at its own width.
+    const fn unscaled(natural: Point) -> Self {
+        Self {
+            natural,
+            width_scale: 1.0,
+        }
+    }
+
+    /// Chooses the advance and horizontal glyph scale for a glyph drawn from a fallback face.
+    ///
+    /// `face_width` is the fallback glyph's advance in em units. When `fit_to_pdf_width` is set,
+    /// the glyph advances by the PDF width and a glyph wider than it is compressed horizontally,
+    /// so the substitute occupies exactly the space the PDF font reserved. Otherwise the face's
+    /// own advance is kept so its outline retains its intended spacing.
+    fn new(face_width: f32, pdf_natural: Point, fit_to_pdf_width: bool) -> Self {
+        if !fit_to_pdf_width {
+            return Self::unscaled(Point::new(face_width, 0.0));
+        }
+        let width_scale = if pdf_natural.x > 0.0 && face_width > pdf_natural.x {
             pdf_natural.x / face_width
         } else {
             1.0
         };
-        return (pdf_natural, scale);
+        Self {
+            natural: pdf_natural,
+            width_scale,
+        }
     }
-    (
-        TextVector {
-            x: face_width,
-            y: 0.0,
-        },
-        1.0,
-    )
 }
 
 /// Selects a glyph already available in `face` without consulting fallback services.
@@ -441,10 +458,10 @@ fn units_per_em(metrics: Option<FontMetrics>) -> f32 {
 /// semantics; it is not inferred from the Unicode mapping.
 fn styled_advance(
     decoded: &DecodedGlyph<'_>,
-    natural: TextVector,
+    natural: Point,
     style: &TextStyle,
     writing_mode: WritingMode,
-) -> TextVector {
+) -> Point {
     let word_spacing = if decoded.source_code.byte_len() == 1 && decoded.source_code.value() == 0x20
     {
         style.word_spacing
@@ -452,15 +469,15 @@ fn styled_advance(
         0.0
     };
     match writing_mode {
-        WritingMode::Horizontal => TextVector {
-            x: (natural.x * style.font_size + style.character_spacing + word_spacing)
+        WritingMode::Horizontal => Point::new(
+            (natural.x * style.font_size + style.character_spacing + word_spacing)
                 * style.horizontal_scale,
-            y: natural.y * style.font_size,
-        },
-        WritingMode::Vertical => TextVector {
-            x: natural.x * style.font_size,
-            y: natural.y * style.font_size + style.character_spacing + word_spacing,
-        },
+            natural.y * style.font_size,
+        ),
+        WritingMode::Vertical => Point::new(
+            natural.x * style.font_size,
+            natural.y * style.font_size + style.character_spacing + word_spacing,
+        ),
     }
 }
 
@@ -468,20 +485,13 @@ fn styled_advance(
 ///
 /// Type 3 widths are in glyph space and map through the PDF-provided font matrix. Other fonts
 /// express widths in thousandths of text space.
-fn natural_pdf_advance(spec: &PdfFontSpec, advance: TextVector) -> TextVector {
+fn natural_pdf_advance(spec: &PdfFontSpec, advance: Point) -> Point {
     match spec {
-        PdfFontSpec::Type3(font) => {
-            let (origin_x, origin_y) = font.font_matrix.transform_point(0.0, 0.0);
-            let (x, y) = font.font_matrix.transform_point(advance.x, advance.y);
-            TextVector {
-                x: x - origin_x,
-                y: y - origin_y,
-            }
-        }
-        _ => TextVector {
-            x: advance.x / PDF_GLYPH_SPACE_UNITS_PER_EM,
-            y: advance.y / PDF_GLYPH_SPACE_UNITS_PER_EM,
-        },
+        PdfFontSpec::Type3(font) => font.font_matrix.linear().map_point(advance),
+        _ => Point::new(
+            advance.x / PDF_GLYPH_SPACE_UNITS_PER_EM,
+            advance.y / PDF_GLYPH_SPACE_UNITS_PER_EM,
+        ),
     }
 }
 
@@ -494,7 +504,7 @@ fn glyph_transform(
     spec: &PdfFontSpec,
     metrics: Option<FontMetrics>,
     style: &TextStyle,
-    origin: TextVector,
+    origin: Point,
     width_scale: f32,
 ) -> Transform {
     let mut transform = match spec {
@@ -518,8 +528,8 @@ fn glyph_transform(
 fn glyph_bounds(
     face_metrics: Option<FontMetrics>,
     style: &TextStyle,
-    origin: TextVector,
-    advance: TextVector,
+    origin: Point,
+    advance: Point,
     writing_mode: WritingMode,
 ) -> Rect {
     let line = face_metrics
@@ -565,13 +575,13 @@ mod tests {
                 source_code: PdfCode::new(0x20, byte_len).unwrap(),
                 selector: GlyphSelector::Unspecified,
                 unicode: UnicodeSequence::default(),
-                pdf_advance: TextVector { x: 0.0, y: 0.0 },
+                pdf_advance: Point::default(),
                 explicit_width: false,
-                vertical_origin: TextVector { x: 0.0, y: 0.0 },
+                vertical_origin: Point::default(),
             };
             styled_advance(
                 &decoded,
-                TextVector { x: 0.5, y: 0.0 },
+                Point::new(0.5, 0.0),
                 &style,
                 WritingMode::Horizontal,
             )

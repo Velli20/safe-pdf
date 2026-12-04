@@ -248,7 +248,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 Ok::<(), PdfCanvasError>(())
             },
         )?;
-        self.state.text_state.advance(advance.x, advance.y);
+        self.state.text_state.advance(advance);
         Ok(())
     }
 }

@@ -39,13 +39,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use crate::error::TextError;
-use crate::text::{PdfTextRun, PositionedGlyph, TextLayout, TextVector};
+use crate::text::{PdfTextRun, PositionedGlyph, TextLayout};
 use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
     FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource,
     PdfFontSpec, Type3FontSpec,
 };
+use pdf_graphics::point::Point;
 
 /// Identity of an in-memory fallback program: its buffer address and length, format, and face.
 ///
@@ -185,7 +186,7 @@ impl FontSystem {
         &self,
         run: &PdfTextRun<'_>,
         visitor: impl FnMut(&Arc<dyn FontFace>, PositionedGlyph) -> Result<(), E>,
-    ) -> Result<TextVector, E>
+    ) -> Result<Point, E>
     where
         E: From<TextError>,
     {
