@@ -193,17 +193,16 @@ fn type0_selector(descendant: &CidFontSpec, cid: Cid) -> GlyphSelector<'static> 
 /// Resolves extraction Unicode for one composite-font mapping.
 ///
 /// The source-code `/ToUnicode` map is authoritative. The descendant's best-effort CID map is used only
-/// when `/ToUnicode` has no entry and the CID fits that map's 16-bit key space.
+/// when `/ToUnicode` has no entry.
 fn type0_unicode(font: &Type0FontSpec, mapping: CidMapping) -> UnicodeSequence {
     font.to_unicode
         .as_deref()
         .and_then(|map| map.map(mapping.source))
         .or_else(|| {
-            let cid = u16::try_from(mapping.cid.0).ok()?;
             font.descendant
                 .cid_to_unicode
                 .as_ref()?
-                .get(cid)
+                .get(mapping.cid)
                 .map(Into::into)
         })
         .unwrap_or_default()

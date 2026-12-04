@@ -88,7 +88,7 @@ impl CidToGidMap {
 #[derive(Clone)]
 pub enum CidToUnicode {
     /// Inverted predefined Unicode CMap of a CJK character collection.
-    Collection(Arc<HashMap<u16, char>>),
+    Collection(Arc<HashMap<Cid, char>>),
     /// CIDs are glyph indices in the glyph order the TrueType core fonts share.
     ///
     /// Arial, Times New Roman, Courier New, and Tahoma keep the standard Macintosh order for
@@ -101,15 +101,18 @@ pub enum CidToUnicode {
 impl CidToUnicode {
     /// Returns the Unicode value of `cid`, if known.
     #[must_use]
-    pub fn get(&self, cid: u16) -> Option<char> {
+    pub fn get(&self, cid: Cid) -> Option<char> {
         match self {
             Self::Collection(map) => map.get(&cid).copied(),
-            Self::CoreFontGlyphOrder => match DEFAULT_GLYPH_NAMES.get(usize::from(cid)) {
-                Some(name) => agl::name_to_char(name),
-                None => CORE_FONT_GLYPH_RUNS.iter().find_map(|(first, glyphs)| {
-                    glyphs.get(usize::from(cid.checked_sub(*first)?)).copied()
-                }),
-            },
+            Self::CoreFontGlyphOrder => {
+                let index = usize::try_from(cid.0).ok()?;
+                match DEFAULT_GLYPH_NAMES.get(index) {
+                    Some(name) => agl::name_to_char(name),
+                    None => CORE_FONT_GLYPH_RUNS.iter().find_map(|(first, glyphs)| {
+                        glyphs.get(index.checked_sub(usize::from(*first))?).copied()
+                    }),
+                }
+            }
         }
     }
 

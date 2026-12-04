@@ -2,7 +2,7 @@ mod generated;
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::WritingMode;
+use crate::{Cid, WritingMode};
 
 use crate::{CodeRange, CodeRanges, cmap_support::Type0CodeMap, error::CMapError};
 
@@ -124,19 +124,21 @@ impl PredefinedCMap {
     }
 
     /// Build a best-effort CID to Unicode map by inverting this Unicode CMap.
-    pub fn cid_to_unicode_map(&self) -> HashMap<u16, char> {
+    pub fn cid_to_unicode_map(&self) -> HashMap<Cid, char> {
         let mut result = HashMap::new();
         for map in self.maps.iter().rev() {
             for range in map.cid_ranges {
                 result.extend(
                     (range.start..=range.end)
                         .zip(range.cid_start..=u16::MAX)
-                        .filter_map(|(code, cid)| Some((cid, char::from_u32(code)?))),
+                        .filter_map(|(code, cid)| {
+                            Some((Cid(u32::from(cid)), char::from_u32(code)?))
+                        }),
                 );
             }
             for ch in map.cid_chars {
                 if let Some(c) = char::from_u32(ch.code) {
-                    result.insert(ch.cid, c);
+                    result.insert(Cid(u32::from(ch.cid)), c);
                 }
             }
         }
@@ -221,7 +223,7 @@ mod tests {
             .unwrap()
             .cid_to_unicode_map();
 
-        assert_eq!(map.get(&231), Some(&' '));
-        assert_eq!(map.get(&633), Some(&'\u{2003}'));
+        assert_eq!(map.get(&Cid(231)), Some(&' '));
+        assert_eq!(map.get(&Cid(633)), Some(&'\u{2003}'));
     }
 }
