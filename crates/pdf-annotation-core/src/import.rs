@@ -6,7 +6,7 @@ use crate::{
     kind::SourceLayout,
     layer_error::{AnnotationLayerError, AnnotationLayerResult},
     models::{AnnotationId, DocumentDescriptor, DocumentId, NewAnnotation, PageIndex},
-    pdf_data::{NativeAnnotation as Source, SourceAnnotation, WidgetAnnotation},
+    pdf_data::{DefaultAppearance, NativeAnnotation as Source, SourceAnnotation, WidgetAnnotation},
     session_store::SessionStore,
     source_fields::SourceFieldGroup,
     widgets::WidgetBinding,
@@ -207,12 +207,13 @@ pub(crate) fn import<'a>(
     pages: impl IntoIterator<Item = &'a [SourceAnnotation]>,
     form_appearance: Option<&Arc<[u8]>>,
 ) -> AnnotationLayerResult<ImportedDocument> {
+    let form_appearance = form_appearance.map(|bytes| DefaultAppearance::parse(bytes));
     let pages = pages
         .into_iter()
         .map(|sources| {
             sources
                 .iter()
-                .map(|source| source.with_form_appearance(form_appearance))
+                .map(|source| source.with_form_appearance(form_appearance.as_ref()))
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -230,12 +231,12 @@ pub(crate) fn import<'a>(
 impl SourceAnnotation {
     /// This source as adopted under an interactive form whose `/DA` is `form_appearance`:
     /// a widget without a `/DA` of its own takes the form's; any other source is kept.
-    fn with_form_appearance(&self, form_appearance: Option<&Arc<[u8]>>) -> Cow<'_, Self> {
+    fn with_form_appearance(&self, form_appearance: Option<&DefaultAppearance>) -> Cow<'_, Self> {
         match (&self.kind, form_appearance) {
             (Source::Widget(widget), Some(form)) if widget.default_appearance.is_none() => {
                 Cow::Owned(Self {
                     kind: Source::Widget(Box::new(WidgetAnnotation {
-                        default_appearance: Some(Arc::clone(form)),
+                        default_appearance: Some(form.clone()),
                         ..widget.as_ref().clone()
                     })),
                     ..self.clone()

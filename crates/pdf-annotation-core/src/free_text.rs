@@ -25,7 +25,7 @@ pub struct FreeText {
 }
 
 impl FreeText {
-    /// Whether the legacy plain-text edit can preserve this annotation's semantics.
+    /// Whether the plain-text edit can preserve this annotation's semantics.
     /// This query does not mutate state or panic; annotation flags are checked separately.
     pub fn is_plain(&self) -> bool {
         self.rich_contents.is_none() && self.callout.is_none() && self.border_effect.is_none()

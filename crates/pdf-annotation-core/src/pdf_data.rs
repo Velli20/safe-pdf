@@ -2,7 +2,7 @@
 //! Raw byte fields are never interpreted as UTF-8 merely to serialize them.
 use std::sync::Arc;
 
-use crate::{metadata::AnnotationFlags, models::Quad};
+use crate::{metadata::AnnotationFlags, models::Quad, style::Alignment};
 use pdf_graphics::{DashPattern, color::Color, polyline::Polyline, rect::Rect};
 use pdf_object_reader::{pdf_name::PdfName, pdf_object::PdfObject};
 use pdf_optional_content::{OcgState, OptionalContentMembership};
@@ -555,15 +555,31 @@ pub struct CircleAnnotation {
     pub difference_rect: Option<Rect>,
 }
 
+/// The font and color a `/DA` default appearance string selects.
+///
+/// Only `Tf` and the device-color operators `g`, `rg` and `k` are read; the last valid
+/// occurrence of each wins.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct DefaultAppearance {
+    /// The font resource name the last `Tf` selects, without its leading slash.
+    pub font: Option<Arc<[u8]>>,
+    /// The finite font size of the last `Tf`; zero requests automatic sizing.
+    pub font_size: Option<f32>,
+    /// The fill color of the last valid color operator.
+    pub color: Option<Color>,
+}
+
 /// Owned FreeTextAnnotation data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct FreeTextAnnotation {
-    /// The default appearance string.
-    pub default_appearance: Option<Arc<[u8]>>,
-    /// The quadding mode.
-    pub quadding: Option<i32>,
+    /// The font and color the `/DA` default appearance string selects.
+    pub default_appearance: Option<DefaultAppearance>,
+    /// The text alignment `/Q` selects.
+    pub quadding: Option<Alignment>,
     /// Rich text contents.
     pub rich_contents: Option<Arc<[u8]>>,
     /// The default style string.
@@ -819,10 +835,10 @@ pub struct WidgetAnnotation {
     pub value: Option<WidgetFieldValue>,
     /// The default value.
     pub default_value: Option<WidgetFieldValue>,
-    /// The default appearance string.
-    pub default_appearance: Option<Arc<[u8]>>,
-    /// The quadding mode.
-    pub quadding: Option<i32>,
+    /// The font and color the `/DA` default appearance string selects.
+    pub default_appearance: Option<DefaultAppearance>,
+    /// The text alignment `/Q` selects.
+    pub quadding: Option<Alignment>,
     /// Maximum number of text characters.
     pub max_length: Option<u32>,
     /// Options available to a choice field.
