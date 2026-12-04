@@ -4,7 +4,7 @@ use crate::{
     fields::{ComboValue, Field, FieldKind, TextMode},
     models::Annotation,
     pdf_data::BorderStyle,
-    style::{Alignment, DefaultAppearance},
+    style::Alignment,
 };
 use num_traits::ToPrimitive;
 use pdf_graphics::color::Color;
@@ -83,8 +83,12 @@ impl Annotation {
         if !self.has_normal_appearance() {
             return None;
         }
-        let font =
-            DefaultAppearance::parse(self.source_widget()?.default_appearance.as_deref()?).font?;
+        let font = self
+            .source_widget()?
+            .default_appearance
+            .as_ref()?
+            .font
+            .clone()?;
         let style = self.style().ok()?;
         Some(VariableText {
             value,

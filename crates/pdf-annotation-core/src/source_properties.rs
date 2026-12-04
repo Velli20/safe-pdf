@@ -3,7 +3,15 @@ use crate::error::SourceAdoptionError;
 use crate::fields::TextMode;
 use crate::kind::SourceLayout;
 use crate::pdf_data::*;
-use pdf_graphics::rect::Rect;
+use crate::style::Alignment;
+use num_traits::ToPrimitive;
+use pdf_graphics::{color::Color, rect::Rect};
+
+/// Line height, in ems, an auto-sized single-line widget must fit within its height.
+const AUTO_SIZE_LINE_FACTOR: f32 = 1.35;
+
+/// Estimated average glyph advance, in ems, used to fit a push-button caption's width.
+const AVERAGE_GLYPH_EM: f32 = 0.6;
 
 /// Decode an optional PDF text string; absence yields an empty string.
 ///
@@ -249,6 +257,87 @@ impl WidgetAnnotation {
         indices.sort_unstable();
         indices.dedup();
         Ok(indices)
+    }
+
+    /// Font size for a `/DA` auto size (`0 Tf`) that fits the text inside `rect` less
+    /// `border_width` on each side, or `None` to keep the default size.
+    ///
+    /// Only single-line text, combo boxes, and push buttons are auto-sized; a push
+    /// button's `/MK /CA` caption must also fit the width. Returns `None` when the
+    /// border leaves no room. Does not panic.
+    pub fn auto_font_size(&self, rect: &Rect, border_width: f32) -> Option<f32> {
+        let single_line = match self.field_type.as_deref() {
+            Some(b"Tx") => self.text_mode() != TextMode::Multiline,
+            Some(b"Ch") => self.is_combo_box(),
+            Some(b"Btn") => self.is_push_button(),
+            _ => false,
+        };
+        if !single_line {
+            return None;
+        }
+        let inset = border_width * 2.0;
+        let line_fit = (rect.height() - inset) / AUTO_SIZE_LINE_FACTOR;
+        let caption_chars = self
+            .is_push_button()
+            .then_some(self.appearance_characteristics.as_ref())
+            .flatten()
+            .and_then(|mk| mk.normal_caption.as_deref())
+            .and_then(|caption| pdf_object_reader::text_string::decode(caption).ok())
+            .map(|caption| caption.chars().count())
+            .and_then(|count| count.to_f32())
+            .filter(|count| *count > 0.0);
+        let size = caption_chars.map_or(line_fit, |count| {
+            line_fit.min((rect.width() - inset) / (AVERAGE_GLYPH_EM * count))
+        });
+        (size.is_finite() && size > 0.0).then_some(size)
+    }
+}
+
+impl NativeAnnotation {
+    /// The `/BS` that styles the outline of a shape, line, polygon, polyline, ink, or
+    /// widget. A link's `/BS` is retained in its record but does not style it.
+    pub(crate) fn border_style(&self) -> Option<&BorderStyle> {
+        match self {
+            Self::Square(v) => v.border_style.as_ref(),
+            Self::Circle(v) => v.border_style.as_ref(),
+            Self::Line(v) => v.border_style.as_ref(),
+            Self::Polygon(v) => v.border_style.as_ref(),
+            Self::PolyLine(v) => v.border_style.as_ref(),
+            Self::Ink(v) => v.border_style.as_ref(),
+            Self::Widget(v) => v.border_style.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The `/IC` interior color of a shape, line, polygon, polyline, or ink.
+    pub(crate) fn interior_color(&self) -> Option<Color> {
+        match self {
+            Self::Square(v) => v.interior_color,
+            Self::Circle(v) => v.interior_color,
+            Self::Line(v) => v.interior_color,
+            Self::Polygon(v) => v.interior_color,
+            Self::PolyLine(v) => v.interior_color,
+            Self::Ink(v) => v.interior_color,
+            _ => None,
+        }
+    }
+
+    /// The `/DA` of a widget or free text, the subtypes that lay out variable text.
+    pub(crate) fn default_appearance(&self) -> Option<&DefaultAppearance> {
+        match self {
+            Self::Widget(v) => v.default_appearance.as_ref(),
+            Self::FreeText(v) => v.default_appearance.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The `/Q` alignment of a widget or free text.
+    pub(crate) fn quadding(&self) -> Option<Alignment> {
+        match self {
+            Self::Widget(v) => v.quadding,
+            Self::FreeText(v) => v.quadding,
+            _ => None,
+        }
     }
 }
 

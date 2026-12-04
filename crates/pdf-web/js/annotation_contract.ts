@@ -482,6 +482,26 @@ intervals: Array<number>,
 phase: number, };
 
 /**
+ * The font and color a `/DA` default appearance string selects.
+ *
+ * Only `Tf` and the device-color operators `g`, `rg` and `k` are read; the last valid
+ * occurrence of each wins.
+ */
+export type DefaultAppearance = {
+/**
+ * The font resource name the last `Tf` selects, without its leading slash.
+ */
+font: Array<number> | null,
+/**
+ * The finite font size of the last `Tf`; zero requests automatic sizing.
+ */
+font_size: number | null,
+/**
+ * The fill color of the last valid color operator.
+ */
+color: Color | null, };
+
+/**
  * Owned DestinationTarget data retained from the source PDF.
  */
 export type DestinationTarget = "Null" | "Dictionary" | { "Reference": {
@@ -685,13 +705,13 @@ border_effect: BorderEffect | null, };
  */
 export type FreeTextAnnotation = {
 /**
- * The default appearance string.
+ * The font and color the `/DA` default appearance string selects.
  */
-default_appearance: Array<number> | null,
+default_appearance: DefaultAppearance | null,
 /**
- * The quadding mode.
+ * The text alignment `/Q` selects.
  */
-quadding: number | null,
+quadding: Alignment | null,
 /**
  * Rich text contents.
  */
@@ -1975,13 +1995,13 @@ value: WidgetFieldValue | null,
  */
 default_value: WidgetFieldValue | null,
 /**
- * The default appearance string.
+ * The font and color the `/DA` default appearance string selects.
  */
-default_appearance: Array<number> | null,
+default_appearance: DefaultAppearance | null,
 /**
- * The quadding mode.
+ * The text alignment `/Q` selects.
  */
-quadding: number | null,
+quadding: Alignment | null,
 /**
  * Maximum number of text characters.
  */

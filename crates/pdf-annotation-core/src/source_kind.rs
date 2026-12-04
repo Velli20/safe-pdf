@@ -10,7 +10,7 @@ use crate::{
     metadata::AnnotationMetadata,
     models::{AnnotationId, Highlight, Ink, NewAnnotation, PageIndex, Point, TextNote},
     pdf_data::*,
-    style::resolve_source_style,
+    style::ResolvedStyle,
     subtypes::{
         BoxAnnotation, Caret, Link, Markup, PathAnnotation, Popup, Stamp, UnknownAnnotation,
     },
@@ -38,7 +38,7 @@ impl NewAnnotation {
 }
 
 impl AnnotationKind {
-    /// Live payload for `source`, styled by [`resolve_source_style`].
+    /// Live payload for `source`, styled by [`ResolvedStyle::from_source`].
     ///
     /// Widgets require `binding`; popups take their live `parent`, if any.
     ///
@@ -53,7 +53,7 @@ impl AnnotationKind {
         binding: Option<WidgetBinding>,
         parent: Option<AnnotationId>,
     ) -> Result<Self, SourceAdoptionError> {
-        let style = resolve_source_style(source)?;
+        let style = ResolvedStyle::from_source(source)?;
         Ok(match &source.kind {
             // Notes are anchored at the top-left corner of their source rectangle.
             NativeAnnotation::Text(v) => Self::TextNote(TextNote {

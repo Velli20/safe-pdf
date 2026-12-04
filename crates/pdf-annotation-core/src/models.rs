@@ -4,12 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::SourceAnnotation;
 use crate::kind::AnnotationKind;
-use crate::style::{ResolvedStyle, resolve_source_style};
+use crate::style::ResolvedStyle;
 use crate::{AnnotationLayerResult, fields::Field};
 use pdf_graphics::polyline::Polyline;
 
-/// Current sidecar schema; version seven stores one live style per styled payload.
-pub const SCHEMA_VERSION: u32 = 8;
+/// Current sidecar schema; version nine stores source `/DA` and `/Q` decoded.
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// Host-supplied identity associating a sidecar with one PDF document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,7 +215,7 @@ impl Annotation {
 
     /// Style resolved from the retained source; default for host-created annotations.
     fn source_style(&self) -> AnnotationLayerResult<ResolvedStyle> {
-        self.source_or_default(resolve_source_style)
+        self.source_or_default(ResolvedStyle::from_source)
     }
 
     /// Live payload style, else the style resolved from the retained source.

@@ -38,7 +38,7 @@ pub use pdf_data::{
     PolygonAnnotation, PopupAnnotation, SourceAnnotation, SquareAnnotation, SquigglyAnnotation,
     StampAnnotation, StrikeOutAnnotation, TextAnnotation, UnderlineAnnotation, WidgetAnnotation,
 };
-/// Device-independent style conversion and interpretation.
+/// Device-independent style hosts present.
 pub mod style;
 /// Extended annotation geometry and semantic payloads.
 pub mod subtypes;
@@ -47,11 +47,13 @@ mod source_decode;
 mod source_decode_actions;
 mod source_decode_subtypes;
 mod source_decode_widget;
+mod source_default_appearance;
 /// Shared fields normalized from the widget records that display them.
 pub mod source_fields;
 mod source_kind;
 mod source_note_appearance;
 mod source_properties;
+mod source_style;
 
 /// Triggers that run annotation actions.
 pub mod actions;

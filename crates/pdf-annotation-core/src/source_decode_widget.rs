@@ -2,7 +2,10 @@
 use std::sync::Arc;
 
 use crate::error::SourceDecodeError;
-use crate::pdf_data::{WidgetAnnotation, WidgetChoiceOption, WidgetFieldFlags, WidgetFieldValue};
+use crate::pdf_data::{
+    DefaultAppearance, WidgetAnnotation, WidgetChoiceOption, WidgetFieldFlags, WidgetFieldValue,
+};
+use crate::style::Alignment;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
@@ -55,8 +58,8 @@ struct FieldProperties {
     field_flags: Option<WidgetFieldFlags>,
     value: Option<WidgetFieldValue>,
     default_value: Option<WidgetFieldValue>,
-    default_appearance: Option<Arc<[u8]>>,
-    quadding: Option<i32>,
+    default_appearance: Option<DefaultAppearance>,
+    quadding: Option<Alignment>,
     max_length: Option<u32>,
     options: Option<Vec<WidgetChoiceOption>>,
     selected_indices: Option<Vec<u32>>,
