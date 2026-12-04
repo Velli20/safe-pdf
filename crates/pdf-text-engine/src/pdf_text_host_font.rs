@@ -5,17 +5,17 @@ use std::sync::Arc;
 
 use pdf_cmap::PdfCode;
 use pdf_font::{
-    GlyphId, PDF_GLYPH_SPACE_UNITS_PER_EM, PdfFontSpec,
+    PDF_GLYPH_SPACE_UNITS_PER_EM, PdfFontSpec,
     host_font_program::{HostFontProgram, HostGlyph},
-    pdf_font_handle::PdfFontHandle,
 };
 
 use crate::{
     error::TextError,
+    pdf_glyph_placement::{FaceMetrics, GlyphFit},
+    pdf_glyph_resolver::GlyphResolver,
+    pdf_text_decoder::decode_pdf_text,
     pdf_text_encoder::PdfTextEncoder,
     system::FontSystem,
-    text::{PdfTextItem, PdfTextRun},
-    text_style::TextStyle,
 };
 
 impl FontSystem {
@@ -41,9 +41,10 @@ impl FontSystem {
         }
         let encoder = PdfTextEncoder::new(&spec)?;
         let handle = self.load_pdf_font(spec)?;
+        let mut resolver = GlyphResolver::new(self, &handle);
         let glyphs: Vec<HostGlyph> = encoder
             .codes()
-            .filter_map(|(character, code)| self.drawn_glyph(&handle, character, code))
+            .filter_map(|(character, code)| resolver.drawn_glyph(character, code))
             .collect();
         Ok(HostFontProgram::new(
             handle.source(),
@@ -53,39 +54,31 @@ impl FontSystem {
             comb_cell,
         )?)
     }
+}
 
-    /// The glyph of `font`'s primary face that layout draws `code` with, mapped from
-    /// `character`, with the code's PDF advance; `None` when layout draws it from another
-    /// face or with the missing glyph.
-    fn drawn_glyph(
-        &self,
-        font: &PdfFontHandle,
-        character: char,
-        code: PdfCode,
-    ) -> Option<HostGlyph> {
-        let items = [PdfTextItem::Text(code.bytes().collect::<Vec<u8>>().into())];
-        let run = PdfTextRun {
-            font,
-            items: &items,
-            // At a size of one glyph-space em, advances are in thousandths of an em.
-            style: TextStyle {
-                font_size: PDF_GLYPH_SPACE_UNITS_PER_EM,
-                ..TextStyle::default()
-            },
-        };
-        let layout = self.layout_pdf(&run).ok()?;
-        let [glyph_run] = layout.runs.as_slice() else {
-            return None;
-        };
-        let [positioned] = glyph_run.glyphs.as_slice() else {
-            return None;
-        };
-        (glyph_run.face.id() == font.primary().id() && positioned.glyph_id != GlyphId(0)).then_some(
-            HostGlyph {
+impl GlyphResolver<'_> {
+    /// The glyph of the primary face that layout draws the one-byte `code` with, mapped from
+    /// `character`, with the code's advance in thousandths of an em; `None` when layout draws
+    /// it from another face or with the missing glyph.
+    fn drawn_glyph(&mut self, character: char, code: PdfCode) -> Option<HostGlyph> {
+        let byte = u8::try_from(code.value()).ok()?;
+        let mut drawn = None;
+        decode_pdf_text(self.font().spec(), &[byte], |decoded| {
+            let resolved = self.resolve(&decoded)?;
+            if !resolved.is_primary_glyph() {
+                return Ok(());
+            }
+            let font = self.font();
+            let face = resolved.face(font);
+            let fit = GlyphFit::new(font, &resolved, face, &FaceMetrics::of(face), &decoded)?;
+            drawn = Some(HostGlyph {
                 character,
-                glyph: positioned.glyph_id,
-                advance: layout.advance.x,
-            },
-        )
+                glyph: resolved.glyph_id,
+                advance: fit.natural.x * PDF_GLYPH_SPACE_UNITS_PER_EM,
+            });
+            Ok::<(), TextError>(())
+        })
+        .ok()?;
+        drawn
     }
 }

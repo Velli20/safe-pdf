@@ -17,10 +17,4 @@ pub enum TextError {
         /// The byte offset of the invalid source code.
         offset: usize,
     },
-    /// PDF text positioning data is malformed.
-    #[error("invalid PDF text positioning: {message}")]
-    InvalidPositioning {
-        /// A stable description of the malformed input.
-        message: String,
-    },
 }

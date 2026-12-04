@@ -19,7 +19,7 @@ use pdf_resources::{
     resources::Resources,
     soft_mask::SoftMask,
 };
-use pdf_text_engine::bundled_font_system;
+use pdf_text_engine::FontSystem;
 
 fn render(
     stream: &ContentStream,
@@ -31,7 +31,7 @@ fn render(
     };
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     {
-        let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())?;
+        let mut canvas = PdfCanvas::new(&mut recording, &page, None, FontSystem::bundled())?;
         canvas.render_content_stream(stream, None, None, Some(Arc::clone(resources)))?;
     }
     Ok(recording)

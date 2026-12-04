@@ -653,7 +653,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
 #[cfg(test)]
 mod tests {
     use pdf_document::page::PdfPage;
-    use pdf_text_engine::bundled_font_system;
+    use pdf_text_engine::FontSystem;
 
     use super::PdfCanvas;
     use crate::recording_canvas::RecordingCanvas;
@@ -676,7 +676,7 @@ mod tests {
     fn set_dash_pattern_updates_current_state() {
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         canvas
@@ -698,7 +698,7 @@ mod tests {
     fn empty_dash_pattern_clears_current_state() {
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         canvas
@@ -716,7 +716,7 @@ mod tests {
     fn invalid_dash_pattern_does_not_mutate_current_state() {
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         canvas
@@ -742,7 +742,7 @@ mod tests {
 
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         let operators = [
@@ -785,7 +785,7 @@ mod tests {
             .expect("image metadata should read");
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         canvas
@@ -821,7 +821,7 @@ mod tests {
             .expect("pattern should read");
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
         canvas.state.fill.pattern = Some(std::sync::Arc::new(pattern));
 
@@ -880,7 +880,7 @@ mod tests {
             ..page()
         };
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
         canvas.state.resources = Some(Arc::new(Resources::default()));
 
@@ -899,7 +899,7 @@ mod tests {
 
         let page = page();
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         canvas

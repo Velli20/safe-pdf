@@ -260,16 +260,9 @@ impl CffFontFace {
         glyph
     }
 
-    /// Fails with [`FontError::MissingGlyph`] for an identifier outside the charstrings.
-    fn check_glyph(&self, glyph: GlyphId) -> Result<(), FontError> {
-        if glyph.0 < self.program.borrow_dependent().font.num_glyphs() {
-            Ok(())
-        } else {
-            Err(FontError::MissingGlyph {
-                face_id: self.id,
-                glyph_id: glyph,
-            })
-        }
+    /// Returns whether `glyph` identifies one of the program's charstrings.
+    fn has_glyph(&self, glyph: GlyphId) -> bool {
+        glyph.0 < self.program.borrow_dependent().font.num_glyphs()
     }
 }
 
@@ -312,7 +305,9 @@ impl FontFace for CffFontFace {
             return Ok(advance);
         }
 
-        self.check_glyph(glyph)?;
+        if !self.has_glyph(glyph) {
+            return Ok(None);
+        }
         let advance = self.program.borrow_dependent().draw(glyph, &mut NullPen)?;
         // Cache only successful evaluation so a malformed charstring keeps its error.
         self.advances.insert(glyph, advance);
@@ -321,7 +316,7 @@ impl FontFace for CffFontFace {
 
     /// Evaluates one charstring into a backend-neutral scalable outline.
     fn glyph_geometry(&self, glyph: GlyphId) -> Result<Option<GlyphGeometry>, FontError> {
-        if self.check_glyph(glyph).is_err() {
+        if !self.has_glyph(glyph) {
             return Ok(None);
         }
 

@@ -103,7 +103,7 @@ impl PdfRenderer {
     pub fn new(document: PdfDocument) -> Self {
         Self {
             document,
-            font_system: pdf_text_engine::bundled_font_system(),
+            font_system: pdf_text_engine::FontSystem::bundled(),
             image_cache: Arc::default(),
         }
     }

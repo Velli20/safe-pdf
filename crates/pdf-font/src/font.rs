@@ -213,6 +213,9 @@ pub trait FontFace: Send + Sync {
 
     /// Returns the glyph's horizontal advance in font design units when available.
     ///
+    /// A glyph the face does not contain has no advance: `Ok(None)`, not an error. Errors
+    /// report a program that cannot be evaluated.
+    ///
     /// PDF layout uses this only when an unrelated fallback face supplies the glyph. Native PDF
     /// faces continue to use widths from the PDF font dictionary.
     fn horizontal_advance(&self, glyph: GlyphId) -> Result<Option<f32>, FontError>;

@@ -1,0 +1,219 @@
+//! Selection of the face and glyph that draw each decoded PDF character code.
+//!
+//! A code is drawn from the PDF font's primary face when that face has a glyph for it, and
+//! otherwise from a fallback face supplying its Unicode scalar. Decisions are memoized for the
+//! lifetime of one resolver, including misses, so repeated codes and scalars resolve once.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use pdf_cmap::{Cid, PdfCode};
+use pdf_font::pdf_font_handle::PdfFontHandle;
+use pdf_font::{FontFace, GlyphFallbackRequest, GlyphId};
+
+use crate::error::TextError;
+use crate::pdf_text_decoder::{DecodedGlyph, GlyphSelector};
+use crate::system::FontSystem;
+
+/// Face ownership chosen for one resolved glyph.
+///
+/// Primary glyphs use a marker rather than cloning the primary `Arc` for every character. A
+/// fallback face must be owned because it is loaded during layout and must outlive the resolver.
+#[derive(Clone)]
+enum ResolvedFace {
+    /// The primary face already owned by the [`PdfFontHandle`].
+    Primary,
+    /// A dynamically loaded face that supplies a missing Unicode character.
+    Fallback(Arc<dyn FontFace>),
+}
+
+/// Physical face and glyph ID selected for one decoded PDF code.
+#[derive(Clone)]
+pub(crate) struct ResolvedGlyph {
+    /// Whether the glyph uses the handle's primary face or an owned fallback face.
+    face: ResolvedFace,
+    /// Face-local glyph identifier.
+    pub(crate) glyph_id: GlyphId,
+}
+
+impl ResolvedGlyph {
+    /// The `.notdef` glyph of the primary face, drawn when no face supplies the code.
+    const NOTDEF: Self = Self {
+        face: ResolvedFace::Primary,
+        glyph_id: GlyphId(0),
+    };
+
+    /// Borrows the selected face without changing shared ownership counts.
+    #[inline]
+    pub(crate) fn face<'a>(&'a self, font: &'a PdfFontHandle) -> &'a dyn FontFace {
+        self.face_arc(font).as_ref()
+    }
+
+    /// Returns the shared face selected for this glyph.
+    #[inline]
+    pub(crate) fn face_arc<'a>(&'a self, font: &'a PdfFontHandle) -> &'a Arc<dyn FontFace> {
+        match &self.face {
+            ResolvedFace::Primary => font.primary(),
+            ResolvedFace::Fallback(face) => face,
+        }
+    }
+
+    /// Whether the glyph is drawn from the PDF font program itself: its primary face when that
+    /// face is not a whole-font substitute.
+    #[inline]
+    pub(crate) const fn is_from_font_program(&self, font: &PdfFontHandle) -> bool {
+        !font.uses_substitute() && matches!(self.face, ResolvedFace::Primary)
+    }
+
+    /// Whether the glyph is drawn from the primary face and is not `.notdef`.
+    pub(crate) fn is_primary_glyph(&self) -> bool {
+        matches!(self.face, ResolvedFace::Primary) && self.glyph_id != GlyphId(0)
+    }
+}
+
+/// Resolves decoded codes of one PDF font to the face and glyph drawing them.
+pub(crate) struct GlyphResolver<'a> {
+    /// Font services used for on-demand fallback loading.
+    system: &'a FontSystem,
+    /// Loaded PDF font, including its normalized specification and primary face.
+    font: &'a PdfFontHandle,
+    /// Resolution decisions for PDF source codes already seen.
+    by_code: HashMap<PdfCode, ResolvedGlyph>,
+    /// Glyph fallback decisions, including definitive misses.
+    ///
+    /// The Unicode scalar is sufficient as the key because a resolver belongs to exactly one
+    /// PDF font. Caching misses prevents repeatedly querying providers for a character they
+    /// cannot supply.
+    by_character: HashMap<char, ResolvedGlyph>,
+}
+
+impl<'a> GlyphResolver<'a> {
+    /// Starts a resolver with empty caches.
+    pub(crate) fn new(system: &'a FontSystem, font: &'a PdfFontHandle) -> Self {
+        Self {
+            system,
+            font,
+            by_code: HashMap::new(),
+            by_character: HashMap::new(),
+        }
+    }
+
+    /// The PDF font this resolver selects glyphs for.
+    #[inline]
+    pub(crate) const fn font(&self) -> &'a PdfFontHandle {
+        self.font
+    }
+
+    /// Resolves a decoded selector against the primary face and then the fallback provider.
+    ///
+    /// Explicit selectors and Unicode lookup are attempted on the primary face first. If no glyph
+    /// is found, the first Unicode scalar drives per-glyph fallback; multi-scalar mappings still
+    /// describe one PDF glyph and therefore do not request several faces. Missing Unicode or
+    /// exhausted fallback resolves to glyph zero (`.notdef`) on the primary face.
+    #[inline]
+    pub(crate) fn resolve(
+        &mut self,
+        decoded: &DecodedGlyph<'_>,
+    ) -> Result<ResolvedGlyph, TextError> {
+        if let Some(cached) = self.by_code.get(&decoded.source_code) {
+            return Ok(cached.clone());
+        }
+        let resolved = match self.select_primary(decoded) {
+            Some(glyph_id) => ResolvedGlyph {
+                face: ResolvedFace::Primary,
+                glyph_id,
+            },
+            None => match decoded.character() {
+                Some(character) => self.fallback(character)?,
+                None => ResolvedGlyph::NOTDEF,
+            },
+        };
+        self.by_code.insert(decoded.source_code, resolved.clone());
+        Ok(resolved)
+    }
+
+    /// Loads the first fallback face with a glyph for `character`, or `.notdef` when none has.
+    fn fallback(&mut self, character: char) -> Result<ResolvedGlyph, TextError> {
+        if let Some(cached) = self.by_character.get(&character) {
+            return Ok(cached.clone());
+        }
+        let excluded = [self.font.primary().id()];
+        let candidates =
+            self.system
+                .fallback_provider()
+                .glyph_candidates(&GlyphFallbackRequest {
+                    character,
+                    pdf_font: Some(self.font.spec()),
+                    excluded_faces: &excluded,
+                })?;
+        let resolved = candidates
+            .into_iter()
+            .filter_map(|candidate| self.system.load_fallback_face(candidate).ok())
+            .find_map(|face| {
+                let glyph_id = face.glyph_for_char(character)?;
+                Some(ResolvedGlyph {
+                    face: ResolvedFace::Fallback(face),
+                    glyph_id,
+                })
+            })
+            .unwrap_or(ResolvedGlyph::NOTDEF);
+        self.by_character.insert(character, resolved.clone());
+        Ok(resolved)
+    }
+
+    /// Selects a glyph already available in the primary face without consulting fallback
+    /// services.
+    ///
+    /// Whole-font substitutes prefer Unicode because embedded glyph IDs, names, and CIDs
+    /// generally do not address the substitute's glyph space. A substitute lacking a mapped
+    /// character therefore leaves it to fallback rather than drawing whatever glyph its CID or
+    /// glyph ID indexes. Native faces try their explicit PDF selector first, then use the first
+    /// Unicode scalar as a recovery path. Without an explicit selector, a one-byte code is looked
+    /// up in the face's code-keyed cmap subtables or built-in encoding: before Unicode for a
+    /// symbolic font, whose codes address that mapping directly, and after it otherwise. A
+    /// symbolic font's encoding name that the face cannot resolve, as in a TrueType subset with
+    /// only code-keyed cmaps and no `post` names, falls back to that same code lookup before
+    /// Unicode. The PDF font's own built-in encoding answers `.notdef` for codes it leaves
+    /// unassigned, so a symbolic font never draws a glyph guessed from the code's Unicode. A
+    /// substitute's encoding is unrelated to the PDF's codes, so a code it leaves unassigned is
+    /// left to Unicode and fallback instead.
+    fn select_primary(&self, decoded: &DecodedGlyph<'_>) -> Option<GlyphId> {
+        let face = self.font.primary().as_ref();
+        let prefer_unicode = self.font.uses_substitute();
+        let symbolic = self.font.spec().is_symbolic();
+        let unicode_glyph = || {
+            decoded
+                .character()
+                .and_then(|character| face.glyph_for_char(character))
+        };
+        if prefer_unicode && let Some(glyph) = unicode_glyph() {
+            return Some(glyph);
+        }
+        let code_glyph = || {
+            decoded
+                .single_byte_code()
+                .and_then(|code| face.glyph_for_code(code))
+                .filter(|glyph| !prefer_unicode || *glyph != GlyphId(0))
+        };
+        let selected = match &decoded.selector {
+            GlyphSelector::GlyphId(_) | GlyphSelector::Cid(_)
+                if prefer_unicode && decoded.character().is_some() =>
+            {
+                None
+            }
+            GlyphSelector::GlyphId(glyph) => Some(*glyph),
+            GlyphSelector::GlyphName(name) => face
+                .glyph_for_name(name)
+                .or_else(|| (symbolic && !prefer_unicode).then(code_glyph).flatten()),
+            GlyphSelector::Cid(Cid(cid)) => Some(GlyphId(*cid)),
+            GlyphSelector::Unspecified => {
+                return if symbolic {
+                    code_glyph().or_else(unicode_glyph)
+                } else {
+                    unicode_glyph().or_else(code_glyph)
+                };
+            }
+        };
+        selected.or_else(unicode_glyph)
+    }
+}

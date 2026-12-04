@@ -104,7 +104,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
 mod tests {
     use pdf_color_space::color_space::ColorSpace;
     use pdf_document::page::PdfPage;
-    use pdf_text_engine::bundled_font_system;
+    use pdf_text_engine::FontSystem;
 
     use crate::{
         current_color::PaintTarget, pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas,
@@ -123,7 +123,7 @@ mod tests {
             annotation_id_high_watermark: 0,
         };
         let mut backend = RecordingCanvas::new(100.0, 100.0);
-        let mut canvas = PdfCanvas::new(&mut backend, &page, None, bundled_font_system())
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
 
         canvas

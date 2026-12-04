@@ -2252,7 +2252,6 @@ dependencies = [
  "pdf-graphics",
  "pdf-image",
  "pdf-shading",
- "pdf-text-engine",
  "skia-safe",
  "thiserror 2.0.12",
 ]
