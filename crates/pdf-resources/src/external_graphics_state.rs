@@ -3,101 +3,69 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    error::PdfPagesError,
-    resource::Resource,
-    soft_mask::SoftMask,
-    transfer_function::{ColorTransfer, ColorTransferTables},
+    error::PdfPagesError, resource::Resource, soft_mask::SoftMask, transfer_function::ColorTransfer,
 };
 use pdf_graphics::{AlphaConstant, BlendMode, DashPattern, LineCap, LineJoin};
 use std::sync::Arc;
 
-/// One parsed entry of a graphics state parameter dictionary (`ExtGState`).
+/// A graphics state parameter dictionary (`ExtGState`), selected with the `gs` operator to
+/// set several graphics state parameters at once.
 ///
-/// An `ExtGState` dictionary, selected with the `gs` operator, sets several graphics state
-/// parameters at once. Only the entries the renderer applies have a variant; other keys,
-/// and entries whose value is null or a missing object, are skipped while reading.
-pub enum ExternalGraphicsStateKey {
+/// Only the entries the renderer applies have a field. A field is `None` when its entry is
+/// absent, null, or a reference to a missing object, and the parameter keeps its value.
+#[derive(Default)]
+pub struct ExternalGraphicsState {
     /// Line width (`LW`) for stroked paths, in user space units.
-    LineWidth(f32),
+    pub line_width: Option<f32>,
     /// Line cap style (`LC`) applied to the ends of open stroked subpaths.
-    LineCap(LineCap),
+    pub line_cap: Option<LineCap>,
     /// Line join style (`LJ`) applied to the corners of stroked paths.
-    LineJoin(LineJoin),
+    pub line_join: Option<LineJoin>,
     /// Miter limit (`ML`): the largest ratio of miter length to line width before a miter
     /// join is drawn as a bevel.
-    MiterLimit(f32),
+    pub miter_limit: Option<f32>,
     /// Dash pattern (`D`), read from a `[dash_array dash_phase]` array.
     ///
-    /// An empty dash array means a solid line and produces no entry.
-    DashPattern(Arc<DashPattern>),
-    /// Text font (`Font`), read from a `[font size]` array: the shared font resource and
-    /// the font size.
-    Font(pdf_object_reader::ObjectHandle<Resource>, f32),
+    /// An empty dash array means a solid line and leaves this `None`.
+    pub dash_pattern: Option<Arc<DashPattern>>,
+    /// Text font and size (`Font`), read from a `[font size]` array.
+    pub font: Option<ExternalGraphicsStateFont>,
     /// Blend mode (`BM`) used when compositing.
     ///
     /// For an array of names this is the first one recognized, or [`BlendMode::Normal`]
     /// when none is.
-    BlendMode(BlendMode),
-    /// Soft mask (`SMask`): `Some` for a soft mask dictionary, `None` for the name `/None`,
-    /// which removes the current soft mask.
-    SoftMask(Option<pdf_object_reader::ObjectHandle<SoftMask>>),
+    pub blend_mode: Option<BlendMode>,
+    /// Soft mask (`SMask`) to select, or to remove.
+    pub soft_mask: Option<SoftMaskSelection>,
     /// Stroking alpha constant (`CA`): the opacity of stroking operations.
-    StrokingAlpha(AlphaConstant),
+    pub stroking_alpha: Option<AlphaConstant>,
     /// Non-stroking alpha constant (`ca`): the opacity of all other painting operations.
-    NonStrokingAlpha(AlphaConstant),
+    pub non_stroking_alpha: Option<AlphaConstant>,
     /// Transfer function (`TR2`, or `TR` when `TR2` is absent) applied to device color
-    /// components; `None` leaves them unchanged. A malformed entry is ignored.
-    Transfer(Option<Arc<ColorTransferTables>>),
+    /// components. A malformed entry is ignored.
+    pub transfer: Option<ColorTransfer>,
 }
 
-pub struct ExternalGraphicsState {
-    pub params: Vec<ExternalGraphicsStateKey>,
-}
-
-/// Reads the parameters the renderer applies, in key order. Null entries and references
-/// to missing objects are absent, as are other keys.
 impl FromPdfObject for ExternalGraphicsState {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.dictionary()?;
-        let params = [
-            context
-                .optional::<BlendModeEntry>(b"BM")?
-                .map(|BlendModeEntry(mode)| ExternalGraphicsStateKey::BlendMode(mode)),
-            context
-                .optional(b"CA")?
-                .map(ExternalGraphicsStateKey::StrokingAlpha),
-            context
+        Ok(Self {
+            line_width: context.optional(b"LW")?,
+            line_cap: context.optional(b"LC")?,
+            line_join: context.optional(b"LJ")?,
+            miter_limit: context.optional(b"ML")?,
+            dash_pattern: context
                 .optional::<DashEntry>(b"D")?
                 .and_then(|DashEntry(pattern)| pattern)
-                .map(|pattern| ExternalGraphicsStateKey::DashPattern(Arc::new(pattern))),
-            context
-                .optional::<FontEntry>(b"Font")?
-                .map(|FontEntry(font, size)| ExternalGraphicsStateKey::Font(font, size)),
-            context
-                .optional(b"LC")?
-                .map(ExternalGraphicsStateKey::LineCap),
-            context
-                .optional(b"LJ")?
-                .map(ExternalGraphicsStateKey::LineJoin),
-            context
-                .optional(b"LW")?
-                .map(ExternalGraphicsStateKey::LineWidth),
-            context
-                .optional(b"ML")?
-                .map(ExternalGraphicsStateKey::MiterLimit),
-            context
-                .optional::<SoftMaskEntry>(b"SMask")?
-                .map(|SoftMaskEntry(mask)| ExternalGraphicsStateKey::SoftMask(mask)),
-            context
-                .optional(b"ca")?
-                .map(ExternalGraphicsStateKey::NonStrokingAlpha),
-            context
-                .lenient::<ColorTransfer>(b"TR2")
-                .or_else(|| context.lenient(b"TR"))
-                .map(|ColorTransfer(tables)| ExternalGraphicsStateKey::Transfer(tables)),
-        ];
-        Ok(Self {
-            params: params.into_iter().flatten().collect(),
+                .map(Arc::new),
+            font: context.optional(b"Font")?,
+            blend_mode: context
+                .optional::<BlendModeEntry>(b"BM")?
+                .map(|BlendModeEntry(mode)| mode),
+            soft_mask: context.optional(b"SMask")?,
+            stroking_alpha: context.optional(b"CA")?,
+            non_stroking_alpha: context.optional(b"ca")?,
+            transfer: context.lenient(b"TR2").or_else(|| context.lenient(b"TR")),
         })
     }
 }
@@ -121,10 +89,15 @@ impl FromPdfObject for DashEntry {
     }
 }
 
-/// A `/Font` entry, `[font size]`: the shared font resource and the font size.
-struct FontEntry(ObjectHandle<Resource>, f32);
+/// A `/Font` entry, `[font size]`.
+pub struct ExternalGraphicsStateFont {
+    /// The shared font resource.
+    pub font: ObjectHandle<Resource>,
+    /// The font size, in text space units.
+    pub size: f32,
+}
 
-impl FromPdfObject for FontEntry {
+impl FromPdfObject for ExternalGraphicsStateFont {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut array = context.array()?;
         let found = array.array().len();
@@ -135,19 +108,27 @@ impl FromPdfObject for FontEntry {
             }
             .into());
         }
-        Ok(Self(array.at(0)?, array.at(1)?))
+        Ok(Self {
+            font: array.at(0)?,
+            size: array.at(1)?,
+        })
     }
 }
 
 /// An `/SMask` entry: a soft mask dictionary, or the name `/None`, which removes the
 /// current soft mask.
-struct SoftMaskEntry(Option<ObjectHandle<SoftMask>>);
+pub enum SoftMaskSelection {
+    /// Selects this soft mask.
+    Mask(ObjectHandle<SoftMask>),
+    /// Removes the current soft mask.
+    Remove,
+}
 
-impl FromPdfObject for SoftMaskEntry {
+impl FromPdfObject for SoftMaskSelection {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         match context.decode::<NameOr<ObjectHandle<SoftMask>>>()? {
-            NameOr::Value(mask) => Ok(Self(Some(mask))),
-            NameOr::Name(name) if name.as_bytes() == b"None" => Ok(Self(None)),
+            NameOr::Value(mask) => Ok(Self::Mask(mask)),
+            NameOr::Name(name) if name.as_bytes() == b"None" => Ok(Self::Remove),
             NameOr::Name(_) => Err(PdfPagesError::InvalidExtGStateSoftMask.into()),
         }
     }
@@ -182,7 +163,7 @@ mod tests {
 
     use crate::error::PdfPagesError;
 
-    use super::{ExternalGraphicsState, ExternalGraphicsStateKey};
+    use super::{ExternalGraphicsState, SoftMaskSelection};
 
     fn dash_dict(dash_array: Vec<ObjectVariant>, dash_phase: f32) -> Dictionary {
         Dictionary::from_iter(BTreeMap::from([(
@@ -223,14 +204,11 @@ mod tests {
             .expect("extgstate should parse")
             .expect("extgstate should be present");
 
-        assert_eq!(ext_gstate.params.len(), 1);
-        match &ext_gstate.params[0] {
-            ExternalGraphicsStateKey::DashPattern(pattern) => {
-                assert_eq!(pattern.intervals, vec![3.0, 1.0]);
-                assert_eq!(pattern.phase, 2.0);
-            }
-            _ => panic!("unexpected extgstate entry"),
-        }
+        let pattern = ext_gstate
+            .dash_pattern
+            .expect("the dash pattern should be read");
+        assert_eq!(pattern.intervals, vec![3.0, 1.0]);
+        assert_eq!(pattern.phase, 2.0);
     }
 
     #[test]
@@ -271,7 +249,7 @@ mod tests {
             .expect("extgstate should parse")
             .expect("extgstate should be present");
 
-        assert!(ext_gstate.params.is_empty());
+        assert!(ext_gstate.dash_pattern.is_none());
     }
 
     #[test]
@@ -289,8 +267,8 @@ mod tests {
             .expect("extgstate should be present");
 
         assert!(matches!(
-            ext_gstate.params.as_slice(),
-            [ExternalGraphicsStateKey::SoftMask(None)]
+            ext_gstate.soft_mask,
+            Some(SoftMaskSelection::Remove)
         ));
     }
 
@@ -314,13 +292,12 @@ mod tests {
         let identity = || ObjectVariant::name_from_bytes(b"Identity");
         let transfer = |value: ObjectVariant| {
             let dictionary = Dictionary::from_iter(BTreeMap::from([(Vec::from(b"TR"), value)]));
-            let mut state = parse_ext_gstate(&dictionary)
+            parse_ext_gstate(&dictionary)
                 .expect("extgstate should parse")
-                .expect("extgstate should be present");
-            match state.params.pop() {
-                Some(ExternalGraphicsStateKey::Transfer(transfer)) => transfer,
-                _ => panic!("expected a transfer entry"),
-            }
+                .expect("extgstate should be present")
+                .transfer
+                .expect("expected a transfer entry")
+                .tables
         };
 
         let Some(tables) = transfer(ObjectVariant::Array(
