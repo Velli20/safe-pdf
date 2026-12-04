@@ -16,7 +16,7 @@ use pdf_resources::{
     resource::Resource,
     resources::Resources,
 };
-use pdf_text_engine::bundled_font_system;
+use pdf_text_engine::FontSystem;
 
 /// Builds a stream of `count` saved, colored, filled and stroked paths.
 fn path_stream(count: usize) -> ContentStream {
@@ -135,7 +135,7 @@ fn parse(data: String) -> ContentStream {
 }
 
 fn benchmark(c: &mut Criterion) {
-    let font_system = bundled_font_system();
+    let font_system = FontSystem::bundled();
     let page = PdfPage::default();
     for (name, stream, resources) in [
         (

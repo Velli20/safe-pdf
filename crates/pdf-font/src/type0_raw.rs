@@ -16,7 +16,7 @@ use crate::font::{
 use crate::pdf_path_pen::PdfPathPen;
 use crate::query_cache::QueryCache;
 
-use crate::type0::{CidGlyphMap, Type0FaceData, cff_glyph_id, validate_cid_cff};
+use crate::type0::{CidGlyphMap, Type0FaceData, validate_cid_cff};
 
 /// Physical format reported in errors from the standalone CFF implementation.
 const FORMAT: FontProgramFormat = FontProgramFormat::CidCff;
@@ -49,20 +49,18 @@ impl RawType0FontFace {
     ///
     /// CID-keyed CFF may use `FDSelect` to associate glyphs with different font
     /// dictionaries and matrices. Geometry must use the selected subfont to
-    /// remain in the correct design coordinate system.
+    /// remain in the correct design coordinate system. A glyph `FDSelect` assigns no font
+    /// dictionary has none.
     fn subfont(
         &self,
         cff: &CffFontRef<'_>,
-        glyph: GlyphId,
         cff_glyph: read_fonts::types::GlyphId,
-    ) -> Result<read_fonts::ps::cff::Subfont, FontError> {
-        let index = cff
-            .subfont_index(cff_glyph)
-            .ok_or_else(|| FontError::MissingGlyph {
-                face_id: self.id(),
-                glyph_id: glyph,
-            })?;
+    ) -> Result<Option<read_fonts::ps::cff::Subfont>, FontError> {
+        let Some(index) = cff.subfont_index(cff_glyph) else {
+            return Ok(None);
+        };
         cff.subfont(index, &[])
+            .map(Some)
             .map_err(|error| FontError::InvalidProgram {
                 format: FORMAT,
                 message: error.to_string(),
@@ -72,8 +70,12 @@ impl RawType0FontFace {
     /// Evaluates a CID charstring solely to obtain its horizontal advance.
     fn evaluate_horizontal_advance(&self, glyph: GlyphId) -> Result<Option<f32>, FontError> {
         let program = self.program.borrow_dependent();
-        let cff_glyph = cff_glyph_id(&program.glyphs, self.id(), glyph)?;
-        let subfont = self.subfont(&program.cff, glyph, cff_glyph)?;
+        let Some(cff_glyph) = program.glyphs.glyph_id(glyph) else {
+            return Ok(None);
+        };
+        let Some(subfont) = self.subfont(&program.cff, cff_glyph)? else {
+            return Ok(None);
+        };
         program
             .cff
             .draw(&subfont, cff_glyph, &[], None, &mut NullPen)
@@ -165,10 +167,13 @@ impl FontFace for RawType0FontFace {
     fn glyph_geometry(&self, glyph: GlyphId) -> Result<Option<GlyphGeometry>, FontError> {
         let program = self.program.borrow_dependent();
         // A CID outside the charset has no charstring, so it draws nothing.
-        let Ok(cff_glyph) = cff_glyph_id(&program.glyphs, self.id(), glyph) else {
+        let Some(cff_glyph) = program.glyphs.glyph_id(glyph) else {
             return Ok(None);
         };
-        let subfont = self.subfont(&program.cff, glyph, cff_glyph)?;
+        // A glyph without a font dictionary cannot be evaluated, so it draws nothing.
+        let Some(subfont) = self.subfont(&program.cff, cff_glyph)? else {
+            return Ok(None);
+        };
         let mut pen = PdfPathPen::default();
         // No ppem scale is requested because the text engine retains vector
         // geometry in design units. CFF font and subfont matrices still apply.

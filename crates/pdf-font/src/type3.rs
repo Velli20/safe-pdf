@@ -110,14 +110,8 @@ impl FontFace for Type3FontFace {
     }
 
     /// Returns no physical advance because Type 3 widths belong to the PDF specification.
-    fn horizontal_advance(&self, glyph: GlyphId) -> Result<Option<f32>, FontError> {
-        self.glyph_ids
-            .contains(&glyph)
-            .then_some(None)
-            .ok_or(FontError::MissingGlyph {
-                face_id: self.id,
-                glyph_id: glyph,
-            })
+    fn horizontal_advance(&self, _glyph: GlyphId) -> Result<Option<f32>, FontError> {
+        Ok(None)
     }
 
     /// Returns an opaque Type 3 handle after validating that it belongs to this face.

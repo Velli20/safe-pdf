@@ -39,12 +39,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use crate::error::TextError;
-use crate::text::{PdfTextRun, PositionedGlyph, TextLayout};
+use crate::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
+use crate::text_style::TextStyle;
 use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
-    FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource,
-    PdfFontSpec, Type3FontSpec,
+    BundledFallbackProvider, FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat,
+    FontRegistry, FontSource, PdfFontSpec, Type3FontSpec, cff::CffFontDriver,
+    true_type::TrueTypeFontDriver, type0::Type0FontDriver, type1::Type1FontDriver,
+    type3::Type3FontDriver,
 };
 use pdf_graphics::point::Point;
 
@@ -80,8 +83,13 @@ impl FallbackSourceKey {
     }
 }
 
-/// Glyph-fallback faces loaded so far, with the sources that keep their buffers alive.
-type FallbackFaces = HashMap<FallbackSourceKey, (FontSource, Arc<dyn FontFace>)>;
+/// A loaded glyph-fallback face with the source that keeps its buffer alive.
+struct FallbackFace {
+    /// The in-memory program the face was loaded from; retained so its address stays unique.
+    _source: FontSource,
+    /// The face loaded from `_source`.
+    face: Arc<dyn FontFace>,
+}
 
 /// Thread-safe façade for loading PDF fonts and producing positioned glyph layouts.
 pub struct FontSystem {
@@ -90,7 +98,7 @@ pub struct FontSystem {
     /// Application policy for whole-font and per-glyph substitution.
     fallback: Arc<dyn FallbackProvider>,
     /// Glyph-fallback faces, loaded once so runs and pages share faces and their glyph caches.
-    fallback_faces: RwLock<FallbackFaces>,
+    fallback_faces: RwLock<HashMap<FallbackSourceKey, FallbackFace>>,
 }
 
 impl FontSystem {
@@ -107,15 +115,20 @@ impl FontSystem {
         }
     }
 
-    /// Returns the configured font driver registry.
+    /// Builds a font system with every bundled font driver and the bundled fallback policy.
     #[must_use]
-    pub const fn registry(&self) -> &FontRegistry {
-        &self.registry
+    pub fn bundled() -> Arc<Self> {
+        let mut registry = FontRegistry::new();
+        registry.register(Arc::new(Type1FontDriver::new()));
+        registry.register(Arc::new(CffFontDriver::new()));
+        registry.register(Arc::new(Type0FontDriver::new()));
+        registry.register(Arc::new(TrueTypeFontDriver::new()));
+        registry.register(Arc::new(Type3FontDriver::new()));
+        Arc::new(Self::new(registry, Arc::new(BundledFallbackProvider)))
     }
 
     /// Returns the configured fallback policy.
-    #[must_use]
-    pub fn fallback_provider(&self) -> &dyn FallbackProvider {
+    pub(crate) fn fallback_provider(&self) -> &dyn FallbackProvider {
         self.fallback.as_ref()
     }
 
@@ -150,38 +163,27 @@ impl FontSystem {
         }
     }
 
-    /// Loads an application font source for use as a PDF fallback face.
-    pub fn load_font(&self, source: FontSource) -> Result<Arc<dyn FontFace>, pdf_font::FontError> {
-        self.registry.load(source)
-    }
-
-    /// Decodes, resolves fallback, and positions a PDF text run.
-    pub fn layout_pdf(&self, run: &PdfTextRun<'_>) -> Result<TextLayout, TextError> {
-        crate::pdf_text_layout::layout_pdf(self, run)
-    }
-
     /// The horizontal advance of the character codes `text` drawn in `font` at `font_size`;
     /// zero when the codes cannot be laid out.
     #[must_use]
     pub fn text_width(&self, font: &PdfFontHandle, text: &[u8], font_size: f32) -> f32 {
-        let items = [crate::text::PdfTextItem::Text(text.into())];
+        let items = [PdfTextItem::Text(text.into())];
         let run = PdfTextRun {
             font,
             items: &items,
-            style: crate::text_style::TextStyle {
+            style: TextStyle {
                 font_size,
-                ..crate::text_style::TextStyle::default()
+                ..TextStyle::default()
             },
         };
-        self.layout_pdf(&run)
-            .map(|layout| layout.advance.x)
+        self.visit_pdf(&run, |_, _| Ok::<(), TextError>(()))
+            .map(|advance| advance.x)
             .unwrap_or_default()
     }
 
     /// Decodes and positions a PDF text run while emitting each glyph immediately.
     ///
-    /// This avoids allocating a retained [`TextLayout`] when a caller only needs to paint or
-    /// inspect glyphs once. The returned vector is the total text-space advance for the run.
+    /// The returned vector is the total text-space advance for the run.
     pub fn visit_pdf<E>(
         &self,
         run: &PdfTextRun<'_>,
@@ -206,17 +208,20 @@ impl FontSystem {
         };
         // Entries are inserted only after their face has loaded, so a poisoned map is still valid.
         let cached = match self.fallback_faces.read() {
-            Ok(faces) => faces.get(&key).map(|(_, face)| Arc::clone(face)),
+            Ok(faces) => faces.get(&key).map(|entry| Arc::clone(&entry.face)),
             Err(poisoned) => poisoned
                 .into_inner()
                 .get(&key)
-                .map(|(_, face)| Arc::clone(face)),
+                .map(|entry| Arc::clone(&entry.face)),
         };
         if let Some(face) = cached {
             return Ok(face);
         }
         let face = self.registry.load(candidate.source.clone())?;
-        let entry = (candidate.source, Arc::clone(&face));
+        let entry = FallbackFace {
+            _source: candidate.source,
+            face: Arc::clone(&face),
+        };
         match self.fallback_faces.write() {
             Ok(mut faces) => faces.insert(key, entry),
             Err(poisoned) => poisoned.into_inner().insert(key, entry),

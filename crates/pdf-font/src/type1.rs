@@ -143,10 +143,7 @@ impl Type1FontFace {
     fn evaluate_horizontal_advance(&self, glyph: GlyphId) -> Result<Option<f32>, FontError> {
         let raw_glyph = skrifa::GlyphId::new(glyph.0);
         if raw_glyph.to_u32() >= self.font.num_glyphs() {
-            return Err(FontError::MissingGlyph {
-                face_id: self.id,
-                glyph_id: glyph,
-            });
+            return Ok(None);
         }
         self.font
             .draw(raw_glyph, None, &mut NullPen)

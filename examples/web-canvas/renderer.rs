@@ -63,7 +63,7 @@ impl WebDocument {
         Ok(Self {
             renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(
                 document,
-                pdf_text_engine::bundled_font_system(),
+                pdf_text_engine::FontSystem::bundled(),
             )),
             overlay,
             selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),

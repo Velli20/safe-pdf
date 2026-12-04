@@ -21,7 +21,7 @@ use crate::font::{
 };
 use crate::pdf_path_pen::PdfPathPen;
 
-use crate::type0::{CidGlyphMap, Type0FaceData, cff_glyph_id, validate_cid_cff};
+use crate::type0::{CidGlyphMap, Type0FaceData, validate_cid_cff};
 
 /// Physical format reported in errors from the OpenType implementation.
 const FORMAT: FontProgramFormat = FontProgramFormat::OpenTypeCff;
@@ -73,7 +73,9 @@ impl FontFace for OpenTypeType0FontFace {
     /// Reads the unscaled horizontal advance after resolving the CID to a physical GID.
     fn horizontal_advance(&self, glyph: GlyphId) -> Result<Option<f32>, FontError> {
         let program = self.program.borrow_dependent();
-        let cff_glyph = cff_glyph_id(&program.glyphs, self.id(), glyph)?;
+        let Some(cff_glyph) = program.glyphs.glyph_id(glyph) else {
+            return Ok(None);
+        };
         Ok(program
             .font
             .glyph_metrics(Size::unscaled(), LocationRef::default())
@@ -84,7 +86,7 @@ impl FontFace for OpenTypeType0FontFace {
     fn glyph_geometry(&self, glyph: GlyphId) -> Result<Option<GlyphGeometry>, FontError> {
         let program = self.program.borrow_dependent();
         // A CID outside the charset has no charstring, so it draws nothing.
-        let Ok(cff_glyph) = cff_glyph_id(&program.glyphs, self.id(), glyph) else {
+        let Some(cff_glyph) = program.glyphs.glyph_id(glyph) else {
             return Ok(None);
         };
         let Some(outline) = program.font.outline_glyphs().get(cff_glyph) else {

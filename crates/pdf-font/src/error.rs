@@ -19,11 +19,6 @@ pub enum FontError {
     },
     #[error("font collection does not contain face index {face_index}")]
     MissingFace { face_index: u32 },
-    #[error("font face {face_id:?} does not contain glyph {glyph_id:?}")]
-    MissingGlyph {
-        face_id: crate::font::FontFaceId,
-        glyph_id: crate::font::GlyphId,
-    },
     #[error("font fallback candidates were exhausted")]
     FallbackExhausted,
     #[error("invalid PDF font specification: {message}")]

@@ -1,12 +1,10 @@
 //! PDF text inputs and backend-independent positioned glyph output.
 
-use std::sync::Arc;
-
+use pdf_font::GlyphId;
 use pdf_font::pdf_font_handle::PdfFontHandle;
-use pdf_font::{FontFace, GlyphId};
-use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{rect::Rect, transform::Transform};
 
-pub use crate::text_style::TextStyle;
+use crate::text_style::TextStyle;
 pub use pdf_content_stream_operators::PdfTextItem;
 
 /// Borrowed PDF text input retaining the selected font resource and positioning operands.
@@ -30,22 +28,4 @@ pub struct PositionedGlyph {
     pub bounds: Rect,
     /// Unicode scalars represented by this glyph.
     pub unicode: pdf_cmap::UnicodeSequence,
-}
-
-/// Consecutive positioned glyphs sharing one face.
-#[derive(Clone)]
-pub struct GlyphRun {
-    /// Shared face used by every glyph in the run.
-    pub face: Arc<dyn FontFace>,
-    /// Positioned glyphs in PDF paint order.
-    pub glyphs: Vec<PositionedGlyph>,
-}
-
-/// Backend-independent result of PDF decoding, fallback selection, and positioning.
-#[derive(Clone, Default)]
-pub struct TextLayout {
-    /// Face-homogeneous glyph runs in paint order.
-    pub runs: Vec<GlyphRun>,
-    /// Total pen advance from the layout origin.
-    pub advance: Point,
 }

@@ -8,9 +8,10 @@
 use crate::error::TextError;
 use pdf_cmap::{Cid, CidMapping, PdfCode, ToUnicodeMap, UnicodeSequence, WritingMode};
 use pdf_font::{
-    CidFontSpec, GlyphId, GlyphName, PdfFontSpec, PdfMetrics, SimpleEncoding, Type0FontSpec,
+    CidFontSpec, GlyphId, GlyphName, PDF_GLYPH_SPACE_UNITS_PER_EM, PdfFontSpec, PdfMetrics,
+    SimpleEncoding, Type0FontSpec,
 };
-use pdf_graphics::point::Point;
+use pdf_graphics::{point::Point, transform::Transform};
 
 /// Borrowed glyph-selection data valid only while its font specification is borrowed.
 pub(crate) enum GlyphSelector<'a> {
@@ -32,13 +33,60 @@ pub(crate) struct DecodedGlyph<'a> {
     pub(crate) selector: GlyphSelector<'a>,
     /// Text-extraction mapping associated with the source code.
     pub(crate) unicode: UnicodeSequence,
-    /// PDF-specified advance in thousandths of a text-space unit.
-    pub(crate) pdf_advance: Point,
-    /// Whether `pdf_advance` comes from a width entry rather than the font's default width.
+    /// PDF-specified advance in text space per unit of font size.
+    pub(crate) advance: Point,
+    /// Whether `advance` comes from a width entry rather than the font's default width.
     pub(crate) explicit_width: bool,
-    /// Position vector from the glyph's horizontal origin to its vertical origin, in
-    /// thousandths of a text-space unit; zero in horizontal writing.
+    /// Position vector from the glyph's horizontal origin to its vertical origin, in text space
+    /// per unit of font size; zero in horizontal writing.
     pub(crate) vertical_origin: Point,
+}
+
+impl DecodedGlyph<'_> {
+    /// The source code's byte when it is a one-byte code.
+    #[inline]
+    pub(crate) fn single_byte_code(&self) -> Option<u8> {
+        (self.source_code.byte_len() == 1)
+            .then(|| u8::try_from(self.source_code.value()).ok())
+            .flatten()
+    }
+
+    /// Whether word spacing applies to this glyph: PDF applies it to the single-byte code
+    /// `0x20` only, whatever its Unicode mapping.
+    #[inline]
+    pub(crate) fn is_word_space(&self) -> bool {
+        self.single_byte_code() == Some(0x20)
+    }
+
+    /// The first Unicode scalar the glyph maps to; a multi-scalar mapping still describes one
+    /// glyph, so this scalar alone selects it by Unicode.
+    #[inline]
+    pub(crate) fn character(&self) -> Option<char> {
+        self.unicode.as_slice().first().copied()
+    }
+}
+
+/// The space a font states its widths and position vectors in.
+#[derive(Clone, Copy)]
+enum GlyphSpace {
+    /// Thousandths of text space, as every font but Type 3 states them.
+    Thousandths,
+    /// The linear part of a Type 3 font matrix, mapping glyph space to text space.
+    FontMatrix(Transform),
+}
+
+impl GlyphSpace {
+    /// Converts `point` into text space per unit of font size.
+    #[inline]
+    fn to_text_space(self, point: Point) -> Point {
+        match self {
+            Self::Thousandths => Point::new(
+                point.x / PDF_GLYPH_SPACE_UNITS_PER_EM,
+                point.y / PDF_GLYPH_SPACE_UNITS_PER_EM,
+            ),
+            Self::FontMatrix(matrix) => matrix.map_point(point),
+        }
+    }
 }
 
 /// Decodes `bytes` and immediately passes each logical glyph to `consume`.
@@ -65,6 +113,7 @@ where
             &font.encoding,
             &font.metrics,
             font.to_unicode.as_deref(),
+            GlyphSpace::Thousandths,
             bytes,
             &mut consume,
         ),
@@ -72,6 +121,7 @@ where
             &font.encoding,
             &font.metrics,
             font.to_unicode.as_deref(),
+            GlyphSpace::FontMatrix(font.font_matrix.linear()),
             bytes,
             &mut consume,
         ),
@@ -117,10 +167,12 @@ fn decode_type0_mapping(font: &Type0FontSpec, mapping: CidMapping) -> DecodedGly
         source_code: mapping.source,
         selector: type0_selector(&font.descendant, mapping.cid),
         unicode: type0_unicode(font, mapping),
-        pdf_advance: vertical
-            .map_or_else(|| Point::new(w0, 0.0), |metric| Point::new(0.0, metric.w1y)),
+        advance: GlyphSpace::Thousandths.to_text_space(
+            vertical.map_or_else(|| Point::new(w0, 0.0), |metric| Point::new(0.0, metric.w1y)),
+        ),
         explicit_width: width.is_some(),
-        vertical_origin: vertical.map(|metric| metric.position).unwrap_or_default(),
+        vertical_origin: GlyphSpace::Thousandths
+            .to_text_space(vertical.map(|metric| metric.position).unwrap_or_default()),
     }
 }
 
@@ -176,12 +228,13 @@ fn advance_type0_input<'a>(
 /// Decodes the one-byte representation shared by simple and Type 3 PDF fonts.
 ///
 /// Encoding names remain borrowed from `encoding`. Widths come from the explicit PDF table when
-/// present and otherwise from its normalized default. The source byte is used as Unicode only when
-/// no `/ToUnicode` entry exists.
+/// present and otherwise from its normalized default, and are stated in `glyph_space`. The source
+/// byte is used as Unicode only when no `/ToUnicode` entry exists.
 fn decode_one_byte_font<'a, E>(
     encoding: &'a SimpleEncoding,
     metrics: &PdfMetrics,
     to_unicode: Option<&ToUnicodeMap>,
+    glyph_space: GlyphSpace,
     bytes: &[u8],
     consume: &mut impl FnMut(DecodedGlyph<'a>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -189,7 +242,10 @@ where
     E: From<TextError>,
 {
     bytes.iter().copied().try_for_each(|code| {
-        consume(decode_one_byte_mapping(encoding, metrics, to_unicode, code).map_err(E::from)?)
+        consume(
+            decode_one_byte_mapping(encoding, metrics, to_unicode, glyph_space, code)
+                .map_err(E::from)?,
+        )
     })
 }
 
@@ -198,6 +254,7 @@ fn decode_one_byte_mapping<'a>(
     encoding: &'a SimpleEncoding,
     metrics: &PdfMetrics,
     to_unicode: Option<&ToUnicodeMap>,
+    glyph_space: GlyphSpace,
     code: u8,
 ) -> Result<DecodedGlyph<'a>, TextError> {
     let source = PdfCode::new(u32::from(code), 1)?;
@@ -221,7 +278,7 @@ fn decode_one_byte_mapping<'a>(
                     .map(Into::into)
             })
             .unwrap_or_else(|| char::from(code).into()),
-        pdf_advance: Point::new(width.unwrap_or(metrics.default), 0.0),
+        advance: glyph_space.to_text_space(Point::new(width.unwrap_or(metrics.default), 0.0)),
         explicit_width: width.is_some(),
         vertical_origin: Point::default(),
     })
@@ -231,6 +288,7 @@ fn decode_one_byte_mapping<'a>(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::text_style::TextStyle;
     use pdf_cmap::Type0EncodingCMap;
     use pdf_font::cid_vertical_metrics::CidVerticalMetrics;
     use pdf_font::glyph_widths_map::GlyphWidthsMap;
@@ -286,17 +344,45 @@ mod tests {
         });
         let mut glyphs = Vec::new();
         decode_pdf_text::<TextError>(&spec, &[0, 1, 0, 5], |glyph| {
-            glyphs.push((glyph.pdf_advance, glyph.vertical_origin));
+            glyphs.push((glyph.advance, glyph.vertical_origin));
             Ok(())
         })
         .unwrap();
         assert_eq!(
             glyphs,
             [
-                (Point::new(0.0, -1000.0), Point::new(500.0, 880.0)),
-                (Point::new(0.0, -500.0), Point::new(300.0, 700.0)),
+                (Point::new(0.0, -1.0), Point::new(0.5, 0.88)),
+                (Point::new(0.0, -0.5), Point::new(0.3, 0.7)),
             ]
         );
+    }
+
+    #[test]
+    fn word_spacing_applies_only_to_single_byte_space_code() {
+        let style = TextStyle {
+            font_size: 1.0,
+            word_spacing: 2.0,
+            ..TextStyle::default()
+        };
+        let advance = |byte_len| {
+            let decoded = DecodedGlyph {
+                source_code: PdfCode::new(0x20, byte_len).unwrap(),
+                selector: GlyphSelector::Unspecified,
+                unicode: UnicodeSequence::default(),
+                advance: Point::default(),
+                explicit_width: false,
+                vertical_origin: Point::default(),
+            };
+            style
+                .advance(
+                    Point::new(0.5, 0.0),
+                    decoded.is_word_space(),
+                    WritingMode::Horizontal,
+                )
+                .x
+        };
+        assert_eq!(advance(1), 2.5);
+        assert_eq!(advance(2), 0.5);
     }
 
     #[test]

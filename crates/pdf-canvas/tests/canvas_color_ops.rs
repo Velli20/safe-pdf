@@ -7,7 +7,7 @@ use pdf_canvas::{error::PdfCanvasError, pdf_canvas::PdfCanvas, recording_canvas:
 use pdf_color_space::error::ColorSpaceError;
 use pdf_document::page::PdfPage;
 use pdf_graphics::{color::Color, rect::Rect};
-use pdf_text_engine::bundled_font_system;
+use pdf_text_engine::FontSystem;
 
 fn render(data: &[u8]) -> Result<RecordingCanvas, PdfCanvasError> {
     let stream = content_stream(data);
@@ -17,7 +17,7 @@ fn render(data: &[u8]) -> Result<RecordingCanvas, PdfCanvasError> {
     };
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     {
-        let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())?;
+        let mut canvas = PdfCanvas::new(&mut recording, &page, None, FontSystem::bundled())?;
         canvas.render_content_stream(&stream, None, None, None)?;
     }
     Ok(recording)

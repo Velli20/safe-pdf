@@ -781,7 +781,7 @@ mod tests {
             &mut recording,
             &page,
             None,
-            pdf_text_engine::bundled_font_system(),
+            pdf_text_engine::FontSystem::bundled(),
         )
         .unwrap();
         canvas.state.soft_mask = Some(

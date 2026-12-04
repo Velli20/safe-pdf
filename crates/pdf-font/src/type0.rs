@@ -178,30 +178,20 @@ impl<'a> CidGlyphMap<'a> {
     }
 
     /// Resolves a public CID to its physical CFF glyph identifier.
-    pub(crate) fn glyph_id(
-        &self,
-        face_id: FontFaceId,
-        glyph: GlyphId,
-    ) -> Result<read_fonts::types::GlyphId, FontError> {
-        let cid = u16::try_from(glyph.0).map_err(|_| FontError::MissingGlyph {
-            face_id,
-            glyph_id: glyph,
-        })?;
+    ///
+    /// Values outside the 16-bit CFF range and CIDs absent from the retained charset have no
+    /// glyph.
+    pub(crate) fn glyph_id(&self, glyph: GlyphId) -> Option<read_fonts::types::GlyphId> {
+        let cid = u16::try_from(glyph.0).ok()?;
         if let Some(resolved) = self.glyphs_by_cid.get(&cid) {
-            return resolved.ok_or(FontError::MissingGlyph {
-                face_id,
-                glyph_id: glyph,
-            });
+            return resolved;
         }
 
         // `Charset::glyph_id` may scan a custom CFF charset. Cache both hits
         // and misses so each CID pays that cost at most once per loaded face.
         let resolved = self.charset.glyph_id(Sid::new(cid)).ok();
         self.glyphs_by_cid.insert(cid, resolved);
-        resolved.ok_or(FontError::MissingGlyph {
-            face_id,
-            glyph_id: glyph,
-        })
+        resolved
     }
 
     /// Resolves a physical CFF glyph identifier to its public CID.
@@ -217,17 +207,4 @@ impl<'a> CidGlyphMap<'a> {
         self.cids_by_glyph.insert(glyph, cid);
         cid.map(u32::from).map(GlyphId)
     }
-}
-
-/// Converts a public CID into the physical GID used to index CFF charstrings.
-///
-/// Values outside the 16-bit CFF range and CIDs absent from the retained
-/// charset are clean missing-glyph results rather than malformed-program
-/// errors.
-pub(crate) fn cff_glyph_id(
-    glyphs: &CidGlyphMap<'_>,
-    face_id: FontFaceId,
-    glyph: GlyphId,
-) -> Result<read_fonts::types::GlyphId, FontError> {
-    glyphs.glyph_id(face_id, glyph)
 }

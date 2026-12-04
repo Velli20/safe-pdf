@@ -23,7 +23,7 @@ use pdf_resources::{
     resources::Resources,
     soft_mask::SoftMask,
 };
-use pdf_text_engine::bundled_font_system;
+use pdf_text_engine::FontSystem;
 
 fn render(
     recording: &mut RecordingCanvas,
@@ -34,7 +34,7 @@ fn render(
         media_box: Some(Rect::new(100.0, 100.0)),
         ..PdfPage::default()
     };
-    let mut canvas = PdfCanvas::new(recording, &page, None, bundled_font_system())?;
+    let mut canvas = PdfCanvas::new(recording, &page, None, FontSystem::bundled())?;
     canvas.render_content_stream(stream, None, None, resources)
 }
 
@@ -196,7 +196,7 @@ fn releases_render_state_after_an_operator_error() {
         media_box: Some(Rect::new(100.0, 100.0)),
         ..PdfPage::default()
     };
-    let mut canvas = PdfCanvas::new(&mut recording, &page, None, bundled_font_system())
+    let mut canvas = PdfCanvas::new(&mut recording, &page, None, FontSystem::bundled())
         .expect("canvas should be constructed");
 
     // Without resources, `/Self` is missing and the stream fails.

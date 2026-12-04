@@ -13,7 +13,7 @@ use pdf_object_reader::{
     pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
 use pdf_resources::{pattern::Pattern, resource::Resource, resources::Resources};
-use pdf_text_engine::bundled_font_system;
+use pdf_text_engine::FontSystem;
 
 /// Builds a text object that shows `text` at 10 points.
 fn content_stream(text: &[u8]) -> ContentStream {
@@ -103,7 +103,7 @@ fn benchmark(c: &mut Criterion) {
         }),
         ..simple
     });
-    let font_system = bundled_font_system();
+    let font_system = FontSystem::bundled();
     let resources = Arc::new(Resources {
         fonts: HashMap::from([(
             PdfName::from(b"F1"),
