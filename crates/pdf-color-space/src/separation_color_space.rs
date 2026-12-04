@@ -12,13 +12,36 @@ use crate::{color_space::ColorSpace, error::ColorSpaceError};
 /// Includes a fallback `alternate_space` and a `tint_transform` function to convert tint values.
 #[derive(Debug, Clone)]
 pub struct SeparationColorSpace {
-    /// The name of the colorant (e.g., `/All`, `/None`, or a custom name).
-    pub name: Arc<[u8]>,
+    /// The colorant the space paints.
+    pub colorant: SeparationColorant,
     /// The alternate color space to use if the separation is not supported.
     pub alternate_space: ColorSpace,
     /// The tint transform function (transforms tint 0.0-1.0 to alternate space).
     /// Typically a Function object (Dictionary or Stream).
     pub tint_transform: Function,
+}
+
+/// The colorant a Separation color space names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeparationColorant {
+    /// `/None`: no colorant, so painting produces no marks.
+    None,
+    /// `/All`: every colorant of the output device.
+    All,
+    /// A specific named colorant.
+    Named(Arc<[u8]>),
+}
+
+/// Reads a Separation colorant name.
+impl FromPdfObject for SeparationColorant {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let name = context.decode::<Arc<[u8]>>()?;
+        Ok(match &*name {
+            b"None" => Self::None,
+            b"All" => Self::All,
+            _ => Self::Named(name),
+        })
+    }
 }
 
 /// Reads a Separation color space: `[/Separation name alternateSpace tintTransform]`
@@ -36,7 +59,7 @@ impl FromPdfObject for SeparationColorSpace {
         };
 
         Ok(Self {
-            name: array.at(1)?,
+            colorant: array.at(1)?,
             alternate_space: array.at(2)?,
             tint_transform: array.at(3)?,
         })
@@ -45,9 +68,8 @@ impl FromPdfObject for SeparationColorSpace {
 
 impl SeparationColorSpace {
     pub fn apply(&self, components: &[f32]) -> Result<Color, ColorSpaceError> {
-        // If the name is "None", it represents the absence of all colorants.
-        // Produce fully transparent output regardless of tint value.
-        if &*self.name == b"None" {
+        // The `/None` colorant paints nothing, regardless of the tint value.
+        if self.colorant == SeparationColorant::None {
             return Ok(Color::TRANSPARENT);
         }
 

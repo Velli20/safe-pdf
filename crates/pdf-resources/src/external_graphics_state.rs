@@ -1,6 +1,5 @@
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult,
-    object_variant::ObjectVariant,
+    FromPdfObject, NameOr, ObjectAccess, ObjectContext, ObjectHandle, ReadResult,
 };
 
 use crate::{
@@ -127,10 +126,10 @@ pub enum SoftMaskSelection {
 
 impl FromPdfObject for SoftMaskSelection {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object() {
-            ObjectVariant::Dictionary(_) => Ok(Self::Mask(context.shared()?)),
-            ObjectVariant::String(name) if name.as_bytes() == b"None" => Ok(Self::Remove),
-            _ => Err(PdfPagesError::InvalidExtGStateSoftMask.into()),
+        match context.decode::<NameOr<ObjectHandle<SoftMask>>>()? {
+            NameOr::Value(mask) => Ok(Self::Mask(mask)),
+            NameOr::Name(name) if name.as_bytes() == b"None" => Ok(Self::Remove),
+            NameOr::Name(_) => Err(PdfPagesError::InvalidExtGStateSoftMask.into()),
         }
     }
 }

@@ -3,9 +3,7 @@
 use crate::error::PdfPagesError;
 use num_traits::ToPrimitive;
 use pdf_function::function::Function;
-use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
-};
+use pdf_object_reader::{FromPdfObject, NameOr, ObjectAccess, ObjectContext, ReadResult};
 use std::sync::Arc;
 
 /// The red, green and blue lookup tables of a transfer function.
@@ -75,11 +73,12 @@ impl TransferTable {
 
 impl FromPdfObject for TransferTable {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object() {
-            ObjectVariant::String(name) if matches!(name.as_bytes(), b"Identity" | b"Default") => {
+        match context.decode::<NameOr<Function>>()? {
+            NameOr::Value(function) => Ok(Self::sample(&function)?),
+            NameOr::Name(name) if matches!(name.as_bytes(), b"Identity" | b"Default") => {
                 Ok(Self(Self::identity()))
             }
-            _ => Ok(Self::sample(&context.decode()?)?),
+            NameOr::Name(_) => Err(PdfPagesError::InvalidTransferFunction.into()),
         }
     }
 }

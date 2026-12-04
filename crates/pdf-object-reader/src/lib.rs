@@ -147,6 +147,7 @@ pub mod error;
 pub mod handle;
 /// Immutable byte sequences stored inline when short.
 pub mod inline_bytes;
+pub mod name_or;
 /// Indirect PDF object identifiers.
 pub mod object_id;
 /// Runtime classifications of PDF objects.
@@ -173,6 +174,7 @@ pub use context::{ArrayContext, DictionaryContext, ObjectContext, StreamContext}
 pub use decode::FromPdfObject;
 pub use error::{BoxedError, ObjectReadError, ReadLocation, ReadResult};
 pub use handle::ObjectHandle;
+pub use name_or::NameOr;
 pub use reader::{ObjectAccess, ObjectReader, ReadLimits, ReadSession};
 pub use source::{EmptySource, ObjectSource};
 
