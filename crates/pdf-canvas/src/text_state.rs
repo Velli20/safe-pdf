@@ -1,5 +1,5 @@
 use pdf_font::pdf_font_handle::PdfFontHandle;
-use pdf_graphics::transform::Transform;
+use pdf_graphics::{point::Point, transform::Transform};
 use pdf_resources::resources::Resources;
 use pdf_text_engine::text_style::TextStyle;
 use std::sync::Arc;
@@ -45,7 +45,7 @@ impl TextState {
         self.move_line_position(0.0, -self.leading);
     }
 
-    pub(crate) fn advance(&mut self, x: f32, y: f32) {
-        self.matrix.post_translate(x, y);
+    pub(crate) fn advance(&mut self, delta: Point) {
+        self.matrix.post_translate(delta.x, delta.y);
     }
 }
