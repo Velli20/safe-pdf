@@ -2,23 +2,15 @@
 
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
-use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use pdf_content_stream::ContentStream;
 
-use crate::base_encoding::BaseEncoding;
 use crate::error::FontError;
 use crate::flags::FontFlags;
 use crate::font::FontSource;
 use crate::font::GlyphId;
 use crate::font::LineMetrics;
-use crate::glyph_widths_map::GlyphWidthsMap;
-use crate::pdf::{
-    FALLBACK_GLYPH_WIDTH, PdfFontDescriptor, PdfMetrics, SimpleEncoding, SimpleFontSpec,
-    Type0FontSpec, Type3FontSpec,
-};
-use crate::simple_font_spec::SimpleFontKind;
+use crate::pdf::{SimpleFontSpec, Type0FontSpec, Type3FontSpec};
 use crate::standard14::{self, Standard14Font};
 use pdf_cmap::WritingMode;
 
@@ -84,22 +76,7 @@ impl FromPdfObject for PdfFontSpec {
 
 impl From<Standard14Font> for PdfFontSpec {
     fn from(standard14: Standard14Font) -> Self {
-        Self::Simple(SimpleFontSpec {
-            kind: SimpleFontKind::Type1,
-            base_font: Arc::from(standard14.to_string().into_bytes()),
-            descriptor: PdfFontDescriptor::default(),
-            program: None,
-            standard14: Some(standard14),
-            encoding: SimpleEncoding {
-                base: BaseEncoding::Standard,
-                differences: BTreeMap::new(),
-            },
-            metrics: PdfMetrics {
-                default: FALLBACK_GLYPH_WIDTH,
-                explicit: GlyphWidthsMap::default(),
-            },
-            to_unicode: None,
-        })
+        Self::Simple(SimpleFontSpec::from(standard14))
     }
 }
 

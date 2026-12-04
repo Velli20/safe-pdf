@@ -22,24 +22,31 @@ impl PdfMetrics {
         Self { default, explicit }
     }
 
-    /// Supplies Standard 14 AFM widths for encoded glyph names when the PDF lists no widths.
+    /// Combines a non-embedded Standard 14 font's explicit widths with its default width,
+    /// supplying the font's AFM widths for the encoded glyph names when the PDF lists none.
     ///
-    /// Explicit `/Widths` entries remain authoritative, so a non-empty table is left unchanged.
-    pub(crate) fn fill_standard14_widths(
-        &mut self,
+    /// Explicit `/Widths` entries remain authoritative. The default width follows the PDF's
+    /// own table, so codes the AFM widths omit keep [`FALLBACK_GLYPH_WIDTH`].
+    pub(crate) fn standard14(
         font: Standard14Font,
+        declared_default: Option<f32>,
+        explicit: GlyphWidthsMap,
         encoding: &SimpleEncoding,
-    ) {
-        if self.explicit.is_empty() {
-            self.explicit = encoding
-                .differences
+    ) -> Self {
+        let Self { default, explicit } = Self::new(declared_default, explicit);
+        let explicit = if explicit.is_empty() {
+            encoding
+                .names
                 .iter()
                 .filter_map(|(code, name)| {
                     font.glyph_width(name.0.as_ref())
                         .map(|width| (u32::from(*code), width))
                 })
-                .collect();
-        }
+                .collect()
+        } else {
+            explicit
+        };
+        Self { default, explicit }
     }
 }
 

@@ -262,7 +262,7 @@ fn decode_one_byte_mapping<'a>(
     Ok(DecodedGlyph {
         source_code: source,
         selector: encoding
-            .differences
+            .names
             .get(&code)
             .map(GlyphSelector::GlyphName)
             .unwrap_or(GlyphSelector::Unspecified),
@@ -270,7 +270,7 @@ fn decode_one_byte_mapping<'a>(
             .and_then(|map| map.map(source))
             .or_else(|| {
                 encoding
-                    .differences
+                    .names
                     .get(&code)
                     .and_then(|name| {
                         pdf_font::glyph_name_to_unicode::glyph_name_to_unicode(name.0.as_ref())
