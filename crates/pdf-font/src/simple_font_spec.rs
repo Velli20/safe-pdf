@@ -4,6 +4,7 @@ use crate::{
     encoding::Encoding,
     error::FontError,
     font::{FontProgramFormat, FontSource},
+    glyph_widths_map::GlyphWidthsMap,
     pdf::{PdfFontDescriptor, PdfMetrics, SimpleEncoding, ToUnicodeMap},
     pdf_font_program::{FontDescriptorEntry, TrueTypeProgram, Type1Program},
     standard14::{self, Standard14Font},
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 /// The subtype of a simple font dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SimpleFontKind {
+pub(crate) enum SimpleFontKind {
     /// A Type 1 font.
     Type1,
     /// A Multiple Master Type 1 font.
@@ -42,8 +43,6 @@ impl FromPdfObject for SimpleFontKind {
 /// Data shared by Type 1, Multiple Master Type 1, and TrueType simple fonts.
 #[derive(Clone)]
 pub struct SimpleFontSpec {
-    /// The font dictionary's subtype.
-    pub kind: SimpleFontKind,
     /// PDF base font name without a leading slash.
     pub base_font: Arc<[u8]>,
     /// Parsed descriptor information.
@@ -58,6 +57,23 @@ pub struct SimpleFontSpec {
     pub metrics: PdfMetrics,
     /// Optional source-code-to-Unicode map.
     pub to_unicode: Option<Arc<ToUnicodeMap>>,
+}
+
+impl From<Standard14Font> for SimpleFontSpec {
+    /// A non-embedded Standard 14 font without `/Encoding` or `/Widths`: its built-in
+    /// encoding and its AFM widths, as a decoded font dictionary naming it would have.
+    fn from(font: Standard14Font) -> Self {
+        let encoding = SimpleEncoding::new(Encoding::standard14_built_in(font), false, false);
+        Self {
+            base_font: Arc::from(font.to_string().into_bytes()),
+            descriptor: PdfFontDescriptor::default(),
+            program: None,
+            standard14: Some(font),
+            metrics: PdfMetrics::standard14(font, None, GlyphWidthsMap::default(), &encoding),
+            encoding,
+            to_unicode: None,
+        }
+    }
 }
 
 impl FromPdfObject for SimpleFontSpec {
@@ -81,16 +97,11 @@ impl FromPdfObject for SimpleFontSpec {
                 .map(FontDescriptorEntry::into_source),
         }
         .unwrap_or_default();
+        let embedded_format = program.as_ref().and_then(FontSource::embedded_format);
         // A symbolic TrueType or classic Type 1 program without `/Encoding` addresses its
         // glyphs through its own code mapping.
-        let code_keyed_program = kind == SimpleFontKind::TrueType
-            || matches!(
-                program,
-                Some(FontSource::Memory {
-                    format: FontProgramFormat::Type1,
-                    ..
-                })
-            );
+        let code_keyed_program =
+            kind == SimpleFontKind::TrueType || embedded_format == Some(FontProgramFormat::Type1);
         let symbolic = code_keyed_program && descriptor.symbolic;
         let standard14 = base_font
             .as_deref()
@@ -106,22 +117,19 @@ impl FromPdfObject for SimpleFontSpec {
         // An encoding dictionary without `/BaseEncoding` differs from the built-in encoding of
         // an embedded Type 1 or CFF program, and from StandardEncoding for any other font.
         let built_in_base = matches!(
-            program,
-            Some(FontSource::Memory {
-                format: FontProgramFormat::Type1 | FontProgramFormat::Cff,
-                ..
-            })
+            embedded_format,
+            Some(FontProgramFormat::Type1 | FontProgramFormat::Cff)
         );
         let encoding = SimpleEncoding::new(encoding, symbolic, built_in_base);
         let to_unicode = entries.lenient(b"ToUnicode").map(Arc::new);
-        let mut metrics = PdfMetrics::new(descriptor.missing_width, context.decode()?);
-        if let Some(font) = standard14
-            && program.is_none()
-        {
-            metrics.fill_standard14_widths(font, &encoding);
-        }
+        let explicit = context.decode()?;
+        let metrics = match standard14 {
+            Some(font) if program.is_none() => {
+                PdfMetrics::standard14(font, descriptor.missing_width, explicit, &encoding)
+            }
+            _ => PdfMetrics::new(descriptor.missing_width, explicit),
+        };
         Ok(Self {
-            kind,
             base_font: base_font.unwrap_or_default(),
             descriptor,
             program,

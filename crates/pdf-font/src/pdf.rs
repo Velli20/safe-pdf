@@ -3,11 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::base_encoding::BaseEncoding;
 use crate::font::{GlyphName, LineMetrics};
 use crate::glyph_widths_map::GlyphWidthsMap;
 pub use crate::pdf_font_spec::PdfFontSpec;
-pub use crate::simple_font_spec::{SimpleFontKind, SimpleFontSpec};
+pub use crate::simple_font_spec::SimpleFontSpec;
 pub use crate::standard14::Standard14Font;
 pub use crate::type0_font_spec::{
     CidFontKind, CidFontSpec, CidToGidMap, CidToUnicode, Type0FontSpec,
@@ -30,13 +29,12 @@ pub const PDF_GLYPH_SPACE_UNITS_PER_EM: f32 = 1_000.0;
 /// are absent (notably unembedded Standard 14 fonts) keeps readable spacing.
 pub(crate) const FALLBACK_GLYPH_WIDTH: f32 = PDF_GLYPH_SPACE_UNITS_PER_EM / 2.0;
 
-/// Simple-font encoding with optional code-to-name differences.
+/// A simple font's resolved one-byte encoding.
 #[derive(Debug, Clone)]
 pub struct SimpleEncoding {
-    /// Base encoding applied before differences.
-    pub base: BaseEncoding,
-    /// Replacement glyph names indexed by one-byte character code.
-    pub differences: BTreeMap<u8, GlyphName>,
+    /// Glyph names indexed by one-byte character code: the base encoding with its
+    /// differences applied. A code without a name defers to the font program.
+    pub names: BTreeMap<u8, GlyphName>,
 }
 
 /// Sparse PDF metrics table with a required default.

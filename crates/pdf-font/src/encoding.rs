@@ -1,38 +1,26 @@
 //! Simple-font encoding tables and PDF differences.
 
 use crate::{font::GlyphName, pdf::SimpleEncoding};
-use std::{collections::BTreeMap, convert::TryFrom};
+use std::collections::BTreeMap;
 
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, inline_bytes::InlineBytes,
     object_variant::ObjectVariant,
 };
 
-use crate::{base_encoding::BaseEncoding, error::FontError, standard14::Standard14Font};
+use crate::{error::FontError, standard14::Standard14Font};
 
 /// A simple font's `/Encoding`: a base glyph-name table and the `/Differences` laid over it.
 #[derive(Debug)]
 pub struct Encoding {
     /// Glyph names indexed by character code, or `None` when an encoding dictionary names no
-    /// `/BaseEncoding` and the font decides its implicit base. An empty table defers every code
-    /// to the font program's built-in encoding.
+    /// `/BaseEncoding` and the font decides its implicit base.
     pub base: Option<&'static [&'static [u8]]>,
     /// Glyph names replacing base entries, keyed by character code.
     pub differences: BTreeMap<u8, InlineBytes>,
 }
 
-impl Default for Encoding {
-    fn default() -> Self {
-        Self::from_table(&STANDARD_NAMES)
-    }
-}
-
 impl Encoding {
-    /// Returns the built-in WinAnsi glyph-name table.
-    pub fn win_ansi() -> Self {
-        Self::from_table(&WIN_ANSI_NAMES)
-    }
-
     /// Returns the built-in encoding of a Standard 14 symbol font, or `None` for the Latin
     /// fonts, whose built-in encoding is the standard one.
     pub(crate) fn standard14_built_in(font: Standard14Font) -> Option<Self> {
@@ -44,23 +32,6 @@ impl Encoding {
         Some(Self::from_table(base))
     }
 
-    /// Builds a base table, leaving built-in font encodings empty.
-    pub(crate) fn from_base_encoding(encoding: BaseEncoding) -> Result<Self, FontError> {
-        let base: &'static [&'static [u8]] = match encoding {
-            BaseEncoding::Standard => &STANDARD_NAMES,
-            BaseEncoding::WinAnsi => &WIN_ANSI_NAMES,
-            BaseEncoding::MacRoman => &MAC_ROMAN_NAMES,
-            BaseEncoding::MacExpert => &MAC_EXPERT_NAMES,
-            BaseEncoding::Unknown(name) => {
-                return Err(FontError::UnsupportedBaseEncoding(
-                    String::from_utf8_lossy(&name).into_owned(),
-                ));
-            }
-            BaseEncoding::BuiltIn => &[],
-        };
-        Ok(Self::from_table(base))
-    }
-
     /// An encoding that is exactly `base`, without differences.
     const fn from_table(base: &'static [&'static [u8]]) -> Self {
         Self {
@@ -70,32 +41,45 @@ impl Encoding {
     }
 }
 
-impl TryFrom<BaseEncoding> for Encoding {
-    type Error = FontError;
-
-    /// Builds a glyph-name table, rejecting unsupported named encodings.
-    fn try_from(encoding: BaseEncoding) -> Result<Self, Self::Error> {
-        Self::from_base_encoding(encoding)
-    }
-}
-
 impl FromPdfObject for Encoding {
     /// Reads a base-encoding name or an encoding dictionary in the active traversal.
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         if !matches!(context.object(), ObjectVariant::Dictionary(_)) {
-            let name = InlineBytes::from_pdf_object(context)?;
-            return Ok(Self::try_from(BaseEncoding::from(name.as_ref()))?);
+            let NamedEncoding(base) = context.decode()?;
+            return Ok(Self::from_table(base));
         }
         let mut context = context.dictionary()?;
-        let base = match context.optional::<InlineBytes>(b"BaseEncoding")? {
-            Some(name) => Self::try_from(BaseEncoding::from(name.as_ref()))?.base,
-            None => None,
-        };
+        let base = context
+            .optional::<NamedEncoding>(b"BaseEncoding")?
+            .map(|named| named.0);
         let differences = context
             .optional::<EncodingDifferences>(b"Differences")?
             .map(|differences| differences.0)
             .unwrap_or_default();
         Ok(Self { base, differences })
+    }
+}
+
+/// The glyph-name table of a predefined encoding, named by `/Encoding` or `/BaseEncoding`.
+struct NamedEncoding(&'static [&'static [u8]]);
+
+impl FromPdfObject for NamedEncoding {
+    /// Decodes one of the four predefined encoding names; any other name is unsupported.
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let name = context.decode::<InlineBytes>()?;
+        let table: &'static [&'static [u8]] = match name.as_ref() {
+            b"StandardEncoding" => &STANDARD_NAMES,
+            b"WinAnsiEncoding" => &WIN_ANSI_NAMES,
+            b"MacRomanEncoding" => &MAC_ROMAN_NAMES,
+            b"MacExpertEncoding" => &MAC_EXPERT_NAMES,
+            other => {
+                return Err(FontError::UnsupportedBaseEncoding(
+                    String::from_utf8_lossy(other).into_owned(),
+                )
+                .into());
+            }
+        };
+        Ok(Self(table))
     }
 }
 
@@ -144,17 +128,14 @@ impl SimpleEncoding {
             Some((code, GlyphName(InlineBytes::from_bytes(name))))
         });
         // Collecting the differences after the base lets each replace its base entry.
-        let differences = base
+        let names = base
             .chain(
                 differences
                     .into_iter()
                     .map(|(code, name)| (code, GlyphName(name))),
             )
             .collect();
-        Self {
-            base: BaseEncoding::BuiltIn,
-            differences,
-        }
+        Self { names }
     }
 }
 

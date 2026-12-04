@@ -89,6 +89,17 @@ pub enum FontSource {
     },
 }
 
+impl FontSource {
+    /// The format of a program held in memory, such as one embedded in the PDF; `None` for
+    /// external and Type 3 sources.
+    pub(crate) fn embedded_format(&self) -> Option<FontProgramFormat> {
+        match self {
+            Self::Memory { format, .. } => Some(*format),
+            Self::External { .. } | Self::Type3 { .. } => None,
+        }
+    }
+}
+
 impl From<&FontSource> for Option<FontProgramFormat> {
     /// Extracts an explicitly declared format from a font source.
     ///
