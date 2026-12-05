@@ -158,11 +158,12 @@ impl FromPdfObject for PostScriptProgram {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.dictionary()?;
         // Presence, including an invalid value, deliberately prevents FontFile fallback.
-        if context.contains(b"FontFile3") {
-            context.required(b"FontFile3").map(Self::Cff)
-        } else {
-            let ProgramStream(data) = context.required(b"FontFile")?;
-            Ok(Self::Type1(data))
+        match context.present(b"FontFile3") {
+            Some(cff) => cff.map(Self::Cff),
+            None => {
+                let ProgramStream(data) = context.required(b"FontFile")?;
+                Ok(Self::Type1(data))
+            }
         }
     }
 }

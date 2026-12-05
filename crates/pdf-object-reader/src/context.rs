@@ -251,16 +251,28 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
 
     /// Reads a required entry and annotates failures with its byte-oriented key.
     pub fn required<T: FromPdfObject>(&mut self, key: &[u8]) -> ReadResult<T> {
-        let result = match self.dictionary.get(key) {
-            Some(object) => self.access.read(object),
-            None => Err(ObjectReadError::MissingDictionaryKey {
-                key: PdfName::from_bytes(key),
-            }),
-        };
-        result.map_err(|source| ObjectReadError::At {
-            location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-            source: Box::new(source),
+        self.present(key).unwrap_or_else(|| {
+            Err(ObjectReadError::At {
+                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
+                source: Box::new(ObjectReadError::MissingDictionaryKey {
+                    key: PdfName::from_bytes(key),
+                }),
+            })
         })
+    }
+
+    /// Reads an entry that is present, whatever its value (null included), keeping any
+    /// decoding error annotated with its key. A missing key yields `None`.
+    pub fn present<T: FromPdfObject>(&mut self, key: &[u8]) -> Option<ReadResult<T>> {
+        let object = self.dictionary.get(key)?;
+        Some(
+            self.access
+                .read(object)
+                .map_err(|source| ObjectReadError::At {
+                    location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
+                    source: Box::new(source),
+                }),
+        )
     }
 
     /// Reads an optional entry, resolving references before testing for null.

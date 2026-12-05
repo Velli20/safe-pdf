@@ -33,13 +33,13 @@ impl FromPdfObject for Catalog {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut catalog = context.dictionary()?;
         let pages = catalog.required::<PageTree>(b"Pages")?;
-        let optional_content = catalog.contains(b"OCProperties").then(|| CatalogEntry {
+        let optional_content = catalog.present(b"OCProperties").map(|value| CatalogEntry {
             object: catalog.reference(b"OCProperties"),
-            value: catalog.required(b"OCProperties"),
+            value,
         });
-        let interactive_form = catalog.contains(b"AcroForm").then(|| CatalogEntry {
+        let interactive_form = catalog.present(b"AcroForm").map(|value| CatalogEntry {
             object: catalog.reference(b"AcroForm"),
-            value: catalog.required(b"AcroForm"),
+            value,
         });
         Ok(Self {
             pages,
