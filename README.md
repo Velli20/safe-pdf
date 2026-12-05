@@ -143,7 +143,7 @@ The `examples` workspace member contains the currently supported demos.
   Opens the native Skia viewer.
 - `cargo xtask web-canvas --profile debug --serve --port 8080`
   Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>.
-- `cargo run --example femtovg --features femtovg`
+- `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`
 - `cargo xtask emscripten --features skia-wasm --serve --port 8080`
@@ -154,6 +154,10 @@ Feature flags in `examples/Cargo.toml`:
 - `skia`: native Skia viewer with `winit` and `glutin`.
 - `skia-wasm`: emscripten/web build without the native windowing stack.
 - `femtovg`: FemtoVG renderer with `wgpu`.
+
+The native viewers take a PDF path as their final argument. To run the document-open benchmark,
+set `SAFE_PDF_BENCH_PDF` to a PDF file before running
+`cargo bench -p pdf-document --bench document_open`.
 
 ## Development
 
@@ -168,6 +172,7 @@ cargo clippy --workspace --all-targets
 cargo fmt
 cargo build --example skia --features skia
 cargo run --example skia --features skia -- file.pdf
+SAFE_PDF_BENCH_PDF=path/to/document.pdf cargo bench -p pdf-document --bench document_open
 cargo xtask emscripten --features skia-wasm
 cargo fuzz run parse_object
 ```
