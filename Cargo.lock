@@ -2088,6 +2088,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "criterion",
  "pdf-object-reader",
  "pdf-parser",
  "thiserror 2.0.12",

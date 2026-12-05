@@ -10,14 +10,14 @@ use pdf_cmap::cmap::{parser::CMapParser, token::CMapToken};
 
 #[derive(Parser)]
 #[command(name = "generate-cmaps")]
-#[command(about = "Generate compile-time predefined CMap tables from Adobe CMap resources")]
+#[command(about = "Generate the predefined CMap table from Adobe CMap resources")]
 struct Cli {
     /// Directory containing an Adobe cmap-resources checkout
     #[arg(long)]
     source_dir: PathBuf,
 
-    /// Output Rust file
-    #[arg(long, default_value = "crates/pdf-cmap/src/predefined/generated.rs")]
+    /// Output table file
+    #[arg(long, default_value = "crates/pdf-cmap/data/predefined-cmaps.bin")]
     output: PathBuf,
 }
 
@@ -52,7 +52,7 @@ fn main() -> Result<()> {
     generate_cmaps(&cli.source_dir, &cli.output)
 }
 
-/// Generate Rust source containing compile-time predefined CMap arrays.
+/// Generate the binary predefined CMap table read by `pdf_cmap::predefined`.
 fn generate_cmaps(source_dir: &Path, output: &Path) -> Result<()> {
     let root = project_root()?;
     let source_dir = absolutize_from_root(&root, source_dir);
@@ -81,12 +81,12 @@ fn generate_cmaps(source_dir: &Path, output: &Path) -> Result<()> {
     cmaps.sort_by(|left, right| left.name.cmp(&right.name));
     cmaps.dedup_by(|left, right| left.name == right.name);
 
-    let rust = render_generated_cmaps(&cmaps)?;
+    let table = TableWriter::default().write_table(&cmaps)?;
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create output directory {}", parent.display()))?;
     }
-    fs::write(&output, rust)
+    fs::write(&output, table)
         .with_context(|| format!("Failed to write generated CMaps to {}", output.display()))?;
 
     println!("Generated {} CMaps at {}", cmaps.len(), output.display());
@@ -383,126 +383,6 @@ fn bytes_to_u16(bytes: &[u8]) -> Result<u16> {
     }
 }
 
-/// Render parsed CMaps as deterministic Rust `const` arrays.
-fn render_generated_cmaps(cmaps: &[ParsedCMap]) -> Result<String> {
-    let mut out = String::new();
-    push_line(
-        &mut out,
-        "// This is an automatically generated file. Do not edit.",
-    );
-    push_line(
-        &mut out,
-        "// Regenerate with: cargo run -p pdf-cmap --bin generate-cmaps -- --source-dir <path>",
-    );
-    push_line(&mut out, "//");
-    push_line(
-        &mut out,
-        "// Source resources: https://github.com/adobe-type-tools/cmap-resources",
-    );
-    push_line(&mut out, "// Source license: BSD-3-Clause");
-    push_line(&mut out, "#![allow(clippy::large_const_arrays)]");
-    push_line(&mut out, "");
-    push_line(
-        &mut out,
-        "use super::{GeneratedCMap, GeneratedCidChar, GeneratedCidRange, GeneratedCodeSpaceRange};",
-    );
-    push_line(&mut out, "");
-
-    for cmap in cmaps {
-        let ident = cmap_ident(&cmap.name);
-        render_codespaces(&mut out, &ident, &cmap.code_space_ranges);
-        let (ranges, chars) = compressed_mappings(&cmap.mappings)?;
-        render_ranges(&mut out, &ident, &ranges);
-        render_chars(&mut out, &ident, &chars);
-    }
-
-    push_line(
-        &mut out,
-        &format!("pub const CMAPS: [GeneratedCMap; {}] = [", cmaps.len()),
-    );
-    for cmap in cmaps {
-        let ident = cmap_ident(&cmap.name);
-        let use_cmap = cmap
-            .use_cmap
-            .as_ref()
-            .map(|name| format!("Some(b{name:?})"))
-            .unwrap_or_else(|| "None".to_string());
-        push_line(
-            &mut out,
-            &format!(
-                "    GeneratedCMap {{ name: b{:?}, use_cmap: {}, writing_mode: {}, code_space_ranges: &{}_CODESPACES, cid_ranges: &{}_RANGES, cid_chars: &{}_CHARS }},",
-                cmap.name, use_cmap, cmap.writing_mode, ident, ident, ident
-            ),
-        );
-    }
-    push_line(&mut out, "];");
-
-    Ok(out)
-}
-
-/// Render one CMap's codespace ranges.
-fn render_codespaces(out: &mut String, ident: &str, ranges: &[ParsedCodeSpaceRange]) {
-    push_line(
-        out,
-        &format!(
-            "const {ident}_CODESPACES: [GeneratedCodeSpaceRange; {}] = [",
-            ranges.len()
-        ),
-    );
-    for range in ranges {
-        push_line(
-            out,
-            &format!(
-                "    GeneratedCodeSpaceRange {{ start: 0x{:X}, end: 0x{:X}, len: {} }},",
-                range.start, range.end, range.len
-            ),
-        );
-    }
-    push_line(out, "];");
-    push_line(out, "");
-}
-
-/// Render one CMap's sequential CID ranges.
-fn render_ranges(out: &mut String, ident: &str, ranges: &[ParsedCidRange]) {
-    push_line(
-        out,
-        &format!(
-            "const {ident}_RANGES: [GeneratedCidRange; {}] = [",
-            ranges.len()
-        ),
-    );
-    for range in ranges {
-        push_line(
-            out,
-            &format!(
-                "    GeneratedCidRange {{ start: 0x{:X}, end: 0x{:X}, cid_start: {} }},",
-                range.start, range.end, range.cid_start
-            ),
-        );
-    }
-    push_line(out, "];");
-    push_line(out, "");
-}
-
-/// Render one CMap's explicit CID mappings.
-fn render_chars(out: &mut String, ident: &str, chars: &[(u32, u16)]) {
-    push_line(
-        out,
-        &format!(
-            "const {ident}_CHARS: [GeneratedCidChar; {}] = [",
-            chars.len()
-        ),
-    );
-    for (code, cid) in chars {
-        push_line(
-            out,
-            &format!("    GeneratedCidChar {{ code: 0x{code:X}, cid: {cid} }},"),
-        );
-    }
-    push_line(out, "];");
-    push_line(out, "");
-}
-
 /// Compress explicit mappings into sequential ranges plus singleton entries.
 fn compressed_mappings(
     mappings: &BTreeMap<u32, u16>,
@@ -560,22 +440,117 @@ fn flush_compressed_mapping(
     }
 }
 
-/// Convert a CMap name into a generated Rust identifier suffix.
-fn cmap_ident(name: &str) -> String {
-    let mut ident = String::from("CMAP");
-    for ch in name.chars() {
-        ident.push('_');
-        if ch.is_ascii_alphanumeric() {
-            ident.push(ch.to_ascii_uppercase());
-        } else {
-            ident.push('_');
-        }
-    }
-    ident
+/// Writes the binary table format documented in `pdf_cmap::predefined`.
+#[derive(Default)]
+struct TableWriter {
+    bytes: Vec<u8>,
 }
 
-/// Append one line to generated Rust source.
-fn push_line(out: &mut String, line: &str) {
-    out.push_str(line);
-    out.push('\n');
+impl TableWriter {
+    /// Write the header and every CMap, which must be sorted by name.
+    fn write_table(mut self, cmaps: &[ParsedCMap]) -> Result<Vec<u8>> {
+        self.bytes.extend_from_slice(b"PCMP");
+        self.bytes.push(1);
+        self.write_count(cmaps.len())?;
+        for cmap in cmaps {
+            self.write_entry(cmap, cmaps)?;
+        }
+        Ok(self.bytes)
+    }
+
+    /// Write one CMap's index entry followed by its body.
+    fn write_entry(&mut self, cmap: &ParsedCMap, cmaps: &[ParsedCMap]) -> Result<()> {
+        self.write_count(cmap.name.len())?;
+        self.bytes.extend_from_slice(cmap.name.as_bytes());
+        let use_cmap = match &cmap.use_cmap {
+            Some(base) => cmaps
+                .binary_search_by(|other| other.name.as_str().cmp(base))
+                .ok()
+                .and_then(|index| index.checked_add(1))
+                .with_context(|| format!("{} uses missing CMap {base}", cmap.name))?,
+            None => 0,
+        };
+        self.write_count(use_cmap)?;
+        self.bytes.push(cmap.writing_mode);
+
+        let body = TableWriter::default().write_body(cmap)?;
+        self.write_count(body.len())?;
+        self.bytes.extend_from_slice(&body);
+        Ok(())
+    }
+
+    /// Write one CMap body: codespaces, sequential ranges, then single codes.
+    fn write_body(mut self, cmap: &ParsedCMap) -> Result<Vec<u8>> {
+        self.write_count(cmap.code_space_ranges.len())?;
+        for range in &cmap.code_space_ranges {
+            self.write_varint(range.start);
+            self.write_varint(range.end);
+            self.bytes.push(range.len);
+        }
+
+        let (ranges, chars) = compressed_mappings(&cmap.mappings)?;
+        self.write_count(ranges.len())?;
+        let mut previous_end = 0u32;
+        let mut previous_cid = 0u16;
+        for range in &ranges {
+            self.write_varint(
+                range
+                    .start
+                    .checked_sub(previous_end)
+                    .context("CID ranges are not sorted")?,
+            );
+            self.write_varint(
+                range
+                    .end
+                    .checked_sub(range.start)
+                    .context("CID range ends before it starts")?,
+            );
+            self.write_signed_delta(previous_cid, range.cid_start);
+            previous_end = range.end;
+            previous_cid = range.cid_start;
+        }
+
+        self.write_count(chars.len())?;
+        let mut previous_code = 0u32;
+        let mut previous_cid = 0u16;
+        for &(code, cid) in &chars {
+            self.write_varint(
+                code.checked_sub(previous_code)
+                    .context("CID chars are not sorted")?,
+            );
+            self.write_signed_delta(previous_cid, cid);
+            previous_code = code;
+            previous_cid = cid;
+        }
+        Ok(self.bytes)
+    }
+
+    /// Write an unsigned LEB128 varint.
+    fn write_varint(&mut self, mut value: u32) {
+        loop {
+            let low = u8::try_from(value & 0x7F).unwrap_or(0);
+            value >>= 7;
+            if value == 0 {
+                self.bytes.push(low);
+                return;
+            }
+            self.bytes.push(low | 0x80);
+        }
+    }
+
+    /// Write an element count or byte length as a varint.
+    fn write_count(&mut self, count: usize) -> Result<()> {
+        self.write_varint(u32::try_from(count).context("count does not fit in u32")?);
+        Ok(())
+    }
+
+    /// Write `next - previous` as a magnitude with the sign in the low bit.
+    fn write_signed_delta(&mut self, previous: u16, next: u16) {
+        let encoded = if next >= previous {
+            u32::from(next.abs_diff(previous)) << 1
+        } else {
+            (u32::from(next.abs_diff(previous)) << 1) | 1
+        };
+        self.write_varint(encoded);
+    }
 }
