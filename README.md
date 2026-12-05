@@ -14,34 +14,35 @@ are published at <https://velli20.github.io/pdf-conformance/>.
 
 ## Quick Start
 
-Render a page to PNG (CPU raster through Skia, no window):
+### Command line
 
 ```sh
-cargo run --example render_png --features skia-core -- file.pdf page.png 0 2
+cargo install --path crates/safe-pdf --features skia
+
+safe-pdf info   file.pdf                         # page count and page sizes
+safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
+safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
 ```
 
-Print the text of every page:
+### Library
 
-```sh
-cargo run --example extract_text -- file.pdf
-```
-
-The core of both is a few lines:
+The [`safe-pdf`](crates/safe-pdf) crate is the entry point; it wraps the crates below behind a
+small API.
 
 ```rust
-use pdf_document::reader::PdfReader;
-use pdf_renderer::PdfRenderer;
+let document = safe_pdf::Document::open(std::fs::read("file.pdf")?)?;
+for page in document.pages() {
+    let page = page?;
+    println!("{}", page.text()?);
+}
 
-let document = PdfReader.read_from_bytes(std::fs::read("file.pdf")?, None)?;
-let renderer = PdfRenderer::new(document);
-let size = renderer.page(0)?.page_size().ok_or("page has no size")?;
-let page = renderer.render_page_to_recording(0, size.width, size.height)?;
-
-println!("{}", page.text_layout().text()); // extracted text
-page.replay(&mut backend)?;                 // draw onto any CanvasBackend
+// With the `skia` feature: rasterize on the CPU.
+let raster = document.page(0)?.rasterize(2.0)?;
+std::fs::write("page.png", raster.png()?)?;
 ```
 
-See [`examples/render_png.rs`](examples/render_png.rs) for a complete Skia backend setup.
+`Page::render` draws onto any `CanvasBackend`, and `Document::renderer` exposes the lower-level
+crates when you need more control.
 
 ## Architecture
 
@@ -66,6 +67,10 @@ Two design points matter most if you are evaluating the repo:
   same operator stream can drive a renderer, recorder, analyzer, or extraction tool.
 
 ### Crates
+
+**Entry point**
+
+- `safe-pdf`: the facade crate and the `safe-pdf` command-line tool.
 
 **Document and objects**
 
@@ -134,10 +139,6 @@ The workspace members are `crates/*`, `examples`, and `xtask`.
 
 The `examples` workspace member contains the currently supported demos.
 
-- `cargo run --example render_png --features skia-core -- <in.pdf> <out.png> [page] [scale]`
-  Renders one page to a PNG without a window.
-- `cargo run --example extract_text -- <in.pdf>`
-  Prints the text of every page.
 - `cargo run --example skia --features skia -- file.pdf`
   Opens the native Skia viewer.
 - `cargo xtask web-canvas --profile debug --serve --port 8080`

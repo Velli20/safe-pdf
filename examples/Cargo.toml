@@ -82,12 +82,3 @@ name = "femtovg"
 path = "femtovg.rs"
 test = false
 required-features = ["femtovg"]
-
-[[example]]
-name = "render_png"
-path = "render_png.rs"
-required-features = ["skia-core"]
-
-[[example]]
-name = "extract_text"
-path = "extract_text.rs"

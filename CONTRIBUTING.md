@@ -26,7 +26,7 @@ and a good place to start; the workflow for fixing one is in
 To check a rendering change locally, render the page before and after:
 
 ```sh
-cargo run --example render_png --features skia-core -- file.pdf out.png <page> 2
+cargo run -p safe-pdf --features skia -- render file.pdf out.png --page <N>
 ```
 
 ## Reporting a rendering bug

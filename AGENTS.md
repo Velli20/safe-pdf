@@ -13,6 +13,7 @@ cargo clippy --workspace --all-targets      # Run lints (CI adds --all-features 
 cargo fmt                                   # Format code
 cargo build --example skia --features skia  # Build Skia example
 cargo run --example skia --features skia -- file.pdf  # Run viewer
+cargo run -p safe-pdf --features skia -- render file.pdf out.png --page 1  # Render a page to PNG
 cargo xtask emscripten --features skia-wasm # Build WASM target
 cargo xtask web-canvas --profile debug      # Fast build for the Canvas 2D web example
 cargo xtask web-canvas --profile debug --serve --port 8080 # Build and serve at http://127.0.0.1:8080
@@ -60,6 +61,9 @@ PDF bytes → pdf-tokenizer → pdf-parser → pdf-object → pdf-document
 Key architectural traits:
 - **`CanvasBackend`** (in `pdf-canvas`): Abstracts rendering. Skia and FemtoVG are current implementations.
 - **`PdfOperatorVariant`** (in `pdf-content-stream-operators`): A closed enum of parsed content stream operators. Consumers (the canvas, analyzers, exporters) match on it directly; `PdfCanvas::apply_operator` dispatches it for rendering.
+
+The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Raster`)
+over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`).
 
 Supporting crates:
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering

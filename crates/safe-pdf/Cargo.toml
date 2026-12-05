@@ -1,0 +1,31 @@
+[package]
+name = "safe-pdf"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Read, render, and extract text from PDF documents in safe Rust"
+repository = "https://github.com/Velli20/safe-pdf"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# CPU rasterization to RGBA pixels and PNG through Skia.
+skia = ["dep:pdf-graphics-skia", "dep:skia-safe"]
+
+[dependencies]
+pdf-canvas = { path = "../pdf-canvas" }
+pdf-document = { path = "../pdf-document" }
+pdf-renderer = { path = "../pdf-renderer" }
+num-traits = "0.2.19"
+thiserror = "2.0.12"
+
+pdf-graphics-skia = { path = "../pdf-graphics-skia", optional = true }
+skia-safe = { version = "0.91.1", default-features = false, features = ["binary-cache"], optional = true }
+
+# The command-line tool: `cargo install --path crates/safe-pdf --features skia`.
+[[bin]]
+name = "safe-pdf"
+path = "src/main.rs"
+required-features = ["skia"]
