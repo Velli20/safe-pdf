@@ -12,3 +12,10 @@ pdf-object-reader = { path = "../pdf-object-reader" }
 thiserror = "2.0.12"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "predefined_lookup"
+harness = false

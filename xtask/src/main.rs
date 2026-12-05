@@ -90,14 +90,14 @@ enum Commands {
     },
     /// Clean build artifacts
     Clean,
-    /// Generate compile-time predefined CMap tables from Adobe CMap resources
+    /// Generate the predefined CMap table from Adobe CMap resources
     GenerateCmaps {
         /// Directory containing an Adobe cmap-resources checkout
         #[arg(long)]
         source_dir: PathBuf,
 
-        /// Output Rust file
-        #[arg(long, default_value = "crates/pdf-cmap/src/predefined/generated.rs")]
+        /// Output table file
+        #[arg(long, default_value = "crates/pdf-cmap/data/predefined-cmaps.bin")]
         output: PathBuf,
     },
 }

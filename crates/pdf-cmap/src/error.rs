@@ -11,6 +11,8 @@ pub enum CMapError {
     UnsupportedType0EncodingCMap(String),
     #[error("Invalid Type0 /Encoding CMap: {0}")]
     InvalidType0EncodingCMap(String),
+    #[error("Invalid predefined CMap table")]
+    InvalidPredefinedCMapTable,
     #[error("Invalid CMap u16 bytes")]
     InvalidCMapU16Bytes,
     #[error("Invalid CMap u32 bytes")]
