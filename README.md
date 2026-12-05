@@ -3,66 +3,123 @@
 [![CI](https://github.com/Velli20/safe-pdf/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Velli20/safe-pdf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Safe-PDF is a modular PDF reader and renderer written in Rust.
+Safe-PDF is a PDF reader and renderer written entirely in safe Rust: `unsafe` is forbidden, and
+`unwrap`, `expect`, `panic!` and unchecked indexing are denied workspace-wide. A malformed or hostile
+document produces an error, not a crash. That makes it a fit for processing untrusted PDFs, on
+native targets and in the browser through WebAssembly.
 
-The project is still pre-alpha and under active development. APIs change quickly, rendering coverage is incomplete, and the current value of the repo is its architecture: strict safety constraints, clear layering, and extension points for new renderers or non-rendering PDF tooling.
+The project is pre-alpha: APIs change quickly and rendering coverage is still growing. Rendering is
+compared against PDFium on the PDFium and pdf.js test corpora on every push to `main`; the results
+are published at <https://velli20.github.io/pdf-conformance/>.
 
-## Overview
+## Quick Start
 
-Safe-PDF is organized as a Cargo workspace under `crates/`, with examples and build tooling alongside it.
+### Command line
 
-At a high level, the pipeline looks like this:
+```sh
+cargo install --path crates/safe-pdf --features skia
 
-```text
-PDF bytes
-  -> pdf-tokenizer
-  -> pdf-parser
-  -> pdf-object
-  -> pdf-document
-  -> pdf-page
-  -> pdf-content-stream / pdf-content-stream-operators
-  -> pdf-canvas
-  -> pdf-renderer
-  -> pdf-graphics-skia / pdf-graphics-femtovg
+safe-pdf info   file.pdf                         # page count and page sizes
+safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
+safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
 ```
+
+### Library
+
+The [`safe-pdf`](crates/safe-pdf) crate is the entry point; it wraps the crates below behind a
+small API.
+
+```rust
+let document = safe_pdf::Document::open(std::fs::read("file.pdf")?)?;
+for page in document.pages() {
+    let page = page?;
+    println!("{}", page.text()?);
+}
+
+// With the `skia` feature: rasterize on the CPU.
+let raster = document.page(0)?.rasterize(2.0)?;
+std::fs::write("page.png", raster.png()?)?;
+```
+
+`Page::render` draws onto any `CanvasBackend`, and `Document::renderer` exposes the lower-level
+crates when you need more control.
 
 ## Architecture
 
-### Core pipeline
+PDF bytes flow through a pipeline of small crates:
 
-- `pdf-tokenizer`: lexical analysis for PDF byte streams.
-- `pdf-parser`: syntax-level parsing for objects, streams, xref data, headers, and related structures.
-- `pdf-object`: in-memory PDF object model, including dictionaries, streams, trailers, versions, and object resolution support.
-- `pdf-document`: document loading, decryption/encryption handling, object stream support, and high-level document access.
-- `pdf-page`: page tree traversal, resource lookup, forms, patterns, shadings, external graphics state, and page-level caches.
-- `pdf-content-stream`: content stream parsing and operator stream handling.
-- `pdf-content-stream-operators`: trait-based operator categories used to dispatch path, text, color, graphics-state, clipping, shading, image, and marked-content operations.
-- `pdf-canvas`: stateful PDF drawing engine that interprets page content against a generic backend.
-- `pdf-renderer`: page rendering orchestration and recording-canvas based page caching and replay.
-
-### Supporting crates
-
-- `pdf-annotation-core`: decodes page annotations from PDF dictionaries, owns semantic annotation editing and sidecar persistence, and provides the backend-neutral annotation layer (source import, per-viewport entries, edit dispatch) that every host presents. See the [annotation architecture guide](crates/pdf-annotation-core/MIGRATION.md) for module ownership and editing constraints.
-- `pdf-filter`: PDF stream filters such as ASCII85, ASCIIHex, LZW, predictors, and CCITT Fax support.
-- `pdf-decode`: sample decoding helpers and indexed/ranged decode utilities.
-- `pdf-image`: image XObject and inline-image handling.
-- `pdf-color-space`: PDF color space parsing and conversion support, including Indexed, ICCBased, Separation, DeviceN, Lab, CalGray, and CalRGB.
-- `pdf-function`: sampled, stitching, exponential interpolation, and PostScript-backed PDF functions.
-- `pdf-shading`: shading model parsing and paint generation for gradients and mesh-based shadings.
-- `pdf-font`: font decoding and mapping support for Type 0, Type 1, TrueType, Type 3, encodings, widths, CMaps, and ToUnicode handling.
-- `pdf-postscript`: PostScript parser and calculator used by higher-level PDF functionality.
-- `pdf-graphics`: shared geometry, color, path, transform, and rendering data structures.
-- `pdf-object-collection`: utility collection support for PDF objects.
-
-### Backend layer
-
-- `pdf-graphics-skia`: Skia-backed `CanvasBackend` implementation.
-- `pdf-graphics-femtovg`: FemtoVG-backed `CanvasBackend` implementation.
+```text
+PDF bytes
+  -> pdf-tokenizer / pdf-parser        syntax: objects, streams, xref
+  -> pdf-object-reader                 typed, scoped decoding of objects
+  -> pdf-document                      document loading, decryption, page tree
+  -> pdf-content-stream                content stream -> PdfOperatorVariant
+  -> pdf-canvas                        graphics state machine over a CanvasBackend
+  -> pdf-renderer                      page rendering, recording and replay, text layout
+  -> pdf-graphics-{skia,femtovg,web}   concrete drawing backends
+```
 
 Two design points matter most if you are evaluating the repo:
 
-- `CanvasBackend` in `pdf-canvas` keeps PDF interpretation separate from the concrete graphics engine. A backend supplies drawing primitives; the PDF pipeline stays backend-agnostic.
-- `pdf-content-stream-operators` exposes trait-based operator handling, so the same parsed operator stream can drive a renderer, recorder, analyzer, or extraction tool without rewriting the parser.
+- `CanvasBackend` in `pdf-canvas` keeps PDF interpretation separate from the graphics engine. A
+  backend supplies drawing primitives; the PDF pipeline stays backend-agnostic.
+- `PdfOperatorVariant` in `pdf-content-stream-operators` is a closed enum of parsed operators, so the
+  same operator stream can drive a renderer, recorder, analyzer, or extraction tool.
+
+### Crates
+
+**Entry point**
+
+- `safe-pdf`: the facade crate and the `safe-pdf` command-line tool.
+
+**Document and objects**
+
+- `pdf-tokenizer`, `pdf-parser`: lexical analysis and syntax-level parsing of objects, streams,
+  cross-reference data and headers.
+- `pdf-object-reader`: PDF object parsing, scoped decoding, and reader-owned typed resources.
+- `pdf-object-collection`: object storage collections.
+- `pdf-document`: document loading, encryption (RC4/AES), object streams, page tree, interactive
+  forms.
+- `pdf-resources`: page resource dictionaries (fonts, XObjects, patterns, graphics states).
+- `pdf-optional-content`: optional content groups and their visibility state.
+- `pdf-annotation-core`: annotation decoding, semantic editing and sidecar persistence, and the
+  backend-neutral annotation layer. See the
+  [annotation architecture guide](crates/pdf-annotation-core/MIGRATION.md).
+
+**Content and rendering**
+
+- `pdf-content-stream`, `pdf-content-stream-operators`: content stream parsing into operators.
+- `pdf-canvas`: the stateful drawing engine, plus a `RecordingCanvas` for resolution-independent
+  page caching and replay.
+- `pdf-renderer`: page rendering orchestration, recording caches, text layout and selection.
+- `pdf-graphics`: shared geometry, color, path, and transform types.
+- `pdf-color-space`: Indexed, ICCBased, Separation, DeviceN, Lab, CalGray, CalRGB.
+- `pdf-function`, `pdf-postscript`: sampled, exponential, stitching and PostScript calculator
+  functions.
+- `pdf-shading`: axial, radial, function-based and mesh shadings.
+
+**Text and fonts**
+
+- `pdf-font`: Type 0, Type 1, TrueType, Type 3 and CFF fonts, encodings, widths.
+- `pdf-cmap`: CMap parsing, predefined CJK CMaps, ToUnicode.
+- `pdf-text-engine`: backend-neutral font loading, text positioning and glyph rendering.
+
+**Images and codecs** (pure safe Rust, bounded resource use)
+
+- `pdf-filter`: Flate, LZW, ASCII85, ASCIIHex, RunLength and predictors.
+- `pdf-image`: image XObjects and inline images.
+- `pdf-ccitt`: CCITT Group 3/4 fax and MMR decoding.
+- `pdf-jbig2`: JBIG2 (ITU-T T.88) decoding.
+- `pdf-jpeg2000`: JPEG 2000 Part 1 decoding.
+- `pdf-mq-coder`: the MQ arithmetic decoder shared by JBIG2 and JPEG 2000.
+- `pdf-decode`, `pdf-utils`: sample decoding and shared codec utilities.
+
+**Backends and hosts**
+
+- `pdf-graphics-skia`: Skia backend (CPU raster or GPU).
+- `pdf-graphics-femtovg`: FemtoVG backend (prototype).
+- `pdf-graphics-web`: browser Canvas 2D backend.
+- `pdf-web`: browser page orchestration, annotation overlays and interaction.
 
 ## Workspace Layout
 
@@ -78,24 +135,14 @@ safe-pdf/
 
 The workspace members are `crates/*`, `examples`, and `xtask`.
 
-## Rendering Model
-
-The current rendering path is intentionally layered:
-
-1. Parse a document into structured PDF objects and pages.
-2. Resolve page resources such as fonts, forms, patterns, images, shadings, and color spaces.
-3. Parse content streams into PDF operators.
-4. Execute those operators against `PdfCanvas`.
-5. Forward low-level draw calls into a chosen `CanvasBackend`.
-
-`pdf-renderer` also supports recording a page into a `RecordingCanvas`, then replaying it later. That cache is resolution-independent and backend-agnostic, which is useful for page reuse, navigation, and future prefetch strategies.
-
 ## Examples And Features
 
 The `examples` workspace member contains the currently supported demos.
 
-- `cargo run --example skia --features skia -- examples/assets/webgl.pdf`
+- `cargo run --example skia --features skia -- file.pdf`
   Opens the native Skia viewer.
+- `cargo xtask web-canvas --profile debug --serve --port 8080`
+  Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>.
 - `cargo run --example femtovg --features femtovg`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`
@@ -108,8 +155,6 @@ Feature flags in `examples/Cargo.toml`:
 - `skia-wasm`: emscripten/web build without the native windowing stack.
 - `femtovg`: FemtoVG renderer with `wgpu`.
 
-Sample PDFs for experiments and debugging live in `examples/assets/`.
-
 ## Development
 
 Common commands:
@@ -119,10 +164,10 @@ cargo test
 cargo test -p pdf-parser
 cargo test -p pdf-parser -- test_name
 cargo check
-cargo clippy --all --workspace
+cargo clippy --workspace --all-targets
 cargo fmt
 cargo build --example skia --features skia
-cargo run --example skia --features skia -- examples/assets/webgl.pdf
+cargo run --example skia --features skia -- file.pdf
 cargo xtask emscripten --features skia-wasm
 cargo fuzz run parse_object
 ```
