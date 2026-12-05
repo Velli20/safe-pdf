@@ -7,7 +7,7 @@ edition = "2024"
 [dependencies]
 femtovg = { version = "0.14.0", features = ["wgpu"] }
 pdf-document = { path = "../pdf-document" }
-pdf-canvas = { path = "../pdf-canvas" }
+pdf-canvas = { path = "../pdf-canvas", default-features = false }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-shading = { path = "../pdf-shading" }
 thiserror = "2.0.12"

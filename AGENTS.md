@@ -68,6 +68,7 @@ over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `rende
 
 Supporting crates:
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
+- `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: Optional PostScript support
 - `pdf-object-collection`: Utility collections for PDF objects

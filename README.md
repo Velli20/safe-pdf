@@ -101,6 +101,8 @@ Two design points matter most if you are evaluating the repo:
 **Text and fonts**
 
 - `pdf-font`: Type 0, Type 1, TrueType, Type 3 and CFF fonts, encodings, widths.
+- `pdf-font-script-fallback`: the Noto CJK and Hebrew fallback faces (about 16 MB), behind the
+  default `script-fallback` feature. Build without default features to leave them out.
 - `pdf-cmap`: CMap parsing, predefined CJK CMaps, ToUnicode.
 - `pdf-text-engine`: backend-neutral font loading, text positioning and glyph rendering.
 
@@ -196,10 +198,10 @@ Non-embedded Standard 14 fonts are drawn with the Foxit fonts from PDFium
 (`crates/pdf-font/assets/Foxit*.cff`), under PDFium's BSD 3-Clause License.
 See `crates/pdf-font/assets/LICENSE_FOXIT`.
 
-Glyphs those fonts lack fall back to Noto Sans CJK Japanese Regular, under the
-SIL Open Font License 1.1. See `crates/pdf-font/assets/NotoSansCJK-OFL.txt` and
-`crates/pdf-font/assets/NotoSansCJK-NOTICE.txt`.
+With the default `script-fallback` feature, glyphs those fonts lack fall back to
+Noto Sans CJK Japanese Regular, under the SIL Open Font License 1.1. See `crates/pdf-font-script-fallback/assets/NotoSansCJK-OFL.txt` and
+`crates/pdf-font-script-fallback/assets/NotoSansCJK-NOTICE.txt`.
 
 Hebrew glyphs fall back to Noto Sans Hebrew Regular, also under the SIL Open
-Font License 1.1. See `crates/pdf-font/assets/NotoSansHebrew-OFL.txt` and
-`crates/pdf-font/assets/NotoSansHebrew-NOTICE.txt`.
+Font License 1.1. See `crates/pdf-font-script-fallback/assets/NotoSansHebrew-OFL.txt` and
+`crates/pdf-font-script-fallback/assets/NotoSansHebrew-NOTICE.txt`.

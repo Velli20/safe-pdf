@@ -1,4 +1,3 @@
-mod bundled_fallback_provider;
 pub mod cff;
 mod cid_metric_runs;
 pub mod cid_vertical_metrics;
@@ -23,6 +22,7 @@ mod pdf_path_pen;
 mod query_cache;
 pub mod simple_font_spec;
 pub mod standard14;
+mod standard14_fallback_provider;
 mod standard14_widths;
 pub mod true_type;
 pub mod type0;
@@ -31,7 +31,6 @@ pub mod type1;
 pub mod type3;
 pub mod type3_font_spec;
 
-pub use bundled_fallback_provider::BundledFallbackProvider;
 pub use error::FontError;
 pub use fallback::{
     FallbackCandidate, FallbackProvider, GlyphFallbackRequest, WholeFontFallbackRequest,
@@ -48,3 +47,4 @@ pub use pdf::{
 };
 pub use pdf_font_spec::PdfFontSpec;
 pub use standard14::Standard14Font;
+pub use standard14_fallback_provider::Standard14FallbackProvider;

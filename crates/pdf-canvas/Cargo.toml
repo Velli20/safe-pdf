@@ -7,6 +7,11 @@ edition = "2024"
 [lints]
 workspace = true
 
+[features]
+default = ["script-fallback"]
+# Bundled Noto CJK and Hebrew fallback faces, about 16 MB.
+script-fallback = ["pdf-text-engine/script-fallback"]
+
 [dependencies]
 pdf-optional-content = { path = "../pdf-optional-content" }
 num-traits = "0.2.19"
@@ -15,7 +20,7 @@ pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-document = { path = "../pdf-document" }
 pdf-resources = { path = "../pdf-resources" }
 pdf-image = { path = "../pdf-image" }
-pdf-text-engine = { path = "../pdf-text-engine" }
+pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 pdf-font = { path = "../pdf-font" }
 pdf-cmap = { path = "../pdf-cmap" }
 pdf-object-reader = { path = "../pdf-object-reader" }

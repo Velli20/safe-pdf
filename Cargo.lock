@@ -2207,6 +2207,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-font-script-fallback"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-font",
+]
+
+[[package]]
 name = "pdf-function"
 version = "0.1.0"
 dependencies = [
@@ -2442,6 +2450,7 @@ dependencies = [
  "pdf-cmap",
  "pdf-content-stream-operators",
  "pdf-font",
+ "pdf-font-script-fallback",
  "pdf-graphics",
  "pdf-object-reader",
  "thiserror 2.0.12",
