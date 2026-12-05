@@ -12,7 +12,7 @@ cargo check                                 # Type-check all crates
 cargo clippy --workspace --all-targets      # Run lints (CI adds --all-features -D warnings)
 cargo fmt                                   # Format code
 cargo build --example skia --features skia  # Build Skia example
-cargo run --example skia --features skia -- examples/assets/webgl.pdf  # Run viewer
+cargo run --example skia --features skia -- file.pdf  # Run viewer
 cargo xtask emscripten --features skia-wasm # Build WASM target
 cargo xtask web-canvas --profile debug      # Fast build for the Canvas 2D web example
 cargo xtask web-canvas --profile debug --serve --port 8080 # Build and serve at http://127.0.0.1:8080

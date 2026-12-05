@@ -85,6 +85,13 @@ impl PageTextLayout {
         &self.glyphs
     }
 
+    /// Returns the page's text in content-stream order, with a line break between lines.
+    pub fn text(&self) -> String {
+        self.selection_from_indices(0, usize::MAX)
+            .map(|selection| self.selected_text(selection))
+            .unwrap_or_default()
+    }
+
     /// Finds the containing or nearest glyph hit for a device-space point.
     pub fn hit_test(&self, point: Point) -> Option<TextHit> {
         self.index
