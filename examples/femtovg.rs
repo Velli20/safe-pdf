@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use femtovg::Canvas;
 use femtovg::{Color, renderer::WGPURenderer};
@@ -196,15 +196,25 @@ impl AppRenderer for Renderer2 {
     }
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!(
         "PDF annotations are unsupported in the FemtoVG viewer; use web-canvas for annotation presentation and interaction."
     );
-    const INPUT: &[u8] = include_bytes!("assets/dd5cf1a7d6d190f94a28201777f11bf4.pdf");
-    let document = PdfReader.read_from_bytes(INPUT, None).unwrap();
+    let pdf_path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "usage: femtovg <path-to-pdf>",
+            )
+        })?;
+    let input = std::fs::read(pdf_path)?;
+    let document = PdfReader.read_from_bytes(input, None)?;
 
     let mut app = App::new(595, 842, true, document);
     let rend = Renderer2 {};
 
     futures::executor::block_on(app.run(rend));
+    Ok(())
 }
