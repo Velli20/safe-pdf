@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+default = ["script-fallback"]
+# Bundled Noto CJK and Hebrew fallback faces, about 16 MB.
+script-fallback = ["pdf-text-engine/script-fallback"]
 error-backtrace = ["pdf-utils/error-backtrace"]
 
 [dependencies]
@@ -13,12 +16,12 @@ pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
 pdf-object-reader = { path = "../pdf-object-reader" }
-pdf-canvas = { path = "../pdf-canvas" }
+pdf-canvas = { path = "../pdf-canvas", default-features = false }
 pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-resources = { path = "../pdf-resources" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-font = { path = "../pdf-font" }
-pdf-text-engine = { path = "../pdf-text-engine" }
+pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 pdf-cmap = { path = "../pdf-cmap" }
 thiserror = "2.0.12"
 num-traits = "0.2.19"

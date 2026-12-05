@@ -44,8 +44,8 @@ use crate::text_style::TextStyle;
 use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
-    BundledFallbackProvider, FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat,
-    FontRegistry, FontSource, PdfFontSpec, Type3FontSpec, cff::CffFontDriver,
+    FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource,
+    PdfFontSpec, Standard14FallbackProvider, Type3FontSpec, cff::CffFontDriver,
     true_type::TrueTypeFontDriver, type0::Type0FontDriver, type1::Type1FontDriver,
     type3::Type3FontDriver,
 };
@@ -116,6 +116,10 @@ impl FontSystem {
     }
 
     /// Builds a font system with every bundled font driver and the bundled fallback policy.
+    ///
+    /// The policy substitutes Standard 14 faces. With the `script-fallback` feature it also
+    /// substitutes the Noto CJK face for CJK fonts and tries the Noto CJK and Hebrew faces for
+    /// glyphs the other faces lack.
     #[must_use]
     pub fn bundled() -> Arc<Self> {
         let mut registry = FontRegistry::new();
@@ -124,7 +128,12 @@ impl FontSystem {
         registry.register(Arc::new(Type0FontDriver::new()));
         registry.register(Arc::new(TrueTypeFontDriver::new()));
         registry.register(Arc::new(Type3FontDriver::new()));
-        Arc::new(Self::new(registry, Arc::new(BundledFallbackProvider)))
+        let fallback: Arc<dyn FallbackProvider> = Arc::new(Standard14FallbackProvider);
+        #[cfg(feature = "script-fallback")]
+        let fallback = Arc::new(pdf_font_script_fallback::ScriptFallbackProvider::new(
+            fallback,
+        ));
+        Arc::new(Self::new(registry, fallback))
     }
 
     /// Returns the configured fallback policy.

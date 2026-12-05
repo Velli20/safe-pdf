@@ -1,0 +1,14 @@
+[package]
+name = "pdf-font-script-fallback"
+version = "0.1.0"
+edition = "2024"
+# The CJK face alone is over the crates.io size limit.
+publish = false
+
+# Inherit all lint configurations from the workspace root
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.10.1"
+pdf-font = { path = "../pdf-font" }

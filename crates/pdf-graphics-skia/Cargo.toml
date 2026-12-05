@@ -10,7 +10,7 @@ gl = ["skia-safe/gl"]
 [dependencies]
 pdf-document = { path = "../pdf-document" }
 pdf-image = { path = "../pdf-image" }
-pdf-canvas = { path = "../pdf-canvas" }
+pdf-canvas = { path = "../pdf-canvas", default-features = false }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-shading = { path = "../pdf-shading" }
 skia-safe = { version = "0.91.1", default-features = false, features = ["binary-cache"] }

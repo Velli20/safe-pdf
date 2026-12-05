@@ -6,9 +6,15 @@ edition = "2024"
 [lints]
 workspace = true
 
+[features]
+default = ["script-fallback"]
+# Bundled Noto CJK and Hebrew fallback faces, about 16 MB.
+script-fallback = ["dep:pdf-font-script-fallback"]
+
 [dependencies]
 pdf-cmap = { path = "../pdf-cmap" }
 pdf-font = { path = "../pdf-font" }
+pdf-font-script-fallback = { path = "../pdf-font-script-fallback", optional = true }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-graphics = { path = "../pdf-graphics" }
 thiserror = "2.0.12"
