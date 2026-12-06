@@ -6,6 +6,7 @@ use crate::PdfImage;
 use crate::decoded_samples::DecodedSamples;
 use crate::error::PdfImageError;
 use crate::image_metadata::ImageMetadata;
+use crate::matte::Matte;
 use crate::raster;
 use crate::reduced_image::{BandDecode, PixelBudget, ReduceImage};
 
@@ -19,17 +20,36 @@ const IMAGE_BUDGET: PixelBudget = PixelBudget {
     side: 1 << 14,
 };
 
+/// An image's `/SMask`, decoded, with the `/Matte` its image was preblended against.
+#[derive(Debug, Clone, Copy)]
+pub struct SoftMask<'a> {
+    /// The mask's samples, whose coverage is the image's opacity.
+    pub coverage: &'a Image,
+    /// The color the image's samples were preblended with, if any.
+    pub matte: Option<&'a Matte>,
+}
+
 impl PdfImage {
     /// Decodes the image into a raster, applying `soft_mask` as its opacity.
     ///
     /// An image XObject's filter chain runs here, so its samples exist only while the
     /// returned raster does.
-    pub fn decode(&self, soft_mask: Option<&Image>) -> Result<Image, PdfImageError> {
-        let (payload, metadata) = (self.payload.decode()?, &self.metadata);
+    pub fn decode(&self, soft_mask: Option<SoftMask<'_>>) -> Result<Image, PdfImageError> {
         // A non-zero /SMaskInData puts the image's own opacity in charge, and PDF
         // forbids an /SMask beside it, so a stray one is dropped rather than
         // multiplied into alpha that already describes the image.
-        let soft_mask = soft_mask.filter(|_| !metadata.smask_in_data.overrides_soft_mask());
+        let soft_mask = soft_mask.filter(|_| !self.metadata.smask_in_data.overrides_soft_mask());
+        let image = self.decode_masked(soft_mask.map(|mask| mask.coverage))?;
+        Ok(match soft_mask.and_then(|mask| mask.matte) {
+            Some(matte) => matte.remove_from(image, self.metadata.color_space.as_ref()),
+            None => image,
+        })
+    }
+
+    /// Decodes the image into a raster whose opacity is `soft_mask`'s coverage or, without
+    /// one, the image's color-key `/Mask`.
+    fn decode_masked(&self, soft_mask: Option<&Image>) -> Result<Image, PdfImageError> {
+        let (payload, metadata) = (self.payload.decode()?, &self.metadata);
         // An /SMask takes the place of a color-key /Mask. A JPX codestream's samples are
         // not keyed.
         let key_mask = match (soft_mask, &metadata.color_key, &payload) {
@@ -234,13 +254,16 @@ mod tests {
 
     use pdf_graphics::{Image, PixelFormat};
 
-    use crate::{PdfImage, error::PdfImageError};
+    use crate::{Matte, PdfImage, SoftMask, error::PdfImageError};
 
     /// Reads an image XObject stream and decodes it.
     fn decode(stream: StreamObject, soft_mask: Option<&Image>) -> Result<Image, PdfImageError> {
         pdf_object_reader::ObjectReader::new(EmptySource)
             .read::<PdfImage>(&ObjectVariant::Stream(stream))?
-            .decode(soft_mask)
+            .decode(soft_mask.map(|coverage| SoftMask {
+                coverage,
+                matte: None,
+            }))
     }
 
     fn name(value: &str) -> ObjectVariant {
@@ -591,6 +614,44 @@ mod tests {
         .expect("Separation alpha should survive soft-mask application");
 
         assert_eq!(image.data.as_ref(), &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn matte_preblending_is_removed_with_the_soft_mask() {
+        let dictionary = Dictionary::from_iter(BTreeMap::from([
+            (Vec::from(b"BitsPerComponent"), ObjectVariant::Integer(8)),
+            (Vec::from(b"ColorSpace"), name("DeviceRGB")),
+            (Vec::from(b"Height"), ObjectVariant::Integer(1)),
+            (Vec::from(b"Width"), ObjectVariant::Integer(2)),
+        ]));
+        let coverage = Image {
+            data: vec![255, 128].into(),
+            width: 2,
+            height: 1,
+            pixel_format: PixelFormat::Gray8,
+            interpolate: false,
+        };
+        let matte = pdf_object_reader::ObjectReader::new(EmptySource)
+            .read::<Matte>(&ObjectVariant::Array(
+                vec![ObjectVariant::Integer(0); 3].into(),
+            ))
+            .unwrap();
+
+        let image = pdf_object_reader::ObjectReader::new(EmptySource)
+            .read::<PdfImage>(&ObjectVariant::Stream(StreamObject::new(
+                1,
+                0,
+                dictionary,
+                vec![200, 100, 50, 100, 50, 25],
+            )))
+            .unwrap()
+            .decode(Some(SoftMask {
+                coverage: &coverage,
+                matte: Some(&matte),
+            }))
+            .expect("matted image should decode");
+
+        assert_eq!(image.data.as_ref(), &[200, 100, 50, 255, 199, 99, 49, 128]);
     }
 
     #[test]
