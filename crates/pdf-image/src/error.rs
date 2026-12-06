@@ -25,8 +25,6 @@ pub enum PdfImageError {
     InlineJpxFilter,
     #[error("unsupported /SMaskInData value: {value} (supported: 0, 1, 2)")]
     UnsupportedSMaskInData { value: i64 },
-    #[error("invalid soft mask XObject: /SMask must reference an image XObject")]
-    InvalidSoftMaskXObject,
     #[error("{0}")]
     Raster(#[from] ImageRasterError),
     #[error("invalid image dimensions: width={width:?}, height={height:?}")]

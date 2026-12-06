@@ -1,7 +1,6 @@
 //! `/VE` visibility expressions of optional content membership dictionaries.
 use crate::error::OptionalContentError;
 use crate::optional_content::{OptionalContentGroupId, OptionalContentState};
-use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{ArrayContext, FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use std::collections::BTreeSet;
@@ -52,7 +51,7 @@ impl VisibilityExpression {
 impl FromPdfObject for VisibilityExpression {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         // Only an expression is an array; any other operand names an optional content group.
-        if !matches!(context.object(), ObjectVariant::Array(_)) {
+        if !context.object().is_array() {
             return Ok(Self::Group(context.decode()?));
         }
         let mut context = context.array()?;

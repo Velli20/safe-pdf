@@ -97,6 +97,16 @@ impl ObjectVariant {
         matches!(self, ObjectVariant::Array(_))
     }
 
+    /// Returns `true` if this value is a `Dictionary`; a stream's dictionary does not count.
+    pub fn is_dictionary(&self) -> bool {
+        matches!(self, ObjectVariant::Dictionary(_))
+    }
+
+    /// Returns `true` if this value is a `Stream`.
+    pub fn is_stream(&self) -> bool {
+        matches!(self, ObjectVariant::Stream(_))
+    }
+
     /// Returns the variant name as a static string, useful in error messages.
     pub fn name(&self) -> &'static str {
         match self {
