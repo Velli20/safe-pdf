@@ -154,6 +154,15 @@ impl From<crate::object_error::ObjectError> for ObjectReadError {
     }
 }
 
+impl From<pdf_graphics::dash_pattern::DashPatternError> for ObjectReadError {
+    fn from(source: pdf_graphics::dash_pattern::DashPatternError) -> Self {
+        Self::Decode {
+            target: "dash pattern",
+            source: Box::new(source),
+        }
+    }
+}
+
 impl ObjectReadError {
     /// Returns whether the read failed on a cyclic reference, at any container depth.
     pub fn is_cyclic_reference(&self) -> bool {

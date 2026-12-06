@@ -173,13 +173,13 @@ mod tests {
         AnnotationOverlay,
         pdf_data::{InkAnnotation, InkList, NativeAnnotation, SourceAnnotation},
     };
-    use pdf_graphics::{rect::Rect, size::Size, viewport::PageViewport};
+    use pdf_graphics::{AlphaConstant, rect::Rect, size::Size, viewport::PageViewport};
 
     #[test]
     fn ink_without_strokes_or_rect_is_not_adopted() {
         let ink = SourceAnnotation {
             object_number: Some(6),
-            opacity: 1.0,
+            opacity: AlphaConstant::OPAQUE,
             subtype: b"Ink".as_slice().into(),
             rect: None,
             contents: None,

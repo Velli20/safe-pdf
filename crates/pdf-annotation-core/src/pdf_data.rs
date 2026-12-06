@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{metadata::AnnotationFlags, models::Quad, style::Alignment};
-use pdf_graphics::{DashPattern, color::Color, polyline::Polyline, rect::Rect};
+use pdf_graphics::{AlphaConstant, DashPattern, color::Color, polyline::Polyline, rect::Rect};
 use pdf_object_reader::{pdf_name::PdfName, pdf_object::PdfObject};
 use pdf_optional_content::{OcgState, OptionalContentMembership};
 
@@ -79,8 +79,8 @@ pub struct BorderStyle {
     pub width: Option<f32>,
     /// Border style name.
     pub style: Option<BorderStyleName>,
-    /// Optional dash pattern.
-    pub dash_pattern: Option<Vec<f32>>,
+    /// Optional validated `/D` dash pattern, starting at phase 0.
+    pub dash_pattern: Option<DashPattern>,
 }
 
 /// Owned BorderStyleName data retained from the source PDF.
@@ -906,8 +906,8 @@ pub enum NativeAnnotation {
     },
 }
 
-/// The annotations of a page's `/Annots` entry, or `None` when it is not an array.
-pub struct PageAnnotations(pub Option<Vec<SourceAnnotation>>);
+/// The readable annotations of a page's `/Annots` array.
+pub struct PageAnnotations(pub Vec<SourceAnnotation>);
 
 /// Native PDF annotation data retained from a page object.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -916,15 +916,14 @@ pub struct PageAnnotations(pub Option<Vec<SourceAnnotation>>);
 pub struct SourceAnnotation {
     /// Original indirect object number, used to resolve annotation relationships.
     pub object_number: Option<u32>,
-    /// Opacity applied by native presentation.
-    pub opacity: f32,
+    /// Opacity from `/CA` applied by native presentation; opaque when absent.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
+    pub opacity: AlphaConstant,
     /// The annotation subtype name.
     pub subtype: Arc<[u8]>,
     /// The optional annotation rectangle from `/Rect`, in PDF page user space
     /// where `top` is the lower `y` edge. Edges keep their source values and
-    /// order, so inverted rectangles are preserved rather than normalized. A Text note
-    /// without a normal appearance takes the generated icon's square at its lower-left
-    /// corner instead.
+    /// order, so inverted rectangles are preserved rather than normalized.
     pub rect: Option<Rect>,
     /// The optional annotation contents.
     pub contents: Option<Arc<[u8]>>,
@@ -933,8 +932,7 @@ pub struct SourceAnnotation {
     /// The optional annotation flags from `/F`.
     #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub flags: Option<AnnotationFlags>,
-    /// The optional appearance dictionary from `/AP`; a Text note without a normal
-    /// appearance gets a generated note icon. Not serialized.
+    /// The optional appearance dictionary from `/AP`. Not serialized.
     #[serde(skip)]
     #[cfg_attr(feature = "typescript", ts(skip))]
     pub appearance: Option<AppearanceDictionary>,

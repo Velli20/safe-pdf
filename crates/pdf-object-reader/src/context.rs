@@ -517,6 +517,16 @@ impl<'read, A: ObjectAccess + ?Sized> ArrayContext<'read, A> {
         Ok(values)
     }
 
+    /// Decodes every element in source order, skipping elements that do not decode as `T`,
+    /// for lists whose entries stand alone, so one malformed entry loses only itself.
+    pub fn lenient_all<T: FromPdfObject>(&mut self) -> Vec<T> {
+        let array = self.array;
+        array
+            .iter()
+            .filter_map(|object| self.access.read(object).ok())
+            .collect()
+    }
+
     /// Reads the elements from `start` on, splicing in the elements of any that are arrays,
     /// for producers that inline a nested array into its parent.
     pub fn read_flattened_from<T: FromPdfObject>(&mut self, start: usize) -> ReadResult<Vec<T>> {

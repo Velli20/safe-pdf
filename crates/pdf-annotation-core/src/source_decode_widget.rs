@@ -15,20 +15,17 @@ impl FromPdfObject for WidgetAnnotation {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
-        let entries = context.entries()?;
-        // A merged field/widget with its own partial name is a terminal field. Its Parent
-        // may be a nonterminal name-tree node, not the owner of a shared value; grouping
-        // by that parent merges siblings.
-        let field_id = if entries.contains(b"T") {
-            entries.object_number()
-        } else {
-            entries.reference(b"Parent").map(ObjectId::number)
-        };
         let fields: FieldProperties = context.reborrow().decode()?;
         let mut dictionary = context.dictionary()?;
-
         Ok(Self {
-            field_id,
+            // A merged field/widget with its own partial name is a terminal field. Its
+            // Parent may be a nonterminal name-tree node, not the owner of a shared value;
+            // grouping by that parent merges siblings.
+            field_id: if dictionary.contains(b"T") {
+                dictionary.object_number()
+            } else {
+                dictionary.reference(b"Parent").map(ObjectId::number)
+            },
             field_type: fields.field_type,
             field_name: fields.field_name,
             partial_names: fields.partial_names,
@@ -86,10 +83,7 @@ impl FromPdfObject for FieldProperties {
             field_name: field_name.or(parent.field_name),
             alternate_name: dictionary.optional(b"TU")?.or(parent.alternate_name),
             mapping_name: dictionary.optional(b"TM")?.or(parent.mapping_name),
-            field_flags: dictionary
-                .optional::<i32>(b"Ff")?
-                .map(WidgetFieldFlags::from_bits_truncate)
-                .or(parent.field_flags),
+            field_flags: dictionary.optional(b"Ff")?.or(parent.field_flags),
             value: dictionary.optional(b"V")?.or(parent.value),
             default_value: dictionary.optional(b"DV")?.or(parent.default_value),
             default_appearance: dictionary.optional(b"DA")?.or(parent.default_appearance),
@@ -99,6 +93,13 @@ impl FromPdfObject for FieldProperties {
             selected_indices: dictionary.optional(b"I")?.or(parent.selected_indices),
             top_index: dictionary.optional(b"TI")?.or(parent.top_index),
         })
+    }
+}
+
+/// Reads `/Ff` field flags, retaining bits unknown to this version.
+impl FromPdfObject for WidgetFieldFlags {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        Ok(Self::from_bits_retain(context.decode()?))
     }
 }
 

@@ -85,8 +85,8 @@ impl<'a> TrueTypeProgramRef<'a> {
     ///
     /// Tries a (3,0) Microsoft Symbol subtable, directly and in the `0xF000` private-use
     /// range, then a (1,0) Macintosh Roman subtable. If neither has the code, it falls back
-    /// to the Unicode charmaps PDFium uses by default: a Unicode-platform subtable, then a
-    /// (3,1) Windows Unicode subtable.
+    /// to the default Unicode charmaps: a Unicode-platform subtable, then a (3,1) Windows
+    /// Unicode subtable.
     ///
     /// skrifa's charmap skips format 0 subtables, so this method resolves the codes of a font
     /// whose only cmap is a byte-keyed Unicode-platform table.

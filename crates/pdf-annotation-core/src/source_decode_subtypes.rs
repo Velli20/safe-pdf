@@ -1,5 +1,5 @@
 //! Subtype-specific payload decoding for the `/Subtype` vocabulary Core retains.
-use crate::error::SourceDecodeError;
+use crate::error::{DecodeResult, SourceDecodeError};
 use crate::models::{Point, Quad};
 use crate::pdf_data::{
     CaretAnnotation, CaretSymbolStyle, CircleAnnotation, FreeTextAnnotation, HighlightAnnotation,
@@ -7,7 +7,6 @@ use crate::pdf_data::{
     NativeAnnotation, PolyLineAnnotation, PolygonAnnotation, PopupAnnotation, SquareAnnotation,
     SquigglyAnnotation, StampAnnotation, StrikeOutAnnotation, TextAnnotation, UnderlineAnnotation,
 };
-use crate::source_decode::DecodeResult;
 use pdf_graphics::polyline::Polyline;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use pdf_object_reader::{object_id::ObjectId, pdf_name::PdfName};

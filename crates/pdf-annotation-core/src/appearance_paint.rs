@@ -68,7 +68,7 @@ impl PaintedAppearance {
         if annotation.paints_source_appearance() {
             return Ok(annotation
                 .source()
-                .and_then(|source| source.normal_appearance(source.rect?)));
+                .and_then(|source| source.normal_appearance(source.drawn_rect()?)));
         }
         let Some(field) = annotation.widget_field(view)? else {
             return Ok(None);
@@ -132,7 +132,7 @@ impl PaintedAppearance {
         let source = annotation.source()?;
         let rect = match &annotation.content {
             Kind::Stamp(stamp) => stamp.bounds,
-            Kind::TextNote(_) => source.rect?,
+            Kind::TextNote(_) => source.drawn_rect()?,
             Kind::FreeText(free_text) if source.contents().ok()? == free_text.text => {
                 free_text.bounds
             }
@@ -180,18 +180,21 @@ impl Annotation {
         let source = self.source()?;
         Some(PaintedAppearance {
             text: Some(text),
-            ..source.normal_appearance(source.rect?)?
+            ..source.normal_appearance(source.drawn_rect()?)?
         })
     }
 }
 
 impl SourceAnnotation {
-    /// The normal appearance selected by the source `/AS`, drawn at `rect`.
+    /// The normal appearance selected by the source `/AS`, or the generated note icon for
+    /// a note without one, drawn at `rect`.
     fn normal_appearance(&self, rect: Rect) -> Option<PaintedAppearance> {
-        let normal = self.appearance.as_ref()?.normal.as_ref()?;
-        let stream = normal.stream(self.appearance_state.as_deref())?;
+        let stream = match self.appearance.as_ref().and_then(|ap| ap.normal.as_ref()) {
+            Some(normal) => normal.stream(self.appearance_state.as_deref())?.clone(),
+            None => self.note_icon_appearance()?,
+        };
         Some(PaintedAppearance {
-            stream: stream.clone(),
+            stream,
             rect: rect.normalized(),
             text: None,
         })
@@ -249,7 +252,9 @@ mod tests {
             SquareAnnotation, TextAnnotation,
         },
     };
-    use pdf_graphics::{point::Point, rect::Rect, size::Size, viewport::PageViewport};
+    use pdf_graphics::{
+        AlphaConstant, point::Point, rect::Rect, size::Size, viewport::PageViewport,
+    };
     use pdf_object_reader::{
         Dictionary, EmptySource, ObjectReader, StreamObject, object_variant::ObjectVariant,
         pdf_array::PdfArray, pdf_object::PdfObject, pdf_string::PdfString, string_kind::StringKind,
@@ -599,7 +604,7 @@ mod tests {
         };
         let square = SourceAnnotation {
             object_number: Some(43),
-            opacity: 1.0,
+            opacity: AlphaConstant::OPAQUE,
             subtype: b"Square".as_slice().into(),
             rect: Some(rect),
             contents: None,
@@ -671,7 +676,7 @@ mod tests {
         };
         let note = SourceAnnotation {
             object_number: Some(6),
-            opacity: 1.0,
+            opacity: AlphaConstant::OPAQUE,
             subtype: b"Text".as_slice().into(),
             rect: Some(rect),
             contents: Some(b"Note".as_slice().into()),

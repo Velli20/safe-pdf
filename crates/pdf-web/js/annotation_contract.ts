@@ -291,9 +291,9 @@ width: number | null,
  */
 style: BorderStyleName | null,
 /**
- * Optional dash pattern.
+ * Optional validated `/D` dash pattern, starting at phase 0.
  */
-dash_pattern: Array<number> | null, };
+dash_pattern: DashPattern | null, };
 
 /**
  * Owned BorderStyleName data retained from the source PDF.
@@ -1511,7 +1511,7 @@ export type SourceAnnotation = {
  */
 object_number: number | null,
 /**
- * Opacity applied by native presentation.
+ * Opacity from `/CA` applied by native presentation; opaque when absent.
  */
 opacity: number,
 /**
@@ -1521,9 +1521,7 @@ subtype: Array<number>,
 /**
  * The optional annotation rectangle from `/Rect`, in PDF page user space
  * where `top` is the lower `y` edge. Edges keep their source values and
- * order, so inverted rectangles are preserved rather than normalized. A Text note
- * without a normal appearance takes the generated icon's square at its lower-left
- * corner instead.
+ * order, so inverted rectangles are preserved rather than normalized.
  */
 rect: Rect | null,
 /**

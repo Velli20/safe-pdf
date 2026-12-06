@@ -130,8 +130,8 @@ fn apply_tiff_predictor(data: &[u8], params: &PredictorParams) -> Result<Vec<u8>
 /// - 3: Average of left and above
 /// - 4: Paeth predictor
 ///
-/// A truncated final row is decoded with the bytes available, matching PDFium,
-/// so short trailing data is not silently dropped.
+/// A truncated final row is decoded with the bytes available, so short trailing data
+/// is not silently dropped.
 fn apply_png_predictor(data: &[u8], params: &PredictorParams) -> Result<Vec<u8>, FilterError> {
     let row_bytes = params.row_bytes();
     // Each PNG-predicted row has a 1-byte filter prefix.
