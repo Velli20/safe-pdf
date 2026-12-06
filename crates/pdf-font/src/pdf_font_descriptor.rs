@@ -32,11 +32,9 @@ impl FromPdfObject for PdfFontDescriptor {
             descent: descent / PDF_GLYPH_SPACE_UNITS_PER_EM,
         });
         // Malformed flags are treated as absent.
-        let symbolic = entries
-            .lenient::<FontFlags>(b"Flags")
-            .is_some_and(|flags| flags.contains(FontFlags::SYMBOLIC));
+        let flags = entries.lenient::<FontFlags>(b"Flags").unwrap_or_default();
         Ok(Self {
-            symbolic,
+            flags,
             missing_width,
             line,
         })

@@ -155,20 +155,12 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
     }
 }
 
+/// Chooses the serif or sans text face whose style matches descriptor flags: serif, italic
+/// and force bold. Fixed pitch and symbolic fonts keep a proportional text face, as other
+/// viewers draw an unknown font that declares them.
 pub(crate) fn from_flags(flags: FontFlags) -> Standard14Font {
-    if flags.contains(FontFlags::SYMBOLIC) {
-        return Standard14Font::Symbol;
-    }
     let bold = flags.contains(FontFlags::FORCE_BOLD);
     let italic = flags.contains(FontFlags::ITALIC);
-    if flags.contains(FontFlags::FIXED_PITCH) {
-        return match (bold, italic) {
-            (true, true) => Standard14Font::CourierBoldOblique,
-            (true, false) => Standard14Font::CourierBold,
-            (false, true) => Standard14Font::CourierOblique,
-            (false, false) => Standard14Font::Courier,
-        };
-    }
     if flags.contains(FontFlags::SERIF) {
         return match (bold, italic) {
             (true, true) => Standard14Font::TimesBoldItalic,
