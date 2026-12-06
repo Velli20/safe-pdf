@@ -44,7 +44,7 @@ impl Encoding {
 impl FromPdfObject for Encoding {
     /// Reads a base-encoding name or an encoding dictionary in the active traversal.
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if !matches!(context.object(), ObjectVariant::Dictionary(_)) {
+        if !context.object().is_dictionary() {
             let NamedEncoding(base) = context.decode()?;
             return Ok(Self::from_table(base));
         }

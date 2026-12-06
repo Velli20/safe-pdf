@@ -105,7 +105,7 @@ impl FromPdfObject for FieldProperties {
 /// Reads one `/Opt` entry: a single string, or an `[export display]` pair.
 impl FromPdfObject for WidgetChoiceOption {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if !matches!(context.object(), ObjectVariant::Array(_)) {
+        if !context.object().is_array() {
             let bytes = context.decode::<Arc<[u8]>>()?;
             return Ok(Self {
                 export_value: Arc::clone(&bytes),

@@ -97,7 +97,7 @@ impl FromPdfObject for ActionStep {
 /// dictionary identified by the indirect object holding it.
 impl FromPdfObject for HideTarget {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if !matches!(context.object(), ObjectVariant::Dictionary(_)) {
+        if !context.object().is_dictionary() {
             return Ok(Self::FieldName(context.decode()?));
         }
         Ok(match context.dictionary()?.object_number() {
@@ -127,7 +127,7 @@ impl FromPdfObject for WidgetAdditionalActions {
 /// Reads a named destination (a string or name) or an explicit destination array.
 impl FromPdfObject for AnnotationDestination {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if matches!(context.object(), ObjectVariant::Array(_)) {
+        if context.object().is_array() {
             return Ok(Self::Explicit(Box::new(context.decode()?)));
         }
         Ok(Self::Named {
@@ -225,7 +225,7 @@ impl TryFrom<&ObjectVariant> for DestinationTarget {
 /// Reads a file specification dictionary, or a string naming the file path.
 impl FromPdfObject for FileSpecification {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if !matches!(context.object(), ObjectVariant::Dictionary(_)) {
+        if !context.object().is_dictionary() {
             return Ok(Self::Path(context.decode()?));
         }
         let mut dictionary = context.dictionary()?;
