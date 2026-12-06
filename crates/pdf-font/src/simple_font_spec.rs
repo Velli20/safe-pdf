@@ -3,6 +3,7 @@
 use crate::{
     encoding::Encoding,
     error::FontError,
+    flags::FontFlags,
     font::{FontProgramFormat, FontSource},
     glyph_widths_map::GlyphWidthsMap,
     pdf::{PdfFontDescriptor, PdfMetrics, SimpleEncoding, ToUnicodeMap},
@@ -102,7 +103,7 @@ impl FromPdfObject for SimpleFontSpec {
         // glyphs through its own code mapping.
         let code_keyed_program =
             kind == SimpleFontKind::TrueType || embedded_format == Some(FontProgramFormat::Type1);
-        let symbolic = code_keyed_program && descriptor.symbolic;
+        let symbolic = code_keyed_program && descriptor.flags.contains(FontFlags::SYMBOLIC);
         let standard14 = base_font
             .as_deref()
             .and_then(standard14::from_base_font_name);

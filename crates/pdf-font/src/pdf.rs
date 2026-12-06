@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::flags::FontFlags;
 use crate::font::{GlyphName, LineMetrics};
 use crate::glyph_widths_map::GlyphWidthsMap;
 pub use crate::pdf_font_spec::PdfFontSpec;
@@ -52,8 +53,8 @@ pub struct PdfMetrics {
 /// Descriptor information shared by PDF font subtypes.
 #[derive(Debug, Clone, Default)]
 pub struct PdfFontDescriptor {
-    /// Whether `/Flags` marks the font symbolic: its glyphs lie outside the standard Latin set.
-    pub symbolic: bool,
+    /// The descriptor's `/Flags`; empty when absent or malformed.
+    pub flags: FontFlags,
     /// Missing width in PDF glyph-space units.
     pub missing_width: Option<f32>,
     /// The line extent `/Ascent` and `/Descent` declare; `None` when the descriptor

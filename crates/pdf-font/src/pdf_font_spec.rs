@@ -86,10 +86,11 @@ impl PdfFontSpec {
     #[must_use]
     pub fn is_symbolic(&self) -> bool {
         match self {
-            Self::Type0(font) => font.descendant.descriptor.symbolic,
-            Self::Simple(font) => font.descriptor.symbolic,
-            Self::Type3(_) => false,
+            Self::Type0(font) => font.descendant.descriptor.flags,
+            Self::Simple(font) => font.descriptor.flags,
+            Self::Type3(_) => return false,
         }
+        .contains(FontFlags::SYMBOLIC)
     }
 
     /// The line extent the font descriptor declares; `None` for a Type 3 font, which has
@@ -161,7 +162,9 @@ impl PdfFontSpec {
     /// Returns the Standard 14 identity whose bundled face substitutes for this font.
     pub(crate) fn substitute_standard14(&self) -> Standard14Font {
         match self {
-            Self::Simple(font) => font.standard14.unwrap_or_default(),
+            Self::Simple(font) => font
+                .standard14
+                .unwrap_or_else(|| standard14::from_flags(font.descriptor.flags)),
             Self::Type0(font) => {
                 standard14::from_base_font_name(&font.base_font).unwrap_or_default()
             }
