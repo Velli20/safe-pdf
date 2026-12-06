@@ -6,8 +6,6 @@ use pdf_image::ImageRasterError;
 use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
 use thiserror::Error;
 
-use crate::model::ShadingType;
-
 pub use crate::{
     free_form_mesh::FreeFormMeshError, mesh_decoder::MeshDecoderError, patch_mesh::PatchMeshError,
 };
@@ -37,8 +35,6 @@ pub enum PdfShadingError {
     PatchMesh(#[from] PatchMeshError),
     #[error("invalid shading /Domain: [{} {}]", .0.min, .0.max)]
     InvalidDomain(Interval),
-    #[error("unsupported shading type: {0}")]
-    UnsupportedShadingType(ShadingType),
     #[error(transparent)]
     Raster(#[from] ImageRasterError),
 }

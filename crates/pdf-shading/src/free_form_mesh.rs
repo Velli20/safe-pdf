@@ -4,9 +4,9 @@ use thiserror::Error;
 
 use crate::{
     error::PdfShadingError,
-    mesh_config::MeshConfig,
-    mesh_decoder::MeshDecoder,
-    model::{MeshTriangle, MeshVertex, Shading},
+    mesh_config::{FlaggedPacking, MeshConfig},
+    mesh_decoder::{ColorReader, MeshDecoder, MeshStreamDecoder},
+    model::{MeshTriangle, MeshTriangles, MeshVertex, Shading, ShadingType},
 };
 
 /// Errors produced while reconstructing a Type 4 free-form triangle mesh.
@@ -26,15 +26,24 @@ pub enum FreeFormMeshError {
     EmptyMesh,
 }
 
-impl MeshConfig {
+impl MeshConfig<FlaggedPacking> {
     /// Decodes this Type 4 stream into independent mesh triangles.
     pub(crate) fn free_form_triangle_mesh(self) -> Result<Shading, PdfShadingError> {
-        let triangles = match self.decoder("Free-form triangle mesh")? {
-            Some(decoder) => decoder.triangles()?,
-            None => Vec::new(),
+        let triangles = match self.flagged_decoder("Free-form triangle mesh")? {
+            Some((MeshStreamDecoder::Direct(decoder), flag_width)) => {
+                MeshTriangles::Direct(decoder.triangles(flag_width)?)
+            }
+            Some((MeshStreamDecoder::Parametric { decoder, ramp }, flag_width)) => {
+                MeshTriangles::Parametric {
+                    triangles: decoder.triangles(flag_width)?,
+                    ramp,
+                }
+            }
+            None => MeshTriangles::Direct(Vec::new()),
         };
 
-        Ok(Shading::FreeFormTriangleMesh {
+        Ok(Shading::TriangleMesh {
+            shading_type: ShadingType::FreeFormTriangleMesh,
             color_space: self.color_space,
             bbox: self.bbox,
             anti_alias: self.anti_alias,
@@ -43,21 +52,27 @@ impl MeshConfig {
     }
 }
 
+/// A decoded Type 4 vertex paired with its two-bit edge flag.
+struct FlaggedVertex<C> {
+    flag: u8,
+    vertex: MeshVertex<C>,
+}
+
 /// Reconstruction of triangles from Type 4 vertex records.
-impl MeshDecoder<'_> {
+impl<R: ColorReader> MeshDecoder<'_, R> {
     /// Consumes all complete vertex records and reconstructs their triangles.
     ///
     /// Flag 0 starts a new triangle from the next three vertices; flags 1 and 2
     /// form a triangle from one vertex and an edge of the preceding triangle.
-    fn triangles(mut self) -> Result<Vec<MeshTriangle>, PdfShadingError> {
-        let mut triangles = Vec::<MeshTriangle>::new();
+    fn triangles(mut self, flag_width: u8) -> Result<Vec<MeshTriangle<R::Color>>, PdfShadingError> {
+        let mut triangles = Vec::<MeshTriangle<R::Color>>::new();
 
-        while let Some((flag, vertex)) = self.read_vertex()? {
+        while let Some(FlaggedVertex { flag, vertex }) = self.read_vertex(flag_width)? {
             let vertices = match (flag, triangles.last()) {
                 (0, _) => [
                     vertex,
-                    self.read_required_vertex()?,
-                    self.read_required_vertex()?,
+                    self.read_required_vertex(flag_width)?,
+                    self.read_required_vertex(flag_width)?,
                 ],
                 (1, Some(previous)) => {
                     let [_, second, third] = previous.vertices;
@@ -84,21 +99,30 @@ impl MeshDecoder<'_> {
     }
 
     /// Reads a vertex that must exist to complete the current triangle; its flag is ignored.
-    fn read_required_vertex(&mut self) -> Result<MeshVertex, PdfShadingError> {
-        let (_, vertex) = self
-            .read_vertex()?
+    fn read_required_vertex(
+        &mut self,
+        flag_width: u8,
+    ) -> Result<MeshVertex<R::Color>, PdfShadingError> {
+        let FlaggedVertex { vertex, .. } = self
+            .read_vertex(flag_width)?
             .ok_or(FreeFormMeshError::IncompleteTriangle)?;
         Ok(vertex)
     }
 
     /// Reads one byte-aligned Type 4 vertex record.
-    fn read_vertex(&mut self) -> Result<Option<(u8, MeshVertex)>, PdfShadingError> {
-        let Some(flag) = self.read_flag()? else {
+    fn read_vertex(
+        &mut self,
+        flag_width: u8,
+    ) -> Result<Option<FlaggedVertex<R::Color>>, PdfShadingError> {
+        let Some(flag) = self.read_flag(flag_width)? else {
             return Ok(None);
         };
         let point = self.read_point()?;
         let color = self.read_color()?;
         self.align_to_byte();
-        Ok(Some((flag, MeshVertex { point, color })))
+        Ok(Some(FlaggedVertex {
+            flag,
+            vertex: MeshVertex { point, color },
+        }))
     }
 }

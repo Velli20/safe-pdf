@@ -9,7 +9,7 @@ use pdf_object_reader::{
 };
 use pdf_shading::{
     error::{FreeFormMeshError, MeshDecoderError, PatchMeshError, PdfShadingError},
-    model::{MeshTriangle, Shading},
+    model::{MeshPatches, MeshTriangle, MeshTriangles, Shading, ShadingType},
 };
 
 fn integer(value: i64) -> ObjectVariant {
@@ -151,11 +151,58 @@ fn append_vertex(
 fn parsed_triangles(object: &ObjectVariant) -> Vec<MeshTriangle> {
     let shading = pdf_object_reader::ObjectReader::new(EmptySource)
         .read::<Shading>(object)
-        .expect("free-form triangle mesh should parse");
+        .expect("triangle mesh should parse");
     match shading {
-        Shading::FreeFormTriangleMesh { triangles, .. } => triangles,
+        Shading::TriangleMesh {
+            triangles: MeshTriangles::Direct(triangles),
+            ..
+        } => triangles,
         _ => Vec::new(),
     }
+}
+
+fn lattice_entries(
+    bits_per_coordinate: i64,
+    bits_per_component: i64,
+    vertices_per_row: i64,
+    decode: Vec<f32>,
+) -> BTreeMap<Vec<u8>, ObjectVariant> {
+    BTreeMap::from([
+        (Vec::from(b"ShadingType"), integer(5)),
+        (
+            Vec::from(b"ColorSpace"),
+            pdf_object_reader::pdf_string::PdfString::from(
+                b"DeviceRGB",
+                pdf_object_reader::string_kind::StringKind::Name,
+            ),
+        ),
+        (
+            Vec::from(b"BitsPerCoordinate"),
+            integer(bits_per_coordinate),
+        ),
+        (Vec::from(b"BitsPerComponent"), integer(bits_per_component)),
+        (Vec::from(b"VerticesPerRow"), integer(vertices_per_row)),
+        (Vec::from(b"Decode"), number_array(&decode)),
+    ])
+}
+
+fn encode_lattice_vertex(point: [u32; 2], components: &[u32], widths: [usize; 2]) -> Vec<u8> {
+    let [coordinate_width, component_width] = widths;
+    let mut bits = Vec::new();
+    push_field(&mut bits, point[0], coordinate_width);
+    push_field(&mut bits, point[1], coordinate_width);
+    for component in components {
+        push_field(&mut bits, *component, component_width);
+    }
+
+    bits.chunks(8)
+        .map(|chunk| {
+            let value = chunk
+                .iter()
+                .fold(0_u8, |value, bit| (value << 1) | u8::from(*bit));
+            value << (8_usize.saturating_sub(chunk.len()))
+        })
+        .collect()
 }
 
 fn append_patch_record(data: &mut Vec<u8>, flag: u8, point_count: usize, color_count: usize) {
@@ -278,15 +325,27 @@ fn applies_optional_function_to_vertex_parameter() {
     append_vertex(&mut data, 0, [15, 0], &[15], 2);
     append_vertex(&mut data, 0, [0, 15], &[0], 2);
 
-    let triangles = parsed_triangles(&free_form_stream(data, 2, 1, Some(type_2_rgb_function())));
+    let shading = pdf_object_reader::ObjectReader::new(EmptySource)
+        .read::<Shading>(&free_form_stream(data, 2, 1, Some(type_2_rgb_function())))
+        .expect("parametric free-form triangle mesh should parse");
+    let (triangles, ramp) = match shading {
+        Shading::TriangleMesh {
+            triangles: MeshTriangles::Parametric { triangles, ramp },
+            ..
+        } => Some((triangles, ramp)),
+        _ => None,
+    }
+    .expect("expected parametric triangle mesh");
     let triangle = triangles.first().expect("triangle should exist");
 
+    assert_eq!(triangle.vertices[0].color, 0.0);
+    assert_eq!(triangle.vertices[1].color, 1.0);
     assert_eq!(
-        triangle.vertices[0].color,
+        ramp.color_at(triangle.vertices[0].color),
         pdf_graphics::color::Color::from_rgb(1.0, 0.0, 0.0)
     );
     assert_eq!(
-        triangle.vertices[1].color,
+        ramp.color_at(triangle.vertices[1].color),
         pdf_graphics::color::Color::from_rgb(0.0, 0.0, 1.0)
     );
 }
@@ -346,7 +405,10 @@ fn parses_coons_and_tensor_patch_streams() {
             .expect("patch mesh should parse");
         assert!(matches!(
             shading,
-            Shading::PatchMesh { ref patches, .. } if patches.len() == 1
+            Shading::PatchMesh {
+                patches: MeshPatches::Direct(ref patches),
+                ..
+            } if patches.len() == 1
         ));
     }
 }
@@ -363,7 +425,10 @@ fn patch_parser_uses_only_the_low_two_flag_bits() {
         .expect("patches should parse");
     assert!(matches!(
         shading,
-        Shading::PatchMesh { ref patches, .. } if patches.len() == 2
+        Shading::PatchMesh {
+            patches: MeshPatches::Direct(ref patches),
+            ..
+        } if patches.len() == 2
     ));
 }
 
@@ -375,7 +440,7 @@ fn undescribed_mesh_packing_decodes_no_records_and_rejects_decode_arity() {
             .expect("a mesh without usable packing should decode")
     };
     let is_empty = |shading: Shading| match shading {
-        Shading::FreeFormTriangleMesh { triangles, .. } => triangles.is_empty(),
+        Shading::TriangleMesh { triangles, .. } => triangles.is_empty(),
         Shading::PatchMesh { patches, .. } => patches.is_empty(),
         _ => false,
     };
@@ -459,5 +524,170 @@ fn rejects_empty_patch_stream_and_continuation_without_previous_patch() {
                 flag: 1
             }
         )))
+    ));
+}
+
+#[test]
+fn parses_type5_lattice_mesh_diagonal_and_cell_layout() {
+    // 2x2 lattice matching fx/shading/2_shading_type5_h.pdf:
+    // row 0: a=(255,255) blue, b=(0,255) green
+    // row 1: c=(255,0) magenta, d=(0,0) cyan
+    // Triangles must share the b-c diagonal: [a, b, c] and [b, c, d].
+    let data = vec![
+        0xFF, 0xFF, 0x00, 0x00, 0xFF, // a
+        0x00, 0xFF, 0x00, 0xFF, 0x00, // b
+        0xFF, 0x00, 0xFF, 0x00, 0xFF, // c
+        0x00, 0x00, 0x00, 0xFF, 0xFF, // d
+    ];
+    let object = shading_stream(lattice_entries(8, 8, 2, patch_decode()), data);
+
+    let shading = pdf_object_reader::ObjectReader::new(EmptySource)
+        .read::<Shading>(&object)
+        .expect("Type 5 lattice mesh should parse");
+    let triangles = match shading {
+        Shading::TriangleMesh {
+            shading_type: ShadingType::LatticeFormTriangleMesh,
+            triangles: MeshTriangles::Direct(triangles),
+            ..
+        } => Some(triangles),
+        _ => None,
+    }
+    .expect("expected direct lattice triangle mesh");
+
+    assert_eq!(triangles.len(), 2);
+    let p = pdf_graphics::point::Point::new;
+    let rgb = pdf_graphics::color::Color::from_rgb;
+    assert_eq!(
+        triangles[0].vertices.map(|v| (v.point, v.color)),
+        [
+            (p(255.0, 255.0), rgb(0.0, 0.0, 1.0)),
+            (p(0.0, 255.0), rgb(0.0, 1.0, 0.0)),
+            (p(255.0, 0.0), rgb(1.0, 0.0, 1.0)),
+        ]
+    );
+    assert_eq!(
+        triangles[1].vertices.map(|v| (v.point, v.color)),
+        [
+            (p(0.0, 255.0), rgb(0.0, 1.0, 0.0)),
+            (p(255.0, 0.0), rgb(1.0, 0.0, 1.0)),
+            (p(0.0, 0.0), rgb(0.0, 1.0, 1.0)),
+        ]
+    );
+}
+
+#[test]
+fn parses_byte_aligned_sub_byte_type5_lattice_vertices() {
+    // 4-bit coordinates + 3x4-bit RGB = 20 bits per vertex, padded to 3 bytes.
+    // 3 vertices/row x 2 rows = 6 vertices -> 2 cells -> 4 triangles.
+    let mut data = Vec::new();
+    for row in 0_u32..2 {
+        for col in 0_u32..3 {
+            data.extend(encode_lattice_vertex(
+                [col * 5, row * 10],
+                &[col * 5, row * 15, 0],
+                [4, 4],
+            ));
+        }
+    }
+    let decode = vec![0.0, 15.0, 0.0, 15.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0];
+    let object = shading_stream(lattice_entries(4, 4, 3, decode), data);
+
+    let triangles = parsed_triangles(&object);
+    assert_eq!(triangles.len(), 4);
+    assert_eq!(
+        triangles[3].vertices[2].point,
+        pdf_graphics::point::Point::new(10.0, 10.0)
+    );
+}
+
+#[test]
+fn parses_parametric_type5_lattice_mesh_with_function() {
+    let mut data = Vec::new();
+    for (x, y, t) in [(0_u32, 0_u32, 0_u32), (15, 0, 15), (0, 15, 0), (15, 15, 15)] {
+        data.extend(encode_lattice_vertex([x, y], &[t], [4, 4]));
+    }
+    let mut entries = lattice_entries(4, 4, 2, vec![0.0, 15.0, 0.0, 15.0, 0.0, 1.0]);
+    entries.insert(Vec::from(b"Function"), type_2_rgb_function());
+    let object = shading_stream(entries, data);
+
+    let shading = pdf_object_reader::ObjectReader::new(EmptySource)
+        .read::<Shading>(&object)
+        .expect("parametric Type 5 mesh should parse");
+    let (triangles, ramp) = match shading {
+        Shading::TriangleMesh {
+            shading_type: ShadingType::LatticeFormTriangleMesh,
+            triangles: MeshTriangles::Parametric { triangles, ramp },
+            ..
+        } => Some((triangles, ramp)),
+        _ => None,
+    }
+    .expect("expected parametric lattice triangle mesh");
+    assert_eq!(triangles.len(), 2);
+    assert_eq!(triangles[0].vertices[0].color, 0.0);
+    assert_eq!(triangles[0].vertices[1].color, 1.0);
+    assert_eq!(
+        ramp.color_at(0.0),
+        pdf_graphics::color::Color::from_rgb(1.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        ramp.color_at(1.0),
+        pdf_graphics::color::Color::from_rgb(0.0, 0.0, 1.0)
+    );
+}
+
+#[test]
+fn type5_lattice_handles_invalid_vertices_per_row_and_short_streams() {
+    let read_triangles = |object: &ObjectVariant| {
+        let shading = pdf_object_reader::ObjectReader::new(EmptySource)
+            .read::<Shading>(object)
+            .expect("malformed Type 5 mesh should decode gracefully");
+        match shading {
+            Shading::TriangleMesh { triangles, .. } => Some(triangles),
+            _ => None,
+        }
+        .expect("expected triangle mesh")
+    };
+
+    // VerticesPerRow < 2, missing, or huge on a short stream -> empty mesh (no OOM).
+    for vpr in [-1, 0, 1, 1_000_000_000] {
+        let object = shading_stream(lattice_entries(8, 8, vpr, patch_decode()), vec![0; 20]);
+        assert!(read_triangles(&object).is_empty());
+    }
+
+    // Fewer than two complete rows -> empty mesh.
+    let one_row = shading_stream(lattice_entries(8, 8, 2, patch_decode()), vec![0; 10]);
+    assert!(read_triangles(&one_row).is_empty());
+
+    // Two complete rows plus a trailing incomplete row -> keeps the two complete rows (2 triangles).
+    let with_trailing = shading_stream(lattice_entries(8, 8, 2, patch_decode()), vec![0; 27]);
+    assert!(matches!(
+        read_triangles(&with_trailing),
+        MeshTriangles::Direct(ref triangles) if triangles.len() == 2
+    ));
+
+    // Non-stream dictionary -> empty mesh.
+    let dict_only = ObjectVariant::Dictionary(Dictionary::from_iter(lattice_entries(
+        8,
+        8,
+        2,
+        patch_decode(),
+    )));
+    assert!(read_triangles(&dict_only).is_empty());
+
+    // Wrong /Decode length -> InvalidDecodeLength error.
+    let bad_decode = shading_stream(
+        lattice_entries(8, 8, 2, vec![0.0, 1.0, 0.0, 1.0]),
+        Vec::new(),
+    );
+    assert!(matches!(
+        pdf_object_reader::ObjectReader::new(EmptySource).read::<Shading>(&bad_decode),
+        Err(pdf_object_reader::ObjectReadError::Decode { source, .. }) if matches!(
+            source.downcast_ref::<PdfShadingError>(),
+            Some(PdfShadingError::MeshDecoder(MeshDecoderError::InvalidDecodeLength {
+                expected: 10,
+                actual: 4,
+                ..
+            }))
+        )
     ));
 }

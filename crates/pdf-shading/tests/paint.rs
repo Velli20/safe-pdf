@@ -3,18 +3,19 @@
 use pdf_color_space::color_space::ColorSpace;
 use pdf_graphics::{color::Color, point::Point, rect::Rect, transform::Transform};
 use pdf_shading::{
-    color_stops::ColorStops,
-    model::{MeshTriangle, MeshVertex, Shading},
+    color_stops::{ColorStops, MeshColorRamp},
+    model::{MeshTriangle, MeshTriangles, MeshVertex, Shading, ShadingType},
     paint::{ShadingPaint, ShadingSource},
 };
 
 #[test]
 fn builds_transformed_free_form_triangle_raster_paint() {
-    let shading = Shading::FreeFormTriangleMesh {
+    let shading = Shading::TriangleMesh {
+        shading_type: ShadingType::FreeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
         bbox: None,
         anti_alias: None,
-        triangles: vec![MeshTriangle {
+        triangles: MeshTriangles::Direct(vec![MeshTriangle {
             vertices: [
                 MeshVertex {
                     point: Point::new(0.0, 0.0),
@@ -29,7 +30,7 @@ fn builds_transformed_free_form_triangle_raster_paint() {
                     color: Color::from_rgb(0.0, 0.0, 1.0),
                 },
             ],
-        }],
+        }]),
     };
 
     let paint = shading
@@ -59,7 +60,8 @@ fn builds_transformed_free_form_triangle_raster_paint() {
 
 #[test]
 fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
-    let shading = Shading::FreeFormTriangleMesh {
+    let shading = Shading::TriangleMesh {
+        shading_type: ShadingType::FreeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
         bbox: Some(Rect {
             left: 0.0,
@@ -68,7 +70,7 @@ fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
             bottom: 0.0,
         }),
         anti_alias: None,
-        triangles: vec![MeshTriangle {
+        triangles: MeshTriangles::Direct(vec![MeshTriangle {
             vertices: [
                 MeshVertex {
                     point: Point::new(10.0, 20.0),
@@ -83,7 +85,7 @@ fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
                     color: Color::from_rgb(0.0, 0.0, 1.0),
                 },
             ],
-        }],
+        }]),
     };
 
     let paint = shading
@@ -108,13 +110,14 @@ fn fully_degenerate_free_form_mesh_builds_transparent_paint() {
         point: Point::new(5.0, 5.0),
         color: Color::from_rgb(1.0, 0.0, 0.0),
     };
-    let shading = Shading::FreeFormTriangleMesh {
+    let shading = Shading::TriangleMesh {
+        shading_type: ShadingType::FreeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
         bbox: None,
         anti_alias: None,
-        triangles: vec![MeshTriangle {
+        triangles: MeshTriangles::Direct(vec![MeshTriangle {
             vertices: [vertex; 3],
-        }],
+        }]),
     };
 
     let paint = shading
@@ -170,4 +173,83 @@ fn gradient_preparation_rejects_singular_transform() {
     );
 
     assert!(result.is_err());
+}
+
+#[test]
+fn parametric_triangle_mesh_evaluates_ramp_at_interpolated_parameter() {
+    // Ramp peaks at pure yellow at t = 0.5 between pure blue (t = 0) and pure red (t = 1).
+    let ramp = MeshColorRamp::Sampled {
+        domain: pdf_graphics::Interval::UNIT,
+        stops: ColorStops {
+            positions: [0.0, 0.5, 1.0].into(),
+            colors: [
+                Color::from_rgb(0.0, 0.0, 1.0),
+                Color::from_rgb(1.0, 1.0, 0.0),
+                Color::from_rgb(1.0, 0.0, 0.0),
+            ]
+            .into(),
+        },
+    };
+    let shading = Shading::TriangleMesh {
+        shading_type: ShadingType::LatticeFormTriangleMesh,
+        color_space: ColorSpace::DeviceRGB,
+        bbox: None,
+        anti_alias: None,
+        triangles: MeshTriangles::Parametric {
+            triangles: vec![
+                MeshTriangle {
+                    vertices: [
+                        MeshVertex {
+                            point: Point::new(0.0, 0.0),
+                            color: 0.0,
+                        },
+                        MeshVertex {
+                            point: Point::new(10.0, 0.0),
+                            color: 1.0,
+                        },
+                        MeshVertex {
+                            point: Point::new(0.0, 10.0),
+                            color: 0.0,
+                        },
+                    ],
+                },
+                MeshTriangle {
+                    vertices: [
+                        MeshVertex {
+                            point: Point::new(10.0, 0.0),
+                            color: 1.0,
+                        },
+                        MeshVertex {
+                            point: Point::new(0.0, 10.0),
+                            color: 0.0,
+                        },
+                        MeshVertex {
+                            point: Point::new(10.0, 10.0),
+                            color: 1.0,
+                        },
+                    ],
+                },
+            ],
+            ramp,
+        },
+    };
+
+    let paint = shading
+        .paint(&Transform::identity(), false)
+        .expect("parametric mesh should rasterize");
+    let ShadingSource::RasterImage(image) = paint.source else {
+        assert!(matches!(paint.source, ShadingSource::RasterImage(_)));
+        return;
+    };
+    // Center column (x = 4.5 / 5.5 -> t ~ 0.45 / 0.55) must have high green (yellow band),
+    // whereas interpolating vertex RGB directly between blue (0,0,1) and red (1,0,0) would have G = 0.
+    let (pixels, _) = image.data.as_chunks::<4>();
+    let center = pixels
+        .get(5_usize.saturating_mul(image.width).saturating_add(5))
+        .copied()
+        .expect("center pixel should exist");
+    assert!(
+        center[1] > 200,
+        "expected yellow ridge from parametric interpolation, got {center:?}"
+    );
 }

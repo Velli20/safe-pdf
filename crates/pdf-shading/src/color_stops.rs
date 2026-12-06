@@ -8,7 +8,7 @@ use pdf_function::function::Function;
 use pdf_graphics::{color::Color, interval::Interval};
 use pdf_image::ImageRasterError;
 
-use crate::error::PdfShadingError;
+use crate::{error::PdfShadingError, mesh_decoder::MeshDecoderError};
 
 /// A collection of sampled colors and normalized positions for gradient-style shadings.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,19 +39,34 @@ impl ColorStops {
         color_space: &ColorSpace,
         domain: Interval,
     ) -> Result<Self, PdfShadingError> {
+        Self::from_functions(std::slice::from_ref(function), color_space, domain)
+    }
+
+    /// Samples one 1-in n-out function or `n` 1-in 1-out functions across `domain`
+    /// into discrete color stops.
+    pub(crate) fn from_functions(
+        functions: &[Function],
+        color_space: &ColorSpace,
+        domain: Interval,
+    ) -> Result<Self, PdfShadingError> {
         if !domain.is_increasing() {
             return Err(PdfShadingError::InvalidDomain(domain));
         }
 
-        let grid_len = u16::try_from(function.sample_resolution())
+        let resolution = functions
+            .iter()
+            .map(Function::sample_resolution)
+            .max()
+            .unwrap_or(0);
+        let grid_len = u16::try_from(resolution)
             .unwrap_or(Self::MAX_COLOR_STOPS)
             .clamp(Self::MIN_COLOR_STOPS, Self::MAX_COLOR_STOPS);
-        let breakpoints = function.breakpoints();
+        let breakpoints = merged_breakpoints(functions);
         let capacity = usize::from(grid_len).saturating_add(breakpoints.len().saturating_mul(2));
         let mut positions = Vec::with_capacity(capacity);
         let mut colors = Vec::with_capacity(capacity);
         let mut sample = |t: f32, x: f32| -> Result<(), PdfShadingError> {
-            let components = function.apply(&[x])?;
+            let components = apply_functions(functions, x)?;
             colors.push(color_space.apply(&components)?);
             positions.push(t);
             Ok(())
@@ -180,6 +195,83 @@ impl ColorStops {
     /// Returns the position and color of the stop at `index`.
     fn stop(&self, index: usize) -> Option<(f32, Color)> {
         Some((*self.positions.get(index)?, *self.colors.get(index)?))
+    }
+}
+
+/// Maps an interpolated mesh vertex parameter `t` through a shading's `/Function`
+/// and `/ColorSpace`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MeshColorRamp {
+    /// A constant color used when the `/Decode` parameter range is degenerate.
+    Constant(Color),
+    /// Sampled color stops across a strictly increasing parameter interval.
+    Sampled {
+        /// Inclusive parameter interval covered by `stops`.
+        domain: Interval,
+        /// Sampled colors ordered from `domain.min` to `domain.max`.
+        stops: ColorStops,
+    },
+}
+
+impl MeshColorRamp {
+    /// Samples `functions` and `color_space` across the `/Decode` parameter range `[a, b]`.
+    pub(crate) fn from_functions(
+        functions: &[Function],
+        color_space: &ColorSpace,
+        [a, b]: [f32; 2],
+    ) -> Result<Self, PdfShadingError> {
+        let (min, max) = if a <= b { (a, b) } else { (b, a) };
+        if min == max {
+            let components = apply_functions(functions, min)?;
+            return Ok(Self::Constant(color_space.apply(&components)?));
+        }
+        let domain = Interval::new(min, max);
+        let stops = ColorStops::from_functions(functions, color_space, domain)?;
+        Ok(Self::Sampled { domain, stops })
+    }
+
+    /// Returns the color for parameter `t`, clamping to the ramp endpoints.
+    pub fn color_at(&self, t: f32) -> Color {
+        match self {
+            Self::Constant(color) => *color,
+            Self::Sampled { domain, stops } => {
+                let normalized = (f64::from(t) - f64::from(domain.min))
+                    / (f64::from(domain.max) - f64::from(domain.min));
+                stops.color_at(normalized)
+            }
+        }
+    }
+}
+
+/// Evaluates one 1-in n-out function or `n` 1-in 1-out functions at `x`.
+fn apply_functions(functions: &[Function], x: f32) -> Result<Vec<f32>, PdfShadingError> {
+    match functions {
+        [] => Err(MeshDecoderError::MissingFunctionColorComponent.into()),
+        [function] => Ok(function.apply(&[x])?),
+        functions => functions
+            .iter()
+            .map(|function| {
+                let output = function.apply(&[x])?;
+                Ok(*output
+                    .first()
+                    .ok_or(MeshDecoderError::MissingFunctionColorComponent)?)
+            })
+            .collect(),
+    }
+}
+
+/// Returns the sorted breakpoints of one or more 1-in shading functions.
+fn merged_breakpoints(functions: &[Function]) -> Vec<f32> {
+    match functions {
+        [] => Vec::new(),
+        [function] => function.breakpoints(),
+        functions => {
+            let mut breakpoints: Vec<f32> =
+                functions.iter().flat_map(Function::breakpoints).collect();
+            breakpoints.sort_by(f32::total_cmp);
+            breakpoints.dedup();
+            breakpoints
+        }
     }
 }
 

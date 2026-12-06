@@ -4,7 +4,12 @@ use bytes::Bytes;
 use pdf_graphics::{Image, PixelFormat, point::Point, transform::Transform};
 use pdf_image::ImageRasterError;
 
-use crate::{color_stops::ColorStops, error::PdfShadingError, mesh::paint_mesh, model::Shading};
+use crate::{
+    color_stops::ColorStops,
+    error::PdfShadingError,
+    mesh::paint_mesh,
+    model::{MeshPatches, MeshTriangles, Shading},
+};
 
 /// A backend-ready representation of a parsed PDF shading.
 ///
@@ -214,13 +219,20 @@ impl Shading {
                 *transform,
             )?,
             Self::FunctionBased(shading) => shading.paint(transform, use_background)?,
-            Self::FreeFormTriangleMesh {
+            Self::TriangleMesh {
                 bbox, triangles, ..
-            } => paint_mesh(triangles, *bbox, transform)?,
-            Self::PatchMesh { bbox, patches, .. } => paint_mesh(patches, *bbox, transform)?,
-            Self::Unsupported(shading_type) => {
-                return Err(PdfShadingError::UnsupportedShadingType(*shading_type));
-            }
+            } => match triangles {
+                MeshTriangles::Direct(triangles) => paint_mesh(triangles, &(), *bbox, transform)?,
+                MeshTriangles::Parametric { triangles, ramp } => {
+                    paint_mesh(triangles, ramp, *bbox, transform)?
+                }
+            },
+            Self::PatchMesh { bbox, patches, .. } => match patches {
+                MeshPatches::Direct(patches) => paint_mesh(patches, &(), *bbox, transform)?,
+                MeshPatches::Parametric { patches, ramp } => {
+                    paint_mesh(patches, ramp, *bbox, transform)?
+                }
+            },
         };
         Ok(paint)
     }

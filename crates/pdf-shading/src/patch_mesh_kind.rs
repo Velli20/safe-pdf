@@ -1,6 +1,6 @@
 //! Geometry-specific reconstruction for Coons and tensor-product patches.
 
-use pdf_graphics::{color::Color, point::Point};
+use pdf_graphics::point::Point;
 
 use crate::{
     error::PdfShadingError,
@@ -56,10 +56,10 @@ impl PatchKind {
     ///
     /// An independent patch inherits nothing. A continuation inherits the four
     /// points of the shared edge, ordered as the new patch's first side.
-    pub(crate) fn initial_control_points(
+    pub(crate) fn initial_control_points<C>(
         self,
         edge: Option<SharedEdge>,
-        previous: Option<&MeshPatch>,
+        previous: Option<&MeshPatch<C>>,
     ) -> Result<Vec<Point>, PdfShadingError> {
         let Some(edge) = edge else {
             return Ok(Vec::with_capacity(self.control_point_count()));
@@ -83,11 +83,11 @@ impl PatchKind {
     }
 
     /// Returns the two corner colors inherited with a shared edge.
-    pub(crate) fn initial_corner_colors(
+    pub(crate) fn initial_corner_colors<C: Copy>(
         self,
         edge: Option<SharedEdge>,
-        previous: Option<&MeshPatch>,
-    ) -> Result<Vec<Color>, PdfShadingError> {
+        previous: Option<&MeshPatch<C>>,
+    ) -> Result<Vec<C>, PdfShadingError> {
         let Some(edge) = edge else {
             return Ok(Vec::with_capacity(Self::CORNER_COLOR_COUNT));
         };
@@ -110,11 +110,11 @@ impl PatchKind {
     /// Tensor points arrive in stream order, which walks the boundary
     /// before the four interior points; they are reordered into the
     /// row-major 4x4 net the patch model stores.
-    pub(crate) fn build_patch(
+    pub(crate) fn build_patch<C>(
         self,
         control_points: Vec<Point>,
-        corner_colors: Vec<Color>,
-    ) -> Result<MeshPatch, PdfShadingError> {
+        corner_colors: Vec<C>,
+    ) -> Result<MeshPatch<C>, PdfShadingError> {
         match self {
             Self::Coons => Ok(MeshPatch::Coons {
                 control_points: try_array(control_points, "12 Coons control points")?,
@@ -219,7 +219,7 @@ impl SharedEdge {
     }
 
     /// Selects the two corner colors at the ends of this edge.
-    fn colors(self, [c0, c1, c2, c3]: [Color; PatchKind::CORNER_COLOR_COUNT]) -> [Color; 2] {
+    fn colors<C: Copy>(self, [c0, c1, c2, c3]: [C; PatchKind::CORNER_COLOR_COUNT]) -> [C; 2] {
         match self {
             Self::Second => [c1, c2],
             Self::Third => [c2, c3],

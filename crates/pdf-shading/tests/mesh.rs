@@ -3,7 +3,7 @@
 use pdf_color_space::color_space::ColorSpace;
 use pdf_graphics::{color::Color, point::Point, transform::Transform};
 use pdf_shading::{
-    model::{MeshPatch, Shading, ShadingType},
+    model::{MeshPatch, MeshPatches, Shading, ShadingType},
     paint::{ShadingPaint, ShadingSource},
 };
 
@@ -14,7 +14,7 @@ fn patch_mesh_paints_its_transformed_bounds() {
         color_space: ColorSpace::DeviceRGB,
         bbox: None,
         anti_alias: None,
-        patches: vec![MeshPatch::Coons {
+        patches: MeshPatches::Direct(vec![MeshPatch::Coons {
             control_points: [
                 Point::new(0.0, 0.0),
                 Point::new(25.0, 0.0),
@@ -35,7 +35,7 @@ fn patch_mesh_paints_its_transformed_bounds() {
                 Color::from_rgb(0.0, 0.0, 1.0),
                 Color::from_rgb(1.0, 1.0, 0.0),
             ],
-        }],
+        }]),
     };
 
     let paint = shading

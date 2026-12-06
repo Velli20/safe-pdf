@@ -15,6 +15,7 @@ use pdf_graphics::{
 use pdf_image::ImageRasterError;
 
 use crate::{
+    color_stops::MeshColorRamp,
     model::{MeshPatch, MeshTriangle, MeshVertex},
     paint::ShadingPaint,
     pixel_grid::{PIXEL_CENTER, PixelGrid},
@@ -31,24 +32,68 @@ const MAX_RASTER_DIMENSION: u16 = 2048;
 /// barycentric weight, so rounding leaves no gaps between adjacent triangles.
 const EDGE_TOLERANCE: f32 = 0.001;
 
+/// A vertex color value that can be linearly interpolated across a mesh and
+/// converted to RGBA8 bytes.
+pub(crate) trait InterpolatableColor: Copy {
+    /// Context needed to turn an interpolated value into RGBA8 bytes.
+    type Context: ?Sized;
+
+    /// Returns the weighted linear combination of `samples`.
+    fn weighted_sum(samples: impl IntoIterator<Item = (Self, f32)>) -> Self;
+
+    /// Converts this interpolated value into RGBA8 bytes using `context`.
+    fn to_rgba8(self, context: &Self::Context) -> [u8; 4];
+}
+
+impl InterpolatableColor for Color {
+    type Context = ();
+
+    fn weighted_sum(samples: impl IntoIterator<Item = (Self, f32)>) -> Self {
+        Color::weighted_sum(samples)
+    }
+
+    fn to_rgba8(self, (): &()) -> [u8; 4] {
+        Color::to_rgba8(self)
+    }
+}
+
+impl InterpolatableColor for f32 {
+    type Context = MeshColorRamp;
+
+    fn weighted_sum(samples: impl IntoIterator<Item = (Self, f32)>) -> Self {
+        samples
+            .into_iter()
+            .fold(0.0, |sum, (value, weight)| sum + value * weight)
+    }
+
+    fn to_rgba8(self, ramp: &MeshColorRamp) -> [u8; 4] {
+        ramp.color_at(self).to_rgba8()
+    }
+}
+
 /// A piece of a mesh that paints itself independently of the others.
-pub(crate) trait MeshElement: Bounds {
+pub(crate) trait MeshElement<C: InterpolatableColor>: Bounds {
     /// Returns this element with its points mapped by `transform`.
     fn mapped(&self, transform: &Transform) -> Self;
 
     /// Paints this element, whose points are in pixel coordinates.
-    fn fill(&self, raster: &mut MeshRaster);
+    fn fill(&self, raster: &mut MeshRaster, context: &C::Context);
 }
 
 /// Builds a raster paint of `elements` over `bbox` in device space, or over the bounds of
 /// the elements without a usable `bbox`.
 ///
 /// A mesh that covers no area paints nothing.
-pub(crate) fn paint_mesh<E: MeshElement>(
+pub(crate) fn paint_mesh<C, E>(
     elements: &[E],
+    context: &C::Context,
     bbox: Option<Rect>,
     transform: &Transform,
-) -> Result<ShadingPaint, ImageRasterError> {
+) -> Result<ShadingPaint, ImageRasterError>
+where
+    C: InterpolatableColor,
+    E: MeshElement<C>,
+{
     let area = bbox
         .map(|bbox| transform.map_rect(&bbox))
         .filter(Rect::<f32>::is_valid)
@@ -68,19 +113,19 @@ pub(crate) fn paint_mesh<E: MeshElement>(
     let to_pixels = placement.try_inverse()?.post_concatenated(transform);
     let mut raster = MeshRaster::new(grid.size());
     for element in elements {
-        element.mapped(&to_pixels).fill(&mut raster);
+        element.mapped(&to_pixels).fill(&mut raster, context);
     }
     ShadingPaint::raster_image(grid.image(raster.pixels, false), placement)
 }
 
-impl Bounds for MeshTriangle {
+impl<C> Bounds for MeshTriangle<C> {
     fn bounds(&self) -> Option<Rect> {
         let points = self.vertices.iter().map(|vertex| vertex.point);
         points.collect::<BoundsAccumulator>().finish()
     }
 }
 
-impl MeshElement for MeshTriangle {
+impl<C: InterpolatableColor> MeshElement<C> for MeshTriangle<C> {
     fn mapped(&self, transform: &Transform) -> Self {
         Self {
             vertices: self.vertices.map(|vertex| MeshVertex {
@@ -90,19 +135,19 @@ impl MeshElement for MeshTriangle {
         }
     }
 
-    fn fill(&self, raster: &mut MeshRaster) {
-        raster.fill_triangle(self);
+    fn fill(&self, raster: &mut MeshRaster, context: &C::Context) {
+        raster.fill_triangle(self, context);
     }
 }
 
-impl Bounds for MeshPatch {
+impl<C> Bounds for MeshPatch<C> {
     fn bounds(&self) -> Option<Rect> {
         let points = self.control_points().iter().copied();
         points.collect::<BoundsAccumulator>().finish()
     }
 }
 
-impl MeshElement for MeshPatch {
+impl<C: InterpolatableColor> MeshElement<C> for MeshPatch<C> {
     fn mapped(&self, transform: &Transform) -> Self {
         match *self {
             Self::Coons {
@@ -122,7 +167,7 @@ impl MeshElement for MeshPatch {
         }
     }
 
-    fn fill(&self, raster: &mut MeshRaster) {
+    fn fill(&self, raster: &mut MeshRaster, context: &C::Context) {
         let Some(bounds) = self.bounds() else {
             return;
         };
@@ -141,7 +186,7 @@ impl MeshElement for MeshPatch {
                     [top_left, top_right, bottom_left],
                     [top_right, bottom_right, bottom_left],
                 ] {
-                    raster.fill_triangle(&MeshTriangle { vertices });
+                    raster.fill_triangle(&MeshTriangle { vertices }, context);
                 }
             }
             upper = lower;
@@ -149,7 +194,7 @@ impl MeshElement for MeshPatch {
     }
 }
 
-impl MeshPatch {
+impl<C> MeshPatch<C> {
     fn control_points(&self) -> &[Point] {
         match self {
             Self::Coons { control_points, .. } => control_points,
@@ -158,7 +203,10 @@ impl MeshPatch {
     }
 
     /// Evaluates the vertices of one row of a patch divided into `steps` cells per side.
-    fn row(&self, row: u16, steps: u16) -> Vec<MeshVertex> {
+    fn row(&self, row: u16, steps: u16) -> Vec<MeshVertex<C>>
+    where
+        C: InterpolatableColor,
+    {
         let parameter = |index: u16| f32::from(index) / f32::from(steps);
         (0..=steps)
             .map(|column| self.vertex(parameter(column), parameter(row)))
@@ -166,7 +214,10 @@ impl MeshPatch {
     }
 
     /// Evaluates the patch at the `(u, v)` parametric coordinate.
-    fn vertex(&self, u: f32, v: f32) -> MeshVertex {
+    fn vertex(&self, u: f32, v: f32) -> MeshVertex<C>
+    where
+        C: InterpolatableColor,
+    {
         // Weights of the corners in the clockwise order of the corner colors.
         let corner_weights = [(1.0 - u) * (1.0 - v), u * (1.0 - v), u * v, (1.0 - u) * v];
         let (point, corner_colors) = match self {
@@ -202,7 +253,7 @@ impl MeshPatch {
         };
         MeshVertex {
             point,
-            color: Color::weighted_sum(corner_colors.iter().copied().zip(corner_weights)),
+            color: C::weighted_sum(corner_colors.iter().copied().zip(corner_weights)),
         }
     }
 }
@@ -223,7 +274,11 @@ impl MeshRaster {
     }
 
     /// Paints every pixel whose center lies in `triangle`, given in pixel coordinates.
-    fn fill_triangle(&mut self, triangle: &MeshTriangle) {
+    fn fill_triangle<C: InterpolatableColor>(
+        &mut self,
+        triangle: &MeshTriangle<C>,
+        context: &C::Context,
+    ) {
         let [a, b, c] = triangle.vertices;
         // Maps an offset from `c` to the barycentric weights of `a` and `b`.
         let weights = Transform::from_row(
@@ -250,8 +305,8 @@ impl MeshRaster {
                 let Point { x: wa, y: wb } = weights.map_point(Point::new(x, y));
                 let wc = 1.0 - wa - wb;
                 if wa.min(wb).min(wc) >= -EDGE_TOLERANCE {
-                    *pixel = Color::weighted_sum([(a.color, wa), (b.color, wb), (c.color, wc)])
-                        .to_rgba8();
+                    *pixel = C::weighted_sum([(a.color, wa), (b.color, wb), (c.color, wc)])
+                        .to_rgba8(context);
                 }
             }
         }
