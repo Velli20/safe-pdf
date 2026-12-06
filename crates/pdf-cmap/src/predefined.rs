@@ -19,10 +19,7 @@
 //!   single-code count and, per code, the code as a delta from the previous code and its CID as a
 //!   signed delta from the previous CID.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::OnceLock,
-};
+use std::{collections::BTreeSet, sync::OnceLock};
 
 use crate::{
     Cid, CodeRange, CodeRanges, WritingMode, cmap_support::Type0CodeMap, error::CMapError,
@@ -92,6 +89,18 @@ struct PredefinedCMapEntry {
     body_bytes: &'static [u8],
     /// Body decoded on first use; `None` when the encoded body is malformed.
     body: OnceLock<Option<PredefinedCMapBody>>,
+    /// CID-to-Unicode inversion of the chain rooted at this CMap, built on first use.
+    cid_to_unicode: OnceLock<PredefinedCidToUnicode>,
+}
+
+/// CID-to-Unicode table inverted from a predefined Unicode CMap.
+///
+/// Character collections number their CIDs densely, so the table holds one slot per CID up to
+/// the largest mapped one.
+#[derive(Debug)]
+pub struct PredefinedCidToUnicode {
+    /// Unicode value of each CID, indexed by CID.
+    chars: Box<[Option<char>]>,
 }
 
 /// The decoded index of the embedded table.
@@ -110,6 +119,8 @@ struct TableReader {
 /// A resolved predefined CMap and its `UseCMap` fallback chain.
 #[derive(Debug, Clone)]
 pub struct PredefinedCMap {
+    /// Index entry of the root CMap, which caches the chain's CID-to-Unicode table.
+    root: &'static PredefinedCMapEntry,
     /// Root map followed by its `UseCMap` fallbacks in lookup order.
     maps: Vec<&'static PredefinedCMapBody>,
     /// Writing mode declared by the root CMap.
@@ -163,6 +174,7 @@ impl PredefinedCMap {
             .collect();
 
         Ok(Some(Self {
+            root,
             maps,
             writing_mode: root.writing_mode,
             code_lengths,
@@ -174,26 +186,39 @@ impl PredefinedCMap {
         self.writing_mode
     }
 
-    /// Build a best-effort CID to Unicode map by inverting this Unicode CMap.
-    pub fn cid_to_unicode_map(&self) -> HashMap<Cid, char> {
-        let mut result = HashMap::new();
+    /// Returns the best-effort CID-to-Unicode table inverted from this Unicode CMap chain.
+    ///
+    /// The table is built the first time any document asks for it and shared afterwards.
+    pub fn cid_to_unicode(&self) -> &'static PredefinedCidToUnicode {
+        self.root
+            .cid_to_unicode
+            .get_or_init(|| self.invert_to_unicode())
+    }
+
+    /// Inverts the chain into a CID-indexed table, letting the root override its fallbacks.
+    fn invert_to_unicode(&self) -> PredefinedCidToUnicode {
+        let len = self
+            .maps
+            .iter()
+            .filter_map(|map| map.max_cid())
+            .max()
+            .map_or(0, |cid| usize::from(cid).saturating_add(1));
+        let mut chars = vec![None; len].into_boxed_slice();
         for map in self.maps.iter().rev() {
-            for range in &map.cid_ranges {
-                result.extend(
-                    (range.start..=range.end)
-                        .zip(range.cid_start..=u16::MAX)
-                        .filter_map(|(code, cid)| {
-                            Some((Cid(u32::from(cid)), char::from_u32(code)?))
-                        }),
-                );
-            }
-            for ch in &map.cid_chars {
-                if let Some(c) = char::from_u32(ch.code) {
-                    result.insert(Cid(u32::from(ch.cid)), c);
-                }
-            }
+            map.write_unicode(&mut chars);
         }
-        result
+        PredefinedCidToUnicode { chars }
+    }
+}
+
+impl PredefinedCidToUnicode {
+    /// Returns the Unicode value of `cid`, if the collection maps one.
+    #[must_use]
+    pub fn get(&self, cid: Cid) -> Option<char> {
+        self.chars
+            .get(usize::try_from(cid.0).ok()?)
+            .copied()
+            .flatten()
     }
 }
 
@@ -264,6 +289,30 @@ impl PredefinedCMapEntry {
 }
 
 impl PredefinedCMapBody {
+    /// Returns the largest CID this CMap maps to.
+    fn max_cid(&self) -> Option<u16> {
+        let range_cids = self.cid_ranges.iter().map(|range| {
+            let len = u16::try_from(range.end.saturating_sub(range.start)).unwrap_or(u16::MAX);
+            range.cid_start.saturating_add(len)
+        });
+        let char_cids = self.cid_chars.iter().map(|entry| entry.cid);
+        range_cids.chain(char_cids).max()
+    }
+
+    /// Writes the inverse of each mapping into `chars`: ranges first, then single codes.
+    fn write_unicode(&self, chars: &mut [Option<char>]) {
+        let range_pairs = self
+            .cid_ranges
+            .iter()
+            .flat_map(|range| (range.start..=range.end).zip(range.cid_start..=u16::MAX));
+        let char_pairs = self.cid_chars.iter().map(|entry| (entry.code, entry.cid));
+        for (code, cid) in range_pairs.chain(char_pairs) {
+            if let (Some(c), Some(slot)) = (char::from_u32(code), chars.get_mut(usize::from(cid))) {
+                *slot = Some(c);
+            }
+        }
+    }
+
     /// Finds an explicit code-to-CID mapping.
     fn find_cid_char(&self, code: u32) -> Option<u16> {
         self.cid_chars
@@ -303,6 +352,7 @@ impl TableReader {
             writing_mode,
             body_bytes: self.take(body_len)?,
             body: OnceLock::new(),
+            cid_to_unicode: OnceLock::new(),
         })
     }
 
@@ -428,9 +478,9 @@ mod tests {
         let map = PredefinedCMap::from_name(b"UniJIS-UCS2-HW-H")
             .unwrap()
             .unwrap()
-            .cid_to_unicode_map();
+            .cid_to_unicode();
 
-        assert_eq!(map.get(&Cid(231)), Some(&' '));
-        assert_eq!(map.get(&Cid(633)), Some(&'\u{2003}'));
+        assert_eq!(map.get(Cid(231)), Some(' '));
+        assert_eq!(map.get(Cid(633)), Some('\u{2003}'));
     }
 }

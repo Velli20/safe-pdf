@@ -10,13 +10,13 @@ use crate::{
     pdf_font_program::{CidType0Program, FontDescriptorEntry, TrueTypeProgram},
     standard14::{Standard14Font, from_base_font_name},
 };
-use pdf_cmap::{Cid, PdfCMap, Type0EncodingCMap};
+use pdf_cmap::{Cid, PdfCMap, Type0EncodingCMap, predefined::PredefinedCidToUnicode};
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
 use read_fonts::{ps::agl, tables::post::DEFAULT_GLYPH_NAMES};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// Descendant subtype used by a Type 0 composite font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,7 +88,7 @@ impl CidToGidMap {
 #[derive(Clone)]
 pub enum CidToUnicode {
     /// Inverted predefined Unicode CMap of a CJK character collection.
-    Collection(Arc<HashMap<Cid, char>>),
+    Collection(&'static PredefinedCidToUnicode),
     /// CIDs are glyph indices in the glyph order the TrueType core fonts share.
     ///
     /// Arial, Times New Roman, Courier New, and Tahoma keep the standard Macintosh order for
@@ -103,7 +103,7 @@ impl CidToUnicode {
     #[must_use]
     pub fn get(&self, cid: Cid) -> Option<char> {
         match self {
-            Self::Collection(map) => map.get(&cid).copied(),
+            Self::Collection(map) => map.get(cid),
             Self::CoreFontGlyphOrder => {
                 let index = usize::try_from(cid.0).ok()?;
                 match DEFAULT_GLYPH_NAMES.get(index) {

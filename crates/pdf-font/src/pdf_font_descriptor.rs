@@ -8,7 +8,6 @@ use crate::{
 };
 use pdf_cmap::predefined::PredefinedCMap;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
-use std::sync::Arc;
 
 impl FromPdfObject for PdfFontDescriptor {
     /// Reads a FontDescriptor dictionary, not the enclosing font dictionary, tolerating
@@ -72,8 +71,6 @@ impl CidSystemInfo {
             _ => return None,
         };
         let cmap = PredefinedCMap::from_name(cmap_name).ok()??;
-        Some(CidToUnicode::Collection(Arc::new(
-            cmap.cid_to_unicode_map(),
-        )))
+        Some(CidToUnicode::Collection(cmap.cid_to_unicode()))
     }
 }
