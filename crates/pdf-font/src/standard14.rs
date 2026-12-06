@@ -67,7 +67,7 @@ impl std::fmt::Display for Standard14Font {
 
 /// Returns the bundled CFF substitute for a Standard 14 identity.
 ///
-/// These are the name-keyed CFF programs PDFium draws the Standard 14 fonts with; see
+/// These are name-keyed CFF programs for the Standard 14 fonts, licensed under
 /// `assets/LICENSE_FOXIT`. Their glyph set covers Western Latin, so characters outside it
 /// fall back to the bundled Noto Sans CJK face.
 #[must_use]

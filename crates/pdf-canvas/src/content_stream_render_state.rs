@@ -4,10 +4,8 @@ use pdf_content_stream::ContentStream;
 
 /// Maximum number of content streams that may be active at the same time.
 ///
-/// The value is derived from PDFium. PDFium applies that limit while parsing nested
-/// Form XObjects; Safe-PDF applies the same numeric limit while rendering any
-/// nested content stream, including Forms, Type 3 glyph procedures, and tiling
-/// patterns.
+/// The limit applies while rendering any nested content stream, including Forms,
+/// Type 3 glyph procedures, and tiling patterns.
 const MAX_CONTENT_STREAM_DEPTH: usize = 40;
 
 /// Tracks the content streams active during rendering and refuses cycles.
@@ -31,8 +29,7 @@ pub(crate) struct ContentStreamInvocation {
 impl ContentStreamRenderState {
     /// Admits an invocation unless it nests too deeply or re-enters an active stream.
     ///
-    /// Like PDFium for Form XObjects, a stream that is already being drawn is not drawn
-    /// again inside itself. A cycle through Forms, Type 3 glyphs, or tiling patterns
+    /// A stream that is already being drawn is not drawn again inside itself. A cycle through Forms, Type 3 glyphs, or tiling patterns
     /// otherwise multiplies work at every level where it branches.
     pub(crate) fn enter(&mut self, stream: &ContentStream) -> Option<ContentStreamInvocation> {
         let stream = std::ptr::from_ref(stream).addr();

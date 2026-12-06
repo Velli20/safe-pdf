@@ -5,10 +5,13 @@ use crate::kind::SourceLayout;
 use crate::pdf_data::*;
 use crate::style::Alignment;
 use num_traits::ToPrimitive;
-use pdf_graphics::{color::Color, rect::Rect};
+use pdf_graphics::{DashPattern, color::Color, rect::Rect};
 
 /// Line height, in ems, an auto-sized single-line widget must fit within its height.
 const AUTO_SIZE_LINE_FACTOR: f32 = 1.35;
+
+/// Dash and gap length of a dashed `/BS` border without `/D`.
+const DEFAULT_BORDER_DASH: f32 = 3.0;
 
 /// Estimated average glyph advance, in ems, used to fit a push-button caption's width.
 const AVERAGE_GLYPH_EM: f32 = 0.6;
@@ -29,11 +32,15 @@ impl BorderStyle {
         self.width.unwrap_or(1.0).max(0.0)
     }
 
-    /// Resolve the dash lengths the border strokes with: `/D` only for the Dashed style,
+    /// Resolve the dash pattern the border strokes with: `/D` only for the Dashed style,
     /// defaulting to `[3]`; every other style is solid (`None`).
-    pub fn resolved_dash(&self) -> Option<Vec<f32>> {
-        matches!(self.style, Some(BorderStyleName::Dashed))
-            .then(|| self.dash_pattern.clone().unwrap_or_else(|| vec![3.0]))
+    pub fn resolved_dash(&self) -> Option<DashPattern> {
+        matches!(self.style, Some(BorderStyleName::Dashed)).then(|| {
+            self.dash_pattern.clone().unwrap_or_else(|| DashPattern {
+                intervals: vec![DEFAULT_BORDER_DASH; 2],
+                phase: 0.0,
+            })
+        })
     }
 
     /// Whether the border is beveled or inset, which draws it twice as deep inside the
@@ -60,13 +67,14 @@ impl SourceAnnotation {
         decode_text(self.contents.as_deref())
     }
 
-    /// Normalize the source `/Rect` into validated bounds, whatever its edge order.
+    /// Normalize the rectangle the record is drawn in into validated bounds, whatever its
+    /// edge order: `/Rect`, or the note icon's square for a note drawn with it.
     ///
     /// Returns `MissingRect` when the record has no rectangle and `InvalidRect`
     /// when the normalized rectangle is nonfinite or empty. Does not panic.
     pub fn bounds(&self) -> Result<Rect, SourceAdoptionError> {
         let rect = self
-            .rect
+            .drawn_rect()
             .ok_or(SourceAdoptionError::MissingRect)?
             .normalized();
         if !rect.is_valid() {
@@ -347,20 +355,24 @@ mod tests {
 
     #[test]
     fn border_dash_applies_only_to_dashed_style() {
+        let pattern = |dash: f32| DashPattern {
+            intervals: vec![dash, dash],
+            phase: 0.0,
+        };
         let border = |style| BorderStyle {
             width: Some(6.0),
             style: Some(style),
-            dash_pattern: Some(vec![2.0, 2.0]),
+            dash_pattern: Some(pattern(2.0)),
         };
         assert_eq!(border(BorderStyleName::Solid).resolved_dash(), None);
         assert_eq!(
             border(BorderStyleName::Dashed).resolved_dash(),
-            Some(vec![2.0, 2.0])
+            Some(pattern(2.0))
         );
         let dashed_without_pattern = BorderStyle {
             dash_pattern: None,
             ..border(BorderStyleName::Dashed)
         };
-        assert_eq!(dashed_without_pattern.resolved_dash(), Some(vec![3.0]));
+        assert_eq!(dashed_without_pattern.resolved_dash(), Some(pattern(3.0)));
     }
 }

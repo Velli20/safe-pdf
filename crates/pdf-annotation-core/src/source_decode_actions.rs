@@ -42,8 +42,8 @@ impl FromPdfObject for ActionStep {
             b"GoToR" => AnnotationAction::GoToRemote {
                 file_specification: action.required(b"F")?,
                 destination: action.optional(b"D")?,
-                // Advisory viewer hint; like PDFium, a malformed value (e.g. the name
-                // `/false`) is treated as absent rather than rejecting the annotation.
+                // Advisory viewer hint, so a malformed value (e.g. the name `/false`) is
+                // treated as absent rather than rejecting the annotation.
                 new_window: action.lenient(b"NewWindow"),
             },
             b"URI" => AnnotationAction::Uri {

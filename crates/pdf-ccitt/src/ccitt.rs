@@ -14,7 +14,7 @@
 //! # Errors
 //!
 //! Decompression errors are reported through [`CcittDecodeError`].  Truncated
-//! or damaged streams are decoded best-effort (matching PDFium behaviour).
+//! or damaged streams are decoded best-effort.
 
 use thiserror::Error;
 
@@ -739,7 +739,7 @@ impl<'reader, 'data> CcittDecoder<'reader, 'data> {
 /// # Errors
 ///
 /// Returns [`CcittDecodeError::ZeroColumns`] if `params.columns` is zero.
-/// Truncated or damaged streams are decoded as-is (matching PDFium behaviour).
+/// Truncated or damaged streams are decoded as-is.
 pub fn decode(data: &[u8], params: &CCITTFaxParams) -> Result<Vec<u8>, CcittDecodeError> {
     let row_bytes = params.columns.div_ceil(8);
     let mut output: Vec<u8> = Vec::with_capacity(
@@ -761,7 +761,7 @@ pub fn decode(data: &[u8], params: &CCITTFaxParams) -> Result<Vec<u8>, CcittDeco
 /// # Errors
 ///
 /// Returns [`CcittDecodeError::ZeroColumns`] if `params.columns` is zero.
-/// Truncated or damaged streams are decoded as-is (matching PDFium behaviour).
+/// Truncated or damaged streams are decoded as-is.
 pub fn decode_rows<F>(
     data: &[u8],
     params: &CCITTFaxParams,

@@ -119,9 +119,11 @@ impl FromPdfObject for PdfPage {
             .optional::<ObjectHandle<Resources>>(b"Resources")?
             .map(|handle| handle.get())
             .transpose()?;
+        // `/Annots` that resolves to anything but an array (e.g. a reference whose object
+        // number was reused by a later update) holds no annotations.
         let annotations = context
-            .optional::<PageAnnotations>(b"Annots")?
-            .and_then(|PageAnnotations(annotations)| annotations);
+            .lenient::<PageAnnotations>(b"Annots")
+            .map(|PageAnnotations(annotations)| annotations);
         Ok(Self {
             contents,
             media_box,

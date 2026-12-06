@@ -12,8 +12,8 @@ use serde_json::{Value as JsonValue, json};
 pub struct ObjectCollection {
     /// Active objects keyed by object number.
     ///
-    /// Lookups ignore the generation of a reference, like PDFium: incremental updates
-    /// sometimes redefine an object with a different generation than its referrers use.
+    /// Lookups ignore the generation of a reference: incremental updates sometimes
+    /// redefine an object with a different generation than its referrers use.
     pub map: HashMap<u32, ObjectVariant>,
 }
 

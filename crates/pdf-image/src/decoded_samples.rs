@@ -363,8 +363,8 @@ impl DecodedSamples {
             samples_per_pixel,
         };
         // A filter that fails partway, or a stream cut short, still draws the rows it
-        // decoded; the samples it lacks are zero, as in PDFium. An image with no data at
-        // all stays unreadable.
+        // decoded; the samples it lacks are zero. An image with no data at all stays
+        // unreadable.
         let expected_bytes = layout.byte_len(metadata.bits_per_component);
         let raw_data = if !raw_data.is_empty() && raw_data.len() < expected_bytes {
             let mut padded = BytesMut::from(raw_data);

@@ -3,7 +3,7 @@ use crate::error::SourceAdoptionError;
 use crate::pdf_data::{AnnotationBorder, BorderStyle, NativeAnnotation, SourceAnnotation};
 use crate::style::{Alignment, ResolvedStyle};
 use crate::validate::Validate;
-use pdf_graphics::color::Color;
+use pdf_graphics::{DashPattern, color::Color};
 
 /// Border width of a widget with neither `/BS` nor `/Border`: the default `/Border [0 0 1]`.
 const WIDGET_DEFAULT_BORDER_WIDTH: f32 = 1.0;
@@ -12,8 +12,8 @@ const WIDGET_DEFAULT_BORDER_WIDTH: f32 = 1.0;
 struct SourceBorder {
     /// Nonnegative width in page units.
     width: f32,
-    /// Dash lengths; `None` is solid.
-    dash: Option<Vec<f32>>,
+    /// Dash pattern; `None` is solid.
+    dash: Option<DashPattern>,
 }
 
 impl From<&BorderStyle> for SourceBorder {
@@ -29,10 +29,7 @@ impl From<&AnnotationBorder> for SourceBorder {
     fn from(border: &AnnotationBorder) -> Self {
         Self {
             width: border.width.max(0.0),
-            dash: border
-                .dash_pattern
-                .as_ref()
-                .map(|pattern| pattern.intervals.clone()),
+            dash: border.dash_pattern.clone(),
         }
     }
 }
@@ -99,7 +96,7 @@ impl ResolvedStyle {
                 None => annotation.color,
             },
             border_width: border.width,
-            opacity: annotation.opacity,
+            opacity: annotation.opacity.value(),
             font_size: appearance
                 .and_then(|appearance| {
                     appearance.fixed_font_size().or_else(|| {
@@ -119,7 +116,7 @@ impl ResolvedStyle {
             } else {
                 kind.quadding().unwrap_or_default()
             },
-            dash: border.dash,
+            dash: border.dash.map(|pattern| pattern.intervals),
         };
         style.validate()?;
         Ok(style)

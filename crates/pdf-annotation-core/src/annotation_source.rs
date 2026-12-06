@@ -12,11 +12,16 @@ impl Annotation {
         self.source()?.widget()
     }
 
-    /// Whether the source record carries a normal appearance stream.
+    /// Whether the source record carries a normal appearance stream, or is a note drawn
+    /// with the generated note icon.
     pub(crate) fn has_normal_appearance(&self) -> bool {
-        self.source()
-            .and_then(|source| source.appearance.as_ref())
-            .is_some_and(|appearance| appearance.normal.is_some())
+        self.source().is_some_and(|source| {
+            source.draws_note_icon()
+                || source
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|appearance| appearance.normal.is_some())
+        })
     }
 
     /// Optional-content membership that can hide this annotation.

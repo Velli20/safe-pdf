@@ -1,115 +1,68 @@
 //! Decodes page annotation dictionaries directly into owned Core source data.
 //!
-//! Parsing is strict for any entry that is present: malformed values fail the
-//! annotation. Referenced resources are retained as leaves, never fetched.
-use crate::error::SourceDecodeError;
+//! Parsing is strict for entries that are present, so a malformed value fails the
+//! annotation, which `/Annots` then skips. Descriptive or best-effort entries
+//! (`/Contents`, `/Border`, the `/AP` down appearance and appearance states that are not
+//! streams) are read leniently instead. Referenced resources are retained as leaves,
+//! never fetched.
 use crate::metadata::AnnotationFlags;
 use crate::pdf_data::{
     AnnotationBorder, AppearanceCharacteristics, AppearanceDictionary, AppearanceState,
     AppearanceStreams, BorderEffect, BorderEffectStyle, BorderStyle, BorderStyleName,
-    NativeAnnotation, PageAnnotations, SourceAnnotation,
+    PageAnnotations, SourceAnnotation,
 };
-use crate::source_note_appearance::NoteIconPlacement;
-use pdf_graphics::{AlphaConstant, DashPattern, rect::Rect};
+use pdf_graphics::DashPattern;
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_kind::ObjectKind,
-    object_variant::ObjectVariant, pdf_object::PdfObject, stream::StreamObject,
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
+    pdf_object::PdfObject, stream::StreamObject,
 };
-use pdf_optional_content::OptionalContentMembership;
-
-pub(crate) type DecodeResult<T> = Result<T, SourceDecodeError>;
 
 impl FromPdfObject for SourceAnnotation {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
-        let mut dictionary = context.entries()?;
-        // Some PDFs omit `/Type` on annotation dictionaries even though the
-        // entry is nominally expected to be `/Annot`, so only validate it when
-        // the key is actually present.
-        if let Some(annotation_type) = dictionary.optional::<PdfName>(b"Type")?
-            && annotation_type.as_ref() != b"Annot"
-        {
-            return Err(SourceDecodeError::InvalidEntry {
-                entry: b"Type",
-                reason: format!("expected /Annot, found {annotation_type:?}"),
-            }
-            .into());
-        }
-
-        // The source edges are kept as-is so inverted rectangles survive decoding.
-        let rect: Option<Rect> = dictionary.optional(b"Rect")?;
-        let appearance: Option<AppearanceDictionary> = dictionary.optional(b"AP")?;
-        let kind: NativeAnnotation = context.reborrow().decode()?;
+        // `/Type`, nominally `/Annot`, is not checked: its place in `/Annots` and its
+        // `/Subtype` identify the dictionary.
+        let kind = context.reborrow().decode()?;
         let mut dictionary = context.dictionary()?;
-        // Like PDFium, a note without a normal appearance is drawn with a generated icon
-        // placed at its rectangle's lower-left corner, whatever the rectangle's size.
-        let (rect, appearance) = match (&kind, rect, appearance) {
-            (NativeAnnotation::Text(_), Some(rect), appearance)
-                if appearance.as_ref().is_none_or(|ap| ap.normal.is_none()) =>
-            {
-                (
-                    Some(rect.note_icon_rect()),
-                    Some(AppearanceDictionary::note_icon(
-                        appearance.and_then(|ap| ap.down),
-                    )),
-                )
-            }
-            (_, rect, appearance) => (rect, appearance),
-        };
         Ok(Self {
             object_number: dictionary.object_number(),
-            opacity: dictionary
-                .optional::<AlphaConstant>(b"CA")?
-                .unwrap_or_default()
-                .value(),
-            // `/Subtype` identifies the concrete annotation kind.
+            opacity: dictionary.optional(b"CA")?.unwrap_or_default(),
             subtype: dictionary.required(b"Subtype")?,
-            rect,
-            // `/Contents` is descriptive text only; like PDFium, a malformed value (e.g. an
-            // integer) is treated as absent rather than rejecting the annotation.
+            // The source edges are kept as-is so inverted rectangles survive decoding.
+            rect: dictionary.optional(b"Rect")?,
+            // `/Contents` is descriptive text only, so a malformed value (e.g. an integer)
+            // is treated as absent rather than rejecting the annotation.
             contents: dictionary.lenient(b"Contents"),
             name: dictionary.optional(b"NM")?,
-            flags: dictionary
-                .optional::<i32>(b"F")?
-                .map(AnnotationFlags::from_bits_retain),
-            appearance,
+            flags: dictionary.optional(b"F")?,
+            appearance: dictionary.optional(b"AP")?,
             appearance_state: dictionary.optional(b"AS")?,
             // A malformed `/Border` (e.g. an empty array) is treated as absent, so the
-            // default border applies, as in PDFium.
+            // default border applies.
             border: dictionary.lenient(b"Border"),
             color: dictionary.optional(b"C")?,
             struct_parent: dictionary.optional(b"StructParent")?,
-            optional_content: dictionary.optional::<OptionalContentMembership>(b"OC")?,
+            optional_content: dictionary.optional(b"OC")?,
             kind,
         })
     }
 }
 
-/// Reads a page's `/Annots` array, skipping stale entries and dictionaries without a
-/// `/Subtype`.
-///
-/// `/Annots` that resolves to anything but an array (e.g. a reference whose object
-/// number was reused by a later update) holds no annotations.
+/// Reads a page's `/Annots` array, skipping entries that do not decode as an annotation:
+/// stale entries resolving to null (ISO 32000 §7.3.10), non-dictionaries, dictionaries
+/// without a `/Subtype`, and annotations with a malformed entry.
 impl FromPdfObject for PageAnnotations {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let ObjectVariant::Array(_) = context.object() else {
-            return Ok(Self(None));
-        };
-        let mut annots = context.array()?;
-        let mut annotations = Vec::with_capacity(annots.array().len());
-        for value in annots.array() {
-            // Stale entries in `/Annots` resolve to null (ISO 32000 §7.3.10).
-            let resolved = annots.resolve(value)?;
-            if resolved.kind() == ObjectKind::Null
-                || resolved.value().dictionary()?.get(b"Subtype").is_none()
-            {
-                continue;
-            }
-            annotations.push(annots.read(value)?);
-        }
-        Ok(Self(Some(annotations)))
+        Ok(Self(context.array()?.lenient_all()))
+    }
+}
+
+/// Reads `/F` annotation flags, retaining bits unknown to this version.
+impl FromPdfObject for AnnotationFlags {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        Ok(Self::from_bits_retain(context.decode()?))
     }
 }
 
@@ -127,8 +80,7 @@ impl FromPdfObject for AppearanceDictionary {
 
 /// Reads an `/AP` entry: one stream, or a dictionary of state streams.
 ///
-/// Like PDFium, a state that is null or not a stream (e.g. a name) has no appearance and
-/// is skipped.
+/// A state that is null or not a stream (e.g. a name) has no appearance and is skipped.
 impl FromPdfObject for AppearanceStreams {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let ObjectVariant::Dictionary(_) = context.object() else {
@@ -173,13 +125,7 @@ impl FromPdfObject for AnnotationBorder {
         let mut array = context.array()?;
         let [horizontal_radius, vertical_radius, width] = array.read_array()?;
         // `/Border` carries no dash phase.
-        let dash_pattern =
-            DashPattern::new(array.read_flattened_from(3)?, 0.0).map_err(|error| {
-                SourceDecodeError::InvalidEntry {
-                    entry: b"Border",
-                    reason: error.to_string(),
-                }
-            })?;
+        let dash_pattern = DashPattern::new(array.read_flattened_from(3)?, 0.0)?;
         Ok(Self {
             horizontal_radius,
             vertical_radius,
@@ -189,14 +135,15 @@ impl FromPdfObject for AnnotationBorder {
     }
 }
 
-/// Reads a `/BS` border style dictionary.
+/// Reads a `/BS` border style dictionary. A malformed or empty `/D` is treated as absent,
+/// so a dashed border keeps the default dash.
 impl FromPdfObject for BorderStyle {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
         Ok(Self {
             width: dictionary.optional(b"W")?,
             style: dictionary.optional(b"S")?,
-            dash_pattern: dictionary.optional(b"D")?,
+            dash_pattern: dictionary.lenient(b"D"),
         })
     }
 }

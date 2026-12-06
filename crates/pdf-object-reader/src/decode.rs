@@ -1,7 +1,7 @@
 //! Extensible typed decoding with one object-bound context per invocation.
 
 use num_traits::FromPrimitive;
-use pdf_graphics::{AlphaConstant, LineCap, LineJoin, MaskMode, TextRenderingMode};
+use pdf_graphics::{AlphaConstant, DashPattern, LineCap, LineJoin, MaskMode, TextRenderingMode};
 use std::any::TypeId;
 
 use crate::context::ObjectContext;
@@ -277,6 +277,20 @@ impl<T: FromPdfObject, const N: usize> FromPdfObject for [T; N] {
 impl FromPdfObject for AlphaConstant {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         Ok(Self::new(context.decode::<f32>()?))
+    }
+}
+
+/// Reads a dash array `[dash gap ...]` that carries no phase, such as a border style's
+/// `/D`, as a pattern starting at phase 0.
+///
+/// An empty array, which strokes solid, is rejected since a pattern cannot express it, as
+/// are negative, nonfinite and all-zero lengths.
+impl FromPdfObject for DashPattern {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        Self::new(context.array()?.read_all()?, 0.0)?.ok_or_else(|| ObjectReadError::Decode {
+            target: "dash pattern",
+            source: "empty dash array".into(),
+        })
     }
 }
 

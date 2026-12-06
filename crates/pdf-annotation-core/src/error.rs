@@ -5,9 +5,6 @@ use crate::models::{AnnotationId, DocumentDescriptor, PageIndex, Revision};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SourceDecodeError {
-    /// An error returned while reading or resolving a PDF object.
-    #[error("{0}")]
-    Object(#[from] pdf_object_reader::object_error::ObjectError),
     /// An annotation entry is present but has the wrong type or value shape.
     #[error("invalid annotation entry '/{entry:?}': {reason}")]
     InvalidEntry {
@@ -16,16 +13,13 @@ pub enum SourceDecodeError {
         /// Why the entry was rejected.
         reason: String,
     },
-    /// A required annotation entry is missing.
-    #[error("missing required annotation entry '/{entry:?}'")]
-    MissingEntry {
-        /// The dictionary key of the missing entry.
-        entry: &'static [u8],
-    },
     /// A source identifier cannot be represented by Core.
     #[error("annotation source exceeds Core resource limits")]
     ResourceLimit,
 }
+
+/// The result of a Core source decoding step.
+pub(crate) type DecodeResult<T> = Result<T, SourceDecodeError>;
 
 impl From<SourceDecodeError> for pdf_object_reader::ObjectReadError {
     fn from(source: SourceDecodeError) -> Self {
