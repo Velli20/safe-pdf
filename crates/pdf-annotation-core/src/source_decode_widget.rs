@@ -75,11 +75,7 @@ struct FieldProperties {
 impl FromPdfObject for FieldProperties {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
-        let parent = match dictionary.optional::<Self>(b"Parent") {
-            Err(error) if error.is_cyclic_reference() => None,
-            result => result?,
-        }
-        .unwrap_or_default();
+        let parent = dictionary.inherited::<Self>(b"Parent")?.unwrap_or_default();
         let field_name = dictionary.optional::<Arc<[u8]>>(b"T")?;
         let mut partial_names = parent.partial_names;
         partial_names.extend(field_name.clone());

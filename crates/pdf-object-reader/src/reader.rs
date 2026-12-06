@@ -183,6 +183,12 @@ pub trait ObjectAccess {
     /// Acquires and eagerly decodes within the current traversal.
     fn read_indirect<T: FromPdfObject>(&mut self, id: ObjectId) -> ReadResult<T>;
 
+    /// Reads an object a decoder inherits entries from, as [`Self::read`] does, or `None`
+    /// when its reference chain leads back to an object `T` is still decoding.
+    ///
+    /// Such a link closes an inheritance chain on itself, so the chain ends there.
+    fn read_ancestor<T: FromPdfObject>(&mut self, object: &ObjectVariant) -> ReadResult<Option<T>>;
+
     /// Reads through typed caching without waiting on recursive or concurrent loads.
     fn read_shared<T>(&mut self, object: &ObjectVariant) -> ReadResult<ObjectHandle<T>>
     where
@@ -302,6 +308,23 @@ where
 
     fn read_indirect<T: FromPdfObject>(&mut self, id: ObjectId) -> ReadResult<T> {
         self.read(&ObjectVariant::Reference(id))
+    }
+
+    fn read_ancestor<T: FromPdfObject>(&mut self, object: &ObjectVariant) -> ReadResult<Option<T>> {
+        let mut link = object;
+        let mut loaded;
+        // The walk is bounded so a chain of references alone still ends; `read` reports it.
+        for _ in 0..self.reader.limits.max_decode_depth().get() {
+            let ObjectVariant::Reference(id) = link else {
+                break;
+            };
+            if self.active_ids.contains(&(*id, T::cycle_key())) {
+                return Ok(None);
+            }
+            loaded = self.load_object(*id)?;
+            link = loaded.value();
+        }
+        self.read(object).map(Some)
     }
 
     fn read_shared<T>(&mut self, object: &ObjectVariant) -> ReadResult<ObjectHandle<T>>

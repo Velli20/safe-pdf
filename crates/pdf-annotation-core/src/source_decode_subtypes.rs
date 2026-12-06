@@ -9,8 +9,8 @@ use crate::pdf_data::{
 };
 use crate::source_decode::DecodeResult;
 use pdf_graphics::polyline::Polyline;
-use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
+use pdf_object_reader::{object_id::ObjectId, pdf_name::PdfName};
 
 /// Dispatches on `/Subtype`; unrecognized names retain their bytes unparsed.
 impl FromPdfObject for NativeAnnotation {
@@ -236,17 +236,7 @@ impl FromPdfObject for PopupAnnotation {
         let mut dictionary = context.dictionary()?;
         Ok(Self {
             // The parent is identified by its object number and never resolved.
-            parent: match dictionary.reference(b"Parent") {
-                Some(parent) => Some(parent.number()),
-                None if dictionary.contains(b"Parent") => {
-                    return Err(SourceDecodeError::InvalidEntry {
-                        entry: b"Parent",
-                        reason: "expected an indirect reference".into(),
-                    }
-                    .into());
-                }
-                None => None,
-            },
+            parent: dictionary.reference(b"Parent").map(ObjectId::number),
             open: dictionary.optional(b"Open")?,
         })
     }

@@ -1,4 +1,4 @@
-use crate::{object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName};
+use crate::{object_variant::ObjectVariant, pdf_name::PdfName};
 
 /// Stores an immutable PDF dictionary.
 ///
@@ -93,14 +93,6 @@ impl Dictionary {
                 self.entries.insert(index, (key, value));
                 None
             }
-        }
-    }
-
-    /// Returns the `/Parent` entry and its object id when it is an indirect reference.
-    pub fn parent_reference(&self) -> Option<(&ObjectVariant, ObjectId)> {
-        match self.get(b"Parent") {
-            Some(parent @ ObjectVariant::Reference(parent_id)) => Some((parent, *parent_id)),
-            _ => None,
         }
     }
 
