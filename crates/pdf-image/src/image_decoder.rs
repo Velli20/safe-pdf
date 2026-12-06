@@ -818,9 +818,12 @@ mod tests {
         .expect("DCT-decoded Lab samples should decode");
 
         assert_eq!(image.pixel_format, PixelFormat::RGBA8888);
-        let [white, black] = image.data.as_chunks::<4>().0 else {
-            panic!("expected two RGBA pixels");
-        };
+        let [white, black]: &[[u8; 4]; 2] = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .try_into()
+            .expect("expected two RGBA pixels");
         assert!(white.iter().all(|channel| *channel >= 250), "{white:?}");
         assert!(
             black.iter().take(3).all(|channel| *channel <= 2),
