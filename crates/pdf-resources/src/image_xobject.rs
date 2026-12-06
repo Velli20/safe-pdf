@@ -45,34 +45,60 @@ impl ImageXObject {
     }
 }
 
-/// An image XObject, or unavailable when its dimensions or filter chain are malformed.
+impl FromPdfObject for ImageXObject {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let image = context.reborrow().decode::<PdfImage>()?;
+        let mut dictionary = context.dictionary()?;
+        let soft_mask = dictionary
+            .optional::<ImageResource>(b"SMask")?
+            .and_then(ImageResource::into_image);
+        let mask = match soft_mask {
+            Some(soft_mask) => Some(ImageMask::Soft(soft_mask)),
+            None => dictionary
+                .optional::<ImageResource>(b"Mask")?
+                .and_then(ImageResource::into_image)
+                .filter(|stencil| stencil.image.is_image_mask())
+                .map(ImageMask::Stencil),
+        };
+        Ok(Self { image, mask })
+    }
+}
+
+/// An image XObject, or unavailable when it cannot be read as one.
+///
+/// An object that is not a stream is unavailable, so an image's `/SMask` or `/Mask`
+/// of `/None`, or a `/Mask` color-key array that the image's own decoding applies,
+/// leaves it unmasked. So does a stream whose dimensions or filter chain are
+/// malformed, or a mask that refers back to the image it masks.
 pub(crate) enum ImageResource {
     Available(Arc<ImageXObject>),
     Unavailable,
 }
 
+impl ImageResource {
+    /// Returns the image, or `None` when it is unavailable.
+    fn into_image(self) -> Option<Arc<ImageXObject>> {
+        match self {
+            Self::Available(image) => Some(image),
+            Self::Unavailable => None,
+        }
+    }
+}
+
 impl FromPdfObject for ImageResource {
-    fn from_pdf_object(
-        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
-    ) -> ReadResult<Self> {
-        let image = match context.reborrow().decode::<PdfImage>() {
-            Ok(image) => image,
-            Err(error) if PdfImage::is_unreadable(&error) => return Ok(Self::Unavailable),
-            Err(error) => return Err(error),
-        };
-        let mut dictionary = context.dictionary()?;
-        let soft_mask = dictionary
-            .optional::<MaskImage>(b"SMask")?
-            .and_then(|MaskImage(mask)| mask);
-        let mask = match soft_mask {
-            Some(soft_mask) => Some(ImageMask::Soft(soft_mask)),
-            None => dictionary
-                .optional::<MaskImage>(b"Mask")?
-                .and_then(|MaskImage(mask)| mask)
-                .filter(|stencil| stencil.image.is_image_mask())
-                .map(ImageMask::Stencil),
-        };
-        Ok(Self::Available(Arc::new(ImageXObject { image, mask })))
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        if !context.object().is_stream() {
+            return Ok(Self::Unavailable);
+        }
+        match context.decode::<ImageXObject>() {
+            Ok(image) => Ok(Self::Available(Arc::new(image))),
+            Err(error) if PdfImage::is_unreadable(&error) || error.is_cyclic_reference() => {
+                Ok(Self::Unavailable)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -106,27 +132,6 @@ impl ImageMask {
                 },
                 _ => mask,
             })),
-        }
-    }
-}
-
-/// An image's `/SMask` or `/Mask` entry, read as the image stream that masks it.
-///
-/// A value that is not a stream leaves the image unmasked: `/None`, or a `/Mask`
-/// color-key array, which the image's own decoding applies instead. So does a stream
-/// that is not a readable image, or a mask that refers back to the image it masks.
-struct MaskImage(Option<Arc<ImageXObject>>);
-
-impl FromPdfObject for MaskImage {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if !context.object().is_stream() {
-            return Ok(Self(None));
-        }
-        match context.decode::<ImageResource>() {
-            Ok(ImageResource::Available(mask)) => Ok(Self(Some(mask))),
-            Ok(ImageResource::Unavailable) => Ok(Self(None)),
-            Err(error) if error.is_cyclic_reference() => Ok(Self(None)),
-            Err(error) => Err(error),
         }
     }
 }
