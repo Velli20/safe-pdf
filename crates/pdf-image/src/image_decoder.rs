@@ -785,6 +785,50 @@ mod tests {
     }
 
     #[test]
+    fn decode_normalized_dct_lab_converts_samples_through_lab() {
+        let lab = ObjectVariant::Array(
+            vec![
+                name("Lab"),
+                ObjectVariant::Dictionary(Dictionary::from_iter(BTreeMap::from([(
+                    Vec::from(b"WhitePoint"),
+                    ObjectVariant::Array(
+                        vec![
+                            ObjectVariant::Real(0.9642),
+                            ObjectVariant::Real(1.0),
+                            ObjectVariant::Real(0.82491),
+                        ]
+                        .into(),
+                    ),
+                )]))),
+            ]
+            .into(),
+        );
+        let dictionary = Dictionary::from_iter(BTreeMap::from([
+            (Vec::from(b"BitsPerComponent"), ObjectVariant::Integer(8)),
+            (Vec::from(b"ColorSpace"), lab),
+            (Vec::from(b"Filter"), name("DCTDecode")),
+            (Vec::from(b"Height"), ObjectVariant::Integer(1)),
+            (Vec::from(b"Width"), ObjectVariant::Integer(2)),
+        ]));
+
+        let image = decode(
+            StreamObject::new(1, 0, dictionary, vec![255, 128, 128, 0, 128, 128]),
+            None,
+        )
+        .expect("DCT-decoded Lab samples should decode");
+
+        assert_eq!(image.pixel_format, PixelFormat::RGBA8888);
+        let [white, black] = image.data.as_chunks::<4>().0 else {
+            panic!("expected two RGBA pixels");
+        };
+        assert!(white.iter().all(|channel| *channel >= 250), "{white:?}");
+        assert!(
+            black.iter().take(3).all(|channel| *channel <= 2),
+            "{black:?}"
+        );
+    }
+
+    #[test]
     fn decode_normalized_non_dct_cmyk_pads_rgb_sized_samples_as_cmyk() {
         let dictionary = Dictionary::from_iter(BTreeMap::from([
             (Vec::from(b"BitsPerComponent"), ObjectVariant::Integer(8)),

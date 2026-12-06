@@ -289,11 +289,17 @@ impl Filter {
         // the image's `/Decode`, so converting them here would bypass both. YCCK is
         // delivered as CMYK for the same reason. Every other encoding is delivered
         // as gray or RGB.
+        //
+        // An Adobe marker's untransformed encoding reads as CMYK before the frame's
+        // component count is known; with three components it is three raw channels,
+        // which the decoder only settles on once decoding starts.
+        let four_components = decoder.info().is_some_and(|info| info.components == 4);
         let output = match decoder.input_colorspace() {
+            Some(colorspace @ (ColorSpace::CMYK | ColorSpace::YCCK)) if four_components => {
+                colorspace
+            }
             Some(
-                colorspace @ (ColorSpace::CMYK
-                | ColorSpace::YCCK
-                | ColorSpace::Luma
+                colorspace @ (ColorSpace::Luma
                 | ColorSpace::LumaA
                 | ColorSpace::RGB
                 | ColorSpace::RGBA),

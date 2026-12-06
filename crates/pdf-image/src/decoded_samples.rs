@@ -131,10 +131,12 @@ impl DecodedSamples {
 
     /// Uses DCT decoder output as display samples when the JPEG decoder already converted color.
     ///
-    /// Four-component output in a four-component color space is CMYK as encoded, not
-    /// converted color: it is left to the regular path, which applies `/Decode` and the
-    /// color space's conversion. `/Decode` applies to the converted samples when their
-    /// component count matches the color space's, the count the decode map was built for.
+    /// Output with the color space's own component count holds that space's components
+    /// as encoded, such as CMYK ink amounts or L*a*b* values. Unless the space draws its
+    /// samples directly as gray or RGB, it is left to the regular path, which applies
+    /// `/Decode` and the color space's conversion. `/Decode` applies to the converted
+    /// samples when their component count matches the color space's, the count the
+    /// decode map was built for.
     fn decode_preconverted_dct(raw_data: &Bytes, metadata: &ImageMetadata) -> Option<Self> {
         let has_dct_filter = metadata
             .filters
@@ -151,7 +153,13 @@ impl DecodedSamples {
             .color_space
             .as_ref()
             .map(|color_space| color_space.num_color_components());
-        if num_color_components == 4 && source_components == Some(4) {
+        let drawn_as_samples = metadata.color_space.as_ref().is_none_or(|color_space| {
+            matches!(
+                color_space.device_equivalent(),
+                Some(ColorSpace::DeviceGray | ColorSpace::DeviceRGB)
+            )
+        });
+        if source_components == Some(num_color_components) && !drawn_as_samples {
             return None;
         }
 
