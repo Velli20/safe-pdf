@@ -5,6 +5,7 @@ pub mod error;
 mod free_form_mesh;
 pub mod function_shading;
 pub mod gradient_shading;
+mod lattice_mesh;
 mod mesh;
 mod mesh_bit_widths;
 mod mesh_config;

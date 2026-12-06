@@ -7,7 +7,11 @@
 use thiserror::Error;
 
 use crate::{
-    error::PdfShadingError, mesh_config::MeshConfig, model::Shading, patch_mesh_kind::PatchKind,
+    error::PdfShadingError,
+    mesh_config::{FlaggedPacking, MeshConfig},
+    mesh_decoder::MeshStreamDecoder,
+    model::{MeshPatches, Shading},
+    patch_mesh_kind::PatchKind,
     patch_mesh_parser::PatchMeshParser,
 };
 
@@ -25,12 +29,20 @@ pub enum PatchMeshError {
     EmptyMesh,
 }
 
-impl MeshConfig {
+impl MeshConfig<FlaggedPacking> {
     /// Decodes this Type 6 or Type 7 stream into a patch-mesh shading.
     pub(crate) fn patch_mesh(self, kind: PatchKind) -> Result<Shading, PdfShadingError> {
-        let patches = match self.decoder("Patch mesh")? {
-            Some(decoder) => PatchMeshParser::new(decoder, kind).parse()?,
-            None => Vec::new(),
+        let patches = match self.flagged_decoder("Patch mesh")? {
+            Some((MeshStreamDecoder::Direct(decoder), flag_width)) => {
+                MeshPatches::Direct(PatchMeshParser::new(decoder, flag_width, kind).parse()?)
+            }
+            Some((MeshStreamDecoder::Parametric { decoder, ramp }, flag_width)) => {
+                MeshPatches::Parametric {
+                    patches: PatchMeshParser::new(decoder, flag_width, kind).parse()?,
+                    ramp,
+                }
+            }
+            None => MeshPatches::Direct(Vec::new()),
         };
 
         Ok(Shading::PatchMesh {

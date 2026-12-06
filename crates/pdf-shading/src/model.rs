@@ -5,7 +5,8 @@ use pdf_graphics::{color::Color, point::Point, rect::Rect};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 use crate::{
-    error::PdfShadingError, function_shading::FunctionShading, gradient_shading::GradientShading,
+    color_stops::MeshColorRamp, error::PdfShadingError, function_shading::FunctionShading,
+    gradient_shading::GradientShading,
 };
 
 /// The `/ShadingType` discriminator used by PDF shading dictionaries.
@@ -78,16 +79,18 @@ pub enum Shading {
         /// The color ramp between the circles.
         gradient: GradientShading,
     },
-    /// Type 4 free-form Gouraud-shaded triangle mesh.
-    FreeFormTriangleMesh {
+    /// Type 4 free-form or Type 5 lattice-form Gouraud-shaded triangle mesh.
+    TriangleMesh {
+        /// The original mesh shading subtype.
+        shading_type: ShadingType,
         /// The shading color space.
         color_space: ColorSpace,
         /// Optional mesh bounding box in shading space.
         bbox: Option<Rect>,
         /// Optional anti-aliasing preference.
         anti_alias: Option<bool>,
-        /// Parsed vertex-colored triangles.
-        triangles: Vec<MeshTriangle>,
+        /// Parsed vertex-colored or parametric triangles.
+        triangles: MeshTriangles,
     },
     /// Type 6 or 7 patch mesh shading.
     PatchMesh {
@@ -100,60 +103,106 @@ pub enum Shading {
         /// Optional anti-aliasing preference.
         anti_alias: Option<bool>,
         /// Parsed mesh patches.
-        patches: Vec<MeshPatch>,
+        patches: MeshPatches,
     },
-    /// A shading type that is recognized but cannot be painted.
-    Unsupported(ShadingType),
+}
+
+/// Decoded triangles of a Type 4 or Type 5 mesh shading.
+#[derive(Debug, Clone)]
+pub enum MeshTriangles {
+    /// Vertices carry decoded colors in the shading color space.
+    Direct(Vec<MeshTriangle<Color>>),
+    /// Vertices carry scalar parameters interpolated across each triangle and
+    /// mapped through `ramp`.
+    Parametric {
+        /// Triangles whose vertices hold scalar function parameters.
+        triangles: Vec<MeshTriangle<f32>>,
+        /// Sampled color ramp for the shading's `/Function`.
+        ramp: MeshColorRamp,
+    },
+}
+
+impl MeshTriangles {
+    /// Returns `true` when the mesh contains no triangles.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Direct(triangles) => triangles.is_empty(),
+            Self::Parametric { triangles, .. } => triangles.is_empty(),
+        }
+    }
+}
+
+/// Decoded patches of a Type 6 or Type 7 mesh shading.
+#[derive(Debug, Clone)]
+pub enum MeshPatches {
+    /// Patch corners carry decoded colors in the shading color space.
+    Direct(Vec<MeshPatch<Color>>),
+    /// Patch corners carry scalar parameters bilinearly interpolated across each
+    /// patch and mapped through `ramp`.
+    Parametric {
+        /// Patches whose corners hold scalar function parameters.
+        patches: Vec<MeshPatch<f32>>,
+        /// Sampled color ramp for the shading's `/Function`.
+        ramp: MeshColorRamp,
+    },
+}
+
+impl MeshPatches {
+    /// Returns `true` when the mesh contains no patches.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Direct(patches) => patches.is_empty(),
+            Self::Parametric { patches, .. } => patches.is_empty(),
+        }
+    }
 }
 
 /// A vertex in a PDF triangle mesh.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MeshVertex {
+pub struct MeshVertex<C = Color> {
     /// The vertex position in shading space.
     pub point: Point,
-    /// The decoded vertex color.
-    pub color: Color,
+    /// The decoded vertex color or scalar function parameter.
+    pub color: C,
 }
 
 /// A Gouraud-shaded triangle from a PDF triangle mesh.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MeshTriangle {
+pub struct MeshTriangle<C = Color> {
     /// The triangle vertices in stream order.
-    pub vertices: [MeshVertex; 3],
+    pub vertices: [MeshVertex<C>; 3],
 }
 
 /// A parsed patch from a PDF mesh shading.
 #[derive(Debug, Clone)]
-pub enum MeshPatch {
-    /// A Coons patch with 12 control points and 4 corner colors.
+pub enum MeshPatch<C = Color> {
+    /// A Coons patch with 12 control points and 4 corner colors or parameters.
     Coons {
         /// Boundary control points for the patch.
         control_points: [Point; 12],
-        /// Corner colors ordered clockwise from the top-left corner.
-        corner_colors: [Color; 4],
+        /// Corner colors or parameters ordered clockwise from the top-left corner.
+        corner_colors: [C; 4],
     },
-    /// A tensor-product patch with a 4x4 control net and 4 corner colors.
+    /// A tensor-product patch with a 4x4 control net and 4 corner colors or parameters.
     Tensor {
         /// Control points of the 4x4 patch net in row-major order
         /// (`p00..p03`, `p10..p13`, `p20..p23`, `p30..p33`), reordered from
         /// the stream order that walks the boundary first.
         control_points: [Point; 16],
-        /// Corner colors ordered clockwise from the top-left corner.
-        corner_colors: [Color; 4],
+        /// Corner colors or parameters ordered clockwise from the top-left corner.
+        corner_colors: [C; 4],
     },
 }
 
 impl Shading {
-    /// Returns the shading color space when the shading type defines one.
-    pub fn color_space(&self) -> Option<&ColorSpace> {
+    /// Returns the shading color space.
+    pub fn color_space(&self) -> &ColorSpace {
         match self {
-            Self::FunctionBased(shading) => Some(&shading.color_space),
-            Self::Axial { gradient, .. } | Self::Radial { gradient, .. } => {
-                Some(&gradient.color_space)
+            Self::FunctionBased(shading) => &shading.color_space,
+            Self::Axial { gradient, .. } | Self::Radial { gradient, .. } => &gradient.color_space,
+            Self::TriangleMesh { color_space, .. } | Self::PatchMesh { color_space, .. } => {
+                color_space
             }
-            Self::FreeFormTriangleMesh { color_space, .. }
-            | Self::PatchMesh { color_space, .. } => Some(color_space),
-            Self::Unsupported(_) => None,
         }
     }
 
@@ -169,9 +218,8 @@ impl Shading {
                 gradient: GradientShading { bbox, .. },
                 ..
             }
-            | Self::FreeFormTriangleMesh { bbox, .. }
+            | Self::TriangleMesh { bbox, .. }
             | Self::PatchMesh { bbox, .. } => bbox.as_ref(),
-            Self::Unsupported(_) => None,
         }
     }
 }

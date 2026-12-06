@@ -7,13 +7,17 @@ use pdf_object_reader::{
 
 use crate::{error::PdfShadingError, mesh_decoder::MeshDecoderError};
 
-use super::MeshBitWidths;
+use super::{MeshBitWidths, VerticesPerRow};
 
 fn read_widths(dictionary: Dictionary) -> ReadResult<MeshBitWidths> {
     ObjectReader::new(EmptySource).read(&ObjectVariant::Dictionary(dictionary))
 }
 
-fn decoder_error(result: ReadResult<MeshBitWidths>) -> Option<MeshDecoderError> {
+fn read_vertices_per_row(dictionary: Dictionary) -> ReadResult<VerticesPerRow> {
+    ObjectReader::new(EmptySource).read(&ObjectVariant::Dictionary(dictionary))
+}
+
+fn decoder_error<T>(result: ReadResult<T>) -> Option<MeshDecoderError> {
     match result {
         Err(ObjectReadError::Decode { source, .. }) => match source.downcast_ref() {
             Some(PdfShadingError::MeshDecoder(error)) => Some(error.clone()),
@@ -35,8 +39,8 @@ fn mesh_widths_dictionary(coordinate: i64, component: i64, flag: i64) -> Diction
 fn validates_pdf_mesh_bit_widths() {
     let valid = mesh_widths_dictionary(12, 4, 2);
     let widths = read_widths(valid).expect("valid widths should parse");
-    assert_eq!(widths.coordinate, 12);
-    assert_eq!(widths.component, 4);
+    assert_eq!(widths.sample.coordinate, 12);
+    assert_eq!(widths.sample.component, 4);
     assert_eq!(widths.flag, 2);
 
     let invalid_coordinate = mesh_widths_dictionary(3, 4, 2);
@@ -56,6 +60,26 @@ fn validates_pdf_mesh_bit_widths() {
         decoder_error(read_widths(invalid_flag)),
         Some(MeshDecoderError::InvalidBitsPerFlag { value: 1 })
     );
+}
+
+#[test]
+fn validates_vertices_per_row() {
+    let valid = Dictionary::from_entries([(b"VerticesPerRow", ObjectVariant::Integer(2))]);
+    assert_eq!(
+        read_vertices_per_row(valid)
+            .expect("VerticesPerRow >= 2 should parse")
+            .count(),
+        2
+    );
+
+    for invalid in [-3, 0, 1] {
+        let dictionary =
+            Dictionary::from_entries([(b"VerticesPerRow", ObjectVariant::Integer(invalid))]);
+        assert_eq!(
+            decoder_error(read_vertices_per_row(dictionary)),
+            Some(MeshDecoderError::InvalidVerticesPerRow { value: invalid })
+        );
+    }
 }
 
 #[test]

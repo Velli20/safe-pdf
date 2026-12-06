@@ -7,7 +7,7 @@ use pdf_graphics::{color::Color, point::Point};
 use pdf_utils::BitReader;
 use thiserror::Error;
 
-use crate::{error::PdfShadingError, mesh_bit_widths::MeshBitWidths};
+use crate::{color_stops::MeshColorRamp, error::PdfShadingError, mesh_bit_widths::SampleBitWidths};
 
 /// Errors produced while validating and decoding packed mesh samples.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -21,6 +21,9 @@ pub enum MeshDecoderError {
     /// `/BitsPerFlag` is not one of the widths permitted by the PDF specification.
     #[error("invalid /BitsPerFlag value {value}")]
     InvalidBitsPerFlag { value: usize },
+    /// `/VerticesPerRow` is less than the minimum of 2 required by the PDF specification.
+    #[error("invalid /VerticesPerRow value {value}")]
+    InvalidVerticesPerRow { value: i64 },
     /// The selected color space does not define any color components.
     #[error("{mesh} color space requires at least one component")]
     MissingColorComponents { mesh: &'static str },
@@ -42,29 +45,90 @@ pub enum MeshDecoderError {
     UnexpectedEndOfStream,
 }
 
-/// Decodes the packed records of a mesh stream according to its `/Decode` array.
-///
-/// The decoder owns the stream cursor and turns packed fields into flags,
-/// points, and colors; the mesh parsers only reconstruct triangles and
-/// patches from those values.
-pub(crate) struct MeshDecoder<'a> {
-    reader: MeshBitReader<'a>,
-    widths: MeshBitWidths,
-    x: DecodeRange,
-    y: DecodeRange,
-    /// One range per color component, or a single range for the function input.
+/// Decodes one vertex color or scalar parameter from a packed mesh stream.
+pub(crate) trait ColorReader {
+    /// The color representation stored on each decoded vertex or patch corner.
+    type Color: Copy;
+
+    /// Number of packed component samples read per vertex color.
+    fn component_count(&self) -> usize;
+
+    /// Reads and decodes one color value from `reader` using `component_width`.
+    fn read(
+        &self,
+        reader: &mut MeshBitReader<'_>,
+        component_width: u8,
+    ) -> Result<Self::Color, PdfShadingError>;
+}
+
+/// Decodes explicit color components directly into the shading color space.
+pub(crate) struct DirectColorReader<'a> {
     components: Vec<DecodeRange>,
-    functions: &'a [Function],
     color_space: &'a ColorSpace,
 }
 
-impl<'a> MeshDecoder<'a> {
-    /// Creates a decoder after validating `/Decode` against the color inputs.
+impl ColorReader for DirectColorReader<'_> {
+    type Color = Color;
+
+    fn component_count(&self) -> usize {
+        self.components.len()
+    }
+
+    fn read(
+        &self,
+        reader: &mut MeshBitReader<'_>,
+        component_width: u8,
+    ) -> Result<Color, PdfShadingError> {
+        let inputs = self
+            .components
+            .iter()
+            .map(|&range| reader.read_sample(component_width, range))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.color_space.apply(&inputs)?)
+    }
+}
+
+/// Decodes a single parametric value `t` to be mapped through a [`MeshColorRamp`].
+pub(crate) struct ParametricColorReader {
+    range: DecodeRange,
+}
+
+impl ColorReader for ParametricColorReader {
+    type Color = f32;
+
+    fn component_count(&self) -> usize {
+        1
+    }
+
+    fn read(
+        &self,
+        reader: &mut MeshBitReader<'_>,
+        component_width: u8,
+    ) -> Result<f32, PdfShadingError> {
+        reader.read_sample(component_width, self.range)
+    }
+}
+
+/// A mesh decoder specialized for either direct vertex colors or a parametric function ramp.
+pub(crate) enum MeshStreamDecoder<'a> {
+    /// Vertices decode directly into RGBA colors.
+    Direct(MeshDecoder<'a, DirectColorReader<'a>>),
+    /// Vertices decode into scalar parameters mapped through `ramp` during rasterization.
+    Parametric {
+        /// Decoder yielding scalar `f32` vertex parameters.
+        decoder: MeshDecoder<'a, ParametricColorReader>,
+        /// Pre-sampled color ramp over the parameter `/Decode` range.
+        ramp: MeshColorRamp,
+    },
+}
+
+impl<'a> MeshStreamDecoder<'a> {
+    /// Creates a direct or parametric mesh decoder after validating `/Decode`.
     pub(crate) fn new(
         data: &'a [u8],
-        widths: MeshBitWidths,
+        widths: SampleBitWidths,
         decode: &[f32],
-        functions: &'a [Function],
+        functions: &[Function],
         color_space: &'a ColorSpace,
         mesh_name: &'static str,
     ) -> Result<Self, PdfShadingError> {
@@ -91,23 +155,81 @@ impl<'a> MeshDecoder<'a> {
             }
         };
         let range = |&[min, max]: &[f32; 2]| DecodeRange::new(min, max);
+        let x = range(x)?;
+        let y = range(y)?;
 
-        Ok(Self {
+        if functions.is_empty() {
+            let color_reader = DirectColorReader {
+                components: components.iter().map(range).collect::<Result<_, _>>()?,
+                color_space,
+            };
+            Ok(Self::Direct(MeshDecoder::new(
+                data,
+                widths,
+                x,
+                y,
+                color_reader,
+            )))
+        } else {
+            let &[param_bounds] = components else {
+                return Err(MeshDecoderError::InvalidDecodeLength {
+                    mesh: mesh_name,
+                    expected: 6,
+                    actual: decode.len(),
+                }
+                .into());
+            };
+            let param_range = range(&param_bounds)?;
+            let ramp = MeshColorRamp::from_functions(functions, color_space, param_bounds)?;
+            Ok(Self::Parametric {
+                decoder: MeshDecoder::new(
+                    data,
+                    widths,
+                    x,
+                    y,
+                    ParametricColorReader { range: param_range },
+                ),
+                ramp,
+            })
+        }
+    }
+}
+
+/// Decodes the packed records of a mesh stream according to its `/Decode` array.
+///
+/// The decoder owns the stream cursor and turns packed fields into flags,
+/// points, and colors; the mesh parsers only reconstruct triangles and
+/// patches from those values.
+pub(crate) struct MeshDecoder<'a, R: ColorReader> {
+    reader: MeshBitReader<'a>,
+    widths: SampleBitWidths,
+    x: DecodeRange,
+    y: DecodeRange,
+    color_reader: R,
+}
+
+impl<'a, R: ColorReader> MeshDecoder<'a, R> {
+    fn new(
+        data: &'a [u8],
+        widths: SampleBitWidths,
+        x: DecodeRange,
+        y: DecodeRange,
+        color_reader: R,
+    ) -> Self {
+        Self {
             reader: MeshBitReader(BitReader::new(data)),
             widths,
-            x: range(x)?,
-            y: range(y)?,
-            components: components.iter().map(range).collect::<Result<_, _>>()?,
-            functions,
-            color_space,
-        })
+            x,
+            y,
+            color_reader,
+        }
     }
 
     /// Reads the next record's flag, or `None` when the stream ends cleanly.
     ///
     /// Only the two low bits carry meaning; the PDF format ignores the rest.
-    pub(crate) fn read_flag(&mut self) -> Result<Option<u8>, PdfShadingError> {
-        let flag = self.reader.read_field(self.widths.flag)?;
+    pub(crate) fn read_flag(&mut self, flag_width: u8) -> Result<Option<u8>, PdfShadingError> {
+        let flag = self.reader.read_field(flag_width)?;
         Ok(flag.map(|value| {
             let [low, ..] = value.to_le_bytes();
             low & 0b11
@@ -122,18 +244,10 @@ impl<'a> MeshDecoder<'a> {
         Ok(Point::new(x, y))
     }
 
-    /// Reads mesh color inputs, applies optional functions, and converts them
-    /// into the shading color space.
-    pub(crate) fn read_color(&mut self) -> Result<Color, PdfShadingError> {
-        let width = self.widths.component;
-        let inputs = self
-            .components
-            .iter()
-            .map(|&range| self.reader.read_sample(width, range))
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let components = self.apply_functions(&inputs)?;
-        Ok(self.color_space.apply(&components)?)
+    /// Reads and decodes one vertex color or scalar parameter.
+    pub(crate) fn read_color(&mut self) -> Result<R::Color, PdfShadingError> {
+        self.color_reader
+            .read(&mut self.reader, self.widths.component)
     }
 
     /// Skips the padding that ends a byte-aligned record.
@@ -141,26 +255,24 @@ impl<'a> MeshDecoder<'a> {
         self.reader.0.align_to_byte_boundary();
     }
 
-    /// Maps decoded inputs to color components through the shading functions.
-    fn apply_functions(&self, inputs: &[f32]) -> Result<Vec<f32>, PdfShadingError> {
-        match self.functions {
-            [] => Ok(inputs.to_vec()),
-            [function] => Ok(function.apply(inputs)?),
-            functions => functions
-                .iter()
-                .map(|function| {
-                    let output = function.apply(inputs)?;
-                    Ok(*output
-                        .first()
-                        .ok_or(MeshDecoderError::MissingFunctionColorComponent)?)
-                })
-                .collect(),
-        }
+    /// Returns the number of whole bytes remaining in the stream.
+    pub(crate) fn remaining_bytes(&self) -> usize {
+        self.reader.0.remaining_bytes()
+    }
+
+    /// Returns the byte-aligned size of one unflagged vertex record (coordinates + components).
+    pub(crate) fn vertex_byte_len(&self) -> usize {
+        let coord_bits = usize::from(self.widths.coordinate).saturating_mul(2);
+        let color_bits = self
+            .color_reader
+            .component_count()
+            .saturating_mul(usize::from(self.widths.component));
+        coord_bits.saturating_add(color_bits).div_ceil(8)
     }
 }
 
 /// Reads fixed-width fields from a packed mesh stream.
-struct MeshBitReader<'a>(BitReader<'a>);
+pub(crate) struct MeshBitReader<'a>(BitReader<'a>);
 
 impl MeshBitReader<'_> {
     /// Reads a field, distinguishing a clean end of stream from truncation.
