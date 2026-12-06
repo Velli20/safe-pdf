@@ -598,7 +598,6 @@ mod tests {
             bottom: 405.0,
         };
         let square = SourceAnnotation {
-            id: 1,
             object_number: Some(43),
             opacity: 1.0,
             subtype: b"Square".as_slice().into(),
@@ -671,7 +670,6 @@ mod tests {
             bottom: 176.0,
         };
         let note = SourceAnnotation {
-            id: 1,
             object_number: Some(6),
             opacity: 1.0,
             subtype: b"Text".as_slice().into(),

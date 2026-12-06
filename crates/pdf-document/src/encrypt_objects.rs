@@ -20,14 +20,14 @@ use pdf_parser::{error::ParserError, indirect_object::IndirectValue, parser::Pdf
 
 /// Parses the objects of the encryption dictionary on demand, without decrypting them.
 pub(crate) struct EncryptObjectSource<'a> {
-    entries: &'a BTreeMap<usize, CrossReferenceEntryType>,
+    entries: &'a BTreeMap<u32, CrossReferenceEntryType>,
     input: &'a Bytes,
 }
 
 impl<'a> EncryptObjectSource<'a> {
     /// Creates a source over the document's cross-reference entries.
     pub(crate) fn new(
-        entries: &'a BTreeMap<usize, CrossReferenceEntryType>,
+        entries: &'a BTreeMap<u32, CrossReferenceEntryType>,
         input: &'a Bytes,
     ) -> Self {
         Self { entries, input }
@@ -78,7 +78,7 @@ impl<'a> EncryptObjectSource<'a> {
     /// A stream body is bounded by a direct `/Length`; an indirect one is not resolved,
     /// and the body ends at `endstream` instead. Encryption entries never read stream
     /// bodies, and resolving the length here could recurse into the same stream.
-    fn parse_object(&self, number: usize) -> Result<Option<ObjectVariant>, ParserError> {
+    fn parse_object(&self, number: u32) -> Result<Option<ObjectVariant>, ParserError> {
         let Some(byte_offset) = self
             .entries
             .get(&number)

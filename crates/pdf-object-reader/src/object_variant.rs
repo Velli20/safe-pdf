@@ -44,6 +44,19 @@ pub enum ObjectVariant {
 }
 
 impl ObjectVariant {
+    /// Records the indirect object this value is stored as, so a dictionary or stream
+    /// reached through any reference reports its own identity.
+    pub fn assign_identity(&mut self, id: ObjectId) {
+        match self {
+            ObjectVariant::Dictionary(dictionary) => dictionary.object_number = Some(id.number),
+            ObjectVariant::Stream(stream) => {
+                stream.object_number = id.number;
+                stream.generation_number = id.generation;
+            }
+            _ => {}
+        }
+    }
+
     /// Creates an owned PDF Name from borrowed bytes.
     ///
     /// Parsed names should be moved directly into [`ObjectVariant::String`].

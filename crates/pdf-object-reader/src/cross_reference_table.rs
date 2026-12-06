@@ -11,13 +11,13 @@ use crate::{object_variant::ObjectVariant, trailer::Trailer};
 #[derive(Debug, PartialEq, Clone)]
 pub struct CrossReferenceTable {
     /// The map of object numbers to cross-reference entries.
-    pub entries: BTreeMap<usize, CrossReferenceEntryType>,
+    pub entries: BTreeMap<u32, CrossReferenceEntryType>,
     /// The trailer associated with this cross-reference table.
     pub trailer: Trailer,
 }
 
 impl CrossReferenceTable {
-    pub fn new(entries: BTreeMap<usize, CrossReferenceEntryType>, trailer: Trailer) -> Self {
+    pub fn new(entries: BTreeMap<u32, CrossReferenceEntryType>, trailer: Trailer) -> Self {
         CrossReferenceTable { entries, trailer }
     }
 
@@ -49,23 +49,23 @@ pub enum CrossReferenceEntryType {
     /// Type 1: object at a byte offset in the file (traditional).
     Normal {
         byte_offset: usize,
-        generation_number: usize,
+        generation_number: u16,
     },
     /// Type 2: object stored in a compressed object stream.
     ///
     /// The member is found by its object number in the stream's header; the xref's
     /// in-stream index is not kept, because it can disagree with the header.
-    Compressed { object_stream_number: usize },
+    Compressed { object_stream_number: u32 },
     /// Type 0: free object (not in use).
     Free {
-        next_free_object: usize,
-        generation_number: usize,
+        next_free_object: u32,
+        generation_number: u16,
     },
 }
 
 impl CrossReferenceEntryType {
     /// Creates a normal entry for an uncompressed object at a byte offset.
-    pub fn new_normal(byte_offset: usize, generation_number: usize) -> Self {
+    pub fn new_normal(byte_offset: usize, generation_number: u16) -> Self {
         CrossReferenceEntryType::Normal {
             byte_offset,
             generation_number,
@@ -73,14 +73,14 @@ impl CrossReferenceEntryType {
     }
 
     /// Creates an entry for an object stored within a compressed object stream.
-    pub fn new_compressed(object_stream_number: usize) -> Self {
+    pub fn new_compressed(object_stream_number: u32) -> Self {
         CrossReferenceEntryType::Compressed {
             object_stream_number,
         }
     }
 
     /// Creates an entry for a free object.
-    pub fn new_free(next_free_object: usize, generation_number: usize) -> Self {
+    pub fn new_free(next_free_object: u32, generation_number: u16) -> Self {
         CrossReferenceEntryType::Free {
             next_free_object,
             generation_number,

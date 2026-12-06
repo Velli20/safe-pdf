@@ -667,7 +667,6 @@ mod tests {
             crop_box: None,
             resources: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         }
     }
 

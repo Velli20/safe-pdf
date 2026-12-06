@@ -11,9 +11,9 @@ use crate::dictionary::Dictionary;
 #[derive(Debug, PartialEq, Clone)]
 pub struct StreamObject {
     /// The object number, identifying this stream as an indirect object.
-    pub object_number: usize,
+    pub object_number: u32,
     /// The generation number, used for PDF incremental updates.
-    pub generation_number: usize,
+    pub generation_number: u16,
     /// The dictionary associated with this stream.
     pub dictionary: Dictionary,
     /// Shared byte data of the stream.
@@ -30,8 +30,8 @@ pub struct StreamObject {
 impl StreamObject {
     /// Creates a new [`StreamObject`] with already-decoded data.
     pub fn new(
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         dictionary: Dictionary,
         data: impl Into<Bytes>,
     ) -> Self {
@@ -46,8 +46,8 @@ impl StreamObject {
 
     /// Creates a new [`StreamObject`] whose declared filter chain has not been applied.
     pub fn new_encoded(
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         dictionary: Dictionary,
         data: impl Into<Bytes>,
     ) -> Self {

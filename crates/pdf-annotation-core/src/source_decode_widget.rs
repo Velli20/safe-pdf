@@ -7,19 +7,23 @@ use crate::pdf_data::{
 };
 use crate::style::Alignment;
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_id::ObjectId,
+    object_variant::ObjectVariant,
 };
 
 impl FromPdfObject for WidgetAnnotation {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
-        let field_id = context
-            .entries()?
-            .reference(b"Parent")
-            .map(|parent| u32::try_from(parent.number))
-            .transpose()
-            .map_err(|_| SourceDecodeError::ResourceLimit)?;
+        let entries = context.entries()?;
+        // A merged field/widget with its own partial name is a terminal field. Its Parent
+        // may be a nonterminal name-tree node, not the owner of a shared value; grouping
+        // by that parent merges siblings.
+        let field_id = if entries.contains(b"T") {
+            entries.object_number()
+        } else {
+            entries.reference(b"Parent").map(ObjectId::number)
+        };
         let fields: FieldProperties = context.reborrow().decode()?;
         let mut dictionary = context.dictionary()?;
 

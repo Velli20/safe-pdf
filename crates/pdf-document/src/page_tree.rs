@@ -251,7 +251,6 @@ mod tests {
             media_box: None,
             crop_box: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         };
 
         InheritedAttributes {
@@ -296,7 +295,6 @@ mod tests {
             media_box: None,
             crop_box: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         };
 
         InheritedAttributes {
@@ -352,7 +350,6 @@ mod tests {
             media_box: None,
             crop_box: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         };
 
         InheritedAttributes {
@@ -395,7 +392,6 @@ mod tests {
             media_box: None,
             crop_box: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         };
 
         InheritedAttributes {
@@ -434,7 +430,6 @@ mod tests {
             media_box: Some(child_mb),
             crop_box: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         };
 
         InheritedAttributes {

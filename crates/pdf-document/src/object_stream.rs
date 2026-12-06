@@ -9,7 +9,7 @@ use crate::error::PdfReaderError;
 /// Locates one object within an object stream's decoded bytes.
 pub(crate) struct ObjectStreamEntry {
     /// The object's indirect object number.
-    pub(crate) number: usize,
+    pub(crate) number: u32,
     /// The object's byte offset relative to the stream's `/First` value.
     pub(crate) relative_offset: usize,
 }
@@ -81,7 +81,7 @@ impl ObjectStreamEntries<'_> {
     /// Reads one `(object number, relative offset)` header pair.
     fn read_entry(&mut self) -> Result<ObjectStreamEntry, PdfReaderError> {
         Ok(ObjectStreamEntry {
-            number: self.parser.read_number::<usize>(true)?,
+            number: self.parser.read_number(true)?,
             relative_offset: self.parser.read_number::<usize>(true)?,
         })
     }

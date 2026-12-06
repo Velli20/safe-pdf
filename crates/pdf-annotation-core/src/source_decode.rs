@@ -59,8 +59,7 @@ impl FromPdfObject for SourceAnnotation {
             (_, rect, appearance) => (rect, appearance),
         };
         Ok(Self {
-            id: 0,
-            object_number: None,
+            object_number: dictionary.object_number(),
             opacity: dictionary
                 .optional::<AlphaConstant>(b"CA")?
                 .unwrap_or_default()
@@ -88,7 +87,8 @@ impl FromPdfObject for SourceAnnotation {
     }
 }
 
-/// Reads a page's `/Annots` array, assigning stable page-local identifiers.
+/// Reads a page's `/Annots` array, skipping stale entries and dictionaries without a
+/// `/Subtype`.
 ///
 /// `/Annots` that resolves to anything but an array (e.g. a reference whose object
 /// number was reused by a later update) holds no annotations.
@@ -102,33 +102,12 @@ impl FromPdfObject for PageAnnotations {
         for value in annots.array() {
             // Stale entries in `/Annots` resolve to null (ISO 32000 §7.3.10).
             let resolved = annots.resolve(value)?;
-            if resolved.kind() == ObjectKind::Null {
+            if resolved.kind() == ObjectKind::Null
+                || resolved.value().dictionary()?.get(b"Subtype").is_none()
+            {
                 continue;
             }
-
-            let dictionary = resolved.value().dictionary()?;
-            if dictionary.get(b"Subtype").is_none() {
-                continue;
-            }
-            let object_number = match value {
-                ObjectVariant::Reference(id) => Some(id.number),
-                _ => dictionary.object_number,
-            }
-            .map(u32::try_from)
-            .transpose()
-            .map_err(|_| SourceDecodeError::ResourceLimit)?;
-            let defines_field = dictionary.get(b"T").is_some();
-            let mut annotation: SourceAnnotation = annots.read(value)?;
-            // A merged field/widget with its own partial name is a terminal
-            // field. Its Parent may be a nonterminal name-tree node, not the
-            // owner of a shared value; grouping by that parent merges siblings.
-            if defines_field && let NativeAnnotation::Widget(widget) = &mut annotation.kind {
-                widget.field_id = object_number;
-            }
-            annotation.id =
-                u32::try_from(annotations.len()).map_err(|_| SourceDecodeError::ResourceLimit)?;
-            annotation.object_number = object_number;
-            annotations.push(annotation);
+            annotations.push(annots.read(value)?);
         }
         Ok(Self(Some(annotations)))
     }

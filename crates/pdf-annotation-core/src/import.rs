@@ -21,7 +21,7 @@ pub(crate) type Engine = AnnotationEngine<SessionStore>;
 
 /// Widgets sharing a terminal field group together; a widget without one stands alone
 /// under its page and source identity.
-type SourceFieldKey = (Option<u32>, u32, u32);
+type SourceFieldKey = (Option<u32>, u32, usize);
 
 /// Source layout retained beside a Core annotation. Presentation text, style, and
 /// subtype are read from the annotation's retained source instead.
@@ -62,7 +62,6 @@ impl SourceRecord<'_> {
         let object = self
             .source
             .object_number
-            .and_then(|number| usize::try_from(number).ok())
             .map(|number| ObjectId::new(number, 0));
         PdfReadDiagnostic::new(PdfReadDiagnosticKind::AnnotationImport, None, object, error)
             .on_page(self.page)
@@ -117,7 +116,7 @@ impl<'a> Importer<'a> {
                     Source::Widget(v) => {
                         let key = v
                             .field_id
-                            .map_or((None, page, source.id), |id| (Some(id), 0, 0));
+                            .map_or((None, page, order), |id| (Some(id), 0, 0));
                         self.groups.entry(key).or_default().push(record);
                     }
                     Source::Popup(v) => self.popups.push((record, v.parent)),

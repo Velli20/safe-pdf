@@ -103,8 +103,8 @@ impl PdfParser<'_> {
     pub(crate) fn matches_indirect_object_header_at(
         &self,
         offset: usize,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
     ) -> bool {
         self.parse_indirect_object_id_at(offset)
             .is_some_and(|identifier| {
@@ -138,10 +138,10 @@ impl PdfParser<'_> {
         }
 
         let mut probe = PdfParser::from(data);
-        let Some(_) = probe.read_number::<usize>(true).ok() else {
+        let Some(_) = probe.read_number::<u32>(true).ok() else {
             return false;
         };
-        let Some(_) = probe.read_number::<usize>(true).ok() else {
+        let Some(_) = probe.read_number::<u16>(true).ok() else {
             return false;
         };
 
@@ -166,7 +166,7 @@ impl PdfParser<'_> {
         let mark = self.tokenizer.position;
         let reference = (|| {
             let object_number = self.read_number(true).ok()?;
-            let generation_number = self.read_number::<usize>(true).ok()?;
+            let generation_number = self.read_number(true).ok()?;
             self.consume_reference_marker()
                 .then_some(ObjectId::new(object_number, generation_number))
         })();

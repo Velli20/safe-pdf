@@ -178,7 +178,6 @@ mod tests {
     #[test]
     fn ink_without_strokes_or_rect_is_not_adopted() {
         let ink = SourceAnnotation {
-            id: 1,
             object_number: Some(6),
             opacity: 1.0,
             subtype: b"Ink".as_slice().into(),

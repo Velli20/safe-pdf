@@ -40,21 +40,21 @@ use pdf_parser::{
 ///
 /// Members are found by the object numbers in the stream's header, which is the
 /// only authority on what the stream holds.
-type CompressedStreamPlan = BTreeSet<usize>;
+type CompressedStreamPlan = BTreeSet<u32>;
 
 /// Work derived from the cross-reference table before object parsing begins.
 struct LoadPlan {
     /// Byte offsets of ordinary indirect objects, in initial parsing order.
     normal_objects: VecDeque<usize>,
     /// Compressed-object requests grouped by their containing object stream.
-    compressed_streams: BTreeMap<usize, CompressedStreamPlan>,
+    compressed_streams: BTreeMap<u32, CompressedStreamPlan>,
     /// Number of live xref entries used to preallocate the object collection.
     object_capacity: usize,
 }
 
 impl LoadPlan {
     /// Partitions live xref entries into normal objects and compressed-stream batches.
-    fn from_entries(entries: &BTreeMap<usize, CrossReferenceEntryType>) -> Self {
+    fn from_entries(entries: &BTreeMap<u32, CrossReferenceEntryType>) -> Self {
         let mut normal_objects = entries
             .values()
             .filter_map(|entry| match entry {
@@ -71,7 +71,7 @@ impl LoadPlan {
 
         // BTreeMap keeps stream processing deterministic, including
         // which unresolved stream is reported first.
-        let mut compressed_streams = BTreeMap::<usize, CompressedStreamPlan>::new();
+        let mut compressed_streams = BTreeMap::<u32, CompressedStreamPlan>::new();
         for (&object_number, entry) in entries {
             let CrossReferenceEntryType::Compressed {
                 object_stream_number,
@@ -103,12 +103,12 @@ impl LoadPlan {
 #[derive(Default)]
 struct DeferredObjects {
     /// Maps a missing object number to the offsets that failed while resolving it.
-    offsets_by_dependency: HashMap<usize, Vec<usize>>,
+    offsets_by_dependency: HashMap<u32, Vec<usize>>,
 }
 
 impl DeferredObjects {
     /// Parks `byte_offset` until `object_number` is inserted.
-    fn wait_for(&mut self, object_number: usize, byte_offset: usize) {
+    fn wait_for(&mut self, object_number: u32, byte_offset: usize) {
         self.offsets_by_dependency
             .entry(object_number)
             .or_default()
@@ -116,7 +116,7 @@ impl DeferredObjects {
     }
 
     /// Removes and returns every offset unblocked by `object_number`.
-    fn resume(&mut self, object_number: usize) -> Option<Vec<usize>> {
+    fn resume(&mut self, object_number: u32) -> Option<Vec<usize>> {
         self.offsets_by_dependency.remove(&object_number)
     }
 
@@ -155,7 +155,7 @@ enum ObjectLoadTask {
     /// Parses one object stream and materializes its requested members.
     CompressedStream {
         /// Indirect object number of the containing `/ObjStm`.
-        object_stream_number: usize,
+        object_stream_number: u32,
         /// Object numbers the xref places in the stream.
         plan: CompressedStreamPlan,
     },
@@ -167,15 +167,15 @@ struct ObjectLoadQueue {
     /// Normal-object offsets ready to parse.
     normal_objects: VecDeque<usize>,
     /// Newly inserted object numbers whose dependents have not been woken yet.
-    available_objects: VecDeque<usize>,
+    available_objects: VecDeque<u32>,
     /// Object streams whose containing stream object has been inserted.
-    ready_streams: VecDeque<(usize, CompressedStreamPlan)>,
+    ready_streams: VecDeque<(u32, CompressedStreamPlan)>,
     /// Normal objects blocked on an unavailable indirect object.
     deferred_objects: DeferredObjects,
     /// Released normal objects whose `/Length` never loaded, parsed to `endstream`.
     unbounded_objects: VecDeque<usize>,
     /// Compressed-stream plans waiting for their containing stream object.
-    pending_streams: BTreeMap<usize, CompressedStreamPlan>,
+    pending_streams: BTreeMap<u32, CompressedStreamPlan>,
 }
 
 impl ObjectLoadQueue {
@@ -227,22 +227,22 @@ impl ObjectLoadQueue {
     }
 
     /// Parks a normal object until its missing dependency is inserted.
-    fn defer(&mut self, byte_offset: usize, dependency: usize) {
+    fn defer(&mut self, byte_offset: usize, dependency: u32) {
         self.deferred_objects.wait_for(dependency, byte_offset);
     }
 
     /// Announces one inserted object so dependent work can be scheduled.
-    fn mark_available(&mut self, object_number: usize) {
+    fn mark_available(&mut self, object_number: u32) {
         self.available_objects.push_back(object_number);
     }
 
     /// Announces a batch of objects extracted from the same object stream.
-    fn mark_all_available(&mut self, object_numbers: impl IntoIterator<Item = usize>) {
+    fn mark_all_available(&mut self, object_numbers: impl IntoIterator<Item = u32>) {
         self.available_objects.extend(object_numbers);
     }
 
     /// Moves work unblocked by `object_number` into the appropriate ready queue.
-    fn wake_dependents(&mut self, object_number: usize) {
+    fn wake_dependents(&mut self, object_number: u32) {
         if let Some(offsets) = self.deferred_objects.resume(object_number) {
             self.normal_objects.extend(offsets);
         }
@@ -252,7 +252,7 @@ impl ObjectLoadQueue {
     }
 
     /// Removes the plans of object streams that never loaded, once all work is drained.
-    fn take_unloaded_streams(&mut self) -> BTreeMap<usize, CompressedStreamPlan> {
+    fn take_unloaded_streams(&mut self) -> BTreeMap<u32, CompressedStreamPlan> {
         std::mem::take(&mut self.pending_streams)
     }
 }
@@ -281,7 +281,7 @@ pub(super) struct ObjectLoader<'loader> {
 impl<'loader> ObjectLoader<'loader> {
     /// Creates an object loader for one parsed cross-reference table.
     pub(super) fn new(
-        entries: &BTreeMap<usize, CrossReferenceEntryType>,
+        entries: &BTreeMap<u32, CrossReferenceEntryType>,
         input: &'loader Bytes,
         encryption: Option<EncryptionContext>,
         diagnostics: &'loader mut Vec<PdfReadDiagnostic>,
@@ -406,7 +406,7 @@ impl<'loader> ObjectLoader<'loader> {
         byte_offset: usize,
         identifier: ObjectId,
         object: ObjectVariant,
-    ) -> Result<Option<usize>, PdfReaderError> {
+    ) -> Result<Option<u32>, PdfReaderError> {
         let Some(object) = self.decrypt(byte_offset, identifier, object) else {
             return Ok(None);
         };
@@ -470,9 +470,9 @@ impl<'loader> ObjectLoader<'loader> {
     /// Returns the inserted object numbers so the scheduler can wake their dependents.
     fn load_compressed_stream(
         &mut self,
-        object_stream_number: usize,
+        object_stream_number: u32,
         mut requested: CompressedStreamPlan,
-    ) -> Result<Vec<usize>, PdfReaderError> {
+    ) -> Result<Vec<u32>, PdfReaderError> {
         let stream_object = self.objects.get(object_stream_number).ok_or(
             ObjectError::FailedResolveObjectReference {
                 obj_num: object_stream_number,

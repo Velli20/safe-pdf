@@ -53,8 +53,8 @@ enum ScanCandidate {
     /// `xref_stream` holds a rooted cross-reference stream object: its dictionary as the
     /// trailer, with the entries its data decodes to, or none when it cannot be decoded.
     IndirectObject {
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         xref_stream: Option<CrossReferenceTable>,
     },
     /// A trailer dictionary that directly exposes the document catalog through `/Root`.

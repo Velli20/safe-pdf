@@ -15,7 +15,7 @@ use pdf_object_reader::{
 };
 
 struct MapResolver {
-    objects: BTreeMap<usize, ObjectVariant>,
+    objects: BTreeMap<u32, ObjectVariant>,
 }
 
 impl pdf_object_reader::ObjectSource for MapResolver {
@@ -62,8 +62,8 @@ fn resources_dictionary(entries: &[(&str, &str)]) -> Dictionary {
 }
 
 fn page_dictionary(
-    object_number: usize,
-    parent: Option<usize>,
+    object_number: u32,
+    parent: Option<u32>,
     resources: Option<Dictionary>,
     media_box: Option<[i64; 4]>,
 ) -> Dictionary {
@@ -98,8 +98,8 @@ fn page_dictionary(
 }
 
 fn pages_dictionary(
-    object_number: usize,
-    kids: &[usize],
+    object_number: u32,
+    kids: &[u32],
     resources: Option<Dictionary>,
     media_box: Option<[i64; 4]>,
 ) -> Dictionary {

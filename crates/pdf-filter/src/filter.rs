@@ -470,7 +470,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         struct TrackingResolver {
-            objects: BTreeMap<usize, ObjectVariant>,
+            objects: BTreeMap<u32, ObjectVariant>,
             resolved_globals: AtomicBool,
         }
 
@@ -585,7 +585,7 @@ mod tests {
     }
 
     struct TestResolver {
-        objects: BTreeMap<usize, ObjectVariant>,
+        objects: BTreeMap<u32, ObjectVariant>,
     }
 
     impl pdf_object_reader::ObjectSource for TestResolver {

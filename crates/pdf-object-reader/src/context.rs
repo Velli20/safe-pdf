@@ -220,7 +220,7 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
     }
 
     /// Returns the number of the indirect object holding this dictionary, if it is one.
-    pub fn object_number(&self) -> Option<usize> {
+    pub fn object_number(&self) -> Option<u32> {
         self.dictionary.object_number
     }
 

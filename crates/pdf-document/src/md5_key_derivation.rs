@@ -152,8 +152,8 @@ fn xor_key(key: &[u8], round: u8) -> Vec<u8> {
 /// This implements Algorithm 1 (Encryption of data using the RC4 or AES algorithms).
 pub(crate) fn compute_object_key(
     file_key: &[u8],
-    object_number: usize,
-    generation_number: usize,
+    object_number: u32,
+    generation_number: u16,
     method: CryptFilterMethod,
 ) -> Result<Vec<u8>, DecryptionError> {
     let mut hasher = Md5::new();
@@ -162,19 +162,11 @@ pub(crate) fn compute_object_key(
     hasher.update(file_key);
 
     // Hash the object number as 3 bytes (little-endian)
-    let object_number = u32::try_from(object_number).map_err(|_| {
-        DecryptionError::InvalidData("object number exceeds the PDF encryption range".to_string())
-    })?;
     hasher.update(object_number.to_le_bytes().get(..3).ok_or_else(|| {
         DecryptionError::InvalidData("object number could not be encoded".to_string())
     })?);
 
     // Hash the generation number as 2 bytes (little-endian)
-    let generation_number = u16::try_from(generation_number).map_err(|_| {
-        DecryptionError::InvalidData(
-            "generation number exceeds the PDF encryption range".to_string(),
-        )
-    })?;
     hasher.update(generation_number.to_le_bytes());
 
     // For AES, add the "sAlT" marker

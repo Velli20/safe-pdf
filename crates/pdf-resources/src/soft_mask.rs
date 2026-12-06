@@ -74,7 +74,7 @@ mod tests {
 
     use super::SoftMask;
 
-    fn soft_mask_dictionary(stream_object_number: usize, subtype: &str) -> Dictionary {
+    fn soft_mask_dictionary(stream_object_number: u32, subtype: &str) -> Dictionary {
         let form_dictionary = Dictionary::from_iter(BTreeMap::from([
             (
                 Vec::from(b"BBox"),

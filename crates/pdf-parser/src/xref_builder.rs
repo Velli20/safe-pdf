@@ -249,8 +249,8 @@ impl<'input> XrefBuilder<'input> {
     /// object at a lower generation leaves references to the higher generation pointing
     /// at the older declaration.
     fn merge_entries(
-        entries: &mut BTreeMap<usize, CrossReferenceEntryType>,
-        section_entries: BTreeMap<usize, CrossReferenceEntryType>,
+        entries: &mut BTreeMap<u32, CrossReferenceEntryType>,
+        section_entries: BTreeMap<u32, CrossReferenceEntryType>,
     ) {
         for (object_number, entry) in section_entries {
             match entries.entry(object_number) {
