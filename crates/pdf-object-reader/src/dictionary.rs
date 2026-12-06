@@ -6,13 +6,18 @@ use crate::{object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfNam
 #[derive(Debug, PartialEq, Clone, Default)]
 pub struct Dictionary {
     entries: Vec<(PdfName, ObjectVariant)>,
-    pub object_number: Option<usize>,
+    pub object_number: Option<u32>,
 }
 
 impl Dictionary {
     /// Creates a hand-built dictionary from borrowed PDF Name keys.
     pub fn from_entries<const N: usize>(entries: [(&[u8], ObjectVariant); N]) -> Self {
         entries.into_iter().collect()
+    }
+
+    /// Returns the number of the indirect object holding this dictionary, if it is one.
+    pub fn object_number(&self) -> Option<u32> {
+        self.object_number
     }
 
     /// Returns a reference to the value associated with the given key, if present.

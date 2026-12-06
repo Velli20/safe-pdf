@@ -21,8 +21,8 @@ fn format_xref_entry(offset: usize, generation: u16, used: bool) -> String {
 fn assert_indirect_object_at_offset(
     input: &[u8],
     offset: usize,
-    object_number: usize,
-    generation_number: usize,
+    object_number: u32,
+    generation_number: u16,
 ) {
     let parser = PdfParser::from(input);
     let mut parser = parser
@@ -37,7 +37,7 @@ fn assert_indirect_object_at_offset(
     assert_eq!(parsed.generation, generation_number);
 }
 
-fn build_issue139_like_pdf() -> (Vec<u8>, BTreeMap<usize, usize>) {
+fn build_issue139_like_pdf() -> (Vec<u8>, BTreeMap<u32, usize>) {
     let mut data = Vec::new();
     data.extend_from_slice(b"%PDF-1.4\n");
 
@@ -235,7 +235,7 @@ fn build_malformed_xref_stream_pdf() -> Vec<u8> {
     data
 }
 
-fn build_malformed_incremental_xref_subsection_pdf() -> (Vec<u8>, BTreeMap<usize, usize>) {
+fn build_malformed_incremental_xref_subsection_pdf() -> (Vec<u8>, BTreeMap<u32, usize>) {
     let mut data = Vec::new();
     data.extend_from_slice(b"%PDF-1.3\n");
 
@@ -345,9 +345,9 @@ fn build_malformed_incremental_xref_subsection_pdf() -> (Vec<u8>, BTreeMap<usize
 }
 
 fn build_far_shifted_xref_pdf(
-    object_count: usize,
+    object_count: u32,
     offset_delta: usize,
-) -> (Vec<u8>, BTreeMap<usize, usize>) {
+) -> (Vec<u8>, BTreeMap<u32, usize>) {
     let mut data = Vec::new();
     data.extend_from_slice(b"%PDF-1.4\n");
 

@@ -67,10 +67,10 @@ impl SourceAnnotation {
     pub fn bounds(&self) -> Result<Rect, SourceAdoptionError> {
         let rect = self
             .rect
-            .ok_or(SourceAdoptionError::MissingRect { source_id: self.id })?
+            .ok_or(SourceAdoptionError::MissingRect)?
             .normalized();
         if !rect.is_valid() {
-            return Err(SourceAdoptionError::InvalidRect { source_id: self.id });
+            return Err(SourceAdoptionError::InvalidRect);
         }
         Ok(rect)
     }
@@ -128,7 +128,7 @@ impl SourceAnnotation {
         if matches!(&self.kind, NativeAnnotation::Widget(widget) if widget.is_checkbox()) {
             return Ok(b"Yes");
         }
-        Err(SourceAdoptionError::MissingButtonOnState { source_id: self.id })
+        Err(SourceAdoptionError::MissingButtonOnState)
     }
 }
 

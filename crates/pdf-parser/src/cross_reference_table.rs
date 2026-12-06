@@ -31,7 +31,7 @@ impl PdfParser<'_> {
     /// Parses the contiguous subsections that follow an `xref` keyword.
     pub(crate) fn parse_cross_reference_subsections(
         &mut self,
-    ) -> Result<BTreeMap<usize, CrossReferenceEntryType>, ParserError> {
+    ) -> Result<BTreeMap<u32, CrossReferenceEntryType>, ParserError> {
         let mut entries = BTreeMap::new();
 
         loop {
@@ -86,12 +86,19 @@ impl PdfParser<'_> {
             CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status_byte))
         })?;
 
-        Ok(match status {
-            CrossReferenceStatus::Normal => CrossReferenceEntryType::new_normal(field1, field2),
-            CrossReferenceStatus::Free | CrossReferenceStatus::Old => {
-                CrossReferenceEntryType::new_free(field1, field2)
-            }
-        })
+        let entry = (|| {
+            let generation = u16::try_from(field2).ok()?;
+            Some(match status {
+                CrossReferenceStatus::Normal => {
+                    CrossReferenceEntryType::new_normal(field1, generation)
+                }
+                CrossReferenceStatus::Free | CrossReferenceStatus::Old => {
+                    CrossReferenceEntryType::new_free(u32::try_from(field1).ok()?, generation)
+                }
+            })
+        })();
+        // A row whose numbers no object can carry is a placeholder that locates nothing.
+        Ok(entry.unwrap_or_else(|| CrossReferenceEntryType::new_free(0, 0)))
     }
 }
 
@@ -100,7 +107,7 @@ impl PdfParser<'_> {
 fn normalize_xref_subsection_entries(
     start_object_number: usize,
     entries: Vec<CrossReferenceEntryType>,
-) -> Vec<(usize, CrossReferenceEntryType)> {
+) -> Vec<(u32, CrossReferenceEntryType)> {
     let has_leading_free_object_zero = start_object_number > 0
         && entries
             .first()
@@ -109,7 +116,7 @@ fn normalize_xref_subsection_entries(
     entries
         .into_iter()
         .enumerate()
-        .map(|(index, entry)| {
+        .filter_map(|(index, entry)| {
             let object_number = if has_leading_free_object_zero {
                 if index == 0 {
                     0
@@ -119,7 +126,8 @@ fn normalize_xref_subsection_entries(
             } else {
                 start_object_number.saturating_add(index)
             };
-            (object_number, entry)
+            // Rows past the largest object number name no object.
+            Some((u32::try_from(object_number).ok()?, entry))
         })
         .collect()
 }

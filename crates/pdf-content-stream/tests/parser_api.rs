@@ -22,12 +22,12 @@ impl pdf_object_reader::FromPdfObject for PageContents {
     }
 }
 
-fn stream_object(object_number: usize, data: &[u8]) -> StreamObject {
+fn stream_object(object_number: u32, data: &[u8]) -> StreamObject {
     StreamObject::new(object_number, 0, Dictionary::default(), data.to_vec())
 }
 
 struct MapResolver {
-    objects: BTreeMap<usize, ObjectVariant>,
+    objects: BTreeMap<u32, ObjectVariant>,
 }
 
 impl pdf_object_reader::ObjectSource for MapResolver {

@@ -15,7 +15,7 @@ use pdf_resources::{
 };
 use pdf_shading::model::Shading;
 
-fn object_id(number: usize) -> ObjectId {
+fn object_id(number: u32) -> ObjectId {
     ObjectId {
         number,
         generation: 0,
@@ -69,7 +69,7 @@ fn inline_axial_shading() -> ObjectVariant {
     ])))
 }
 
-fn form_xobject_stream(object_number: usize, data: &[u8]) -> ObjectVariant {
+fn form_xobject_stream(object_number: u32, data: &[u8]) -> ObjectVariant {
     let dictionary = Dictionary::from_iter(BTreeMap::from([
         (
             Vec::from(b"Subtype"),
@@ -95,9 +95,9 @@ fn form_xobject_stream(object_number: usize, data: &[u8]) -> ObjectVariant {
 }
 
 fn recursive_form_xobject_stream(
-    object_number: usize,
+    object_number: u32,
     nested_name: &str,
-    nested_object_number: usize,
+    nested_object_number: u32,
     data: &[u8],
 ) -> ObjectVariant {
     let dictionary = Dictionary::from_iter(BTreeMap::from([
@@ -176,7 +176,7 @@ fn type3_char_proc(data: &[u8]) -> ObjectVariant {
     ))
 }
 
-fn self_referential_type3_font(object_number: usize) -> Dictionary {
+fn self_referential_type3_font(object_number: u32) -> Dictionary {
     Dictionary::from_iter(BTreeMap::from([
         (Vec::from(b"Type"), name("Font")),
         (Vec::from(b"Subtype"), name("Type3")),
@@ -224,7 +224,7 @@ fn self_referential_type3_font(object_number: usize) -> Dictionary {
     ]))
 }
 
-fn self_referential_tiling_pattern(object_number: usize) -> ObjectVariant {
+fn self_referential_tiling_pattern(object_number: u32) -> ObjectVariant {
     ObjectVariant::Stream(StreamObject::new(
         object_number,
         0,

@@ -120,7 +120,6 @@ mod tests {
             crop_box: None,
             resources: None,
             rotation: None,
-            annotation_id_high_watermark: 0,
         };
         let mut backend = RecordingCanvas::new(100.0, 100.0);
         let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())

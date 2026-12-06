@@ -43,13 +43,11 @@ impl OptionalContentGroupId {
     /// Identifies a group by the object number of its dictionary or, for a direct
     /// dictionary, by its `/Name`.
     pub(crate) fn new(
-        object_number: Option<usize>,
+        object_number: Option<u32>,
         name: Option<&[u8]>,
     ) -> Result<Self, OptionalContentError> {
         match (object_number, name) {
-            (Some(number), _) => Ok(Self::Object {
-                number: u32::try_from(number).map_err(|_| OptionalContentError::ResourceLimit)?,
-            }),
+            (Some(number), _) => Ok(Self::Object { number }),
             (None, Some(name)) => Ok(Self::Name {
                 name: Arc::from(name),
             }),

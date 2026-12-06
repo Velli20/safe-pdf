@@ -5,24 +5,24 @@
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ObjectId {
     /// The indirect object number.
-    pub number: usize,
+    pub number: u32,
     /// The indirect generation number.
-    pub generation: usize,
+    pub generation: u16,
 }
 
 impl ObjectId {
     /// Creates an indirect object identifier.
-    pub fn new(number: usize, generation: usize) -> Self {
+    pub fn new(number: u32, generation: u16) -> Self {
         Self { number, generation }
     }
 
     /// Returns the indirect object number.
-    pub fn number(self) -> usize {
+    pub fn number(self) -> u32 {
         self.number
     }
 
     /// Returns the generation number associated with the object.
-    pub fn generation(self) -> usize {
+    pub fn generation(self) -> u16 {
         self.generation
     }
 }

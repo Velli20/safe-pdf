@@ -19,9 +19,9 @@ impl ObjectSource for StreamArraySource {
     type Error = Infallible;
 
     fn read_object(&self, id: ObjectId) -> Result<Option<PdfObject>, Self::Error> {
-        Ok(id
-            .number
-            .checked_sub(1)
+        Ok(usize::try_from(id.number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
             .and_then(|index| self.0.get(index))
             .cloned()
             .map(PdfObject::new))
@@ -77,7 +77,8 @@ fn benchmark_stream_array(
     let repetitions = REPETITIONS / STREAMS_PER_ARRAY;
     let stream_data = fragment.repeat(repetitions);
     let source = StreamArraySource(
-        (1..=STREAMS_PER_ARRAY)
+        (1..)
+            .take(STREAMS_PER_ARRAY)
             .map(|number| {
                 ObjectVariant::Stream(StreamObject::new(
                     number,
@@ -89,7 +90,8 @@ fn benchmark_stream_array(
             .collect(),
     );
     let contents = ObjectVariant::Array(
-        (1..=STREAMS_PER_ARRAY)
+        (1..)
+            .take(STREAMS_PER_ARRAY)
             .map(|number| ObjectVariant::Reference(ObjectId::new(number, 0)))
             .collect::<Vec<_>>()
             .into(),

@@ -62,7 +62,10 @@ impl FromPdfObject for XrefStream {
                 let Some(entry) = decoder.next_entry() else {
                     return Ok(Self(CrossReferenceTable::new(entries, trailer)));
                 };
-                entries.insert(start.saturating_add(object_offset), entry);
+                // Entries past the largest object number name no object.
+                if let Ok(number) = u32::try_from(start.saturating_add(object_offset)) {
+                    entries.insert(number, entry);
+                }
             }
         }
 
@@ -139,12 +142,23 @@ impl<'data> XrefStreamEntryDecoder<'data> {
         let second_value = read_field(second_field);
         let third_value = read_field(third_field);
 
-        Some(match entry_type {
-            0 => CrossReferenceEntryType::new_free(second_value, third_value),
-            1 => CrossReferenceEntryType::new_normal(second_value, third_value),
-            2 => CrossReferenceEntryType::new_compressed(second_value),
-            _ => CrossReferenceEntryType::new_free(0, 0),
-        })
+        let entry = (|| {
+            Some(match entry_type {
+                0 => CrossReferenceEntryType::new_free(
+                    u32::try_from(second_value).ok()?,
+                    u16::try_from(third_value).ok()?,
+                ),
+                1 => CrossReferenceEntryType::new_normal(
+                    second_value,
+                    u16::try_from(third_value).ok()?,
+                ),
+                2 => CrossReferenceEntryType::new_compressed(u32::try_from(second_value).ok()?),
+                _ => return None,
+            })
+        })();
+        // An unknown type, or numbers that no object can carry, leave a placeholder that
+        // locates nothing.
+        Some(entry.unwrap_or_else(|| CrossReferenceEntryType::new_free(0, 0)))
     }
 }
 

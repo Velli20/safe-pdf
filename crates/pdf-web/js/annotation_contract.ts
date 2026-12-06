@@ -1507,10 +1507,6 @@ height: number, };
  */
 export type SourceAnnotation = {
 /**
- * Original page-local runtime identity; never used as a Core identity.
- */
-id: number,
-/**
  * Original indirect object number, used to resolve annotation relationships.
  */
 object_number: number | null,

@@ -20,9 +20,6 @@ pub enum OptionalContentError {
         /// The dictionary key of the missing entry.
         entry: &'static [u8],
     },
-    /// An object number cannot be represented as a group identity.
-    #[error("optional content group object number is out of range")]
-    ResourceLimit,
 }
 
 impl From<OptionalContentError> for pdf_object_reader::ObjectReadError {

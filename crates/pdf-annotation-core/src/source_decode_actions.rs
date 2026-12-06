@@ -101,9 +101,7 @@ impl FromPdfObject for HideTarget {
             return Ok(Self::FieldName(context.decode()?));
         }
         Ok(match context.dictionary()?.object_number() {
-            Some(number) => Self::Object {
-                number: u32::try_from(number).map_err(|_| SourceDecodeError::ResourceLimit)?,
-            },
+            Some(number) => Self::Object { number },
             None => Self::Unresolved,
         })
     }
@@ -204,9 +202,8 @@ impl TryFrom<&ObjectVariant> for DestinationTarget {
     fn try_from(value: &ObjectVariant) -> ReadResult<Self> {
         Ok(match value {
             ObjectVariant::Reference(id) => Self::Reference {
-                number: u32::try_from(id.number).map_err(|_| SourceDecodeError::ResourceLimit)?,
-                generation: u16::try_from(id.generation)
-                    .map_err(|_| SourceDecodeError::ResourceLimit)?,
+                number: id.number(),
+                generation: id.generation(),
             },
             ObjectVariant::Integer(index) => Self::PageIndex {
                 index: u32::try_from(*index).map_err(|_| SourceDecodeError::ResourceLimit)?,

@@ -90,7 +90,7 @@ mod tests {
 
     use crate::resource::Resource;
 
-    fn object_id(number: usize) -> ObjectId {
+    fn object_id(number: u32) -> ObjectId {
         ObjectId {
             number,
             generation: 0,
@@ -98,7 +98,7 @@ mod tests {
     }
 
     struct MapResolver {
-        objects: BTreeMap<usize, ObjectVariant>,
+        objects: BTreeMap<u32, ObjectVariant>,
     }
 
     impl pdf_object_reader::ObjectSource for MapResolver {
@@ -115,7 +115,7 @@ mod tests {
         }
     }
 
-    fn image_dictionary(object_number: usize) -> Dictionary {
+    fn image_dictionary(object_number: u32) -> Dictionary {
         Dictionary::from_iter(BTreeMap::from([
             (
                 Vec::from(b"Subtype"),

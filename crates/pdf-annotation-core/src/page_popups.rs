@@ -90,7 +90,7 @@ mod tests {
             source.object_number = Some(object);
             source
         };
-        let popup = |parent: usize| -> SourceAnnotation {
+        let popup = |parent: u32| -> SourceAnnotation {
             reader
                 .read(&ObjectVariant::Dictionary(Dictionary::from_entries([
                     (b"Subtype".as_slice(), name(b"Popup")),

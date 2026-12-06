@@ -14,7 +14,7 @@ pub struct ObjectCollection {
     ///
     /// Lookups ignore the generation of a reference, like PDFium: incremental updates
     /// sometimes redefine an object with a different generation than its referrers use.
-    pub map: HashMap<usize, ObjectVariant>,
+    pub map: HashMap<u32, ObjectVariant>,
 }
 
 impl ObjectCollection {
@@ -43,16 +43,7 @@ impl ObjectCollection {
         identifier: ObjectId,
         mut obj: ObjectVariant,
     ) -> Result<(), ObjectError> {
-        match &mut obj {
-            ObjectVariant::Dictionary(dictionary) => {
-                dictionary.object_number = Some(identifier.number);
-            }
-            ObjectVariant::Stream(stream) => {
-                stream.object_number = identifier.number;
-                stream.generation_number = identifier.generation;
-            }
-            _ => {}
-        }
+        obj.assign_identity(identifier);
 
         // An image XObject stays encoded: the image path decodes it when a page draws
         // it, so a document holds no image samples until then. A JPXDecode stream stays
@@ -89,7 +80,9 @@ impl ObjectCollection {
     /// because compressed-object pass-2 loading may encounter object numbers that
     /// were already registered in pass 1 (e.g., via an object stream entry in the
     /// xref table). The object-stream version is authoritative for these objects.
-    pub fn insert_compressed(&mut self, obj_num: usize, obj: ObjectVariant) {
+    pub fn insert_compressed(&mut self, obj_num: u32, mut obj: ObjectVariant) {
+        // Objects stored in object streams always have generation zero.
+        obj.assign_identity(ObjectId::new(obj_num, 0));
         self.map.insert(obj_num, obj);
     }
 
@@ -101,7 +94,7 @@ impl ObjectCollection {
         ObjectReader::new(LoadedObjects(self))
     }
 
-    pub fn get(&self, key: usize) -> Option<&ObjectVariant> {
+    pub fn get(&self, key: u32) -> Option<&ObjectVariant> {
         if let Some(obj) = self.map.get(&key) {
             return Some(obj);
         }

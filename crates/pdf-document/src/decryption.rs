@@ -174,8 +174,8 @@ impl DocumentDecryptor {
     /// The decrypted stream data.
     pub fn decrypt_stream(
         &self,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         encrypted_data: &[u8],
     ) -> Result<Vec<u8>, DecryptionError> {
         self.decrypt_data(
@@ -225,8 +225,8 @@ impl DocumentDecryptor {
     /// The decrypted string bytes.
     pub fn decrypt_string(
         &self,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         encrypted_string: &[u8],
     ) -> Result<Vec<u8>, DecryptionError> {
         self.decrypt_data(
@@ -241,8 +241,8 @@ impl DocumentDecryptor {
     fn decrypt_data(
         &self,
         method: CryptFilterMethod,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         encrypted_data: &[u8],
     ) -> Result<Vec<u8>, DecryptionError> {
         match method {
@@ -282,8 +282,8 @@ impl DocumentDecryptor {
     fn decrypt_object_value(
         &self,
         object: ObjectVariant,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
     ) -> Result<ObjectVariant, DecryptionError> {
         match object {
             ObjectVariant::String(value)
@@ -311,8 +311,8 @@ impl DocumentDecryptor {
     fn decrypt_dictionary(
         &self,
         mut dictionary: Dictionary,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
     ) -> Result<Dictionary, DecryptionError> {
         let is_signature = is_signature_dictionary(&dictionary);
         for (key, value) in dictionary.iter_mut() {
@@ -395,8 +395,8 @@ mod tests {
 
     fn encrypt_for_object(
         decryptor: &DocumentDecryptor,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         plaintext: &[u8],
     ) -> Vec<u8> {
         use aes::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};

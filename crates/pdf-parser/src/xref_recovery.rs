@@ -269,7 +269,7 @@ impl<'input> XrefRecovery<'input> {
     /// Parses a malformed table represented as an unnumbered flat row sequence.
     fn parse_malformed_entries(&mut self) -> Result<ParsedXrefSection, ParserError> {
         let mut entries = BTreeMap::new();
-        let mut object_number = 0usize;
+        let mut object_number = 0u32;
 
         loop {
             self.parser.skip_whitespace_and_comments();
@@ -291,7 +291,7 @@ impl<'input> XrefRecovery<'input> {
     /// Reads the trailer and wraps recovered rows as a traditional section.
     fn finish_malformed_section(
         &mut self,
-        entries: BTreeMap<usize, CrossReferenceEntryType>,
+        entries: BTreeMap<u32, CrossReferenceEntryType>,
     ) -> Result<ParsedXrefSection, ParserError> {
         if entries.is_empty() {
             return Err(self.invalid_xref_error());
@@ -532,8 +532,8 @@ impl<'input> XrefRecovery<'input> {
     /// Searches near a declared offset for the matching object header.
     fn nearby_indirect_object_offset(
         &self,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
         declared_offset: usize,
         search_radius: usize,
     ) -> Option<usize> {
@@ -571,8 +571,8 @@ impl<'input> XrefRecovery<'input> {
     fn is_indirect_object_at(
         &self,
         offset: usize,
-        object_number: usize,
-        generation_number: usize,
+        object_number: u32,
+        generation_number: u16,
     ) -> bool {
         self.parser
             .matches_indirect_object_header_at(offset, object_number, generation_number)

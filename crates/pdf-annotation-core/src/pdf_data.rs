@@ -914,8 +914,6 @@ pub struct PageAnnotations(pub Option<Vec<SourceAnnotation>>);
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct SourceAnnotation {
-    /// Original page-local runtime identity; never used as a Core identity.
-    pub id: u32,
     /// Original indirect object number, used to resolve annotation relationships.
     pub object_number: Option<u32>,
     /// Opacity applied by native presentation.

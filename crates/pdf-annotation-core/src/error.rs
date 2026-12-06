@@ -140,23 +140,14 @@ pub enum ValidationError {
 #[non_exhaustive]
 pub enum SourceAdoptionError {
     /// Source button has no usable non-Off appearance state or checkbox fallback.
-    #[error("source button {source_id} has no on-state")]
-    MissingButtonOnState {
-        /// Page-local source annotation identity, not a Core ID.
-        source_id: u32,
-    },
+    #[error("source button has no on-state")]
+    MissingButtonOnState,
     /// Source annotation has no `/Rect` although its kind requires one.
-    #[error("source annotation {source_id} has no rectangle")]
-    MissingRect {
-        /// Page-local source annotation identity, not a Core ID.
-        source_id: u32,
-    },
+    #[error("source annotation has no rectangle")]
+    MissingRect,
     /// Source `/Rect` is empty or nonfinite once its edges are ordered.
-    #[error("source annotation {source_id} has an unusable rectangle")]
-    InvalidRect {
-        /// Page-local source annotation identity, not a Core ID.
-        source_id: u32,
-    },
+    #[error("source annotation has an unusable rectangle")]
+    InvalidRect,
     /// A retained PDF text string has no Unicode interpretation.
     #[error("undecodable PDF text string: {0}")]
     InvalidTextString(#[from] pdf_object_reader::text_string::TextStringError),
