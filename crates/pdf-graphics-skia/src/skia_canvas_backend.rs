@@ -697,6 +697,9 @@ impl CanvasBackend for SkiaCanvasBackend<'_> {
         let canvas = self.surface.canvas();
         let unit_to_device =
             from_skia_matrix(&canvas.local_to_device_as_3x3()).post_concatenated(&transform);
+        // An image thinner than a pixel would fall between pixel centres and paint nothing,
+        // so it is widened to the whole pixels it touches.
+        let snapped = Image::sub_pixel_placement(&unit_to_device);
         let sampling = if image.replicates_pixels(&unit_to_device) {
             skia_safe::SamplingOptions::new(
                 skia_safe::FilterMode::Nearest,
@@ -710,7 +713,15 @@ impl CanvasBackend for SkiaCanvasBackend<'_> {
         };
 
         canvas.save();
-        canvas.concat(&to_skia_matrix(&transform));
+        match snapped {
+            Some(placement) => {
+                canvas.reset_matrix();
+                canvas.concat(&to_skia_matrix(&placement));
+            }
+            None => {
+                canvas.concat(&to_skia_matrix(&transform));
+            }
+        }
         canvas.draw_image_rect_with_sampling_options(
             &skia_image,
             None,
@@ -1032,5 +1043,39 @@ mod tests {
             to_skia_blend_mode(BlendMode::Unknown),
             skia_safe::BlendMode::SrcOver
         );
+    }
+
+    #[test]
+    /// A 1×1 image stretched into a rule 0.72 px tall paints the two pixel rows it
+    /// touches instead of nothing (pdf.js issue4436).
+    fn sub_pixel_image_paints_whole_rows() {
+        use pdf_canvas::canvas_backend::CanvasBackend;
+        use pdf_graphics::{Image, PixelFormat, transform::Transform};
+        let mut surface = skia_safe::surfaces::raster_n32_premul((300, 75)).unwrap();
+        surface.canvas().clear(skia_safe::Color::WHITE);
+        let mut backend = super::SkiaCanvasBackend {
+            surface: &mut surface,
+            width: 300.0,
+            height: 75.0,
+        };
+        let image = Image {
+            data: vec![0, 0, 0, 255].into(),
+            width: 1,
+            height: 1,
+            pixel_format: PixelFormat::RGBA8888,
+            interpolate: false,
+        };
+        let placement = Transform::from_row(270.0, 0.0, 0.0, -0.72, 15.0, 38.22);
+        backend.draw_image(&image, None, 1.0, placement).unwrap();
+        let black = [0, 0, 0, 255];
+        let white = [255, 255, 255, 255];
+        assert_eq!(pixel(backend.surface, 100, 36), white);
+        assert_eq!(pixel(backend.surface, 100, 37), black);
+        assert_eq!(pixel(backend.surface, 100, 38), black);
+        assert_eq!(pixel(backend.surface, 100, 39), white);
+        assert_eq!(pixel(backend.surface, 14, 38), white);
+        assert_eq!(pixel(backend.surface, 15, 38), black);
+        assert_eq!(pixel(backend.surface, 284, 38), black);
+        assert_eq!(pixel(backend.surface, 285, 38), white);
     }
 }

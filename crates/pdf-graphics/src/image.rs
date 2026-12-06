@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use num_traits::ToPrimitive;
 
-use crate::{PixelFormat, Size, color::Color, transform::Transform};
+use crate::{PixelFormat, Size, color::Color, rect::Rect, transform::Transform};
 
 /// Reasons a render-ready image is malformed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -135,6 +135,44 @@ impl Image {
             && device_height >= source_height
             && device_width * device_height
                 >= Self::PIXEL_REPLICATION_AREA_RATIO * source_width * source_height
+    }
+
+    /// Returns `unit_to_device` adjusted so the image covers whole device pixels, when the
+    /// image is axis-aligned and less than one device pixel wide or tall; otherwise `None`.
+    ///
+    /// The device rectangle is rounded outward to pixel edges, as PDFium places images, so
+    /// a thin image such as a 1×1 mask stretched into a rule still paints at least one row
+    /// or column instead of falling between pixel centres. The image's orientation is kept.
+    /// A degenerate placement, with a side of zero length, is left alone.
+    pub fn sub_pixel_placement(unit_to_device: &Transform) -> Option<Transform> {
+        let Transform { sx, kx, ky, sy, .. } = *unit_to_device;
+        let axis_aligned = (kx == 0.0 && ky == 0.0) || (sx == 0.0 && sy == 0.0);
+        if !axis_aligned || unit_to_device.validate().is_err() {
+            return None;
+        }
+        let bounds = unit_to_device.map_rect(&Rect::new(1.0, 1.0));
+        let (width, height) = (bounds.width(), bounds.height());
+        let thin = width < 1.0 || height < 1.0;
+        if !thin || width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        let outer = Rect {
+            left: bounds.left.floor(),
+            top: bounds.top.floor(),
+            right: bounds.right.ceil(),
+            bottom: bounds.bottom.ceil(),
+        };
+        let (scale_x, scale_y) = (outer.width() / width, outer.height() / height);
+        // Maps `bounds` onto `outer`; it is applied after `unit_to_device`.
+        let fit = Transform::from_row(
+            scale_x,
+            0.0,
+            0.0,
+            scale_y,
+            outer.left - bounds.left * scale_x,
+            outer.top - bounds.top * scale_y,
+        );
+        Some(fit.post_concatenated(unit_to_device))
     }
 
     /// Creates a render-ready image from decoded component samples.
@@ -317,8 +355,66 @@ impl Image {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::Image;
-    use crate::PixelFormat;
+    use crate::{PixelFormat, rect::Rect, transform::Transform};
     use bytes::Bytes;
+
+    /// Asserts that `a` and `b` agree to within rounding error.
+    fn assert_close(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-4, "{a} != {b}");
+    }
+
+    #[test]
+    /// A 1×1 image stretched into a rule thinner than a pixel covers the whole pixel rows
+    /// it touches and keeps its vertical flip (pdf.js issue4436).
+    fn sub_pixel_rule_covers_whole_pixels() {
+        let placement = Transform::from_row(270.0, 0.0, 0.0, -0.72, 15.0, 38.22);
+        let snapped = Image::sub_pixel_placement(&placement).unwrap();
+        let bounds = snapped.map_rect(&Rect::new(1.0, 1.0));
+        assert_close(bounds.left, 15.0);
+        assert_close(bounds.right, 285.0);
+        assert_close(bounds.top, 37.0);
+        assert_close(bounds.bottom, 39.0);
+        // The unit square's origin still maps to the bottom edge.
+        let (_, origin_y) = snapped.transform_point(0.0, 0.0);
+        assert_close(origin_y, 39.0);
+    }
+
+    #[test]
+    /// An image at least a pixel wide and tall keeps its exact placement.
+    fn pixel_sized_image_is_not_snapped() {
+        let placement = Transform::from_row(2.5, 0.0, 0.0, 1.5, 0.3, 0.7);
+        assert_eq!(Image::sub_pixel_placement(&placement), None);
+    }
+
+    #[test]
+    /// A rotated or sheared image is not snapped, nor is one of zero thickness.
+    fn rotated_and_degenerate_images_are_not_snapped() {
+        let sheared = Transform::from_row(100.0, 0.2, 0.1, 0.5, 0.0, 0.0);
+        assert_eq!(Image::sub_pixel_placement(&sheared), None);
+        let flat = Transform::from_row(100.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert_eq!(Image::sub_pixel_placement(&flat), None);
+    }
+
+    #[test]
+    /// A thin image keeps its horizontal mirroring and quarter turn when snapped.
+    fn snapping_keeps_orientation() {
+        let mirrored = Transform::from_row(-10.0, 0.0, 0.0, 0.4, 20.0, 5.2);
+        let snapped = Image::sub_pixel_placement(&mirrored).unwrap();
+        let (x0, _) = snapped.transform_point(0.0, 0.0);
+        let (x1, _) = snapped.transform_point(1.0, 0.0);
+        assert_close(x0, 20.0);
+        assert_close(x1, 10.0);
+        assert_close(snapped.map_rect(&Rect::new(1.0, 1.0)).height(), 1.0);
+
+        // Unit x runs down the device, unit y runs right, 0.3 px wide.
+        let turned = Transform::from_row(0.0, 10.0, 0.3, 0.0, 4.6, 2.0);
+        let snapped = Image::sub_pixel_placement(&turned).unwrap();
+        let bounds = snapped.map_rect(&Rect::new(1.0, 1.0));
+        assert_close(bounds.left, 4.0);
+        assert_close(bounds.right, 5.0);
+        let (_, y1) = snapped.transform_point(1.0, 0.0);
+        assert_close(y1, 12.0);
+    }
 
     #[test]
     fn clone_shares_pixel_data() {
