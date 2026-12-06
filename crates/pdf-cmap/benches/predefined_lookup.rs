@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use pdf_cmap::{PdfCMap, Type0EncodingCMap};
+use pdf_cmap::{Cid, PdfCMap, Type0EncodingCMap, predefined::PredefinedCMap};
 
 /// UCS-2 big-endian codes for the CJK Unified Ideographs block.
 fn ucs2_text() -> Vec<u8> {
@@ -47,6 +47,26 @@ fn predefined_lookup(c: &mut Criterion) {
     }
     c.bench_function("resolve/UniJIS-UCS2-V", |b| {
         b.iter(|| Type0EncodingCMap::from_name(black_box(b"UniJIS-UCS2-V")).expect("resolve"));
+    });
+    c.bench_function("cid_to_unicode/build", |b| {
+        b.iter(|| {
+            let map = PredefinedCMap::from_name(black_box(b"UniJIS-UCS2-HW-H"))
+                .expect("resolve")
+                .expect("known")
+                .cid_to_unicode();
+            black_box(&map);
+        });
+    });
+    let map = PredefinedCMap::from_name(black_box(b"UniJIS-UCS2-HW-H"))
+        .expect("resolve")
+        .expect("known")
+        .cid_to_unicode();
+    c.bench_function("cid_to_unicode/lookup", |b| {
+        b.iter(|| {
+            (0..=23_059_u32)
+                .filter_map(|cid| map.get(Cid(cid)))
+                .fold(0_u32, |sum, c| sum.wrapping_add(u32::from(c)))
+        });
     });
 }
 
