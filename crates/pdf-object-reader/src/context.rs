@@ -288,6 +288,24 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
             })
     }
 
+    /// Reads an optional entry linking to an ancestor whose entries are inherited, such as a
+    /// field's `/Parent`.
+    ///
+    /// A link back to an object still being decoded as `T` ends the chain and reads as
+    /// absent rather than failing as a cycle. Otherwise this behaves as [`Self::optional`].
+    pub fn inherited<T: FromPdfObject>(&mut self, key: &[u8]) -> ReadResult<Option<T>> {
+        let Some(object) = self.dictionary.get(key) else {
+            return Ok(None);
+        };
+        self.access
+            .read_ancestor::<Option<T>>(object)
+            .map(Option::flatten)
+            .map_err(|source| ObjectReadError::At {
+                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
+                source: Box::new(source),
+            })
+    }
+
     /// Reads an optional entry whose malformed value is treated as absent, for best-effort hints.
     pub fn lenient<T: FromPdfObject>(&mut self, key: &[u8]) -> Option<T> {
         self.optional(key).unwrap_or_default()
