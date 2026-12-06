@@ -1,6 +1,6 @@
 use crate::resource::Resource;
 use pdf_graphics::{Image, PixelFormat};
-use pdf_image::{PdfImage, PdfImageError};
+use pdf_image::{Matte, PdfImage, PdfImageError, SoftMask};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use std::sync::Arc;
 
@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub struct ImageXObject {
     image: PdfImage,
     mask: Option<ImageMask>,
+    /// The color a soft mask's image was preblended with, read when this is a soft mask.
+    matte: Option<Matte>,
 }
 
 impl ImageXObject {
@@ -31,7 +33,11 @@ impl ImageXObject {
             Some(mask) => mask.decode()?,
             None => None,
         };
-        match self.image.decode(soft_mask.as_ref()) {
+        let soft_mask = soft_mask.as_ref().map(|coverage| SoftMask {
+            coverage,
+            matte: self.mask.as_ref().and_then(ImageMask::matte),
+        });
+        match self.image.decode(soft_mask) {
             Ok(image) => Ok(Some(image)),
             Err(error) if error.is_unreadable_data() => Ok(None),
             Err(error) => Err(error),
@@ -62,7 +68,8 @@ impl FromPdfObject for ImageXObject {
                 .filter(|stencil| stencil.image.is_image_mask())
                 .map(ImageMask::Stencil),
         };
-        Ok(Self { image, mask })
+        let matte = dictionary.lenient::<Matte>(b"Matte");
+        Ok(Self { image, mask, matte })
     }
 }
 
@@ -119,6 +126,14 @@ enum ImageMask {
 }
 
 impl ImageMask {
+    /// Returns the `/Matte` of a soft mask; a stencil mask has none.
+    fn matte(&self) -> Option<&Matte> {
+        match self {
+            Self::Soft(mask) => mask.matte.as_ref(),
+            Self::Stencil(_) => None,
+        }
+    }
+
     /// Decodes the mask into a raster whose coverage is the image's opacity.
     fn decode(&self) -> Result<Option<Image>, PdfImageError> {
         match self {
