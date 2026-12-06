@@ -83,7 +83,7 @@ impl From<FontResource> for Resource {
 mod tests {
     use pdf_object_collection::object_collection::ObjectCollection;
     use pdf_object_reader::{
-        ObjectReadError, dictionary::Dictionary, object_error::ObjectError, object_id::ObjectId,
+        dictionary::Dictionary, object_error::ObjectError, object_id::ObjectId,
         object_variant::ObjectVariant, stream::StreamObject,
     };
     use std::collections::BTreeMap;
@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn soft_mask_xobject_error_is_propagated() {
+    fn unsupported_soft_mask_leaves_image_unmasked() {
         let image_stream = StreamObject::new(1, 0, image_dictionary(2), vec![0xAA]);
         let mask_stream = StreamObject::new(
             2,
@@ -273,13 +273,10 @@ mod tests {
 
         let result = reader.read::<Option<Resource>>(&ObjectVariant::Stream(image_stream.clone()));
 
-        let Err(ObjectReadError::At { source, .. }) = result else {
-            panic!("the error should name the /SMask entry");
+        let Ok(Some(Resource::Image(image))) = result else {
+            panic!("an unsupported /SMask should leave the image readable");
         };
-        assert!(matches!(
-            *source,
-            ObjectReadError::UnsupportedXObjectSubtype { subtype } if subtype == "Unsupported"
-        ));
+        assert!(!image.has_soft_mask());
     }
 
     #[test]

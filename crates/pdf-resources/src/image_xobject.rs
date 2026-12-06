@@ -1,10 +1,7 @@
-use crate::{error::PdfPagesError, resource::Resource};
+use crate::resource::Resource;
 use pdf_graphics::{Image, PixelFormat};
 use pdf_image::{PdfImage, PdfImageError};
-use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
-    pdf_name::PdfName,
-};
+use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use std::sync::Arc;
 
 /// An image XObject whose metadata was read with the document but whose samples are
@@ -63,12 +60,16 @@ impl FromPdfObject for ImageResource {
             Err(error) if PdfImage::is_unreadable(&error) => return Ok(Self::Unavailable),
             Err(error) => return Err(error),
         };
-        let mask = match context.reborrow().decode()? {
-            SoftMaskImage(Some(soft_mask)) => Some(ImageMask::Soft(soft_mask)),
-            SoftMaskImage(None) => context
-                .dictionary()?
-                .optional::<StencilMaskImage>(b"Mask")?
-                .and_then(|StencilMaskImage(stencil)| stencil)
+        let mut dictionary = context.dictionary()?;
+        let soft_mask = dictionary
+            .optional::<MaskImage>(b"SMask")?
+            .and_then(|MaskImage(mask)| mask);
+        let mask = match soft_mask {
+            Some(soft_mask) => Some(ImageMask::Soft(soft_mask)),
+            None => dictionary
+                .optional::<MaskImage>(b"Mask")?
+                .and_then(|MaskImage(mask)| mask)
+                .filter(|stencil| stencil.image.is_image_mask())
                 .map(ImageMask::Stencil),
         };
         Ok(Self::Available(Arc::new(ImageXObject { image, mask })))
@@ -109,51 +110,22 @@ impl ImageMask {
     }
 }
 
-/// An image's `/Mask` stencil: an `/ImageMask` image whose painted samples mark where
-/// the image shows.
+/// An image's `/SMask` or `/Mask` entry, read as the image stream that masks it.
 ///
-/// A color-key array is applied by the image's own decoding instead. A stream that is not
-/// a stencil mask, an unavailable mask, or a mask that refers back to its own image leaves
-/// the image unmasked.
-struct StencilMaskImage(Option<Arc<ImageXObject>>);
+/// A value that is not a stream leaves the image unmasked: `/None`, or a `/Mask`
+/// color-key array, which the image's own decoding applies instead. So does a stream
+/// that is not a readable image, or a mask that refers back to the image it masks.
+struct MaskImage(Option<Arc<ImageXObject>>);
 
-impl FromPdfObject for StencilMaskImage {
+impl FromPdfObject for MaskImage {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        if !matches!(context.object(), ObjectVariant::Stream(_)) {
+        if !context.object().is_stream() {
             return Ok(Self(None));
         }
         match context.decode::<ImageResource>() {
-            Ok(ImageResource::Available(mask)) if mask.image.is_image_mask() => {
-                Ok(Self(Some(mask)))
-            }
-            Ok(_) => Ok(Self(None)),
+            Ok(ImageResource::Available(mask)) => Ok(Self(Some(mask))),
+            Ok(ImageResource::Unavailable) => Ok(Self(None)),
             Err(error) if error.is_cyclic_reference() => Ok(Self(None)),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-/// An image's `/SMask`.
-///
-/// `/None`, an unavailable mask, or a mask that refers back to its own image leaves the
-/// image unmasked.
-struct SoftMaskImage(Option<Arc<ImageXObject>>);
-
-impl FromPdfObject for SoftMaskImage {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let mut context = context.dictionary()?;
-        if !context.contains(b"SMask")
-            || context
-                .lenient::<PdfName>(b"SMask")
-                .is_some_and(|name| name.as_bytes() == b"None")
-        {
-            return Ok(Self(None));
-        }
-        match context.required::<Resource>(b"SMask") {
-            Ok(Resource::Image(image)) => Ok(Self(Some(image))),
-            Ok(Resource::UnavailableImage) => Ok(Self(None)),
-            Err(error) if error.is_cyclic_reference() => Ok(Self(None)),
-            Ok(_) => Err(PdfPagesError::from(PdfImageError::InvalidSoftMaskXObject).into()),
             Err(error) => Err(error),
         }
     }
