@@ -205,11 +205,7 @@ impl<'a> GlyphResolver<'a> {
                 .filter(|glyph| !prefer_unicode || *glyph != GlyphId(0))
         };
         let selected = match &decoded.selector {
-            GlyphSelector::GlyphId(_) | GlyphSelector::Cid(_)
-                if prefer_unicode && decoded.character().is_some() =>
-            {
-                None
-            }
+            GlyphSelector::GlyphId(_) | GlyphSelector::Cid(_) if prefer_unicode => None,
             GlyphSelector::GlyphId(glyph) => Some(*glyph),
             GlyphSelector::GlyphName(name) => face
                 .glyph_for_name(name)
@@ -224,5 +220,85 @@ impl<'a> GlyphResolver<'a> {
             }
         };
         selected.or_else(unicode_glyph)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use pdf_cmap::{Type0EncodingCMap, UnicodeSequence};
+    use pdf_font::{
+        CidFontKind, CidFontSpec, CidSystemInfo, CidToGidMap, PdfFontDescriptor, PdfFontSpec,
+        PdfMetrics, Type0FontSpec, cid_vertical_metrics::CidVerticalMetrics,
+        glyph_widths_map::GlyphWidthsMap,
+    };
+    use pdf_graphics::point::Point;
+
+    fn calibri_type0_spec() -> Arc<PdfFontSpec> {
+        Arc::new(PdfFontSpec::Type0(Type0FontSpec {
+            base_font: Arc::from(b"Calibri".as_slice()),
+            encoding: Arc::new(Type0EncodingCMap::from_name(b"Identity-H").unwrap()),
+            descendant: CidFontSpec {
+                kind: CidFontKind::Type2,
+                descriptor: PdfFontDescriptor::default(),
+                program: None,
+                system_info: CidSystemInfo::default(),
+                metrics: PdfMetrics {
+                    default: 1000.0,
+                    explicit: GlyphWidthsMap::default(),
+                },
+                vertical: CidVerticalMetrics::default(),
+                cid_to_gid: CidToGidMap::Identity,
+                cid_to_unicode: None,
+            },
+            to_unicode: None,
+        }))
+    }
+
+    fn decoded_cid(cid: u32, character: Option<char>) -> DecodedGlyph<'static> {
+        DecodedGlyph {
+            source_code: PdfCode::new(cid, 2).unwrap(),
+            selector: GlyphSelector::Cid(Cid(cid)),
+            unicode: character.map(UnicodeSequence::from).unwrap_or_default(),
+            advance: Point::default(),
+            explicit_width: false,
+            vertical_origin: Point::default(),
+        }
+    }
+
+    #[test]
+    fn substitute_face_does_not_index_raw_cid_when_unicode_is_missing() {
+        let system = FontSystem::bundled();
+        let handle = system
+            .load_pdf_font(calibri_type0_spec())
+            .expect("substitute should load");
+        assert!(handle.uses_substitute());
+        let mut resolver = GlyphResolver::new(&system, &handle);
+
+        // An unmapped CID on a whole-font substitute must resolve to `.notdef`, not `GlyphId(130)`.
+        let unmapped = resolver.resolve(&decoded_cid(130, None)).unwrap();
+        assert_eq!(unmapped.glyph_id, GlyphId(0));
+
+        // A mapped character resolves through the substitute's Unicode cmap.
+        let mapped = resolver.resolve(&decoded_cid(4, Some('A'))).unwrap();
+        assert_ne!(mapped.glyph_id, GlyphId(0));
+    }
+
+    #[test]
+    fn native_face_still_uses_raw_cid_when_unicode_is_missing() {
+        let system = FontSystem::bundled();
+        let substitute = system
+            .load_pdf_font(calibri_type0_spec())
+            .expect("substitute should load");
+        let native = PdfFontHandle::new(
+            Arc::clone(substitute.shared_spec()),
+            Arc::clone(substitute.primary()),
+            substitute.source().clone(),
+        );
+        let mut resolver = GlyphResolver::new(&system, &native);
+
+        let resolved = resolver.resolve(&decoded_cid(42, None)).unwrap();
+        assert_eq!(resolved.glyph_id, GlyphId(42));
     }
 }

@@ -69,6 +69,6 @@ impl CidSystemInfo {
             _ => return None,
         };
         let cmap = PredefinedCMap::from_name(cmap_name).ok()??;
-        Some(CidToUnicode::Collection(cmap.cid_to_unicode()))
+        Some(CidToUnicode::collection(cmap.cid_to_unicode()))
     }
 }
