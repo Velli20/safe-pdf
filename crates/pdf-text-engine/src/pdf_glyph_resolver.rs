@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdf_cmap::{Cid, PdfCode};
+use pdf_font::glyph_name_to_unicode::glyph_name_to_unicode;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontFace, GlyphFallbackRequest, GlyphId};
 
@@ -165,9 +166,12 @@ impl<'a> GlyphResolver<'a> {
     /// services.
     ///
     /// Whole-font substitutes prefer Unicode because embedded glyph IDs, names, and CIDs
-    /// generally do not address the substitute's glyph space. A substitute lacking a mapped
-    /// character therefore leaves it to fallback rather than drawing whatever glyph its CID or
-    /// glyph ID indexes. Native faces try their explicit PDF selector first, then use the first
+    /// generally do not address the substitute's glyph space. An encoding glyph name with a
+    /// standard Unicode value still says which glyph the code draws, so a substitute covering
+    /// that value draws it before consulting the code's `/ToUnicode` mapping, which only
+    /// describes extracted text and may disagree. A substitute lacking a mapped character
+    /// therefore leaves it to fallback rather than drawing whatever glyph its CID or glyph ID
+    /// indexes. Native faces try their explicit PDF selector first, then use the first
     /// Unicode scalar as a recovery path. Without an explicit selector, a one-byte code is looked
     /// up in the face's code-keyed cmap subtables or built-in encoding: before Unicode for a
     /// symbolic font, whose codes address that mapping directly, and after it otherwise. A
@@ -186,7 +190,12 @@ impl<'a> GlyphResolver<'a> {
                 .character()
                 .and_then(|character| face.glyph_for_char(character))
         };
-        if prefer_unicode && let Some(glyph) = unicode_glyph() {
+        let encoded_glyph = || match &decoded.selector {
+            GlyphSelector::GlyphName(name) => glyph_name_to_unicode(name.0.as_ref())
+                .and_then(|character| face.glyph_for_char(character)),
+            _ => None,
+        };
+        if prefer_unicode && let Some(glyph) = encoded_glyph().or_else(unicode_glyph) {
             return Some(glyph);
         }
         let code_glyph = || {
