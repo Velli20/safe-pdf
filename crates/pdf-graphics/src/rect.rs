@@ -47,6 +47,18 @@ impl Rect<f32> {
         }
     }
 
+    /// Creates a rectangle of `size` centered on `center`.
+    pub fn centered(center: Point, size: Size) -> Self {
+        let half_width = size.width / 2.0;
+        let half_height = size.height / 2.0;
+        Self {
+            left: center.x - half_width,
+            top: center.y - half_height,
+            right: center.x + half_width,
+            bottom: center.y + half_height,
+        }
+    }
+
     /// Returns a rectangle whose edges are ordered so width and height are non-negative.
     pub fn normalized(&self) -> Self {
         Self {

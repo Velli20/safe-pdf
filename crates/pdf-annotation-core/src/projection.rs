@@ -9,7 +9,6 @@ use crate::{
     models::{Annotation, Revision},
     page_popups::PagePopups,
     pdf_data::AnnotationAction,
-    shapes,
 };
 use pdf_graphics::{point::Point, viewport::PageViewport};
 use pdf_optional_content::OptionalContentState;
@@ -76,7 +75,9 @@ pub(crate) fn project(
         control: field.and_then(|field| annotation.widget_control(field)),
         artwork,
         painted: visible && painted,
-        shapes: shapes::shapes(annotation, &bounds, &style),
+        // Shapes are kept for canvas-painted entries too: the host shows them while the
+        // annotation is dragged away from its painted appearance.
+        shapes: annotation.content.shapes(&bounds),
         style,
     })
 }
