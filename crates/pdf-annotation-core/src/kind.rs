@@ -110,14 +110,9 @@ impl AnnotationKind {
                     }
                     b
                 } else {
-                    let half = v.style.stroke_width() / 2.0;
+                    // The stroke extends half its width beyond the outermost points.
                     let b = v.strokes.bounds().ok_or(ValidationError::InvalidInk)?;
-                    Rect {
-                        left: b.left - half,
-                        top: b.top - half,
-                        right: b.right + half,
-                        bottom: b.bottom + half,
-                    }
+                    b.inset(-v.style.stroke_width() / 2.0)
                 }
             }
         };

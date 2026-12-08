@@ -4,6 +4,7 @@ use crate::{
     point::Point,
     polyline::Polyline,
     rect::Rect,
+    transform::Transform,
 };
 
 /// Quadrilateral with four corners in perimeter order.
@@ -49,6 +50,14 @@ impl Quad<f32> {
     /// Whether every corner is finite.
     pub fn is_finite(&self) -> bool {
         self.corners.iter().all(|corner| corner.is_finite())
+    }
+
+    /// Copy of this quadrilateral with every corner mapped by `transform`.
+    #[must_use]
+    pub fn transformed(&self, transform: &Transform) -> Self {
+        Self {
+            corners: self.corners.map(|corner| transform.map_point(corner)),
+        }
     }
 
     /// Whether the perimeter turns consistently in one direction, so the

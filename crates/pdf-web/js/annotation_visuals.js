@@ -22,7 +22,7 @@ const paintAttributes = paint => ({
 export function drawSvg(entry) {
   const { width: w, height: h } = entry.size;
   const svg = svgElement('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: '100%', 'aria-hidden': 'true' });
-  for (const shape of entry.shapes) {
+  for (const shape of entry.shapes ?? []) {
     const paint = paintAttributes(shape.paint);
     switch (shape.shape) {
       case 'polyline': {

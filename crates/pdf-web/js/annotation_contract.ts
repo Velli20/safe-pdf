@@ -1478,7 +1478,7 @@ fill: Color | null,
  */
 width: number,
 /**
- * Dash lengths; `None` is solid.
+ * Dash lengths, shared by the shapes of one annotation; `None` is solid.
  */
 dash: Array<number> | null,
 /**
@@ -1868,9 +1868,10 @@ artwork: boolean,
  */
 painted: boolean,
 /**
- * Local-unit outlines for markup, ink, and geometric annotations.
+ * Local-unit outlines for markup, ink, and geometric annotations; `None` for kinds
+ * with native presentation.
  */
-shapes: Array<Shape>, };
+shapes: Array<Shape> | null, };
 
 /**
  * Ready-to-assign CSS for one annotation container.

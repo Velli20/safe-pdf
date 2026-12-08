@@ -145,6 +145,18 @@ impl Transform {
         [self.sx, self.ky, self.kx, self.sy, self.tx, self.ty]
     }
 
+    /// Maps a y-down local frame anchored at page point `origin` into page space: local
+    /// `(x, y)` is page `(origin.x + x, origin.y - y)`.
+    pub const fn local_to_page(origin: crate::point::Point) -> Self {
+        Transform::from_row(1.0, 0.0, 0.0, -1.0, origin.x, origin.y)
+    }
+
+    /// The inverse of [`Transform::local_to_page`]: page `(x, y)` is local
+    /// `(x - origin.x, origin.y - y)`.
+    pub const fn page_to_local(origin: crate::point::Point) -> Self {
+        Transform::from_row(1.0, 0.0, 0.0, -1.0, -origin.x, origin.y)
+    }
+
     pub fn from_translate(tx: f32, ty: f32) -> Self {
         Transform::from_row(1.0, 0.0, 0.0, 1.0, tx, ty)
     }

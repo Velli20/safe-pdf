@@ -165,6 +165,7 @@ pub struct AnnotationEntry {
     /// rectangle. The host shows the entry's shapes only while dragging it, since the
     /// canvas keeps the appearance in place until the move commits.
     pub painted: bool,
-    /// Local-unit outlines for markup, ink, and geometric annotations.
-    pub shapes: Vec<Shape>,
+    /// Local-unit outlines for markup, ink, and geometric annotations; `None` for kinds
+    /// with native presentation.
+    pub shapes: Option<Vec<Shape>>,
 }

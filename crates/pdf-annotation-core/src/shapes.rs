@@ -2,14 +2,18 @@
 //!
 //! Shapes use annotation-local top-left units so a host can draw them into the
 //! entry's `size` box without interpreting quads, strokes, or line endings.
+use std::sync::Arc;
+
 use crate::{
     kind::AnnotationKind as Kind,
-    models::{Annotation, Point, Quad},
+    models::{Point, Quad},
     pdf_data::LineEndingStyle,
     style::ResolvedStyle,
-    subtypes::PathAnnotation,
+    subtypes::{BoxAnnotation, PathAnnotation},
 };
-use pdf_graphics::{Translate, color::Color, polyline::Polyline, rect::Rect, transform::Transform};
+use pdf_graphics::{
+    color::Color, polyline::Polyline, rect::Rect, size::Size, transform::Transform,
+};
 use serde::{Deserialize, Serialize};
 
 /// Fill alpha of highlight quadrilaterals.
@@ -30,22 +34,30 @@ pub struct ShapePaint {
     pub fill: Option<Color>,
     /// Outline width in local units.
     pub width: f32,
-    /// Dash lengths; `None` is solid.
-    pub dash: Option<Vec<f32>>,
+    /// Dash lengths, shared by the shapes of one annotation; `None` is solid.
+    pub dash: Option<Arc<[f32]>>,
     /// Round caps and joins instead of the host default.
     pub round: bool,
 }
 
 impl ShapePaint {
-    /// Outline in the style color at [`ResolvedStyle::stroke_width`] with its dash
-    /// pattern, filled with `fill`. The host applies annotation opacity separately.
-    fn outline(style: &ResolvedStyle, fill: Option<Color>) -> Self {
+    /// Unfilled outline in the style color at [`ResolvedStyle::stroke_width`] with its
+    /// dash pattern. The host applies annotation opacity separately.
+    fn outline(style: &ResolvedStyle) -> Self {
         Self {
             stroke: Some(style.color),
-            fill,
+            fill: None,
             width: style.stroke_width(),
-            dash: style.dash.clone(),
+            dash: style.dash.as_deref().map(Arc::from),
             round: false,
+        }
+    }
+
+    /// This paint with its interior filled in `fill`.
+    fn filled(&self, fill: Option<Color>) -> Self {
+        Self {
+            fill,
+            ..self.clone()
         }
     }
 }
@@ -72,147 +84,182 @@ pub enum Shape {
     },
 }
 
-/// Builds the local shapes for `annotation`, or none for kinds with native presentation.
-pub(crate) fn shapes(annotation: &Annotation, bounds: &Rect, style: &ResolvedStyle) -> Vec<Shape> {
-    // Page space to local top-left units: the origin is `(left, bottom)` and y grows towards `top`.
-    let local = Transform::from_row(1.0, 0.0, 0.0, -1.0, -bounds.left, bounds.bottom);
-    let line = ShapePaint::outline(style, None);
-    let background = style.background;
-    match &annotation.content {
-        Kind::Highlight(v) => {
-            let paint = ShapePaint {
+impl Kind {
+    /// The local shapes of this payload placed at page-space `bounds`, or `None` for kinds
+    /// with native presentation. Shape-drawn kinds return `Some`, even with nothing to draw.
+    pub(crate) fn shapes(&self, bounds: &Rect) -> Option<Vec<Shape>> {
+        let local = Transform::page_to_local(Point::new(bounds.left, bounds.bottom));
+        Some(match self {
+            Self::Highlight(v) => QuadMark::Highlight.shapes(&v.quads, &v.style, &local),
+            Self::Underline(v) => QuadMark::Underline.shapes(&v.quads, &v.style, &local),
+            Self::Squiggly(v) => QuadMark::Squiggly.shapes(&v.quads, &v.style, &local),
+            Self::StrikeOut(v) => QuadMark::StrikeOut.shapes(&v.quads, &v.style, &local),
+            Self::Ink(v) => {
+                let paint = ShapePaint {
+                    round: true,
+                    ..ShapePaint::outline(&v.style)
+                };
+                v.strokes
+                    .iter()
+                    .map(|stroke| Shape::Polyline {
+                        path: stroke.transformed(&local),
+                        paint: paint.clone(),
+                    })
+                    .collect()
+            }
+            Self::Circle(v) => vec![Shape::Ellipse {
+                bounds: v.local_outline(),
+                paint: v.paint(),
+            }],
+            Self::Square(v) => vec![Shape::Polyline {
+                path: Polyline::from(&v.local_outline()),
+                paint: v.paint(),
+            }],
+            Self::Line(v) | Self::PolyLine(v) | Self::Polygon(v) => v.shapes(&local),
+            _ => return None,
+        })
+    }
+}
+
+/// How a text-markup kind presents each of its quads, whose corners run top-left,
+/// top-right, bottom-right, bottom-left.
+enum QuadMark {
+    /// Translucent fill of the whole quad.
+    Highlight,
+    /// Line along the bottom edge.
+    Underline,
+    /// Zigzag along the bottom edge.
+    Squiggly,
+    /// Line through the middle.
+    StrikeOut,
+}
+
+impl QuadMark {
+    /// One shape per quad, each in local units with this mark's paint.
+    fn shapes(&self, quads: &[Quad], style: &ResolvedStyle, local: &Transform) -> Vec<Shape> {
+        let paint = self.paint(style);
+        quads
+            .iter()
+            .map(|quad| Shape::Polyline {
+                path: self.outline(&quad.transformed(local)),
+                paint: paint.clone(),
+            })
+            .collect()
+    }
+
+    /// A translucent style-color fill for highlights, else the style outline.
+    fn paint(&self, style: &ResolvedStyle) -> ShapePaint {
+        match self {
+            Self::Highlight => ShapePaint {
                 stroke: None,
                 fill: Some(style.color.with_alpha(HIGHLIGHT_ALPHA)),
                 width: 0.0,
                 dash: None,
                 round: false,
-            };
-            quad_shapes(&v.quads, &local, &paint, |quad| Polyline::from(quad))
+            },
+            Self::Underline | Self::Squiggly | Self::StrikeOut => ShapePaint::outline(style),
         }
-        Kind::Underline(v) => quad_shapes(&v.quads, &local, &line, |q| across(q, 1.0, false)),
-        Kind::Squiggly(v) => quad_shapes(&v.quads, &local, &line, |q| across(q, 1.0, true)),
-        Kind::StrikeOut(v) => quad_shapes(&v.quads, &local, &line, |q| across(q, 0.5, false)),
-        Kind::Ink(v) => {
-            let paint = ShapePaint {
-                round: true,
-                ..line
-            };
-            v.strokes
-                .iter()
-                .map(|stroke| Shape::Polyline {
-                    path: local_path(stroke, &local),
-                    paint: paint.clone(),
-                })
-                .collect()
+    }
+
+    /// The geometry this mark draws for `quad`.
+    fn outline(&self, quad: &Quad) -> Polyline {
+        let [top_left, top_right, bottom_right, bottom_left] = quad.corners;
+        match self {
+            Self::Highlight => Polyline::from(quad),
+            Self::Underline => Polyline::new(vec![bottom_left, bottom_right], false),
+            Self::Squiggly => Polyline::squiggle(bottom_left, bottom_right),
+            Self::StrikeOut => Polyline::new(
+                vec![
+                    top_left.lerp(bottom_left, 0.5),
+                    top_right.lerp(bottom_right, 0.5),
+                ],
+                false,
+            ),
         }
-        Kind::Circle(_) | Kind::Square(_) => {
-            let inset = style.stroke_width() / 2.0;
-            let bounds = Rect {
-                left: inset,
-                top: inset,
-                right: (bounds.width() - inset).max(inset),
-                bottom: (bounds.height() - inset).max(inset),
-            };
-            let paint = ShapePaint::outline(style, background);
-            vec![if matches!(annotation.content, Kind::Circle(_)) {
-                Shape::Ellipse { bounds, paint }
-            } else {
-                Shape::Polyline {
-                    path: Polyline::from(&bounds),
-                    paint,
-                }
-            }]
-        }
-        Kind::Line(v) | Kind::PolyLine(v) | Kind::Polygon(v) => v.shapes(&local, style),
-        _ => Vec::new(),
     }
 }
 
-/// One `paint`ed polyline per quad, built by `outline` in local corner coordinates.
-fn quad_shapes(
-    quads: &[Quad],
-    local: &Transform,
-    paint: &ShapePaint,
-    outline: impl Fn(&Quad) -> Polyline,
-) -> Vec<Shape> {
-    quads
-        .iter()
-        .map(|quad| {
-            let corners = quad.corners.map(|corner| local.map_point(corner));
-            Shape::Polyline {
-                path: outline(&Quad { corners }),
-                paint: paint.clone(),
-            }
-        })
-        .collect()
-}
-
-/// Line across a top-left, top-right, bottom-right, bottom-left quad at `ratio` of the way
-/// from its top edge to its bottom edge, zigzagging when `squiggly`.
-fn across(quad: &Quad, ratio: f32, squiggly: bool) -> Polyline {
-    let [tl, tr, br, bl] = quad.corners;
-    let (a, b) = (tl.lerp(bl, ratio), tr.lerp(br, ratio));
-    if squiggly {
-        Polyline::squiggle(a, b)
-    } else {
-        Polyline::new(vec![a, b], false)
+impl BoxAnnotation {
+    /// The outline rectangle in local units: the box inset by half the stroke width so
+    /// the stroke stays inside, collapsing rather than inverting when the box is thinner
+    /// than the stroke.
+    fn local_outline(&self) -> Rect {
+        let stroke = self.style.stroke_width();
+        let size = self.bounds.size();
+        Rect::new(size.width.max(stroke), size.height.max(stroke)).inset(stroke / 2.0)
     }
-}
 
-/// Copy of `path` in local units.
-fn local_path(path: &Polyline, local: &Transform) -> Polyline {
-    let mut path = path.clone();
-    path.transform(local);
-    path
+    /// Outline in the style color, filled with the interior color.
+    fn paint(&self) -> ShapePaint {
+        ShapePaint::outline(&self.style).filled(self.style.background)
+    }
 }
 
 impl PathAnnotation {
     /// Path outline followed by its endpoint decorations, in local units.
-    fn shapes(&self, local: &Transform, style: &ResolvedStyle) -> Vec<Shape> {
-        let path = local_path(&self.vertices, local);
-        // Each end is oriented by its neighbour, so two vertices suffice for both decorations.
-        let decorations = match (&self.endings, path.points(), path.points()) {
-            (Some([start, end]), [first, second, ..], [.., penultimate, last]) => [
-                start.decoration(*first, *second, style),
-                end.decoration(*last, *penultimate, style),
-            ],
-            _ => [None, None],
-        };
-        let fill = path.is_closed().then_some(style.background).flatten();
+    fn shapes(&self, local: &Transform) -> Vec<Shape> {
+        let outline = ShapePaint::outline(&self.style);
+        let path = self.vertices.transformed(local);
+        let decorations = self.decorations(path.points(), &outline);
+        let fill = path.is_closed().then_some(self.style.background).flatten();
         let mut shapes = Vec::with_capacity(3);
         shapes.push(Shape::Polyline {
-            paint: ShapePaint::outline(style, fill),
+            paint: outline.filled(fill),
             path,
         });
         shapes.extend(decorations.into_iter().flatten());
         shapes
     }
+
+    /// The start and end decorations of the path through `points` in `outline`, or `None`
+    /// without endings or two vertices. Each end is oriented by its neighbour, so two
+    /// vertices suffice for both.
+    fn decorations(
+        &self,
+        points: &[Point],
+        outline: &ShapePaint,
+    ) -> Option<impl Iterator<Item = Shape> + use<>> {
+        let [start, end] = self.endings.as_ref()?;
+        let [first, second] = points.first_chunk::<2>()?;
+        let [penultimate, last] = points.last_chunk::<2>()?;
+        let start = start.decoration(*first, *second, outline);
+        let end = end.decoration(*last, *penultimate, outline);
+        Some(start.into_iter().chain(end))
+    }
 }
 
 impl LineEndingStyle {
-    /// Decoration at `end`, oriented away from `adjacent`, in local units; closed
-    /// decorations are filled with the style color. `None` for styles that draw nothing.
-    fn decoration(&self, end: Point, adjacent: Point, style: &ResolvedStyle) -> Option<Shape> {
-        let size = (style.stroke_width() * DECORATION_STROKE_SCALE).max(MIN_DECORATION_SIZE);
+    /// Decoration at `end`, oriented away from `adjacent`, in local units and sized by the
+    /// width of `outline`; closed decorations are filled with its stroke color. `None` for
+    /// styles that draw nothing.
+    fn decoration(&self, end: Point, adjacent: Point, outline: &ShapePaint) -> Option<Shape> {
+        let size = (outline.width * DECORATION_STROKE_SCALE).max(MIN_DECORATION_SIZE);
+        let paint = |closed: bool| outline.filled(outline.stroke.filter(|_| closed));
+        if matches!(self, Self::Circle) {
+            // Rotation leaves a circle unchanged, so it is only centered on `end`.
+            return Some(Shape::Ellipse {
+                bounds: Rect::centered(end, Size::new(size, size)),
+                paint: paint(true),
+            });
+        }
+        // The outline is laid out with `end` at the origin and the line direction along +x.
+        let mut placement = Transform::from_translate(end.x, end.y);
+        placement.post_rotate((end.y - adjacent.y).atan2(end.x - adjacent.x));
+        let path = self.outline(size)?.transformed(&placement);
+        Some(Shape::Polyline {
+            paint: paint(path.is_closed()),
+            path,
+        })
+    }
+
+    /// The unrotated outline of a `size`-wide decoration ending at the origin and pointing
+    /// along +x; `None` for circles and styles that draw nothing.
+    fn outline(&self, size: f32) -> Option<Polyline> {
         let half = size / 2.0;
-        let paint = |closed: bool| ShapePaint::outline(style, closed.then_some(style.color));
-        let square = Rect {
-            left: -half,
-            top: -half,
-            right: half,
-            bottom: half,
-        };
-        let mut path = match self {
-            Self::Circle => {
-                // Rotation leaves a circle unchanged, so only the translation applies.
-                let mut bounds = square;
-                bounds.translate(end);
-                return Some(Shape::Ellipse {
-                    bounds,
-                    paint: paint(true),
-                });
+        Some(match self {
+            Self::Square => {
+                Polyline::from(&Rect::centered(Point::default(), Size::new(size, size)))
             }
-            Self::Square => Polyline::from(&square),
             Self::Diamond => Polyline::new(
                 vec![
                     Point::new(0.0, -half),
@@ -235,14 +282,7 @@ impl LineEndingStyle {
                 ],
                 matches!(self, Self::ClosedArrow),
             ),
-            Self::None | Self::Unknown(_) => return None,
-        };
-        // Vertices are laid out with `end` at the origin and the line direction along +x.
-        let (sin, cos) = (end.y - adjacent.y).atan2(end.x - adjacent.x).sin_cos();
-        path.transform(&Transform::from_row(cos, sin, -sin, cos, end.x, end.y));
-        Some(Shape::Polyline {
-            paint: paint(path.is_closed()),
-            path,
+            Self::Circle | Self::None | Self::Unknown(_) => return None,
         })
     }
 }

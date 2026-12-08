@@ -40,7 +40,7 @@ impl WebAnnotationEntry {
         let css = WebCss {
             transform: css_matrix(&entry, device_to_css),
             color: css_color(Some(entry.style.color)),
-            background: if painted_on_canvas(&entry) || drawn_from_shapes(&entry.content) {
+            background: if painted_on_canvas(&entry) || entry.shapes.is_some() {
                 css_color(None)
             } else {
                 css_color(entry.style.background)
@@ -49,23 +49,6 @@ impl WebAnnotationEntry {
         };
         Self { entry, css }
     }
-}
-
-/// Kinds whose outline comes from `shapes` rather than a CSS border.
-fn drawn_from_shapes(kind: &Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Ink(_)
-            | Kind::Highlight(_)
-            | Kind::Underline(_)
-            | Kind::Squiggly(_)
-            | Kind::StrikeOut(_)
-            | Kind::Line(_)
-            | Kind::Square(_)
-            | Kind::Circle(_)
-            | Kind::Polygon(_)
-            | Kind::PolyLine(_)
-    )
 }
 
 /// Whether `entry` is painted from its appearance on the page canvas, which already draws
@@ -88,7 +71,7 @@ fn css_border(entry: &AnnotationEntry) -> String {
     if matches!(entry.content, Kind::Link(_))
         || matches!(entry.content, Kind::Widget(_)) && style.border_color.is_none()
         || painted_on_canvas(entry)
-        || drawn_from_shapes(&entry.content)
+        || entry.shapes.is_some()
         || style.border_width <= 0.0
     {
         return String::new();
@@ -191,7 +174,7 @@ mod tests {
             control: None,
             artwork: false,
             painted: false,
-            shapes: Vec::new(),
+            shapes: None,
         };
         let web = WebAnnotationEntry::new(entry, &Transform::identity());
         assert!(web.css.border.is_empty());

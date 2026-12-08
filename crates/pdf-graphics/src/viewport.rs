@@ -127,8 +127,9 @@ impl PageViewport {
     /// coordinates: local `(x, y)` is page `(origin.x + x, origin.y - y)`. Rejects a
     /// nonfinite result.
     pub fn local_frame(&self, origin: Point) -> Result<Transform, ViewportError> {
-        let local_to_page = Transform::from_row(1.0, 0.0, 0.0, -1.0, origin.x, origin.y);
-        let local_to_device = self.page_to_device().post_concatenated(&local_to_page);
+        let local_to_device = self
+            .page_to_device()
+            .post_concatenated(&Transform::local_to_page(origin));
         local_to_device.validate()?;
         Ok(local_to_device)
     }

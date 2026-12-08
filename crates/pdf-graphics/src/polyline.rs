@@ -98,6 +98,18 @@ impl Polyline<f32> {
         }
     }
 
+    /// Copy of this outline with every vertex mapped by `transform`.
+    #[must_use]
+    pub fn transformed(&self, transform: &Transform) -> Self {
+        Self::new(
+            self.points
+                .iter()
+                .map(|&point| transform.map_point(point))
+                .collect(),
+            self.closed,
+        )
+    }
+
     /// Materializes path verbs, adding a closing verb only for nonempty closed geometry.
     pub fn to_pdf_path(&self) -> PdfPath {
         let mut path = PdfPath::default();
