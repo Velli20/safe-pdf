@@ -176,7 +176,10 @@ fn to_skia_image(image: &Image) -> Result<skia_safe::Image, PdfCanvasError> {
     };
 
     let image_info = skia_safe::ImageInfo::new(
-        (width as i32, height as i32),
+        (
+            i32::try_from(width).map_err(SkiaCanvasBackendError::from)?,
+            i32::try_from(height).map_err(SkiaCanvasBackendError::from)?,
+        ),
         color_type,
         skia_safe::AlphaType::Unpremul,
         None,

@@ -414,7 +414,7 @@ impl<'a> Iterator for Words<'a> {
             .0
             .get(spaces..)
             .and_then(|tail| tail.find(|character| character != ' '))
-            .map_or(self.0.len(), |offset| spaces + offset);
+            .map_or(self.0.len(), |offset| spaces.saturating_add(offset));
         let (word, rest) = self.0.split_at_checked(end)?;
         self.0 = rest;
         Some(word)
