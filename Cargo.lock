@@ -2173,7 +2173,6 @@ dependencies = [
 name = "pdf-filter"
 version = "0.1.0"
 dependencies = [
- "bitflags 2.9.1",
  "bytes",
  "criterion",
  "flate2",
