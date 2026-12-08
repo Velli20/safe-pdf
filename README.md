@@ -83,8 +83,7 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-resources`: page resource dictionaries (fonts, XObjects, patterns, graphics states).
 - `pdf-optional-content`: optional content groups and their visibility state.
 - `pdf-annotation-core`: annotation decoding, semantic editing and sidecar persistence, and the
-  backend-neutral annotation layer. See the
-  [annotation architecture guide](crates/pdf-annotation-core/MIGRATION.md).
+  backend-neutral annotation layer.
 
 **Content and rendering**
 
@@ -135,7 +134,7 @@ safe-pdf/
 └── README.md
 ```
 
-The workspace members are `crates/*`, `examples`, and `xtask`.
+The workspace members are `crates/*`, `examples`, `examples/web-canvas`, and `xtask`.
 
 ## Examples And Features
 
@@ -170,7 +169,7 @@ cargo test
 cargo test -p pdf-parser
 cargo test -p pdf-parser -- test_name
 cargo check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt
 cargo build --example skia --features skia
 cargo run --example skia --features skia -- file.pdf
