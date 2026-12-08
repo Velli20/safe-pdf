@@ -14,7 +14,8 @@ pub enum InlineImageDataEnd {
     /// The end-of-data marker of the first filter (`~>` for ASCII85, `>` for ASCIIHex).
     ///
     /// Such data holds whitespace and delimiters, so an `EI` keyword can appear inside
-    /// it; only an `EI` after the marker ends the data.
+    /// it; only an `EI` after the marker ends the data. The data cannot contain the
+    /// marker's first byte, so the marker counts only where that byte first appears.
     Marker(&'static [u8]),
     /// The dictionary does not determine where the data ends.
     Unknown,
@@ -105,14 +106,18 @@ impl PdfParser<'_> {
         self.find_inline_image_data_end_by_scan(scan_start)
     }
 
-    /// Returns the offset just past the first `marker` at or after `data_start`.
+    /// Returns the offset just past `marker` when it starts at the first occurrence of its
+    /// first byte at or after `data_start`.
+    ///
+    /// That byte cannot occur inside the encoded data, so where it first appears the data
+    /// has ended. When the rest of the marker does not follow there, the marker is
+    /// missing; searching further would reach a later image's marker in the same
+    /// content stream.
     fn end_of_data_marker_end(&self, data_start: usize, marker: &[u8]) -> Option<usize> {
-        let offset = self
-            .tokenizer
-            .input
-            .get(data_start..)?
-            .windows(marker.len())
-            .position(|window| window == marker)?;
+        let data = self.tokenizer.input.get(data_start..)?;
+        let first = marker.first()?;
+        let offset = data.iter().position(|byte| byte == first)?;
+        data.get(offset..)?.starts_with(marker).then_some(())?;
         data_start.checked_add(offset)?.checked_add(marker.len())
     }
 
@@ -362,5 +367,16 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Marker(b"~>")).unwrap();
         assert_eq!(data, b"9jqo\r\nEI(^~>\r\n");
         assert_eq!(parser.tokenizer.data(), b" Q");
+    }
+
+    #[test]
+    fn ascii85_inline_image_without_end_of_data_marker_ends_at_its_own_ei() {
+        let mut parser = PdfParser::from(
+            b"/W 1 /H 1 /BPC 8 /CS /G /F /A85 ID 9jqo ~ \nEI Q BI ID 9jqo~>\nEI".as_slice(),
+        );
+
+        let data = parse_inline_image(&mut parser, InlineImageDataEnd::Marker(b"~>")).unwrap();
+        assert_eq!(data, b"9jqo ~ \n");
+        assert_eq!(parser.tokenizer.data(), b" Q BI ID 9jqo~>\nEI");
     }
 }
