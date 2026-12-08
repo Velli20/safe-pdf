@@ -1,3 +1,4 @@
+mod calibri_glyph_order;
 pub mod cff;
 mod cid_metric_runs;
 pub mod cid_vertical_metrics;
