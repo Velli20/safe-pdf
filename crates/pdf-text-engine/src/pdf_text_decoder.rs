@@ -228,7 +228,8 @@ fn advance_type0_input<'a>(
 ///
 /// Encoding names remain borrowed from `encoding`. Widths come from the explicit PDF table when
 /// present and otherwise from its normalized default, and are stated in `glyph_space`. The source
-/// byte is used as Unicode only when no `/ToUnicode` entry exists.
+/// byte is used as Unicode only when no `/ToUnicode` entry exists and the encoding neither names
+/// a standard glyph for it nor names it `.notdef`.
 fn decode_one_byte_font<'a, E>(
     encoding: &'a SimpleEncoding,
     metrics: &PdfMetrics,
@@ -249,6 +250,9 @@ where
 }
 
 /// Converts one byte into its borrowed name selector, Unicode mapping, and PDF advance.
+///
+/// A code the encoding names `.notdef` has no Unicode unless `/ToUnicode` gives one: the
+/// encoding says it draws no character, so its byte is not read as Latin-1.
 fn decode_one_byte_mapping<'a>(
     encoding: &'a SimpleEncoding,
     metrics: &PdfMetrics,
@@ -258,25 +262,24 @@ fn decode_one_byte_mapping<'a>(
 ) -> Result<DecodedGlyph<'a>, TextError> {
     let source = PdfCode::new(u32::from(code), 1)?;
     let width = metrics.explicit.get(u32::from(code));
+    let name = encoding.names.get(&code);
+    let unicode = to_unicode
+        .and_then(|map| map.map(source))
+        .unwrap_or_else(|| match name {
+            Some(GlyphName(name)) if name.as_ref() == b".notdef" => UnicodeSequence::default(),
+            _ => name
+                .and_then(|name| {
+                    pdf_font::glyph_name_to_unicode::glyph_name_to_unicode(name.0.as_ref())
+                })
+                .unwrap_or_else(|| char::from(code))
+                .into(),
+        });
     Ok(DecodedGlyph {
         source_code: source,
-        selector: encoding
-            .names
-            .get(&code)
+        selector: name
             .map(GlyphSelector::GlyphName)
             .unwrap_or(GlyphSelector::Unspecified),
-        unicode: to_unicode
-            .and_then(|map| map.map(source))
-            .or_else(|| {
-                encoding
-                    .names
-                    .get(&code)
-                    .and_then(|name| {
-                        pdf_font::glyph_name_to_unicode::glyph_name_to_unicode(name.0.as_ref())
-                    })
-                    .map(Into::into)
-            })
-            .unwrap_or_else(|| char::from(code).into()),
+        unicode,
         advance: glyph_space.to_text_space(Point::new(width.unwrap_or(metrics.default), 0.0)),
         explicit_width: width.is_some(),
         vertical_origin: Point::default(),
@@ -398,5 +401,26 @@ mod tests {
             type0_selector(&descendant, Cid(3)),
             GlyphSelector::Cid(Cid(3))
         ));
+    }
+
+    #[test]
+    fn code_named_notdef_has_no_unicode() {
+        let encoding = SimpleEncoding {
+            names: [(
+                194,
+                GlyphName(pdf_object_reader::inline_bytes::InlineBytes::from_bytes(
+                    b".notdef",
+                )),
+            )]
+            .into(),
+        };
+        let metrics = PdfMetrics {
+            default: 0.0,
+            explicit: GlyphWidthsMap::default(),
+        };
+        let decoded =
+            decode_one_byte_mapping(&encoding, &metrics, None, GlyphSpace::Thousandths, 194)
+                .unwrap();
+        assert_eq!(decoded.character(), None);
     }
 }
