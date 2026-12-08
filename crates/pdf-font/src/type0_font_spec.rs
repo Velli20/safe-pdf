@@ -2,6 +2,7 @@
 
 use crate::{
     PDF_GLYPH_SPACE_UNITS_PER_EM,
+    calibri_glyph_order::CALIBRI_GLYPHS,
     cid_vertical_metrics::CidVerticalMetrics,
     core_font_glyph_order::CORE_FONT_GLYPH_RUNS,
     error::FontError,
@@ -96,6 +97,11 @@ pub enum CidToUnicode {
     /// Identity CIDFontType2 font naming one of them selects glyphs of that font by index, so
     /// its CIDs follow this order.
     CoreFontGlyphOrder,
+    /// CIDs are glyph indices in Calibri's glyph order.
+    ///
+    /// A non-embedded Identity CIDFontType2 font naming Calibri selects glyphs of that font by
+    /// index. Calibri's order is its own, so only its known indices map to characters.
+    CalibriGlyphOrder,
 }
 
 impl CidToUnicode {
@@ -113,16 +119,27 @@ impl CidToUnicode {
                     }),
                 }
             }
+            Self::CalibriGlyphOrder => {
+                let index = u16::try_from(cid.0).ok()?;
+                CALIBRI_GLYPHS
+                    .binary_search_by_key(&index, |glyph| glyph.index)
+                    .ok()
+                    .and_then(|position| CALIBRI_GLYPHS.get(position))
+                    .map(|glyph| glyph.character)
+            }
         }
     }
 
-    /// The glyph order of the TrueType core font `base_font` names, when that font keeps the
-    /// order the core fonts share; the symbol fonts do not.
-    fn core_font_glyph_order(base_font: &[u8]) -> Option<Self> {
+    /// The known glyph order of the TrueType font `base_font` names: Calibri's own order, or
+    /// the order the core fonts share for a core font that keeps it; the symbol fonts do not.
+    fn glyph_order(base_font: &[u8]) -> Option<Self> {
         let family = base_font
             .rsplit(|byte| *byte == b'+')
             .next()
             .and_then(|name| name.split(|byte| matches!(byte, b',' | b'-')).next());
+        if family == Some(b"Calibri".as_slice()) {
+            return Some(Self::CalibriGlyphOrder);
+        }
         let keeps_order = family == Some(b"Tahoma".as_slice())
             || from_base_font_name(base_font).is_some_and(Standard14Font::has_standard_glyph_order);
         keeps_order.then_some(Self::CoreFontGlyphOrder)
@@ -186,7 +203,7 @@ impl FromPdfObject for CidFontSpec {
         let cid_to_gid: CidToGidMap = entries.lenient(b"CIDToGIDMap").unwrap_or_default();
         let metrics = PdfMetrics::new(Some(declared_default), context.reborrow().decode()?);
         let vertical: CidVerticalMetrics = context.decode()?;
-        // A substituted TrueType core font without its own glyph map is indexed by CID.
+        // A substituted TrueType font without its own glyph map is indexed by CID.
         let indexes_core_font = kind == CidFontKind::Type2
             && program.is_none()
             && matches!(cid_to_gid, CidToGidMap::Identity);
@@ -194,7 +211,7 @@ impl FromPdfObject for CidFontSpec {
             base_font
                 .as_deref()
                 .filter(|_| indexes_core_font)
-                .and_then(CidToUnicode::core_font_glyph_order)
+                .and_then(CidToUnicode::glyph_order)
         });
         Ok(Self {
             kind,
@@ -231,7 +248,9 @@ impl FromPdfObject for Type0FontSpec {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
 mod tests {
+    use super::CidFontSpec;
     use crate::pdf_font_spec::PdfFontSpec;
+    use pdf_cmap::Cid;
     use pdf_object_reader::{
         EmptySource, ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant,
         pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
@@ -276,5 +295,23 @@ mod tests {
         };
         assert!(spec.to_unicode.is_none());
         assert_eq!(spec.descendant.metrics.explicit.get(70), Some(525.0));
+    }
+
+    #[test]
+    fn non_embedded_calibri_maps_cids_through_its_glyph_order() {
+        let descendant = Dictionary::from_entries([
+            (b"Subtype".as_slice(), name(b"CIDFontType2")),
+            (b"BaseFont".as_slice(), name(b"Calibri,Bold")),
+        ]);
+        let spec = ObjectReader::new(EmptySource)
+            .read::<CidFontSpec>(&ObjectVariant::Dictionary(descendant))
+            .expect("the descendant should decode");
+        let map = spec
+            .cid_to_unicode
+            .expect("Calibri has a known glyph order");
+        assert_eq!(map.get(Cid(4)), Some('A'));
+        assert_eq!(map.get(Cid(258)), Some('a'));
+        assert_eq!(map.get(Cid(1013)), Some('9'));
+        assert_eq!(map.get(Cid(2)), None);
     }
 }
