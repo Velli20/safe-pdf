@@ -187,7 +187,9 @@ fn to_skia_image(image: &Image) -> Result<skia_safe::Image, PdfCanvasError> {
 
     let pixel_data = skia_safe::Data::new_copy(&image.data);
 
-    let row_bytes = width * image_info.bytes_per_pixel();
+    let row_bytes = width
+        .checked_mul(image_info.bytes_per_pixel())
+        .ok_or(SkiaCanvasBackendError::RasterImageCreationFailed { width, height })?;
     skia_safe::images::raster_from_data(&image_info, pixel_data, row_bytes)
         .ok_or_else(|| SkiaCanvasBackendError::RasterImageCreationFailed { width, height }.into())
 }
