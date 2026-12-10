@@ -52,8 +52,13 @@ impl Matte {
 
     /// Returns the matte as an 8-bit RGB color in `color_space`, or `None` when it does
     /// not form a color there.
+    ///
+    /// The matte is converted as the image's samples are drawn, so it is unblended from
+    /// colors converted the same way.
     fn rgb(&self, color_space: Option<&ColorSpace>) -> Option<[u8; 3]> {
-        let space = color_space?;
+        let declared = color_space?;
+        let drawn = declared.image_device_equivalent();
+        let space = drawn.as_ref().unwrap_or(declared);
         if self.components.len() != space.num_color_components() {
             return None;
         }

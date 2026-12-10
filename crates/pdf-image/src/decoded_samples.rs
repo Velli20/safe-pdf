@@ -43,12 +43,7 @@ impl DecodedSamples {
     fn decode_samples(raw_data: Bytes, metadata: &ImageMetadata) -> Result<Self, PdfImageError> {
         match &metadata.color_space {
             Some(ColorSpace::Indexed(indexed)) => Self::decode_indexed(raw_data, metadata, indexed),
-            // A CalRGB image draws its samples as RGB; the calibration applies only to
-            // colors painted in the space.
-            Some(ColorSpace::CalRGB(_)) => {
-                Self::decode_direct(raw_data, metadata, SampleFormat::Rgb)
-            }
-            Some(color_space) => match color_space.device_equivalent() {
+            Some(color_space) => match color_space.image_device_equivalent() {
                 Some(device) => {
                     let format = SampleFormat::of_device_components(device.num_color_components())?;
                     Self::decode_direct(raw_data, metadata, format)
@@ -78,7 +73,7 @@ impl DecodedSamples {
             metadata.size.height(),
         )?;
 
-        if alpha.is_none() && color_space.device_equivalent().is_some() {
+        if alpha.is_none() && color_space.image_device_equivalent().is_some() {
             return Ok(Self {
                 format: SampleFormat::of_device_components(components)?,
                 image_data: color.into(),
@@ -129,7 +124,7 @@ impl DecodedSamples {
             .is_some_and(|color_space| color_space.num_color_components() == color.components());
         let drawn_as_samples = metadata.color_space.as_ref().is_none_or(|color_space| {
             matches!(
-                color_space.device_equivalent(),
+                color_space.image_device_equivalent(),
                 Some(ColorSpace::DeviceGray | ColorSpace::DeviceRGB)
             )
         });
