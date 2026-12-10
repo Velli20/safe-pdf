@@ -6,7 +6,6 @@
 //! samples are averaged before their conversion to render-ready pixels, which then only
 //! runs on the reduced image.
 
-use bytes::Bytes;
 use pdf_color_space::color_space::ColorSpace;
 use pdf_filter::image_payload::ImagePayload;
 use pdf_graphics::{Image, PixelFormat, rect::Rect};
@@ -256,8 +255,8 @@ fn rounded_quotient(sum: u64, count: u64) -> u8 {
 /// Decodes an image's samples a band of `factor` rows at a time, reducing each band to one
 /// output row as it goes.
 pub(crate) struct BandDecode<'a> {
-    /// The filtered sample bytes of the whole image.
-    samples: &'a Bytes,
+    /// The filtered samples of the whole image.
+    payload: &'a ImagePayload,
     /// The image's metadata.
     metadata: &'a ImageMetadata,
     /// Side of the averaged blocks, in source pixels.
@@ -267,17 +266,18 @@ pub(crate) struct BandDecode<'a> {
 }
 
 impl<'a> BandDecode<'a> {
-    /// Prepares band decoding of `samples`, or returns `None` when they are shorter than
-    /// the declared rows, which only decoding the whole image interprets.
+    /// Prepares band decoding of `payload`, or returns `None` for a JPEG 2000 codestream
+    /// or samples shorter than the declared rows, which only decoding the whole image
+    /// interprets.
     pub(crate) fn new(
-        samples: &'a Bytes,
+        payload: &'a ImagePayload,
         metadata: &'a ImageMetadata,
         factor: usize,
     ) -> Option<Self> {
-        let row_len = metadata.row_len(samples)?;
+        let row_len = metadata.row_len(payload)?;
         let image_len = row_len.checked_mul(metadata.size.height())?;
-        (row_len > 0 && samples.len() >= image_len).then_some(Self {
-            samples,
+        (row_len > 0 && payload.data().len() >= image_len).then_some(Self {
+            payload,
             metadata,
             factor,
             row_len,
@@ -313,9 +313,17 @@ impl<'a> BandDecode<'a> {
             band_metadata.size = Rect::from_size(width, rows);
             let start = first_row.saturating_mul(self.row_len);
             let band = self
-                .samples
+                .payload
+                .data()
                 .slice(start..start.saturating_add(rows.saturating_mul(self.row_len)));
-            let band = DecodedSamples::decode(ImagePayload::Samples(band), &band_metadata)?;
+            let band = match self.payload {
+                ImagePayload::Dct { color, .. } => ImagePayload::Dct {
+                    samples: band,
+                    color: *color,
+                },
+                _ => ImagePayload::Samples(band),
+            };
+            let band = DecodedSamples::decode(band, &band_metadata)?;
             let band = match PixelLayout::of_format(band.format) {
                 Some(_) => band,
                 None => band.into_rgba(&band_metadata),
@@ -346,35 +354,33 @@ impl<'a> BandDecode<'a> {
 }
 
 impl ImageMetadata {
-    /// Returns the bytes in one packed row of the filtered `samples`.
-    fn row_len(&self, samples: &[u8]) -> Option<usize> {
+    /// Returns the bytes in one packed row of the filtered samples of `payload`, or `None`
+    /// for a JPEG 2000 codestream.
+    fn row_len(&self, payload: &ImagePayload) -> Option<usize> {
         Some(
             self.size
                 .width()
-                .checked_mul(self.samples_per_pixel(samples))?
+                .checked_mul(self.samples_per_pixel(payload)?)?
                 .checked_mul(self.bits_per_component)?
                 .div_ceil(8),
         )
     }
 
-    /// Returns how many samples make up one pixel of the filtered `samples`.
+    /// Returns how many samples make up one pixel of `payload`, or `None` for a JPEG 2000
+    /// codestream.
     ///
-    /// A DCT decoder may already have converted colour, so its output length decides
-    /// the count when it matches a whole number of components per pixel.
-    fn samples_per_pixel(&self, samples: &[u8]) -> usize {
-        let has_dct_filter = self
-            .filters
-            .as_ref()
-            .is_some_and(|filters| filters.has_dct_filter());
-        let pixels = self.pixel_count();
-        let decoded_dct_components = [1, 3, 4]
-            .into_iter()
-            .find(|components| samples.len() == pixels.saturating_mul(*components))
-            .filter(|_| has_dct_filter && self.bits_per_component == 8);
-        match (decoded_dct_components, &self.color_space) {
-            (Some(components), _) => components,
-            (None, Some(ColorSpace::Indexed(_)) | None) => 1,
-            (None, Some(color_space)) => color_space.num_color_components(),
+    /// A DCT decoder delivers 8-bit samples in the colour it decoded to.
+    fn samples_per_pixel(&self, payload: &ImagePayload) -> Option<usize> {
+        let declared = match &self.color_space {
+            Some(ColorSpace::Indexed(_)) | None => 1,
+            Some(color_space) => color_space.num_color_components(),
+        };
+        match payload {
+            ImagePayload::Dct { color, .. } if self.bits_per_component == 8 => {
+                Some(color.components())
+            }
+            ImagePayload::Samples(_) | ImagePayload::Dct { .. } => Some(declared),
+            ImagePayload::Jpx(_) => None,
         }
     }
 }

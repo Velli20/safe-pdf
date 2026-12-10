@@ -1,5 +1,6 @@
 //! The pixel layouts decoded image samples come in.
 
+use pdf_filter::image_payload::DctColor;
 use pdf_graphics::color::Color;
 
 use crate::error::PdfImageError;
@@ -18,6 +19,16 @@ pub(crate) enum SampleFormat {
     Cmyk,
     /// Render-ready straight RGBA.
     Rgba,
+}
+
+impl From<DctColor> for SampleFormat {
+    fn from(color: DctColor) -> Self {
+        match color {
+            DctColor::Gray => Self::Gray,
+            DctColor::Rgb => Self::Rgb,
+            DctColor::Cmyk => Self::Cmyk,
+        }
+    }
 }
 
 impl SampleFormat {

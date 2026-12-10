@@ -58,7 +58,9 @@ impl PdfImage {
         let stream = header.into_stream(data);
         let payload = match access.read::<EncodedPayload>(&stream)?.decode()? {
             ImagePayload::Jpx(_) => return Err(PdfImageError::InlineJpxFilter),
-            samples @ ImagePayload::Samples(_) => EncodedPayload::from(samples),
+            samples @ (ImagePayload::Samples(_) | ImagePayload::Dct { .. }) => {
+                EncodedPayload::from(samples)
+            }
         };
         Ok(match color_space {
             Some(name) => InlineImage::ResourceColorSpace {
