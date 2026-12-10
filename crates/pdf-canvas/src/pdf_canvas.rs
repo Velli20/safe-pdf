@@ -41,6 +41,8 @@ pub struct PdfCanvas<'a, B: CanvasBackend> {
     ///
     /// The mark applies even when `W`/`W*` comes before the path is built. If that
     /// operator ends no path, the mark is dropped and the clipping path stays unchanged.
+    /// A mark belongs to the content stream that set it: a nested stream starts without
+    /// one, and a mark it leaves unused is dropped when it ends.
     pub(crate) pending_clip: Option<PathFillType>,
     /// Glyph outlines, in device space, accumulated by clip-mode text (modes 4–7) and
     /// applied as a clip when the text object ends (`ET`).
@@ -99,6 +101,8 @@ struct ContentStreamFrame {
     /// A Type 3 glyph procedure runs inside the caller's text object; its own text
     /// objects must neither clear nor apply the caller's pending text clip.
     outer_text_clip: Option<PdfPath>,
+    /// The caller's `W`/`W*` clip mark, which only a path the caller ends may use.
+    outer_pending_clip: Option<PathFillType>,
     /// The caller's marked-content nesting; `None` when nothing can be hidden.
     marked_content: Option<MarkedContentScope>,
 }
@@ -564,6 +568,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
                 self.saved_states.len(),
             ),
             outer_text_clip: self.pending_text_clip.take(),
+            outer_pending_clip: self.pending_clip.take(),
             marked_content: self
                 .optional_content
                 .as_mut()
@@ -600,6 +605,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// its admission even when restoring fails.
     fn exit_content_stream(&mut self, frame: ContentStreamFrame) -> Result<(), PdfCanvasError> {
         self.pending_text_clip = frame.outer_text_clip;
+        self.pending_clip = frame.outer_pending_clip;
         self.restore_floor = frame.outer_restore_floor;
         if let (Some(filter), Some(scope)) = (&mut self.optional_content, frame.marked_content) {
             filter.exit_stream(scope);
@@ -760,6 +766,42 @@ mod tests {
         }
 
         assert!(canvas.state.clip_path.is_some());
+    }
+
+    #[test]
+    /// Verifies that a `W` a nested stream leaves without a path does not clip the
+    /// caller's next painted path.
+    fn clip_mark_left_by_nested_stream_does_not_clip_caller() {
+        use pdf_content_stream::ContentStream;
+        use pdf_content_stream_operators::variants::PdfOperatorVariant;
+
+        let page = page();
+        let mut backend = RecordingCanvas::new(100.0, 100.0);
+        let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
+            .expect("canvas should build");
+
+        let form = ContentStream {
+            operators: vec![PdfOperatorVariant::ClipNonZero],
+        };
+        canvas
+            .render_content_stream(&form, None, None, None)
+            .expect("nested stream should render");
+        let operators = [
+            PdfOperatorVariant::Rectangle {
+                x: 10.0,
+                y: 10.0,
+                width: 50.0,
+                height: 50.0,
+            },
+            PdfOperatorVariant::FillPathNonZero,
+        ];
+        for operator in &operators {
+            canvas
+                .apply_operator(operator)
+                .expect("operator should apply");
+        }
+
+        assert!(canvas.state.clip_path.is_none());
     }
 
     #[test]
