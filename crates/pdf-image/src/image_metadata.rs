@@ -1,7 +1,8 @@
+use bytes::Bytes;
 use pdf_color_space::color_space::ColorSpace;
 use pdf_decode::DecodeMap;
 use pdf_filter::filter::Filters;
-use pdf_graphics::rect::Rect;
+use pdf_graphics::{Image, PixelFormat, rect::Rect};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_error::ObjectError,
 };
@@ -187,6 +188,18 @@ impl ImageMetadata {
     /// Returns the number of pixels the image declares.
     pub(crate) fn pixel_count(&self) -> usize {
         self.size.width().saturating_mul(self.size.height())
+    }
+
+    /// Returns the render-ready image of `data`, pixels of `pixel_format` at this image's
+    /// size and smoothing.
+    pub(crate) fn image(&self, data: Bytes, pixel_format: PixelFormat) -> Image {
+        Image {
+            data,
+            width: self.size.width(),
+            height: self.size.height(),
+            pixel_format,
+            interpolate: self.interpolate,
+        }
     }
 }
 

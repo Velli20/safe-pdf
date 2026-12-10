@@ -8,12 +8,14 @@
 
 use bytes::Bytes;
 use pdf_color_space::color_space::ColorSpace;
+use pdf_filter::image_payload::ImagePayload;
 use pdf_graphics::{Image, PixelFormat, rect::Rect};
 
 use crate::decoded_samples::DecodedSamples;
 use crate::error::{ImageRasterError, PdfImageError};
 use crate::image_metadata::ImageMetadata;
 use crate::raster;
+use crate::sample_format::SampleFormat;
 
 /// Limits on the pixels an image is held at once decoded.
 pub(crate) struct PixelBudget {
@@ -51,23 +53,29 @@ enum PixelLayout {
 }
 
 impl PixelLayout {
-    /// Returns the layout of decoded samples, or `None` for components that must be
+    /// Returns the layout of samples in `format`, or `None` for CMYK, whose inks must be
     /// converted to RGBA before they can be averaged.
-    fn of_samples(samples: &DecodedSamples) -> Option<Self> {
-        match (samples.is_rgba, samples.num_color_components) {
-            (true, _) => Some(Self::Rgba),
-            (false, 1) => Some(Self::Gray),
-            (false, 3) => Some(Self::Rgb),
-            _ => None,
+    fn of_format(format: SampleFormat) -> Option<Self> {
+        match format {
+            SampleFormat::Gray => Some(Self::Gray),
+            SampleFormat::Rgb => Some(Self::Rgb),
+            SampleFormat::Rgba => Some(Self::Rgba),
+            SampleFormat::Cmyk => None,
         }
     }
 
     /// Returns the bytes in one pixel.
     fn bytes_per_pixel(self) -> usize {
-        match self {
-            Self::Gray => 1,
-            Self::Rgb => 3,
-            Self::Rgba => 4,
+        SampleFormat::from(self).bytes_per_pixel()
+    }
+}
+
+impl From<PixelLayout> for SampleFormat {
+    fn from(layout: PixelLayout) -> Self {
+        match layout {
+            PixelLayout::Gray => Self::Gray,
+            PixelLayout::Rgb => Self::Rgb,
+            PixelLayout::Rgba => Self::Rgba,
         }
     }
 }
@@ -286,20 +294,16 @@ impl<'a> BandDecode<'a> {
         metadata
     }
 
-    /// Decodes each band with `decode` and reduces it into samples of the reduced image.
+    /// Decodes each band and reduces it into samples of the reduced image.
     ///
-    /// `decode` turns a band's filtered samples into decoded samples, given metadata whose
-    /// height is the band's. It must convert components other than gray and RGB to RGBA,
-    /// since only those average independently of their colour space.
+    /// Gray, RGB and RGBA samples are averaged as they are; CMYK is converted to RGBA
+    /// first, since its inks do not average independently of their colour space.
     ///
     /// # Errors
     ///
-    /// Returns errors from `decode`, an error for components it left unconverted, or a
-    /// resource-limit error if the reduced samples cannot be allocated.
-    pub(crate) fn decode(
-        &self,
-        mut decode: impl FnMut(Bytes, &ImageMetadata) -> Result<DecodedSamples, PdfImageError>,
-    ) -> Result<DecodedSamples, PdfImageError> {
+    /// Returns errors from decoding a band, or a resource-limit error if the reduced
+    /// samples cannot be allocated.
+    pub(crate) fn decode(&self) -> Result<DecodedSamples, PdfImageError> {
         let (width, height) = (self.metadata.size.width(), self.metadata.size.height());
         let output_height = height.div_ceil(self.factor);
         let mut band_metadata = self.metadata.clone();
@@ -311,14 +315,18 @@ impl<'a> BandDecode<'a> {
             let band = self
                 .samples
                 .slice(start..start.saturating_add(rows.saturating_mul(self.row_len)));
-            let band = decode(band, &band_metadata)?;
+            let band = DecodedSamples::decode(ImagePayload::Samples(band), &band_metadata)?;
+            let band = match PixelLayout::of_format(band.format) {
+                Some(_) => band,
+                None => band.into_rgba(&band_metadata),
+            };
             let (reduction, data) = match &mut output {
                 Some(output) => output,
                 None => {
                     let reduction = BoxReduction {
                         factor: self.factor,
                         source_width: width,
-                        layout: PixelLayout::of_samples(&band)
+                        layout: PixelLayout::of_format(band.format)
                             .ok_or(PdfImageError::InvalidColorComponentCount)?,
                     };
                     let data = reduction.buffer(output_height)?;
@@ -331,9 +339,8 @@ impl<'a> BandDecode<'a> {
             ImageRasterError::InvalidInput("image dimensions"),
         ))?;
         Ok(DecodedSamples {
-            num_color_components: reduction.layout.bytes_per_pixel(),
+            format: reduction.layout.into(),
             image_data: data.into(),
-            is_rgba: reduction.layout == PixelLayout::Rgba,
         })
     }
 }

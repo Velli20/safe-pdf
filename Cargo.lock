@@ -2230,7 +2230,6 @@ name = "pdf-graphics"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "criterion",
  "num-derive",
  "num-traits",
  "serde",
@@ -2285,6 +2284,7 @@ name = "pdf-image"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "criterion",
  "num-traits",
  "pdf-color-space",
  "pdf-decode",

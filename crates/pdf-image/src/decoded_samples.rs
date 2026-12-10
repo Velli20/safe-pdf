@@ -7,18 +7,20 @@ use pdf_decode::{
 };
 use pdf_filter::image_payload::ImagePayload;
 
+use pdf_graphics::{Image, PixelFormat};
+
 use crate::error::PdfImageError;
 use crate::image_metadata::ImageMetadata;
 use crate::jpx_image::{JpxDisplay, JpxImage};
 use crate::raster;
+use crate::sample_format::SampleFormat;
 
 /// Stores decoded sample bytes before the final pixel format conversion.
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedSamples {
-    pub(crate) num_color_components: usize,
+    /// How the bytes of `image_data` make up pixels.
+    pub(crate) format: SampleFormat,
     pub(crate) image_data: Bytes,
-    /// Whether `image_data` is already render-ready RGBA rather than source components.
-    pub(crate) is_rgba: bool,
 }
 
 impl DecodedSamples {
@@ -46,16 +48,17 @@ impl DecodedSamples {
             Some(ColorSpace::Indexed(indexed)) => Self::decode_indexed(raw_data, metadata, indexed),
             // A CalRGB image draws its samples as RGB; the calibration applies only to
             // colors painted in the space.
-            Some(cal_rgb @ ColorSpace::CalRGB(_)) => {
-                Self::decode_direct(raw_data, metadata, cal_rgb.num_color_components())
+            Some(ColorSpace::CalRGB(_)) => {
+                Self::decode_direct(raw_data, metadata, SampleFormat::Rgb)
             }
             Some(color_space) => match color_space.device_equivalent() {
                 Some(device) => {
-                    Self::decode_direct(raw_data, metadata, device.num_color_components())
+                    let format = SampleFormat::of_device_components(device.num_color_components())?;
+                    Self::decode_direct(raw_data, metadata, format)
                 }
                 None => Self::decode_direct_rgba(raw_data, metadata, color_space),
             },
-            None => Self::decode_direct(raw_data, metadata, 1),
+            None => Self::decode_direct(raw_data, metadata, SampleFormat::Gray),
         }
     }
 
@@ -80,9 +83,8 @@ impl DecodedSamples {
 
         if alpha.is_none() && color_space.device_equivalent().is_some() {
             return Ok(Self {
-                num_color_components: components,
+                format: SampleFormat::of_device_components(components)?,
                 image_data: color.into(),
-                is_rgba: false,
             });
         }
 
@@ -91,21 +93,16 @@ impl DecodedSamples {
             SampleConversion::new(&color_space, None).to_rgba(&color, u8::MAX, alpha.as_deref())?;
 
         Ok(Self {
-            num_color_components: 4,
+            format: SampleFormat::Rgba,
             image_data: image_data.into(),
-            is_rgba: true,
         })
     }
 
     /// Ensures the decoded component stream is large enough for the declared dimensions.
     fn validate(&self, metadata: &ImageMetadata) -> Result<(), PdfImageError> {
-        if self.num_color_components == 0 {
-            return Err(PdfImageError::InvalidColorComponentCount);
-        }
-
         let expected_bytes = metadata
             .pixel_count()
-            .saturating_mul(self.num_color_components);
+            .saturating_mul(self.format.bytes_per_pixel());
         if self.image_data.len() < expected_bytes {
             return Err(PdfImageError::TruncatedImageData {
                 expected_bytes,
@@ -165,9 +162,8 @@ impl DecodedSamples {
         };
 
         Some(Self {
-            num_color_components,
+            format: SampleFormat::of_device_components(num_color_components).ok()?,
             image_data,
-            is_rgba: false,
         })
     }
 
@@ -197,13 +193,16 @@ impl DecodedSamples {
                 .into(),
             None => sample_codes,
         };
-        let image_data =
-            expand_indexed_values(&indices, &palette.entries, indexed.hival, palette.entry_len)?;
+        let image_data = expand_indexed_values(
+            &indices,
+            &palette.entries,
+            indexed.hival,
+            palette.format.bytes_per_pixel(),
+        )?;
 
         Ok(Self {
-            num_color_components: palette.entry_len,
+            format: palette.format,
             image_data: image_data.into(),
-            is_rgba: palette.is_rgba,
         })
     }
 
@@ -211,21 +210,19 @@ impl DecodedSamples {
     fn decode_direct(
         raw_data: Bytes,
         metadata: &ImageMetadata,
-        num_color_components: usize,
+        format: SampleFormat,
     ) -> Result<Self, PdfImageError> {
         let sample_codes =
-            Self::decode_image_sample_codes(raw_data, num_color_components, metadata)?;
-        let sample_max = metadata.sample_max();
+            Self::decode_image_sample_codes(raw_data, format.bytes_per_pixel(), metadata)?;
 
         Ok(Self {
-            num_color_components,
+            format,
             image_data: Self::apply_decode(
                 sample_codes,
                 metadata.decode.as_ref(),
-                sample_max,
+                metadata.sample_max(),
                 metadata.image_mask,
             ),
-            is_rgba: false,
         })
     }
 
@@ -245,9 +242,8 @@ impl DecodedSamples {
         )?;
 
         Ok(Self {
-            num_color_components: 4,
+            format: SampleFormat::Rgba,
             image_data: image_data.into(),
-            is_rgba: true,
         })
     }
 
@@ -272,9 +268,10 @@ impl DecodedSamples {
             true => Cow::Owned(decode.complemented()),
             false => decode,
         };
-        decode
-            .apply_to_bytes(sample_codes.as_ref(), sample_max, u8::MAX)
-            .into()
+        // Freshly decoded samples are not shared, so this maps their buffer without a copy.
+        let mut decoded = BytesMut::from(sample_codes);
+        decode.apply_in_place(&mut decoded, sample_max, u8::MAX);
+        decoded.freeze()
     }
 
     fn decode_image_sample_codes(
@@ -308,14 +305,74 @@ impl DecodedSamples {
     }
 }
 
+impl DecodedSamples {
+    /// Builds the render-ready image of these samples, combined with `soft_mask`, which
+    /// must have the image's size.
+    pub(crate) fn into_image(self, soft_mask: Option<&Image>, metadata: &ImageMetadata) -> Image {
+        let Some(mask) = soft_mask else {
+            return self.into_unmasked_image(metadata);
+        };
+        let mut rgba = self.into_rgba_pixels(metadata);
+        for ([_, _, _, alpha], coverage) in rgba
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(mask.rgba_pixels().map(raster::soft_mask_coverage))
+        {
+            *alpha = raster::multiply_alpha(*alpha, coverage);
+        }
+        metadata.image(rgba.into(), PixelFormat::RGBA8888)
+    }
+
+    /// Returns the samples as render-ready RGBA.
+    pub(crate) fn into_rgba(self, metadata: &ImageMetadata) -> Self {
+        Self {
+            image_data: self.into_rgba_pixels(metadata).into(),
+            format: SampleFormat::Rgba,
+        }
+    }
+
+    /// Builds the image of these samples alone, keeping their buffer when it is
+    /// render-ready as it is.
+    fn into_unmasked_image(self, metadata: &ImageMetadata) -> Image {
+        let rgba_len = metadata.pixel_count().saturating_mul(4);
+        let pixel_format = match self.format {
+            // An image mask's samples are coverage, painted later in the fill color.
+            SampleFormat::Gray if metadata.image_mask => PixelFormat::Alpha8,
+            SampleFormat::Gray => PixelFormat::Gray8,
+            SampleFormat::Rgba if self.image_data.len() <= rgba_len => PixelFormat::RGBA8888,
+            SampleFormat::Rgb | SampleFormat::Cmyk | SampleFormat::Rgba => {
+                return metadata.image(
+                    self.into_rgba_pixels(metadata).into(),
+                    PixelFormat::RGBA8888,
+                );
+            }
+        };
+        metadata.image(self.image_data, pixel_format)
+    }
+
+    /// Converts the samples into straight RGBA pixels, no more than the image declares.
+    fn into_rgba_pixels(self, metadata: &ImageMetadata) -> Vec<u8> {
+        let pixels = metadata.pixel_count();
+        match self.format {
+            SampleFormat::Rgba => {
+                // Freshly decoded samples are not shared, so this takes over their buffer
+                // without a copy.
+                let mut rgba = Vec::from(self.image_data);
+                rgba.truncate(pixels.saturating_mul(4));
+                rgba
+            }
+            format => format.to_rgba(&self.image_data, pixels),
+        }
+    }
+}
+
 /// An Indexed space's palette, as the bytes each index expands to.
 struct Palette<'a> {
-    /// The entries, `entry_len` bytes each, in index order.
+    /// The entries, one pixel of `format` each, in index order.
     entries: Cow<'a, [u8]>,
-    /// Bytes in one entry.
-    entry_len: usize,
-    /// Whether the entries are render-ready RGBA rather than base components.
-    is_rgba: bool,
+    /// The format of each entry: the base's device components, or render-ready RGBA.
+    format: SampleFormat,
 }
 
 impl<'a> Palette<'a> {
@@ -328,8 +385,7 @@ impl<'a> Palette<'a> {
         if let Some(base) = indexed.base.device_equivalent() {
             return Ok(Self {
                 entries: Cow::Borrowed(&indexed.lookup),
-                entry_len: base.num_color_components(),
-                is_rgba: false,
+                format: SampleFormat::of_device_components(base.num_color_components())?,
             });
         }
         let color_space = ColorSpace::Indexed(Arc::clone(indexed));
@@ -343,8 +399,7 @@ impl<'a> Palette<'a> {
         }
         Ok(Self {
             entries: Cow::Owned(entries),
-            entry_len: 4,
-            is_rgba: true,
+            format: SampleFormat::Rgba,
         })
     }
 }
@@ -459,8 +514,8 @@ mod tests {
         assert_eq!(decoded.as_ptr(), samples.as_ptr());
     }
 
-    #[test]
-    fn decode_direct_preserves_shared_identity_samples() {
+    /// Reads the metadata of an 8-bit DeviceGray image of `width` × `height` pixels.
+    fn metadata(width: i64, height: i64) -> ImageMetadata {
         let dictionary = Dictionary::from_iter(BTreeMap::from([
             (Vec::from(b"BitsPerComponent"), ObjectVariant::Integer(8)),
             (
@@ -470,17 +525,116 @@ mod tests {
                     pdf_object_reader::string_kind::StringKind::Name,
                 ),
             ),
-            (Vec::from(b"Height"), ObjectVariant::Integer(1)),
-            (Vec::from(b"Width"), ObjectVariant::Integer(2)),
+            (Vec::from(b"Height"), ObjectVariant::Integer(height)),
+            (Vec::from(b"Width"), ObjectVariant::Integer(width)),
         ]));
-        let metadata = pdf_object_reader::ObjectReader::new(EmptySource)
+        pdf_object_reader::ObjectReader::new(EmptySource)
             .read::<ImageMetadata>(&ObjectVariant::Dictionary(dictionary))
-            .expect("direct image metadata should be valid");
+            .expect("image metadata should be valid")
+    }
+
+    /// Builds the image of `data` in `format`, `width` × `height` pixels.
+    fn image(
+        data: Vec<u8>,
+        format: SampleFormat,
+        [width, height]: [i64; 2],
+        soft_mask: Option<&Image>,
+    ) -> Image {
+        DecodedSamples {
+            format,
+            image_data: data.into(),
+        }
+        .into_image(soft_mask, &metadata(width, height))
+    }
+
+    /// A one-row gray soft mask of `coverage`.
+    fn gray_mask(coverage: Vec<u8>) -> Image {
+        Image {
+            width: coverage.len(),
+            height: 1,
+            data: coverage.into(),
+            pixel_format: PixelFormat::Gray8,
+            interpolate: false,
+        }
+    }
+
+    #[test]
+    fn decode_direct_preserves_shared_identity_samples() {
         let samples = Bytes::from_static(&[12, 34]);
 
-        let decoded = DecodedSamples::decode_direct(samples.clone(), &metadata, 1)
-            .expect("identity samples should decode");
+        let decoded =
+            DecodedSamples::decode_direct(samples.clone(), &metadata(2, 1), SampleFormat::Gray)
+                .expect("identity samples should decode");
 
         assert_eq!(decoded.image_data.as_ptr(), samples.as_ptr());
+    }
+
+    #[test]
+    fn grayscale_without_soft_mask_reuses_samples() {
+        let data = Bytes::from_static(&[12, 34]);
+        let image = DecodedSamples {
+            format: SampleFormat::Gray,
+            image_data: data.clone(),
+        }
+        .into_image(None, &metadata(2, 1));
+
+        assert_eq!(image.data.as_ptr(), data.as_ptr());
+        assert_eq!(image.pixel_format, PixelFormat::Gray8);
+    }
+
+    #[test]
+    fn rgb_samples_are_expanded_to_rgba() {
+        let image = image(vec![10, 20, 30], SampleFormat::Rgb, [1, 1], None);
+
+        assert_eq!(image.pixel_format, PixelFormat::RGBA8888);
+        assert_eq!(image.data.as_ref(), &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn cmyk_samples_are_converted_to_rgba() {
+        let image = image(vec![0, 0, 0, 0], SampleFormat::Cmyk, [1, 1], None);
+
+        assert_eq!(image.data.as_ref(), &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn soft_mask_supplies_alpha_samples() {
+        let mask = gray_mask(vec![0x10, 0xE0]);
+        let image = image(vec![0x20, 0xC0], SampleFormat::Gray, [2, 1], Some(&mask));
+
+        assert_eq!(
+            image.data.as_ref(),
+            &[0x20, 0x20, 0x20, 0x10, 0xC0, 0xC0, 0xC0, 0xE0]
+        );
+    }
+
+    #[test]
+    fn short_soft_mask_defaults_remaining_pixels_to_opaque() {
+        let mask = gray_mask(vec![0x10]);
+        let image = image(vec![0x20, 0xC0], SampleFormat::Gray, [2, 1], Some(&mask));
+
+        assert_eq!(
+            image.data.as_ref(),
+            &[0x20, 0x20, 0x20, 0x10, 0xC0, 0xC0, 0xC0, 0xFF]
+        );
+    }
+
+    #[test]
+    fn incomplete_trailing_components_are_ignored() {
+        let image = image(vec![10, 20, 30, 40, 50], SampleFormat::Rgb, [2, 1], None);
+
+        assert_eq!(image.data.as_ref(), &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn conversion_stops_at_the_declared_pixel_count() {
+        let image = image(
+            vec![10, 20, 30, 40, 50, 60],
+            SampleFormat::Rgb,
+            [1, 1],
+            None,
+        );
+
+        assert_eq!(image.data.as_ref(), &[10, 20, 30, 255]);
     }
 }

@@ -8,6 +8,7 @@ mod matte;
 pub mod pdf_image;
 pub mod raster;
 mod reduced_image;
+mod sample_format;
 mod smask_in_data;
 
 pub use error::{ImageRasterError, PdfImageError};

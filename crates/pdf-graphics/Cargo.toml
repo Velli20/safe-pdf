@@ -18,10 +18,3 @@ num-derive = "0.4"
 thiserror = "2.0.12"
 serde = { version = "1", features = ["derive"], optional = true }
 ts-rs = { version = "12", optional = true }
-
-[dev-dependencies]
-criterion = "0.8"
-
-[[bench]]
-name = "image_conversion"
-harness = false
