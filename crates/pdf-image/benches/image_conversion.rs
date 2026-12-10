@@ -52,6 +52,43 @@ fn benchmark_image_conversion(criterion: &mut Criterion) {
         8,
         [0x10, 0x40, 0x80, 0x20].repeat(NUM_PIXELS),
     );
+    let tint = Dictionary::from_iter(BTreeMap::from([
+        (
+            Vec::from(b"C0"),
+            ObjectVariant::Array(vec![ObjectVariant::Integer(0); 4].into()),
+        ),
+        (
+            Vec::from(b"C1"),
+            ObjectVariant::Array(
+                vec![
+                    ObjectVariant::Real(0.1),
+                    ObjectVariant::Real(0.8),
+                    ObjectVariant::Real(0.2),
+                    ObjectVariant::Real(0.0),
+                ]
+                .into(),
+            ),
+        ),
+        (
+            Vec::from(b"Domain"),
+            ObjectVariant::Array(vec![ObjectVariant::Integer(0), ObjectVariant::Integer(1)].into()),
+        ),
+        (Vec::from(b"FunctionType"), ObjectVariant::Integer(2)),
+        (Vec::from(b"N"), ObjectVariant::Integer(1)),
+    ]));
+    let separation = image(
+        ObjectVariant::Array(
+            vec![
+                name(b"Separation"),
+                name(b"Spot"),
+                name(b"DeviceCMYK"),
+                ObjectVariant::Dictionary(tint),
+            ]
+            .into(),
+        ),
+        8,
+        (0..=u8::MAX).cycle().take(NUM_PIXELS).collect(),
+    );
     let indexed = image(
         ObjectVariant::Array(
             vec![
@@ -94,6 +131,7 @@ fn benchmark_image_conversion(criterion: &mut Criterion) {
     bench("rgb", &rgb, None);
     bench("cmyk", &cmyk, None);
     bench("indexed_rgb", &indexed, None);
+    bench("separation", &separation, None);
     group.finish();
 }
 

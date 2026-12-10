@@ -457,16 +457,48 @@ impl<'a> SampleConversion<'a> {
         let components = self.color_space.num_color_components().max(1);
         let pixels = samples.len().checked_div(components).unwrap_or(0);
         let mut image_data = raster::pixel_buffer(pixels, 1, 4)?;
-        let mut pixel = vec![0.0; components];
-        for (index, samples) in samples.chunks_exact(components).enumerate() {
-            self.domain.read(samples, sample_max, &mut pixel);
-            let [red, green, blue, color_alpha] = self.color_space.apply(&pixel)?.to_rgba8();
+        let opacity = |index: usize, [red, green, blue, color_alpha]: [u8; 4]| {
             let opacity = alpha
                 .and_then(|plane| plane.get(index).copied())
                 .unwrap_or(color_alpha);
-            image_data.extend_from_slice(&[red, green, blue, opacity]);
+            [red, green, blue, opacity]
+        };
+        if components == 1 {
+            // A single sample byte has at most 256 values, so each is converted once,
+            // when it first appears.
+            let mut colors = [None::<[u8; 4]>; 256];
+            for (index, &sample) in samples.iter().enumerate() {
+                let color = match colors.get_mut(usize::from(sample)) {
+                    Some(Some(color)) => *color,
+                    slot => {
+                        let color = self.color(&[sample], sample_max, &mut [0.0])?;
+                        if let Some(slot) = slot {
+                            *slot = Some(color);
+                        }
+                        color
+                    }
+                };
+                image_data.extend_from_slice(&opacity(index, color));
+            }
+            return Ok(image_data);
+        }
+        let mut pixel = vec![0.0; components];
+        for (index, samples) in samples.chunks_exact(components).enumerate() {
+            let color = self.color(samples, sample_max, &mut pixel)?;
+            image_data.extend_from_slice(&opacity(index, color));
         }
         Ok(image_data)
+    }
+
+    /// Returns the RGBA color of one pixel's `samples`, reading them into `components`.
+    fn color(
+        &self,
+        samples: &[u8],
+        sample_max: u8,
+        components: &mut [f32],
+    ) -> Result<[u8; 4], PdfImageError> {
+        self.domain.read(samples, sample_max, components);
+        Ok(self.color_space.apply(components)?.to_rgba8())
     }
 }
 
