@@ -342,6 +342,28 @@ mod tests {
     }
 
     #[test]
+    fn non_embedded_arial_unicode_ms_maps_cids_through_the_core_glyph_order() {
+        for font_name in [
+            b"ArialUnicodeMS".as_slice(),
+            b"ArialUnicodeMS,Bold".as_slice(),
+        ] {
+            let descendant = Dictionary::from_entries([
+                (b"Subtype".as_slice(), name(b"CIDFontType2")),
+                (b"BaseFont".as_slice(), name(font_name)),
+            ]);
+            let spec = ObjectReader::new(EmptySource)
+                .read::<CidFontSpec>(&ObjectVariant::Dictionary(descendant))
+                .expect("the descendant should decode");
+            let map = spec
+                .cid_to_unicode
+                .expect("Arial Unicode MS keeps the core font glyph order");
+            assert_eq!(map.get(Cid(36)), Some('A'));
+            assert_eq!(map.get(Cid(44)), Some('I'));
+            assert_eq!(map.get(Cid(68)), Some('a'));
+        }
+    }
+
+    #[test]
     fn calibri_with_cid_to_gid_table_does_not_use_glyph_order() {
         let gid_table = StreamObject::new(7, 0, Dictionary::default(), [0_u8, 42].as_slice());
         let descendant = Dictionary::from_entries([
