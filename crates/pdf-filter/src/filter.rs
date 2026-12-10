@@ -4,7 +4,7 @@ use bytes::Bytes;
 
 use crate::{
     error::FilterError,
-    image_payload::{FilterPipeline, ImagePayload},
+    image_payload::{DctColor, FilterPipeline, ImagePayload},
     jpeg_frame::JpegFrameHeader,
     ycck::YcckSamples,
 };
@@ -102,11 +102,6 @@ impl Filters {
     /// Returns whether the chain contains a JPEG 2000 decoding filter.
     pub fn has_jpx_filter(&self) -> bool {
         self.has_filter(&Filter::JPXDecode)
-    }
-
-    /// Returns whether the chain contains a JPEG decoding filter.
-    pub fn has_dct_filter(&self) -> bool {
-        self.has_filter(&Filter::DCTDecode)
     }
 
     /// Returns whether `/Filter` was written as an array rather than a single name.
@@ -269,7 +264,7 @@ impl Filter {
     pub(crate) fn decode_jpeg_baseline(
         stream_data: &[u8],
         dictionary_height: Option<u16>,
-    ) -> Result<Vec<u8>, FilterError> {
+    ) -> Result<ImagePayload, FilterError> {
         let patched = JpegFrameHeader::find(stream_data).and_then(|header| {
             header
                 .replacement_height(dictionary_height)
@@ -298,19 +293,23 @@ impl Filter {
             Some(colorspace @ (ColorSpace::CMYK | ColorSpace::YCCK)) if four_components => {
                 colorspace
             }
-            Some(
-                colorspace @ (ColorSpace::Luma
-                | ColorSpace::LumaA
-                | ColorSpace::RGB
-                | ColorSpace::RGBA),
-            ) => colorspace,
+            Some(colorspace @ (ColorSpace::Luma | ColorSpace::RGB)) => colorspace,
             _ => ColorSpace::RGB,
+        };
+        let color = match output {
+            ColorSpace::CMYK | ColorSpace::YCCK => DctColor::Cmyk,
+            ColorSpace::Luma => DctColor::Gray,
+            _ => DctColor::Rgb,
         };
         decoder.set_options(options.jpeg_set_out_colorspace(output));
         let samples = decoder.decode().map_err(decompression)?;
-        Ok(match output {
+        let samples = match output {
             ColorSpace::YCCK => YcckSamples(samples).into_cmyk(),
             _ => samples,
+        };
+        Ok(ImagePayload::Dct {
+            samples: samples.into(),
+            color,
         })
     }
 }
@@ -398,7 +397,6 @@ mod tests {
 
         assert!(filters.has_filter(&Filter::ASCII85Decode));
         assert!(filters.has_jpx_filter());
-        assert!(!filters.has_dct_filter());
     }
 
     #[test]

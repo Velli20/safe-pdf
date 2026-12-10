@@ -52,9 +52,11 @@ impl PdfImage {
         // An /SMask takes the place of a color-key /Mask. A JPX codestream's samples are
         // not keyed.
         let key_mask = match (soft_mask, &metadata.color_key, &payload) {
-            (None, Some(key), ImagePayload::Samples(samples)) => {
-                Some(key.coverage(samples, metadata)?)
-            }
+            (
+                None,
+                Some(key),
+                ImagePayload::Samples(samples) | ImagePayload::Dct { samples, .. },
+            ) => Some(key.coverage(samples, metadata)?),
             _ => None,
         };
         let soft_mask = soft_mask.or(key_mask.as_ref());
@@ -86,9 +88,7 @@ fn decode_reduced_image(
     metadata: &ImageMetadata,
     factor: usize,
 ) -> Result<Image, PdfImageError> {
-    if let ImagePayload::Samples(samples) = &payload
-        && let Some(bands) = BandDecode::new(samples, metadata, factor)
-    {
+    if let Some(bands) = BandDecode::new(&payload, metadata, factor) {
         return Ok(bands.decode()?.into_image(None, &bands.reduced_metadata()));
     }
     let decoded_samples = DecodedSamples::decode(payload, metadata)?;
@@ -149,7 +149,27 @@ mod tests {
 
     use pdf_graphics::{Image, PixelFormat};
 
+    use pdf_filter::image_payload::{DctColor, EncodedPayload, ImagePayload};
+
     use crate::{Matte, PdfImage, SoftMask, error::PdfImageError};
+
+    /// Decodes samples a `DCTDecode` filter delivered in `color`, drawn with the image
+    /// dictionary `dictionary`.
+    fn decode_dct(
+        dictionary: Dictionary,
+        samples: Vec<u8>,
+        color: DctColor,
+    ) -> Result<Image, PdfImageError> {
+        PdfImage {
+            metadata: pdf_object_reader::ObjectReader::new(EmptySource)
+                .read(&ObjectVariant::Dictionary(dictionary))?,
+            payload: EncodedPayload::from(ImagePayload::Dct {
+                samples: samples.into(),
+                color,
+            }),
+        }
+        .decode(None)
+    }
 
     /// Reads an image XObject stream and decodes it.
     fn decode(stream: StreamObject, soft_mask: Option<&Image>) -> Result<Image, PdfImageError> {
@@ -730,11 +750,8 @@ mod tests {
             (Vec::from(b"Width"), ObjectVariant::Integer(2)),
         ]));
 
-        let image = decode(
-            StreamObject::new(1, 0, dictionary.clone(), vec![10, 20, 30, 40, 50, 60]),
-            None,
-        )
-        .expect("DCT-decoded RGB bytes should not be validated as CMYK samples");
+        let image = decode_dct(dictionary, vec![10, 20, 30, 40, 50, 60], DctColor::Rgb)
+            .expect("DCT-decoded RGB bytes should not be validated as CMYK samples");
 
         assert_eq!(image.pixel_format, pdf_graphics::PixelFormat::RGBA8888);
         assert_eq!(image.data.as_ref(), &[10, 20, 30, 255, 40, 50, 60, 255]);
@@ -854,11 +871,8 @@ mod tests {
             (Vec::from(b"Width"), ObjectVariant::Integer(2)),
         ]));
 
-        let image = decode(
-            StreamObject::new(1, 0, dictionary.clone(), vec![0xAA, 0x10, 0x20]),
-            None,
-        )
-        .expect("single decoded DCT pixel should expand to the declared image size");
+        let image = decode_dct(dictionary, vec![0xAA, 0x10, 0x20], DctColor::Rgb)
+            .expect("single decoded DCT pixel should expand to the declared image size");
 
         assert_eq!(image.pixel_format, pdf_graphics::PixelFormat::RGBA8888);
         assert_eq!(

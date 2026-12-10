@@ -20,11 +20,6 @@ pub(crate) struct ImageMetadata {
     pub(crate) color_space: Option<ColorSpace>,
     /// Whether the image samples form a stencil mask instead of color values.
     pub(crate) image_mask: bool,
-    /// Filter chain declared by the image dictionary.
-    ///
-    /// The chain is retained after filtering because some decoders, such as DCT and JPX,
-    /// produce samples that require filter-specific handling.
-    pub(crate) filters: Option<Filters>,
     /// Optional mapping from encoded component samples to decoded component values.
     pub(crate) decode: Option<DecodeMap>,
     /// How a JPX image's own opacity channel is used.
@@ -160,7 +155,6 @@ impl ImageMetadata {
                 false => color_space,
             },
             image_mask,
-            filters,
             decode,
             smask_in_data,
             interpolate,
@@ -234,7 +228,6 @@ fn validate_bits_per_component(
 mod tests {
     use std::collections::BTreeMap;
 
-    use pdf_filter::filter::{Filter, Filters};
     use pdf_object_reader::{
         EmptySource, dictionary::Dictionary, object_error::ObjectError,
         object_variant::ObjectVariant,
@@ -277,7 +270,6 @@ mod tests {
         assert_eq!(metadata.bits_per_component, 1);
         assert!(metadata.color_space.is_none());
         assert!(metadata.image_mask);
-        assert!(metadata.filters.is_none());
     }
 
     #[test]
@@ -297,29 +289,6 @@ mod tests {
                 bits_per_component: 8
             }
         ));
-    }
-
-    #[test]
-    fn image_mask_stores_filter_chain() {
-        let dictionary = Dictionary::from_iter(BTreeMap::from([
-            (
-                Vec::from(b"Filter"),
-                pdf_object_reader::pdf_string::PdfString::from(
-                    b"ASCIIHexDecode",
-                    pdf_object_reader::string_kind::StringKind::Name,
-                ),
-            ),
-            (Vec::from(b"Height"), ObjectVariant::Integer(1)),
-            (Vec::from(b"ImageMask"), ObjectVariant::Boolean(true)),
-            (Vec::from(b"Width"), ObjectVariant::Integer(1)),
-        ]));
-
-        let metadata = read(&dictionary).expect("image mask filter should parse");
-
-        assert_eq!(
-            metadata.filters,
-            Some(Filters::from(Filter::ASCIIHexDecode))
-        );
     }
 
     #[test]
@@ -377,38 +346,6 @@ mod tests {
             read(&dictionary).expect("JPX metadata should default missing BitsPerComponent");
 
         assert_eq!(metadata.bits_per_component, 8);
-        assert_eq!(metadata.filters, Some(Filters::from(Filter::JPXDecode)));
-    }
-
-    #[test]
-    fn stores_ordered_filter_chain() {
-        let mut dictionary = direct_dictionary(1, 1, 8);
-        dictionary.insert(
-            b"Filter".to_vec(),
-            ObjectVariant::Array(
-                vec![
-                    pdf_object_reader::pdf_string::PdfString::from(
-                        b"ASCII85Decode",
-                        pdf_object_reader::string_kind::StringKind::Name,
-                    ),
-                    pdf_object_reader::pdf_string::PdfString::from(
-                        b"DCTDecode",
-                        pdf_object_reader::string_kind::StringKind::Name,
-                    ),
-                ]
-                .into(),
-            ),
-        );
-
-        let metadata = read(&dictionary).expect("ordered filter chain should parse");
-
-        assert_eq!(
-            metadata.filters,
-            Some(Filters::from(vec![
-                Filter::ASCII85Decode,
-                Filter::DCTDecode
-            ]))
-        );
     }
 
     #[test]

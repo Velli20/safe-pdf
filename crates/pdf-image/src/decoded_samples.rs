@@ -5,7 +5,7 @@ use pdf_color_space::{color_space::ColorSpace, indexed_color_space::IndexedColor
 use pdf_decode::{
     DecodeMap, DecodeRange, SampleLayout, decode_sample_bytes, expand_indexed_values,
 };
-use pdf_filter::image_payload::ImagePayload;
+use pdf_filter::image_payload::{DctColor, ImagePayload};
 
 use pdf_graphics::{Image, PixelFormat};
 
@@ -32,6 +32,7 @@ impl DecodedSamples {
         let decoded_samples = match payload {
             ImagePayload::Jpx(codestream) => Self::decode_jpx(&codestream, metadata)?,
             ImagePayload::Samples(raw_data) => Self::decode_samples(raw_data, metadata)?,
+            ImagePayload::Dct { samples, color } => Self::decode_dct(samples, color, metadata)?,
         };
 
         decoded_samples.validate(metadata)?;
@@ -40,10 +41,6 @@ impl DecodedSamples {
 
     /// Decodes raw image bytes into component samples based on the configured color space.
     fn decode_samples(raw_data: Bytes, metadata: &ImageMetadata) -> Result<Self, PdfImageError> {
-        if let Some(decoded_samples) = Self::decode_preconverted_dct(&raw_data, metadata) {
-            return Ok(decoded_samples);
-        }
-
         match &metadata.color_space {
             Some(ColorSpace::Indexed(indexed)) => Self::decode_indexed(raw_data, metadata, indexed),
             // A CalRGB image draws its samples as RGB; the calibration applies only to
@@ -113,70 +110,46 @@ impl DecodedSamples {
         Ok(())
     }
 
-    /// Uses DCT decoder output as display samples when the JPEG decoder already converted color.
+    /// Decodes a `DCTDecode` filter's samples, which the JPEG decoder delivered as `color`.
     ///
-    /// Output with the color space's own component count holds that space's components
+    /// Samples with the color space's own component count hold that space's components
     /// as encoded, such as CMYK ink amounts or L*a*b* values. Unless the space draws its
-    /// samples directly as gray or RGB, it is left to the regular path, which applies
-    /// `/Decode` and the color space's conversion. `/Decode` applies to the converted
-    /// samples when their component count matches the color space's, the count the
-    /// decode map was built for.
-    fn decode_preconverted_dct(raw_data: &Bytes, metadata: &ImageMetadata) -> Option<Self> {
-        let has_dct_filter = metadata
-            .filters
-            .as_ref()
-            .is_some_and(|filters| filters.has_dct_filter());
-        if metadata.bits_per_component != 8 || !has_dct_filter {
-            return None;
-        }
-
-        let num_pixels = metadata.pixel_count();
-        let num_color_components = Self::decoded_dct_component_count(raw_data.as_ref(), num_pixels)
-            .or_else(|| Self::decoded_single_pixel_component_count(raw_data.as_ref()))?;
-        let source_components = metadata
+    /// samples directly as gray or RGB, they take the regular path, which applies
+    /// `/Decode` and the color space's conversion. Otherwise they are drawn in `color`,
+    /// with `/Decode` applied when their component count matches the color space's,
+    /// the count the decode map was built for.
+    fn decode_dct(
+        samples: Bytes,
+        color: DctColor,
+        metadata: &ImageMetadata,
+    ) -> Result<Self, PdfImageError> {
+        let matches_space = metadata
             .color_space
             .as_ref()
-            .map(|color_space| color_space.num_color_components());
+            .is_some_and(|color_space| color_space.num_color_components() == color.components());
         let drawn_as_samples = metadata.color_space.as_ref().is_none_or(|color_space| {
             matches!(
                 color_space.device_equivalent(),
                 Some(ColorSpace::DeviceGray | ColorSpace::DeviceRGB)
             )
         });
-        if source_components == Some(num_color_components) && !drawn_as_samples {
-            return None;
+        if metadata.bits_per_component != 8 || (matches_space && !drawn_as_samples) {
+            return Self::decode_samples(samples, metadata);
         }
 
-        let samples: Bytes = match metadata
-            .decode
-            .as_ref()
-            .filter(|_| source_components == Some(num_color_components))
-        {
-            Some(decode) => decode.apply_to_bytes(raw_data, u8::MAX, u8::MAX).into(),
-            None => raw_data.clone(),
+        let format = SampleFormat::from(color);
+        let samples: Bytes = match metadata.decode.as_ref().filter(|_| matches_space) {
+            Some(decode) => decode.apply_to_bytes(&samples, u8::MAX, u8::MAX).into(),
+            None => samples,
         };
-        let image_data = if samples.len() == num_color_components && num_pixels > 1 {
-            samples.repeat(num_pixels).into()
+        let pixels = metadata.pixel_count();
+        // A JPEG of a single pixel stands for an image of one color.
+        let image_data = if samples.len() == format.bytes_per_pixel() && pixels > 1 {
+            samples.repeat(pixels).into()
         } else {
-            samples
+            zero_padded(samples, pixels.saturating_mul(format.bytes_per_pixel()))
         };
-
-        Some(Self {
-            format: SampleFormat::of_device_components(num_color_components).ok()?,
-            image_data,
-        })
-    }
-
-    fn decoded_dct_component_count(raw_data: &[u8], num_pixels: usize) -> Option<usize> {
-        [1, 3, 4]
-            .into_iter()
-            .find(|components| raw_data.len() == num_pixels.saturating_mul(*components))
-    }
-
-    fn decoded_single_pixel_component_count(raw_data: &[u8]) -> Option<usize> {
-        [1, 3, 4]
-            .into_iter()
-            .find(|components| raw_data.len() == *components)
+        Ok(Self { format, image_data })
     }
 
     /// Decodes indexed image samples, applies `/Decode`, and expands palette entries.
@@ -284,17 +257,7 @@ impl DecodedSamples {
             height: metadata.size.height(),
             samples_per_pixel,
         };
-        // A filter that fails partway, or a stream cut short, still draws the rows it
-        // decoded; the samples it lacks are zero. An image with no data at all stays
-        // unreadable.
-        let expected_bytes = layout.byte_len(metadata.bits_per_component);
-        let raw_data = if !raw_data.is_empty() && raw_data.len() < expected_bytes {
-            let mut padded = BytesMut::from(raw_data);
-            padded.resize(expected_bytes, 0);
-            padded.freeze()
-        } else {
-            raw_data
-        };
+        let raw_data = zero_padded(raw_data, layout.byte_len(metadata.bits_per_component));
         let sample_codes =
             decode_sample_bytes(raw_data.as_ref(), metadata.bits_per_component, layout)?;
 
@@ -365,6 +328,20 @@ impl DecodedSamples {
             format => format.to_rgba(&self.image_data, pixels),
         }
     }
+}
+
+/// Extends `data` with zeros to `len` bytes.
+///
+/// A filter that fails partway, or a stream cut short, still draws the rows it decoded;
+/// the samples it lacks are zero. Data that is empty, or already long enough, is
+/// returned as it is, so an image with no data at all stays unreadable.
+fn zero_padded(data: Bytes, len: usize) -> Bytes {
+    if data.is_empty() || data.len() >= len {
+        return data;
+    }
+    let mut padded = BytesMut::from(data);
+    padded.resize(len, 0);
+    padded.freeze()
 }
 
 /// An Indexed space's palette, as the bytes each index expands to.
