@@ -3,8 +3,7 @@ use std::{borrow::Cow, sync::Arc};
 use bytes::{Bytes, BytesMut};
 use pdf_color_space::{color_space::ColorSpace, indexed_color_space::IndexedColorSpace};
 use pdf_decode::{
-    DecodeError, DecodeMap, DecodeRange, SampleLayout, decode_sample_bytes, decode_sample_codes,
-    expand_indexed_values,
+    DecodeMap, DecodeRange, SampleLayout, decode_sample_bytes, expand_indexed_values,
 };
 use pdf_filter::image_payload::ImagePayload;
 
@@ -97,12 +96,8 @@ impl DecodedSamples {
         }
 
         // PDF ignores `/Decode` for a JPX image.
-        let image_data = ComponentDomain::new(&color_space, None).to_rgba(
-            &color,
-            u8::MAX,
-            &color_space,
-            alpha.as_deref(),
-        )?;
+        let image_data =
+            SampleConversion::new(&color_space, None).to_rgba(&color, u8::MAX, alpha.as_deref())?;
 
         Ok(Self {
             num_color_components: 4,
@@ -117,8 +112,9 @@ impl DecodedSamples {
             return Err(PdfImageError::InvalidColorComponentCount);
         }
 
-        let num_pixels = metadata.size.width().saturating_mul(metadata.size.height());
-        let expected_bytes = num_pixels.saturating_mul(self.num_color_components);
+        let expected_bytes = metadata
+            .pixel_count()
+            .saturating_mul(self.num_color_components);
         if self.image_data.len() < expected_bytes {
             return Err(PdfImageError::TruncatedImageData {
                 expected_bytes,
@@ -146,7 +142,7 @@ impl DecodedSamples {
             return None;
         }
 
-        let num_pixels = metadata.size.width().saturating_mul(metadata.size.height());
+        let num_pixels = metadata.pixel_count();
         let num_color_components = Self::decoded_dct_component_count(raw_data.as_ref(), num_pixels)
             .or_else(|| Self::decoded_single_pixel_component_count(raw_data.as_ref()))?;
         let source_components = metadata
@@ -205,7 +201,7 @@ impl DecodedSamples {
         lookup: &Bytes,
     ) -> Result<Self, PdfImageError> {
         let sample_codes = Self::decode_image_sample_codes(raw_data, 1, metadata)?;
-        let sample_max = Self::sample_max(metadata.sample_bits())?;
+        let sample_max = metadata.sample_max();
         let decoded_indices = match metadata.decode.as_ref() {
             Some(decode) => decode.apply_to_indices(&sample_codes, sample_max).into(),
             None => sample_codes,
@@ -232,7 +228,7 @@ impl DecodedSamples {
         indexed: &Arc<IndexedColorSpace>,
     ) -> Result<Self, PdfImageError> {
         let sample_codes = Self::decode_image_sample_codes(raw_data, 1, metadata)?;
-        let sample_max = Self::sample_max(metadata.sample_bits())?;
+        let sample_max = metadata.sample_max();
         let indices = match metadata.decode.as_ref() {
             Some(decode) => decode.apply_to_indices(&sample_codes, sample_max).into(),
             None => sample_codes,
@@ -270,7 +266,7 @@ impl DecodedSamples {
     ) -> Result<Self, PdfImageError> {
         let sample_codes =
             Self::decode_image_sample_codes(raw_data, num_color_components, metadata)?;
-        let sample_max = Self::sample_max(metadata.sample_bits())?;
+        let sample_max = metadata.sample_max();
 
         Ok(Self {
             num_color_components,
@@ -278,7 +274,6 @@ impl DecodedSamples {
                 sample_codes,
                 metadata.decode.as_ref(),
                 sample_max,
-                255,
                 metadata.image_mask,
             ),
             is_rgba: false,
@@ -293,11 +288,10 @@ impl DecodedSamples {
     ) -> Result<Self, PdfImageError> {
         let components = color_space.num_color_components();
         let sample_codes = Self::decode_image_sample_codes(raw_data, components, metadata)?;
-        let sample_max = Self::sample_max(metadata.sample_bits())?;
-        let image_data = ComponentDomain::new(color_space, metadata.decode.as_ref()).to_rgba(
+        let sample_max = metadata.sample_max();
+        let image_data = SampleConversion::new(color_space, metadata.decode.as_ref()).to_rgba(
             &sample_codes,
             sample_max,
-            color_space,
             None,
         )?;
 
@@ -308,48 +302,30 @@ impl DecodedSamples {
         })
     }
 
-    /// Applies an explicit decode map or the implicit PDF identity default.
+    /// Maps samples to bytes through an explicit decode map or the implicit PDF
+    /// identity default.
     ///
     /// An image mask paints where its decoded value is 0, so its samples are
-    /// returned as coverage instead: `output_max` where the mask paints.
+    /// returned as coverage instead, the complement of the decoded value: 255
+    /// where the mask paints.
     fn apply_decode(
         sample_codes: Bytes,
         decode: Option<&DecodeMap>,
         sample_max: u8,
-        output_max: u8,
         image_mask: bool,
     ) -> Bytes {
-        if let Some(decode) = decode {
-            let mut decoded = decode.apply_to_bytes(sample_codes.as_ref(), sample_max, output_max);
-            if image_mask {
-                decoded
-                    .iter_mut()
-                    .for_each(|value| *value = output_max.saturating_sub(*value));
-            }
-            return decoded.into();
-        }
-
-        if sample_max == output_max && !image_mask {
-            return sample_codes;
-        }
-
-        let mut decoded = BytesMut::from(sample_codes);
-        let default_range = if image_mask {
-            DecodeRange::inverted_identity()
-        } else {
-            DecodeRange::identity()
+        let decode = match decode {
+            Some(decode) => Cow::Borrowed(decode),
+            None if sample_max == u8::MAX && !image_mask => return sample_codes,
+            None => Cow::Owned(DecodeMap::from(DecodeRange::identity())),
         };
-        // Map every possible code once rather than every pixel.
-        let mapped: Vec<u8> = (0..=sample_max)
-            .map(|code| default_range.map_byte(code, sample_max, output_max))
-            .collect();
-        for sample in decoded.iter_mut() {
-            *sample = mapped
-                .get(usize::from(*sample))
-                .copied()
-                .unwrap_or_else(|| default_range.map_byte(*sample, sample_max, output_max));
-        }
-        decoded.freeze()
+        let decode = match image_mask {
+            true => Cow::Owned(decode.complemented()),
+            false => decode,
+        };
+        decode
+            .apply_to_bytes(sample_codes.as_ref(), sample_max, u8::MAX)
+            .into()
     }
 
     fn decode_image_sample_codes(
@@ -373,10 +349,6 @@ impl DecodedSamples {
         } else {
             raw_data
         };
-        if metadata.bits_per_component > 8 {
-            return Self::decode_wide_sample_codes(&raw_data, metadata.bits_per_component, layout);
-        }
-
         let sample_codes =
             decode_sample_bytes(raw_data.as_ref(), metadata.bits_per_component, layout)?;
 
@@ -384,35 +356,6 @@ impl DecodedSamples {
             Cow::Borrowed(samples) => raw_data.slice(..samples.len()),
             Cow::Owned(samples) => samples.into(),
         })
-    }
-
-    /// Decodes samples wider than a byte, keeping the most significant byte of each.
-    fn decode_wide_sample_codes(
-        raw_data: &[u8],
-        bits_per_component: usize,
-        layout: SampleLayout,
-    ) -> Result<Bytes, PdfImageError> {
-        let shift = u32::try_from(bits_per_component.saturating_sub(8))
-            .map_err(|_| PdfImageError::UnsupportedImageBitsPerComponent { bits_per_component })?;
-        decode_sample_codes(raw_data, bits_per_component, layout)?
-            .into_iter()
-            .map(|sample| {
-                u8::try_from(sample.checked_shr(shift).unwrap_or(0))
-                    .map_err(|_| PdfImageError::from(DecodeError::InvalidSampleData))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(Bytes::from)
-    }
-
-    /// Returns the maximum encoded sample value for a supported bit depth.
-    fn sample_max(bits_per_component: usize) -> Result<u8, PdfImageError> {
-        match bits_per_component {
-            1 => Ok(1),
-            2 => Ok(3),
-            4 => Ok(15),
-            8 => Ok(255),
-            _ => Err(PdfImageError::UnsupportedImageBitsPerComponent { bits_per_component }),
-        }
     }
 }
 
@@ -442,30 +385,49 @@ impl<'a> ComponentDomain<'a> {
 
     /// Writes the color components of one pixel's samples into `components`.
     fn read(&self, pixel: &[u8], sample_max: u8, components: &mut [f32]) {
-        let denominator = match self {
-            Self::Index => 1.0,
-            _ => f32::from(sample_max.max(1)),
-        };
-        let normalized = |sample: u8| f32::from(sample) / denominator;
+        let fraction = |sample: u8| f32::from(sample) / f32::from(sample_max.max(1));
         match self {
             Self::Decode(decode) => decode.apply_to_f32(pixel, sample_max, components),
             Self::Lab([amin, amax, bmin, bmax]) => {
                 if let ([l, a, b, ..], [cl, ca, cb, ..]) = (pixel, components) {
-                    *cl = normalized(*l) * 100.0;
-                    *ca = amin + normalized(*a) * (amax - amin);
-                    *cb = bmin + normalized(*b) * (bmax - bmin);
+                    *cl = fraction(*l) * 100.0;
+                    *ca = amin + fraction(*a) * (amax - amin);
+                    *cb = bmin + fraction(*b) * (bmax - bmin);
                 }
             }
-            Self::Index | Self::Fraction => {
+            Self::Index => {
                 for (sample, component) in pixel.iter().zip(components.iter_mut()) {
-                    *component = normalized(*sample);
+                    *component = f32::from(*sample);
+                }
+            }
+            Self::Fraction => {
+                for (sample, component) in pixel.iter().zip(components.iter_mut()) {
+                    *component = fraction(*sample);
                 }
             }
         }
     }
+}
 
-    /// Converts interleaved samples through `color_space` into RGBA, one pixel at a time,
-    /// so no intermediate copy of the whole image is held in floating point.
+/// Converts the samples of a non-device color space into RGBA.
+struct SampleConversion<'a> {
+    /// The space the samples' components are colors of.
+    color_space: &'a ColorSpace,
+    /// How each pixel's samples are read as components of `color_space`.
+    domain: ComponentDomain<'a>,
+}
+
+impl<'a> SampleConversion<'a> {
+    /// Converts samples of `color_space`, read through `decode` when the image gives one.
+    fn new(color_space: &'a ColorSpace, decode: Option<&'a DecodeMap>) -> Self {
+        Self {
+            color_space,
+            domain: ComponentDomain::new(color_space, decode),
+        }
+    }
+
+    /// Converts interleaved samples into RGBA, one pixel at a time, so no intermediate
+    /// copy of the whole image is held in floating point.
     ///
     /// Opacity comes from `alpha`, one value per pixel, when it is given, and otherwise
     /// from the color the space produces.
@@ -473,16 +435,15 @@ impl<'a> ComponentDomain<'a> {
         &self,
         samples: &[u8],
         sample_max: u8,
-        color_space: &ColorSpace,
         alpha: Option<&[u8]>,
     ) -> Result<Vec<u8>, PdfImageError> {
-        let components = color_space.num_color_components().max(1);
+        let components = self.color_space.num_color_components().max(1);
         let pixels = samples.len().checked_div(components).unwrap_or(0);
         let mut image_data = raster::pixel_buffer(pixels, 1, 4)?;
         let mut pixel = vec![0.0; components];
         for (index, samples) in samples.chunks_exact(components).enumerate() {
-            self.read(samples, sample_max, &mut pixel);
-            let [red, green, blue, color_alpha] = color_space.apply(&pixel)?.to_rgba8();
+            self.domain.read(samples, sample_max, &mut pixel);
+            let [red, green, blue, color_alpha] = self.color_space.apply(&pixel)?.to_rgba8();
             let opacity = alpha
                 .and_then(|plane| plane.get(index).copied())
                 .unwrap_or(color_alpha);
@@ -503,7 +464,7 @@ mod tests {
     #[test]
     fn apply_decode_preserves_shared_identity_samples() {
         let samples = Bytes::from_static(&[12, 34]);
-        let decoded = DecodedSamples::apply_decode(samples.clone(), None, 255, 255, false);
+        let decoded = DecodedSamples::apply_decode(samples.clone(), None, 255, false);
 
         assert_eq!(decoded.as_ptr(), samples.as_ptr());
     }

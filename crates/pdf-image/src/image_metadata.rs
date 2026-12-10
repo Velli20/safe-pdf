@@ -175,12 +175,18 @@ impl ImageMetadata {
     /// Default bit depth for a JPX image when `/BitsPerComponent` is omitted.
     const DEFAULT_JPX_BITS_PER_COMPONENT: usize = 8;
 
-    /// Returns the bit depth of the samples handed to the display pipeline.
+    /// Returns the largest sample code handed to the display pipeline.
     ///
-    /// Sixteen-bit samples are narrowed to their most significant byte, so they
+    /// Samples wider than a byte are narrowed to their most significant byte, so they
     /// are carried as eight-bit samples.
-    pub(crate) fn sample_bits(&self) -> usize {
-        self.bits_per_component.min(8)
+    pub(crate) fn sample_max(&self) -> u8 {
+        let bits = u32::try_from(self.bits_per_component.min(8)).unwrap_or(8);
+        u8::MAX.checked_shr(8_u32.saturating_sub(bits)).unwrap_or(0)
+    }
+
+    /// Returns the number of pixels the image declares.
+    pub(crate) fn pixel_count(&self) -> usize {
+        self.size.width().saturating_mul(self.size.height())
     }
 }
 

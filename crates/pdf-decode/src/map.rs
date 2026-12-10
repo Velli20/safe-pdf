@@ -8,6 +8,15 @@ pub struct DecodeMap {
     ranges: Vec<DecodeRange>,
 }
 
+/// A map that applies one range to every component.
+impl From<DecodeRange> for DecodeMap {
+    fn from(range: DecodeRange) -> Self {
+        Self {
+            ranges: vec![range],
+        }
+    }
+}
+
 impl DecodeMap {
     /// Builds a decode map from the values of a `/Decode` array.
     ///
@@ -29,6 +38,13 @@ impl DecodeMap {
             .collect::<Result<_, _>>()?;
 
         Ok(Self { ranges })
+    }
+
+    /// Returns the map whose every range is the complement of this map's.
+    pub fn complemented(&self) -> Self {
+        Self {
+            ranges: self.ranges.iter().map(DecodeRange::complement).collect(),
+        }
     }
 
     /// Applies the decode map to packed sample bytes.

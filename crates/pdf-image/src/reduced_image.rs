@@ -359,7 +359,7 @@ impl ImageMetadata {
             .filters
             .as_ref()
             .is_some_and(|filters| filters.has_dct_filter());
-        let pixels = self.size.width().saturating_mul(self.size.height());
+        let pixels = self.pixel_count();
         let decoded_dct_components = [1, 3, 4]
             .into_iter()
             .find(|components| samples.len() == pixels.saturating_mul(*components))
