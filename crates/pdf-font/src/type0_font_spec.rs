@@ -4,7 +4,7 @@ use crate::{
     PDF_GLYPH_SPACE_UNITS_PER_EM,
     calibri_glyph_order::unicode_for_glyph,
     cid_vertical_metrics::CidVerticalMetrics,
-    core_font_glyph_order::CORE_FONT_GLYPH_RUNS,
+    core_font_glyph_order::CoreFontGlyphOrder,
     error::FontError,
     font::{FontSource, GlyphId},
     pdf::{CidSystemInfo, PdfFontDescriptor, PdfMetrics, ToUnicodeMap},
@@ -16,7 +16,6 @@ use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
-use read_fonts::{ps::agl, tables::post::DEFAULT_GLYPH_NAMES};
 use std::sync::Arc;
 
 /// Descendant subtype used by a Type 0 composite font.
@@ -94,13 +93,11 @@ pub struct CidToUnicode(CidToUnicodeSource);
 enum CidToUnicodeSource {
     /// Inverted predefined Unicode CMap of a CJK character collection.
     Collection(&'static PredefinedCidToUnicode),
-    /// CIDs are glyph indices in the glyph order the TrueType core fonts share.
+    /// CIDs are glyph indices in the glyph order of a TrueType core font.
     ///
-    /// Arial, Times New Roman, Courier New, and Tahoma keep the standard Macintosh order for
-    /// their first 258 glyphs and continue with the same glyphs after it. A non-embedded
-    /// Identity CIDFontType2 font naming one of them selects glyphs of that font by index, so
-    /// its CIDs follow this order.
-    CoreFontGlyphOrder,
+    /// A non-embedded Identity CIDFontType2 font naming Arial, Times New Roman, Courier New, or
+    /// Tahoma selects glyphs of that font by index, so its CIDs follow that font's order.
+    CoreFont(CoreFontGlyphOrder),
     /// CIDs are glyph indices in Calibri's glyph order.
     ///
     /// A non-embedded Identity CIDFontType2 font naming Calibri selects glyphs of that font by
@@ -119,15 +116,7 @@ impl CidToUnicode {
     pub fn get(&self, cid: Cid) -> Option<char> {
         match self.0 {
             CidToUnicodeSource::Collection(map) => map.get(cid),
-            CidToUnicodeSource::CoreFontGlyphOrder => {
-                let index = usize::try_from(cid.0).ok()?;
-                match DEFAULT_GLYPH_NAMES.get(index) {
-                    Some(name) => agl::name_to_char(name),
-                    None => CORE_FONT_GLYPH_RUNS.iter().find_map(|(first, glyphs)| {
-                        glyphs.get(index.checked_sub(usize::from(*first))?).copied()
-                    }),
-                }
-            }
+            CidToUnicodeSource::CoreFont(order) => order.unicode(usize::try_from(cid.0).ok()?),
             CidToUnicodeSource::CalibriGlyphOrder => unicode_for_glyph(u16::try_from(cid.0).ok()?),
         }
     }
@@ -154,9 +143,16 @@ impl CidToUnicode {
         {
             return Some(Self(CidToUnicodeSource::CalibriGlyphOrder));
         }
-        let keeps_order = family == Some(b"Tahoma".as_slice())
-            || from_base_font_name(base_font).is_some_and(Standard14Font::has_standard_glyph_order);
-        keeps_order.then_some(Self(CidToUnicodeSource::CoreFontGlyphOrder))
+        if family == Some(b"Tahoma".as_slice()) {
+            return Some(Self(CidToUnicodeSource::CoreFont(
+                CoreFontGlyphOrder::Tahoma,
+            )));
+        }
+        from_base_font_name(base_font)
+            .is_some_and(Standard14Font::has_standard_glyph_order)
+            .then_some(Self(CidToUnicodeSource::CoreFont(
+                CoreFontGlyphOrder::Standard,
+            )))
     }
 }
 
@@ -361,6 +357,29 @@ mod tests {
             assert_eq!(map.get(Cid(44)), Some('I'));
             assert_eq!(map.get(Cid(68)), Some('a'));
         }
+    }
+
+    #[test]
+    fn non_embedded_arial_maps_cyrillic_glyph_indices_but_tahoma_does_not() {
+        let descendant_map = |font_name: &[u8]| {
+            let descendant = Dictionary::from_entries([
+                (b"Subtype".as_slice(), name(b"CIDFontType2")),
+                (b"BaseFont".as_slice(), name(font_name)),
+            ]);
+            ObjectReader::new(EmptySource)
+                .read::<CidFontSpec>(&ObjectVariant::Dictionary(descendant))
+                .expect("the descendant should decode")
+                .cid_to_unicode
+                .expect("core fonts have a known glyph order")
+        };
+        let arial = descendant_map(b"Arial");
+        assert_eq!(arial.get(Cid(312)), Some('\u{2190}'));
+        assert_eq!(arial.get(Cid(570)), Some('\u{0410}'));
+        assert_eq!(arial.get(Cid(597)), Some('\u{042B}'));
+        assert_eq!(arial.get(Cid(493)), None);
+        let tahoma = descendant_map(b"Tahoma");
+        assert_eq!(tahoma.get(Cid(570)), None);
+        assert_eq!(tahoma.get(Cid(672)), Some('\u{05D0}'));
     }
 
     #[test]
