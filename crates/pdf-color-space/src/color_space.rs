@@ -102,6 +102,21 @@ impl ColorSpace {
         }
     }
 
+    /// Returns the device space that draws an image's samples in this space unchanged,
+    /// if there is one.
+    ///
+    /// Calibrated gray and RGB image samples draw as their device counterparts: the
+    /// calibration applies only to colors painted in the space. Every other space draws
+    /// its image samples through its [`Self::device_equivalent`].
+    #[must_use]
+    pub fn image_device_equivalent(&self) -> Option<Self> {
+        match self {
+            Self::CalGray(_) => Some(Self::DeviceGray),
+            Self::CalRGB(_) => Some(Self::DeviceRGB),
+            space => space.device_equivalent(),
+        }
+    }
+
     pub fn apply(&self, components: &[f32]) -> Result<Color, ColorSpaceError> {
         match self {
             ColorSpace::Indexed(indexed) => indexed.apply(components),

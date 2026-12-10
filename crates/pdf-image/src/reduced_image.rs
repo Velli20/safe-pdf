@@ -6,14 +6,15 @@
 //! samples are averaged before their conversion to render-ready pixels, which then only
 //! runs on the reduced image.
 
-use bytes::Bytes;
 use pdf_color_space::color_space::ColorSpace;
+use pdf_filter::image_payload::ImagePayload;
 use pdf_graphics::{Image, PixelFormat, rect::Rect};
 
 use crate::decoded_samples::DecodedSamples;
 use crate::error::{ImageRasterError, PdfImageError};
 use crate::image_metadata::ImageMetadata;
 use crate::raster;
+use crate::sample_format::SampleFormat;
 
 /// Limits on the pixels an image is held at once decoded.
 pub(crate) struct PixelBudget {
@@ -51,23 +52,29 @@ enum PixelLayout {
 }
 
 impl PixelLayout {
-    /// Returns the layout of decoded samples, or `None` for components that must be
+    /// Returns the layout of samples in `format`, or `None` for CMYK, whose inks must be
     /// converted to RGBA before they can be averaged.
-    fn of_samples(samples: &DecodedSamples) -> Option<Self> {
-        match (samples.is_rgba, samples.num_color_components) {
-            (true, _) => Some(Self::Rgba),
-            (false, 1) => Some(Self::Gray),
-            (false, 3) => Some(Self::Rgb),
-            _ => None,
+    fn of_format(format: SampleFormat) -> Option<Self> {
+        match format {
+            SampleFormat::Gray => Some(Self::Gray),
+            SampleFormat::Rgb => Some(Self::Rgb),
+            SampleFormat::Rgba => Some(Self::Rgba),
+            SampleFormat::Cmyk => None,
         }
     }
 
     /// Returns the bytes in one pixel.
     fn bytes_per_pixel(self) -> usize {
-        match self {
-            Self::Gray => 1,
-            Self::Rgb => 3,
-            Self::Rgba => 4,
+        SampleFormat::from(self).bytes_per_pixel()
+    }
+}
+
+impl From<PixelLayout> for SampleFormat {
+    fn from(layout: PixelLayout) -> Self {
+        match layout {
+            PixelLayout::Gray => Self::Gray,
+            PixelLayout::Rgb => Self::Rgb,
+            PixelLayout::Rgba => Self::Rgba,
         }
     }
 }
@@ -248,8 +255,8 @@ fn rounded_quotient(sum: u64, count: u64) -> u8 {
 /// Decodes an image's samples a band of `factor` rows at a time, reducing each band to one
 /// output row as it goes.
 pub(crate) struct BandDecode<'a> {
-    /// The filtered sample bytes of the whole image.
-    samples: &'a Bytes,
+    /// The filtered samples of the whole image.
+    payload: &'a ImagePayload,
     /// The image's metadata.
     metadata: &'a ImageMetadata,
     /// Side of the averaged blocks, in source pixels.
@@ -259,17 +266,18 @@ pub(crate) struct BandDecode<'a> {
 }
 
 impl<'a> BandDecode<'a> {
-    /// Prepares band decoding of `samples`, or returns `None` when they are shorter than
-    /// the declared rows, which only decoding the whole image interprets.
+    /// Prepares band decoding of `payload`, or returns `None` for a JPEG 2000 codestream
+    /// or samples shorter than the declared rows, which only decoding the whole image
+    /// interprets.
     pub(crate) fn new(
-        samples: &'a Bytes,
+        payload: &'a ImagePayload,
         metadata: &'a ImageMetadata,
         factor: usize,
     ) -> Option<Self> {
-        let row_len = metadata.row_len(samples)?;
+        let row_len = metadata.row_len(payload)?;
         let image_len = row_len.checked_mul(metadata.size.height())?;
-        (row_len > 0 && samples.len() >= image_len).then_some(Self {
-            samples,
+        (row_len > 0 && payload.data().len() >= image_len).then_some(Self {
+            payload,
             metadata,
             factor,
             row_len,
@@ -286,20 +294,16 @@ impl<'a> BandDecode<'a> {
         metadata
     }
 
-    /// Decodes each band with `decode` and reduces it into samples of the reduced image.
+    /// Decodes each band and reduces it into samples of the reduced image.
     ///
-    /// `decode` turns a band's filtered samples into decoded samples, given metadata whose
-    /// height is the band's. It must convert components other than gray and RGB to RGBA,
-    /// since only those average independently of their colour space.
+    /// Gray, RGB and RGBA samples are averaged as they are; CMYK is converted to RGBA
+    /// first, since its inks do not average independently of their colour space.
     ///
     /// # Errors
     ///
-    /// Returns errors from `decode`, an error for components it left unconverted, or a
-    /// resource-limit error if the reduced samples cannot be allocated.
-    pub(crate) fn decode(
-        &self,
-        mut decode: impl FnMut(Bytes, &ImageMetadata) -> Result<DecodedSamples, PdfImageError>,
-    ) -> Result<DecodedSamples, PdfImageError> {
+    /// Returns errors from decoding a band, or a resource-limit error if the reduced
+    /// samples cannot be allocated.
+    pub(crate) fn decode(&self) -> Result<DecodedSamples, PdfImageError> {
         let (width, height) = (self.metadata.size.width(), self.metadata.size.height());
         let output_height = height.div_ceil(self.factor);
         let mut band_metadata = self.metadata.clone();
@@ -309,16 +313,28 @@ impl<'a> BandDecode<'a> {
             band_metadata.size = Rect::from_size(width, rows);
             let start = first_row.saturating_mul(self.row_len);
             let band = self
-                .samples
+                .payload
+                .data()
                 .slice(start..start.saturating_add(rows.saturating_mul(self.row_len)));
-            let band = decode(band, &band_metadata)?;
+            let band = match self.payload {
+                ImagePayload::Dct { color, .. } => ImagePayload::Dct {
+                    samples: band,
+                    color: *color,
+                },
+                _ => ImagePayload::Samples(band),
+            };
+            let band = DecodedSamples::decode(band, &band_metadata)?;
+            let band = match PixelLayout::of_format(band.format) {
+                Some(_) => band,
+                None => band.into_rgba(&band_metadata),
+            };
             let (reduction, data) = match &mut output {
                 Some(output) => output,
                 None => {
                     let reduction = BoxReduction {
                         factor: self.factor,
                         source_width: width,
-                        layout: PixelLayout::of_samples(&band)
+                        layout: PixelLayout::of_format(band.format)
                             .ok_or(PdfImageError::InvalidColorComponentCount)?,
                     };
                     let data = reduction.buffer(output_height)?;
@@ -331,43 +347,40 @@ impl<'a> BandDecode<'a> {
             ImageRasterError::InvalidInput("image dimensions"),
         ))?;
         Ok(DecodedSamples {
-            num_color_components: reduction.layout.bytes_per_pixel(),
+            format: reduction.layout.into(),
             image_data: data.into(),
-            is_rgba: reduction.layout == PixelLayout::Rgba,
         })
     }
 }
 
 impl ImageMetadata {
-    /// Returns the bytes in one packed row of the filtered `samples`.
-    fn row_len(&self, samples: &[u8]) -> Option<usize> {
+    /// Returns the bytes in one packed row of the filtered samples of `payload`, or `None`
+    /// for a JPEG 2000 codestream.
+    fn row_len(&self, payload: &ImagePayload) -> Option<usize> {
         Some(
             self.size
                 .width()
-                .checked_mul(self.samples_per_pixel(samples))?
+                .checked_mul(self.samples_per_pixel(payload)?)?
                 .checked_mul(self.bits_per_component)?
                 .div_ceil(8),
         )
     }
 
-    /// Returns how many samples make up one pixel of the filtered `samples`.
+    /// Returns how many samples make up one pixel of `payload`, or `None` for a JPEG 2000
+    /// codestream.
     ///
-    /// A DCT decoder may already have converted colour, so its output length decides
-    /// the count when it matches a whole number of components per pixel.
-    fn samples_per_pixel(&self, samples: &[u8]) -> usize {
-        let has_dct_filter = self
-            .filters
-            .as_ref()
-            .is_some_and(|filters| filters.has_dct_filter());
-        let pixels = self.size.width().saturating_mul(self.size.height());
-        let decoded_dct_components = [1, 3, 4]
-            .into_iter()
-            .find(|components| samples.len() == pixels.saturating_mul(*components))
-            .filter(|_| has_dct_filter && self.bits_per_component == 8);
-        match (decoded_dct_components, &self.color_space) {
-            (Some(components), _) => components,
-            (None, Some(ColorSpace::Indexed(_)) | None) => 1,
-            (None, Some(color_space)) => color_space.num_color_components(),
+    /// A DCT decoder delivers 8-bit samples in the colour it decoded to.
+    fn samples_per_pixel(&self, payload: &ImagePayload) -> Option<usize> {
+        let declared = match &self.color_space {
+            Some(ColorSpace::Indexed(_)) | None => 1,
+            Some(color_space) => color_space.num_color_components(),
+        };
+        match payload {
+            ImagePayload::Dct { color, .. } if self.bits_per_component == 8 => {
+                Some(color.components())
+            }
+            ImagePayload::Samples(_) | ImagePayload::Dct { .. } => Some(declared),
+            ImagePayload::Jpx(_) => None,
         }
     }
 }

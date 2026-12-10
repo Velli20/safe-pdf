@@ -26,9 +26,13 @@ impl DecodeRange {
         Self { min: 0.0, max: 1.0 }
     }
 
-    /// Returns the inverted identity decode range.
-    pub fn inverted_identity() -> Self {
-        Self { min: 1.0, max: 0.0 }
+    /// Returns the range whose every value is one minus this range's value for the
+    /// same sample.
+    pub fn complement(&self) -> Self {
+        Self {
+            min: 1.0 - self.min,
+            max: 1.0 - self.max,
+        }
     }
 
     /// Maps one packed sample byte into the requested output range.

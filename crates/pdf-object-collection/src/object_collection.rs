@@ -58,7 +58,9 @@ impl ObjectCollection {
                 .required::<PdfName>(&stream.dictionary, b"Subtype")
                 .is_ok_and(|subtype| subtype.as_bytes() == b"Image");
             if !is_image
-                && let Ok(ImagePayload::Samples(data)) = loaded.read::<ImagePayload>(&obj)
+                && let Ok(data) = loaded
+                    .read::<ImagePayload>(&obj)
+                    .and_then(|payload| Ok(payload.into_samples()?))
                 && let ObjectVariant::Stream(stream) = &mut obj
             {
                 stream.set_filtered_data(data);

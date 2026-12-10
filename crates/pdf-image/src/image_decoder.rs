@@ -1,4 +1,3 @@
-use bytes::Bytes;
 use pdf_filter::image_payload::ImagePayload;
 use pdf_graphics::Image;
 
@@ -53,9 +52,11 @@ impl PdfImage {
         // An /SMask takes the place of a color-key /Mask. A JPX codestream's samples are
         // not keyed.
         let key_mask = match (soft_mask, &metadata.color_key, &payload) {
-            (None, Some(key), ImagePayload::Samples(samples)) => {
-                Some(key.coverage(samples, metadata)?)
-            }
+            (
+                None,
+                Some(key),
+                ImagePayload::Samples(samples) | ImagePayload::Dct { samples, .. },
+            ) => Some(key.coverage(samples, metadata)?),
             _ => None,
         };
         let soft_mask = soft_mask.or(key_mask.as_ref());
@@ -71,10 +72,9 @@ impl PdfImage {
         let decoded_samples = DecodedSamples::decode(payload, metadata)?;
         match soft_mask {
             Some(mask) if (mask.width, mask.height) != size => {
-                let image = render_ready_image(decoded_samples, None, metadata);
-                apply_resized_soft_mask(&image, mask)
+                apply_resized_soft_mask(&decoded_samples.into_image(None, metadata), mask)
             }
-            _ => Ok(render_ready_image(decoded_samples, soft_mask, metadata)),
+            _ => Ok(decoded_samples.into_image(soft_mask, metadata)),
         }
     }
 }
@@ -88,63 +88,11 @@ fn decode_reduced_image(
     metadata: &ImageMetadata,
     factor: usize,
 ) -> Result<Image, PdfImageError> {
-    if let ImagePayload::Samples(samples) = &payload
-        && let Some(bands) = BandDecode::new(samples, metadata, factor)
-    {
-        let reduced = bands.decode(|band, band_metadata| {
-            let decoded = DecodedSamples::decode(ImagePayload::Samples(band), band_metadata)?;
-            if decoded.is_rgba || matches!(decoded.num_color_components, 1 | 3) {
-                return Ok(decoded);
-            }
-            let image = render_ready_image(decoded, None, band_metadata);
-            Ok(DecodedSamples {
-                num_color_components: 4,
-                image_data: image.data,
-                is_rgba: true,
-            })
-        })?;
-        return Ok(render_ready_image(reduced, None, &bands.reduced_metadata()));
+    if let Some(bands) = BandDecode::new(&payload, metadata, factor) {
+        return Ok(bands.decode()?.into_image(None, &bands.reduced_metadata()));
     }
     let decoded_samples = DecodedSamples::decode(payload, metadata)?;
-    Ok(render_ready_image(decoded_samples, None, metadata).reduced(factor)?)
-}
-
-/// Builds a render image from decoded samples whose soft mask, if any, has the image's size.
-fn render_ready_image(
-    decoded_samples: DecodedSamples,
-    soft_mask: Option<&Image>,
-    metadata: &ImageMetadata,
-) -> Image {
-    let DecodedSamples {
-        num_color_components,
-        image_data,
-        is_rgba,
-    } = decoded_samples;
-    if is_rgba {
-        return image_from_rgba(
-            image_data,
-            metadata.size.width(),
-            metadata.size.height(),
-            soft_mask,
-            metadata.interpolate,
-        );
-    }
-    let image = Image::from_decoded_samples(
-        image_data,
-        metadata.size.width(),
-        metadata.size.height(),
-        num_color_components,
-        soft_mask,
-        metadata.interpolate,
-    );
-    // An image mask's samples are coverage, painted later in the fill color.
-    match metadata.image_mask && image.pixel_format == pdf_graphics::PixelFormat::Gray8 {
-        true => Image {
-            pixel_format: pdf_graphics::PixelFormat::Alpha8,
-            ..image
-        },
-        false => image,
-    }
+    Ok(decoded_samples.into_image(None, metadata).reduced(factor)?)
 }
 
 /// Most pixels an image combined with a soft mask of a different size is
@@ -188,59 +136,6 @@ fn combined_size(image: &Image, mask: &Image) -> (usize, usize) {
     (width.div_ceil(factor), height.div_ceil(factor))
 }
 
-/// Builds a render image from color-space-converted RGBA and combines its alpha with `/SMask`.
-fn image_from_rgba(
-    data: Bytes,
-    width: usize,
-    height: usize,
-    soft_mask: Option<&Image>,
-    interpolate: bool,
-) -> Image {
-    let byte_len = width
-        .saturating_mul(height)
-        .saturating_mul(4)
-        .min(data.len());
-    if soft_mask.is_none() && byte_len == data.len() {
-        return Image {
-            data,
-            width,
-            height,
-            pixel_format: pdf_graphics::PixelFormat::RGBA8888,
-            interpolate,
-        };
-    }
-
-    // Freshly decoded samples are not shared, so this takes over their buffer without a copy.
-    let mut rgba = Vec::from(data);
-    rgba.truncate(byte_len);
-    if let Some(mask) = soft_mask {
-        for ([_, _, _, alpha], mask_alpha) in rgba
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(soft_mask_alphas(mask))
-        {
-            *alpha = raster::multiply_alpha(*alpha, mask_alpha);
-        }
-    }
-    Image {
-        data: rgba.into(),
-        width,
-        height,
-        pixel_format: pdf_graphics::PixelFormat::RGBA8888,
-        interpolate,
-    }
-}
-
-/// Samples soft-mask coverage without requiring a complete declared image buffer.
-///
-/// Gray8 supplies coverage directly; RGBA combines the red channel with alpha.
-/// Incomplete RGBA pixels are ignored. The caller zips these values with output
-/// pixels, leaving destination alpha unchanged when the mask ends early.
-fn soft_mask_alphas(mask: &Image) -> impl Iterator<Item = u8> + '_ {
-    mask.rgba_pixels().map(raster::soft_mask_coverage)
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -254,7 +149,27 @@ mod tests {
 
     use pdf_graphics::{Image, PixelFormat};
 
+    use pdf_filter::image_payload::{DctColor, EncodedPayload, ImagePayload};
+
     use crate::{Matte, PdfImage, SoftMask, error::PdfImageError};
+
+    /// Decodes samples a `DCTDecode` filter delivered in `color`, drawn with the image
+    /// dictionary `dictionary`.
+    fn decode_dct(
+        dictionary: Dictionary,
+        samples: Vec<u8>,
+        color: DctColor,
+    ) -> Result<Image, PdfImageError> {
+        PdfImage {
+            metadata: pdf_object_reader::ObjectReader::new(EmptySource)
+                .read(&ObjectVariant::Dictionary(dictionary))?,
+            payload: EncodedPayload::from(ImagePayload::Dct {
+                samples: samples.into(),
+                color,
+            }),
+        }
+        .decode(None)
+    }
 
     /// Reads an image XObject stream and decodes it.
     fn decode(stream: StreamObject, soft_mask: Option<&Image>) -> Result<Image, PdfImageError> {
@@ -835,11 +750,8 @@ mod tests {
             (Vec::from(b"Width"), ObjectVariant::Integer(2)),
         ]));
 
-        let image = decode(
-            StreamObject::new(1, 0, dictionary.clone(), vec![10, 20, 30, 40, 50, 60]),
-            None,
-        )
-        .expect("DCT-decoded RGB bytes should not be validated as CMYK samples");
+        let image = decode_dct(dictionary, vec![10, 20, 30, 40, 50, 60], DctColor::Rgb)
+            .expect("DCT-decoded RGB bytes should not be validated as CMYK samples");
 
         assert_eq!(image.pixel_format, pdf_graphics::PixelFormat::RGBA8888);
         assert_eq!(image.data.as_ref(), &[10, 20, 30, 255, 40, 50, 60, 255]);
@@ -959,11 +871,8 @@ mod tests {
             (Vec::from(b"Width"), ObjectVariant::Integer(2)),
         ]));
 
-        let image = decode(
-            StreamObject::new(1, 0, dictionary.clone(), vec![0xAA, 0x10, 0x20]),
-            None,
-        )
-        .expect("single decoded DCT pixel should expand to the declared image size");
+        let image = decode_dct(dictionary, vec![0xAA, 0x10, 0x20], DctColor::Rgb)
+            .expect("single decoded DCT pixel should expand to the declared image size");
 
         assert_eq!(image.pixel_format, pdf_graphics::PixelFormat::RGBA8888);
         assert_eq!(

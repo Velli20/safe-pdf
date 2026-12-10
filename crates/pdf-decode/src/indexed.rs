@@ -20,25 +20,55 @@ pub fn expand_indexed_values(
     hival: u8,
     base_components: usize,
 ) -> Result<Vec<u8>, DecodeError> {
-    if base_components == 0 {
-        return Err(DecodeError::InvalidComponentCount);
+    match base_components {
+        0 => Err(DecodeError::InvalidComponentCount),
+        1 => expand_entries::<1>(indices, lookup, hival),
+        3 => expand_entries::<3>(indices, lookup, hival),
+        4 => expand_entries::<4>(indices, lookup, hival),
+        _ => {
+            let mut out = Vec::with_capacity(indices.len().saturating_mul(base_components));
+            for (pixel_index, &index) in indices.iter().enumerate() {
+                let index = index.min(hival);
+                let start = usize::from(index).saturating_mul(base_components);
+                let entry = lookup
+                    .get(start..start.saturating_add(base_components))
+                    .ok_or(DecodeError::PaletteLookupOutOfBounds {
+                        index,
+                        pixel_index,
+                        lookup_len: lookup.len(),
+                    })?;
+                out.extend_from_slice(entry);
+            }
+            Ok(out)
+        }
     }
+}
 
-    let mut out = Vec::with_capacity(indices.len().saturating_mul(base_components));
-    for (pixel_index, &index) in indices.iter().enumerate() {
-        let clamped_index = index.min(hival);
-        let start = usize::from(clamped_index).saturating_mul(base_components);
-        let end = start.saturating_add(base_components);
-        let entry = lookup
-            .get(start..end)
+/// Expands `indices` into palette entries of `N` bytes, each copied as a fixed-size array
+/// into an output sized up front.
+fn expand_entries<const N: usize>(
+    indices: &[u8],
+    lookup: &[u8],
+    hival: u8,
+) -> Result<Vec<u8>, DecodeError> {
+    let entries = lookup.as_chunks::<N>().0;
+    let mut out = vec![0; indices.len().saturating_mul(N)];
+    for (pixel_index, (pixel, &index)) in out
+        .as_chunks_mut::<N>()
+        .0
+        .iter_mut()
+        .zip(indices)
+        .enumerate()
+    {
+        let index = index.min(hival);
+        *pixel = *entries
+            .get(usize::from(index))
             .ok_or(DecodeError::PaletteLookupOutOfBounds {
-                index: clamped_index,
+                index,
                 pixel_index,
                 lookup_len: lookup.len(),
             })?;
-        out.extend_from_slice(entry);
     }
-
     Ok(out)
 }
 

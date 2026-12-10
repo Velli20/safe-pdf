@@ -49,8 +49,8 @@ pub fn decode_sample_codes(
 /// Decodes packed sample codes into byte-sized sample values.
 ///
 /// Eight-bit samples borrow directly from the input. Other sample sizes are
-/// decoded into an owned buffer and return an error when a value cannot fit in
-/// a byte.
+/// decoded into an owned buffer; a sample wider than a byte keeps only its
+/// most significant byte.
 pub fn decode_sample_bytes<'a>(
     data: &'a [u8],
     bits_per_sample: usize,
@@ -78,24 +78,51 @@ pub fn decode_sample_bytes<'a>(
         return Ok(Cow::Borrowed(samples));
     }
 
+    let (samples_per_row, rows) = match layout {
+        SampleLayout::Contiguous { sample_count } => (sample_count, 1),
+        SampleLayout::RowAligned {
+            width,
+            height,
+            samples_per_pixel,
+        } => (width.saturating_mul(samples_per_pixel), height),
+    };
     if bits_per_sample < 8 {
-        let (samples_per_row, rows) = match layout {
-            SampleLayout::Contiguous { sample_count } => (sample_count, 1),
-            SampleLayout::RowAligned {
-                width,
-                height,
-                samples_per_pixel,
-            } => (width.saturating_mul(samples_per_pixel), height),
-        };
         return unpack_sub_byte_samples(data, bits_per_sample, samples_per_row, rows)
             .map(Cow::Owned);
     }
+    if bits_per_sample.is_multiple_of(8) {
+        return leading_sample_bytes(data, bits_per_sample / 8, samples_per_row, rows)
+            .map(Cow::Owned);
+    }
 
+    let shift = u32::try_from(bits_per_sample.saturating_sub(8))
+        .map_err(|_| DecodeError::InvalidBitsPerSample { bits_per_sample })?;
     let samples = decode_sample_codes(data, bits_per_sample, layout)?
         .into_iter()
-        .map(|sample| u8::try_from(sample).map_err(|_| DecodeError::InvalidSampleData))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|sample| u8::try_from(sample.checked_shr(shift).unwrap_or(0)).unwrap_or(u8::MAX))
+        .collect();
     Ok(Cow::Owned(samples))
+}
+
+/// Takes the most significant byte of each `bytes_per_sample`-wide sample, dropping
+/// the padding at the end of every row.
+fn leading_sample_bytes(
+    data: &[u8],
+    bytes_per_sample: usize,
+    samples_per_row: usize,
+    rows: usize,
+) -> Result<Vec<u8>, DecodeError> {
+    let bytes_per_row = samples_per_row.saturating_mul(bytes_per_sample);
+    ensure_len(data, rows.saturating_mul(bytes_per_row))?;
+    if bytes_per_row == 0 {
+        return Ok(Vec::new());
+    }
+    Ok(data
+        .chunks(bytes_per_row)
+        .take(rows)
+        .flat_map(|row| row.iter().step_by(bytes_per_sample))
+        .copied()
+        .collect())
 }
 
 /// Decodes packed sample codes and normalizes them to the `0.0..=1.0` range.
@@ -482,15 +509,22 @@ mod tests {
     }
 
     #[test]
-    fn decode_sample_bytes_rejects_wide_values() {
-        let err = decode_sample_bytes(
+    fn decode_sample_bytes_keeps_most_significant_byte_of_wide_values() {
+        let twelve_bit = decode_sample_bytes(
             &[0xAB, 0xC0],
             12,
             SampleLayout::Contiguous { sample_count: 1 },
         )
-        .expect_err("12-bit sample does not fit in a byte");
+        .unwrap();
+        let sixteen_bit = decode_sample_bytes(
+            &[0x12, 0x34, 0x56, 0x78],
+            16,
+            SampleLayout::Contiguous { sample_count: 2 },
+        )
+        .unwrap();
 
-        assert!(matches!(err, DecodeError::InvalidSampleData));
+        assert_eq!(twelve_bit.as_ref(), &[0xAB]);
+        assert_eq!(sixteen_bit.as_ref(), &[0x12, 0x56]);
     }
 
     #[test]

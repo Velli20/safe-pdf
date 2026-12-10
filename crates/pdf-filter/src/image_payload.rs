@@ -1,10 +1,12 @@
 //! The result of applying an image stream's filter chain.
 //!
-//! Every PDF filter but one turns bytes into bytes. `JPXDecode` does not: a
-//! JPEG 2000 codestream carries its own component count, precision, colour
-//! description, and opacity, none of which survives a flat byte buffer. This
-//! module therefore stops the chain at `JPXDecode` and hands the codestream on,
-//! so the image path can decode it with that metadata intact.
+//! Most PDF filters turn bytes into bytes. `DCTDecode` also chooses the colour
+//! it delivers its samples in, gray, RGB or CMYK, so its samples carry that
+//! colour on. `JPXDecode` does not produce samples at all: a JPEG 2000
+//! codestream carries its own component count, precision, colour description,
+//! and opacity, none of which survives a flat byte buffer. This module therefore
+//! stops the chain at `JPXDecode` and hands the codestream on, so the image path
+//! can decode it with that metadata intact.
 
 use bytes::Bytes;
 use pdf_ccitt::CCITTFaxParams;
@@ -27,8 +29,40 @@ use crate::{
 pub enum ImagePayload {
     /// Component samples a caller can interpret directly.
     Samples(Bytes),
+    /// Samples a `DCTDecode` filter delivered, whose colour the JPEG decoder chose.
+    Dct {
+        /// Interleaved 8-bit samples of `color`.
+        samples: Bytes,
+        /// The colour the samples are in.
+        color: DctColor,
+    },
     /// A JPEG 2000 codestream that only the structured image path can decode.
     Jpx(Bytes),
+}
+
+/// The colour a `DCTDecode` filter delivers its samples in.
+///
+/// CMYK and YCCK frames are delivered as CMYK ink amounts, a one-component frame as
+/// gray, and every other frame as RGB.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DctColor {
+    /// One gray sample per pixel.
+    Gray,
+    /// Red, green and blue samples.
+    Rgb,
+    /// Cyan, magenta, yellow and black ink amounts.
+    Cmyk,
+}
+
+impl DctColor {
+    /// Returns the samples in one pixel.
+    pub fn components(self) -> usize {
+        match self {
+            Self::Gray => 1,
+            Self::Rgb => 3,
+            Self::Cmyk => 4,
+        }
+    }
 }
 
 /// Reads an image stream's payload by applying its filter chain.
@@ -38,37 +72,64 @@ impl FromPdfObject for ImagePayload {
     }
 }
 
-/// A stream's bytes with its filter chain read but not yet applied.
+impl ImagePayload {
+    /// Returns the payload's bytes: samples, or a JPEG 2000 codestream.
+    pub fn data(&self) -> &Bytes {
+        match self {
+            Self::Samples(data) | Self::Dct { samples: data, .. } | Self::Jpx(data) => data,
+        }
+    }
+
+    /// Returns the decoded samples, rejecting a JPEG 2000 codestream.
+    ///
+    /// Callers that want plain bytes cannot interpret a codestream, and
+    /// returning it unchanged would pass compressed data off as samples.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterError::UnsupportedFilter`] for a [`Self::Jpx`] payload.
+    pub fn into_samples(self) -> Result<Bytes, FilterError> {
+        match self {
+            Self::Samples(samples) | Self::Dct { samples, .. } => Ok(samples),
+            Self::Jpx(_) => Err(FilterError::UnsupportedFilter("JPXDecode".to_string())),
+        }
+    }
+}
+
+/// A stream's payload, with its filter chain read but not necessarily applied.
 ///
 /// Reading resolves every entry the chain decodes with, including indirect
 /// `/DecodeParms` and `/JBIG2Globals`, so [`Self::decode`] needs no object
 /// source and can run long after the document was read.
 #[derive(Clone, Debug)]
-pub struct EncodedPayload {
-    pipeline: FilterPipeline,
-    data: Bytes,
+pub struct EncodedPayload(PayloadSource);
+
+/// Where an [`EncodedPayload`]'s payload comes from.
+#[derive(Clone, Debug)]
+enum PayloadSource {
+    /// Bytes the stream's filter chain still applies to.
+    Encoded {
+        /// The chain, read from the stream dictionary.
+        pipeline: FilterPipeline,
+        /// The stream's bytes.
+        data: Bytes,
+    },
+    /// A payload whose filters were already applied.
+    Decoded(ImagePayload),
 }
 
-/// Holds an already applied payload: samples need no further filter, and a
-/// codestream still passes through `JPXDecode`.
+/// Holds an already applied payload, which decodes to itself.
 impl From<ImagePayload> for EncodedPayload {
     fn from(payload: ImagePayload) -> Self {
-        let (stages, data) = match payload {
-            ImagePayload::Samples(data) => (Vec::new(), data),
-            ImagePayload::Jpx(data) => (vec![(Filter::JPXDecode, Ok(FilterParams::None))], data),
-        };
-        Self {
-            pipeline: FilterPipeline(stages),
-            data,
-        }
+        Self(PayloadSource::Decoded(payload))
     }
 }
 
 /// Reads an image stream's filter chain without applying it.
 ///
-/// A stream whose filter chain was already applied keeps only a `JPXDecode`
-/// stage, if it has one: a `JPXDecode` stream is deliberately left encoded,
-/// because only the structured image path can read a JPEG 2000 codestream.
+/// A stream whose filter chain was already applied holds samples, or a JPEG 2000
+/// codestream when its chain includes `JPXDecode`: such a stream is deliberately
+/// left encoded, because only the structured image path can read a codestream.
 impl FromPdfObject for EncodedPayload {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
@@ -78,20 +139,16 @@ impl FromPdfObject for EncodedPayload {
         if !stream.filters_applied() {
             // An unreadable chain is a filter failure, like a filter that fails to run.
             let pipeline = context.decode().map_err(FilterError::from)?;
-            return Ok(Self { pipeline, data });
+            return Ok(Self(PayloadSource::Encoded { pipeline, data }));
         }
         let jpx = context
             .entries()?
             .optional::<Filters>(Filters::KEY)?
             .is_some_and(|filters| filters.has_jpx_filter());
-        let stages = match jpx {
-            true => vec![(Filter::JPXDecode, Ok(FilterParams::None))],
-            false => Vec::new(),
-        };
-        Ok(Self {
-            pipeline: FilterPipeline(stages),
-            data,
-        })
+        Ok(Self::from(match jpx {
+            true => ImagePayload::Jpx(data),
+            false => ImagePayload::Samples(data),
+        }))
     }
 }
 
@@ -104,36 +161,18 @@ impl EncodedPayload {
     /// `JPXDecode`, except when an adjacent duplicate filter fails after its
     /// first pass succeeded.
     pub fn decode(&self) -> Result<ImagePayload, FilterError> {
-        self.pipeline.apply(self.data.clone())
+        match &self.0 {
+            PayloadSource::Encoded { pipeline, data } => pipeline.apply(data.clone()),
+            PayloadSource::Decoded(payload) => Ok(payload.clone()),
+        }
     }
 
-    /// Returns shared ownership of the bytes the chain applies to.
+    /// Returns shared ownership of the bytes the chain applies to, or of the payload
+    /// when it is already applied.
     pub fn shared_data(&self) -> Bytes {
-        self.data.clone()
-    }
-
-    /// Returns whether the chain includes `JPXDecode`.
-    pub fn has_jpx_filter(&self) -> bool {
-        self.pipeline
-            .0
-            .iter()
-            .any(|(filter, _)| matches!(filter, Filter::JPXDecode))
-    }
-}
-
-impl ImagePayload {
-    /// Returns the decoded samples, rejecting a JPEG 2000 codestream.
-    ///
-    /// Callers that want plain bytes cannot interpret a codestream, and
-    /// returning it unchanged would pass compressed data off as samples.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FilterError::UnsupportedFilter`] for a [`Self::Jpx`] payload.
-    pub fn into_samples(self) -> Result<Bytes, FilterError> {
-        match self {
-            Self::Samples(samples) => Ok(samples),
-            Self::Jpx(_) => Err(FilterError::UnsupportedFilter("JPXDecode".to_string())),
+        match &self.0 {
+            PayloadSource::Encoded { data, .. } => data.clone(),
+            PayloadSource::Decoded(payload) => payload.data().clone(),
         }
     }
 }
@@ -232,38 +271,32 @@ impl FilterPipeline {
     /// `JPXDecode`, except when an adjacent duplicate filter fails after its
     /// first pass succeeded.
     pub(crate) fn apply(&self, stream_data: Bytes) -> Result<ImagePayload, FilterError> {
-        let mut data = stream_data;
-        let mut codestream = None;
+        let mut payload = ImagePayload::Samples(stream_data);
         let mut previous = None;
         for (filter, params) in &self.0 {
-            if codestream.is_some() {
+            if let ImagePayload::Jpx(_) = payload {
                 return Err(FilterError::UnsupportedFilter(format!(
                     "{filter} after JPXDecode"
                 )));
             }
 
-            if let Filter::JPXDecode = filter {
-                codestream = Some(data.clone());
-            } else {
-                let decoded = params
+            let decoded = match filter {
+                Filter::JPXDecode => Ok(ImagePayload::Jpx(payload.data().clone())),
+                _ => params
                     .as_ref()
                     .map_err(Clone::clone)
-                    .and_then(|params| filter.apply(data.as_ref(), params));
-                match decoded {
-                    Ok(decoded) => data = decoded,
-                    // A repeated filter can be spurious when its first pass
-                    // already produced the binary data expected by the next filter.
-                    Err(_) if previous == Some(filter) => {}
-                    Err(error) => return Err(error),
-                }
+                    .and_then(|params| filter.apply(payload.data(), params)),
+            };
+            match decoded {
+                Ok(decoded) => payload = decoded,
+                // A repeated filter can be spurious when its first pass
+                // already produced the binary data expected by the next filter.
+                Err(_) if previous == Some(filter) => {}
+                Err(error) => return Err(error),
             }
             previous = Some(filter);
         }
-
-        Ok(match codestream {
-            Some(codestream) => ImagePayload::Jpx(codestream),
-            None => ImagePayload::Samples(data),
-        })
+        Ok(payload)
     }
 }
 
@@ -345,11 +378,13 @@ impl FromPdfObject for Jbig2Params {
 }
 
 impl Filter {
-    /// Applies this byte-to-byte filter to `data` with the parameters read for it.
+    /// Applies this filter to `data` with the parameters read for it.
     ///
-    /// `JPXDecode` is not a byte filter; [`FilterPipeline::apply`] handles it before
-    /// reaching this method, and it is rejected here.
-    fn apply(&self, data: &[u8], params: &FilterParams) -> Result<Bytes, FilterError> {
+    /// `DCTDecode` delivers samples together with the colour it decoded them to; every
+    /// other filter delivers plain samples. `JPXDecode` is not a byte filter;
+    /// [`FilterPipeline::apply`] handles it before reaching this method, and it is
+    /// rejected here.
+    fn apply(&self, data: &[u8], params: &FilterParams) -> Result<ImagePayload, FilterError> {
         let decoded = match (self, params) {
             (Self::FlateDecode, FilterParams::Predictor(predictor)) => {
                 let decoded = Self::decode_flate(data)?;
@@ -368,7 +403,7 @@ impl Filter {
                 }
             }
             (Self::DCTDecode, FilterParams::Dct { height }) => {
-                Self::decode_jpeg_baseline(data, *height)?
+                return Self::decode_jpeg_baseline(data, *height);
             }
             (Self::ASCII85Decode, _) => crate::ascii85::decode_ascii85(data)?,
             (Self::ASCIIHexDecode, _) => crate::asciihex::decode_ascii_hex(data),
@@ -396,6 +431,6 @@ impl Filter {
                 return Err(FilterError::UnsupportedFilter(filter.to_string()));
             }
         };
-        Ok(decoded.into())
+        Ok(ImagePayload::Samples(decoded.into()))
     }
 }

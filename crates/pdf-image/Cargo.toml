@@ -17,3 +17,10 @@ pdf-filter = { path = "../pdf-filter" }
 pdf-parser = { path = "../pdf-parser" }
 thiserror = "2.0.12"
 num-traits = "0.2"
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "image_conversion"
+harness = false
