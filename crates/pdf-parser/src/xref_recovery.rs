@@ -68,6 +68,8 @@ pub(crate) struct XrefRecovery<'input> {
     parser: PdfParser<'input>,
     /// The builder's objects, through which recovered sections are read.
     objects: &'input ObjectReader<EmptySource>,
+    /// File position that declared section and object offsets count from.
+    document_start: usize,
 }
 
 impl<'input> XrefRecovery<'input> {
@@ -79,6 +81,7 @@ impl<'input> XrefRecovery<'input> {
         Self {
             parser: PdfParser::from(parser.tokenizer.input),
             objects,
+            document_start: 0,
         }
     }
 
@@ -87,7 +90,24 @@ impl<'input> XrefRecovery<'input> {
         Ok(Self {
             parser: self.parser.at_offset(offset)?,
             objects: self.objects,
+            document_start: self.document_start,
         })
+    }
+
+    /// Counts declared offsets from `header_position` when only that reaches a section.
+    ///
+    /// A document appended to other bytes, such as another complete document, can keep
+    /// offsets relative to its own header. Offsets count from the start of the file unless
+    /// `section_offset` strictly parses from the header and not from the start of the file.
+    pub(crate) fn detect_document_start(&mut self, section_offset: usize, header_position: usize) {
+        if header_position != 0
+            && self.parse_section_at(section_offset).is_err()
+            && self
+                .parse_section_at(header_position.saturating_add(section_offset))
+                .is_ok()
+        {
+            self.document_start = header_position;
+        }
     }
 
     /// Reconstructs an object index when no numeric `startxref` is available.
@@ -173,10 +193,13 @@ impl<'input> XrefRecovery<'input> {
     }
 
     /// Parses exactly first, then tries nearby sections and malformed row layouts.
+    ///
+    /// `declared_offset` counts from the detected document start.
     pub(crate) fn parse_section_with_recovery(
         &mut self,
         declared_offset: usize,
     ) -> Result<CrossReferenceTable, ParserError> {
+        let declared_offset = declared_offset.saturating_add(self.document_start);
         match self.parse_section_at(declared_offset) {
             Ok(section) => Ok(self.repair_section(section, 0)),
             Err(original_error) => {
@@ -462,7 +485,8 @@ impl<'input> XrefRecovery<'input> {
         section.table
     }
 
-    /// Rechecks and repairs every normal object offset against the source bytes.
+    /// Rechecks and repairs every normal object offset against the source bytes, turning
+    /// offsets that count from the document start into file positions.
     fn repair_offsets(&self, table: &mut CrossReferenceTable, policy: OffsetRepairPolicy) {
         let mut invalid_entries = Vec::new();
         // Built on first use so well-formed tables never pay for a whole-file scan.
@@ -481,7 +505,7 @@ impl<'input> XrefRecovery<'input> {
                 continue;
             }
 
-            let declared_offset = *byte_offset;
+            let declared_offset = byte_offset.saturating_add(self.document_start);
             let generation_number = *generation_number;
             let recovered_offset = self
                 .is_indirect_object_at(declared_offset, object_number, generation_number)

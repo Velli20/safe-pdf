@@ -32,6 +32,16 @@ use pdf_object_reader::{
 use crate::{error::ParserError, parser::PdfParser, xref_recovery::XrefRecovery};
 
 const STARTXREF_KEYWORD: &[u8] = b"startxref";
+const HEADER_PREFIX: &[u8] = b"%PDF-";
+
+/// A numeric `startxref` declaration and the document it belongs to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct StartXref {
+    /// Declared location of the cross-reference section.
+    offset: usize,
+    /// Position of the last `%PDF-` header before the marker, or zero without one.
+    document_start: usize,
+}
 
 /// Identifies the syntax used by a strictly parsed cross-reference section.
 ///
@@ -108,8 +118,8 @@ impl<'input> XrefBuilder<'input> {
     /// fail and reconstruction cannot produce a rooted table. Missing-marker
     /// reconstruction errors and input offset errors are propagated.
     fn build(&mut self) -> Result<CrossReferenceTable, ParserError> {
-        let offsets = match self.startxref_offsets() {
-            Ok(offsets) => offsets,
+        let markers = match self.startxref_markers() {
+            Ok(markers) => markers,
             Err(ParserError::MissingStartXref) => {
                 return XrefRecovery::new(&self.parser, &self.objects).rebuild_without_xref();
             }
@@ -117,9 +127,9 @@ impl<'input> XrefBuilder<'input> {
         };
         let mut last_error = None;
 
-        for offset in offsets {
-            match self.merge_chain(offset).and_then(|table| {
-                XrefRecovery::new(&self.parser, &self.objects).validate(table, offset)
+        for marker in markers {
+            match self.merge_chain(marker).and_then(|table| {
+                XrefRecovery::new(&self.parser, &self.objects).validate(table, marker.offset)
             }) {
                 Ok(table) => return Ok(table),
                 Err(error) => last_error = Some(error),
@@ -140,44 +150,50 @@ impl<'input> XrefBuilder<'input> {
     /// Malformed occurrences are ignored independently so junk near one marker cannot
     /// hide an older valid revision.
     ///
-    /// Positions are traversed in reverse file order, making the returned offsets newest
-    /// first. All parsing occurs on forked cursors and leaves `self.parser` unchanged.
+    /// The same pass tracks the `%PDF-` header each marker follows, because a document
+    /// appended to other bytes can count its offsets from its own header.
+    ///
+    /// The returned markers are in reverse file order, newest first. All parsing
+    /// occurs on forked cursors and leaves `self.parser` unchanged.
     ///
     /// # Errors
     ///
     /// Returns [`ParserError::MissingStartXref`] if no occurrence contains a valid
     /// numeric value. It does not check whether any returned offset points to an xref
     /// section; that is the responsibility of [`Self::build`].
-    fn startxref_offsets(&mut self) -> Result<Vec<usize>, ParserError> {
-        let positions: Vec<_> = self
-            .parser
-            .tokenizer
-            .input
-            .windows(STARTXREF_KEYWORD.len())
-            .enumerate()
-            .filter_map(|(position, window)| (window == STARTXREF_KEYWORD).then_some(position))
-            .collect();
-
-        let mut offsets = Vec::with_capacity(positions.len());
-        for position in positions.into_iter().rev() {
+    fn startxref_markers(&self) -> Result<Vec<StartXref>, ParserError> {
+        let input = self.parser.tokenizer.input;
+        let mut document_start = 0;
+        let mut markers = Vec::new();
+        for (position, window) in input.windows(STARTXREF_KEYWORD.len()).enumerate() {
+            if window.starts_with(HEADER_PREFIX) {
+                document_start = position;
+            }
+            if window != STARTXREF_KEYWORD {
+                continue;
+            }
             let offset = self.at_offset(position).and_then(|mut builder| {
                 builder.parser.read_keyword(STARTXREF_KEYWORD)?;
                 builder.parser.read_number::<usize>(true)
             });
 
             if let Ok(offset) = offset {
-                offsets.push(offset);
+                markers.push(StartXref {
+                    offset,
+                    document_start,
+                });
             }
         }
 
-        if offsets.is_empty() {
+        if markers.is_empty() {
             Err(ParserError::MissingStartXref)
         } else {
-            Ok(offsets)
+            markers.reverse();
+            Ok(markers)
         }
     }
 
-    /// Traverses and merges the revision chain beginning at `start_offset`.
+    /// Traverses and merges the revision chain beginning at `marker`.
     ///
     /// The current section is parsed before following its trailer's `/Prev`, so
     /// [`Self::merge_entries`] naturally preserves newer declarations. `/XRefStm`
@@ -190,16 +206,20 @@ impl<'input> XrefBuilder<'input> {
     /// selection is handled separately because an otherwise useful newer trailer may
     /// omit `/Root` and rely on an earlier revision.
     ///
+    /// All offsets followed here are as declared. When they count from the marker's own
+    /// document header, the recovery context translates them to file positions.
+    ///
     /// # Errors
     ///
     /// Returns an error if a section cannot be parsed or recovered, `/Prev` or
     /// `/XRefStm` is not a usable direct number, or no trailer can be selected.
-    fn merge_chain(&self, start_offset: usize) -> Result<CrossReferenceTable, ParserError> {
+    fn merge_chain(&self, marker: StartXref) -> Result<CrossReferenceTable, ParserError> {
         let mut entries = BTreeMap::new();
         let mut visited_offsets = HashSet::new();
-        let mut current_offset = start_offset;
+        let mut current_offset = marker.offset;
         let mut trailer = None;
         let mut recovery = XrefRecovery::new(&self.parser, &self.objects);
+        recovery.detect_document_start(marker.offset, marker.document_start);
 
         while visited_offsets.insert(current_offset) {
             let table = recovery.parse_section_with_recovery(current_offset)?;
@@ -315,12 +335,53 @@ mod tests {
     fn startxref_scan_restores_parser_position() {
         let data = b"startxref\n12\n";
         let parser = PdfParser::from(data.as_slice()).at_offset(4).unwrap();
-        let mut builder = XrefBuilder::new(parser);
+        let builder = XrefBuilder::new(parser);
 
-        let offsets = builder.startxref_offsets().unwrap();
+        let markers = builder.startxref_markers().unwrap();
 
-        assert_eq!(offsets, vec![12]);
+        assert_eq!(
+            markers,
+            vec![StartXref {
+                offset: 12,
+                document_start: 0
+            }]
+        );
         assert_eq!(builder.parser.position(), 4);
+    }
+
+    /// Verifies a document appended to another one is read through its own offsets, even
+    /// though they also name the first document's objects when counted from byte zero.
+    #[test]
+    fn appended_document_offsets_count_from_its_own_header() {
+        let catalog = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+        let pages = "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n";
+        let header = "%PDF-1.7\n";
+        let catalog_offset = header.len();
+        let pages_offset = catalog_offset + catalog.len();
+        let document = |padding: &str| {
+            let body = format!("{header}{catalog}{pages}{padding}");
+            let xref = body.len();
+            format!(
+                "{body}xref\n0 3\n0000000000 65535 f \n{catalog_offset:010} 00000 n \n\
+                 {pages_offset:010} 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\n\
+                 startxref\n{xref}\n%%EOF\n"
+            )
+        };
+        let first = document("");
+        // Padding moves the second table so its offset names no section of the first.
+        let data = format!("{first}{}", document("% padding\n"));
+
+        let table = PdfParser::from(data.as_bytes()).build_xref_table().unwrap();
+
+        for (number, offset) in [(1, catalog_offset), (2, pages_offset)] {
+            assert_eq!(
+                table.entries.get(&number),
+                Some(&CrossReferenceEntryType::new_normal(
+                    first.len() + offset,
+                    0
+                ))
+            );
+        }
     }
 
     /// Verifies an older entry replaces a newer one only as an in-use, higher generation.
