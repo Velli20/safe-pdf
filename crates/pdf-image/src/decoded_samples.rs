@@ -43,16 +43,7 @@ impl DecodedSamples {
         }
 
         match &metadata.color_space {
-            Some(ColorSpace::Indexed(indexed)) => match indexed.base.device_equivalent() {
-                Some(base) => Self::decode_indexed(
-                    raw_data,
-                    metadata,
-                    base.num_color_components(),
-                    indexed.hival,
-                    &indexed.lookup,
-                ),
-                None => Self::decode_indexed_rgba(raw_data, metadata, indexed),
-            },
+            Some(ColorSpace::Indexed(indexed)) => Self::decode_indexed(raw_data, metadata, indexed),
             // A CalRGB image draws its samples as RGB; the calibration applies only to
             // colors painted in the space.
             Some(cal_rgb @ ColorSpace::CalRGB(_)) => {
@@ -196,65 +187,23 @@ impl DecodedSamples {
     fn decode_indexed(
         raw_data: Bytes,
         metadata: &ImageMetadata,
-        base_color_components: usize,
-        hival: u8,
-        lookup: &Bytes,
-    ) -> Result<Self, PdfImageError> {
-        let sample_codes = Self::decode_image_sample_codes(raw_data, 1, metadata)?;
-        let sample_max = metadata.sample_max();
-        let decoded_indices = match metadata.decode.as_ref() {
-            Some(decode) => decode.apply_to_indices(&sample_codes, sample_max).into(),
-            None => sample_codes,
-        };
-
-        let image_data = expand_indexed_values(
-            decoded_indices.as_ref(),
-            lookup,
-            hival,
-            base_color_components,
-        )?;
-
-        Ok(Self {
-            num_color_components: base_color_components,
-            image_data: image_data.into(),
-            is_rgba: false,
-        })
-    }
-
-    /// Converts an Indexed palette through a non-device base once, then maps pixels to RGBA.
-    fn decode_indexed_rgba(
-        raw_data: Bytes,
-        metadata: &ImageMetadata,
         indexed: &Arc<IndexedColorSpace>,
     ) -> Result<Self, PdfImageError> {
+        let palette = Palette::new(indexed)?;
         let sample_codes = Self::decode_image_sample_codes(raw_data, 1, metadata)?;
-        let sample_max = metadata.sample_max();
         let indices = match metadata.decode.as_ref() {
-            Some(decode) => decode.apply_to_indices(&sample_codes, sample_max).into(),
+            Some(decode) => decode
+                .apply_to_indices(&sample_codes, metadata.sample_max())
+                .into(),
             None => sample_codes,
         };
-
-        let indexed_color_space = ColorSpace::Indexed(Arc::clone(indexed));
-        let mut palette = Vec::with_capacity(usize::from(indexed.hival).saturating_add(1));
-        for index in 0..=indexed.hival {
-            palette.push(indexed_color_space.apply(&[f32::from(index)])?.to_rgba8());
-        }
-
-        let mut image_data = Vec::with_capacity(indices.len().saturating_mul(4));
-        for index in indices.iter().copied() {
-            let bounded = index.min(indexed.hival);
-            let rgba = palette.get(usize::from(bounded)).ok_or_else(|| {
-                PdfImageError::InvalidImageData(format!(
-                    "Indexed RGBA palette entry {bounded} is unavailable"
-                ))
-            })?;
-            image_data.extend_from_slice(rgba);
-        }
+        let image_data =
+            expand_indexed_values(&indices, &palette.entries, indexed.hival, palette.entry_len)?;
 
         Ok(Self {
-            num_color_components: 4,
+            num_color_components: palette.entry_len,
             image_data: image_data.into(),
-            is_rgba: true,
+            is_rgba: palette.is_rgba,
         })
     }
 
@@ -355,6 +304,47 @@ impl DecodedSamples {
         Ok(match sample_codes {
             Cow::Borrowed(samples) => raw_data.slice(..samples.len()),
             Cow::Owned(samples) => samples.into(),
+        })
+    }
+}
+
+/// An Indexed space's palette, as the bytes each index expands to.
+struct Palette<'a> {
+    /// The entries, `entry_len` bytes each, in index order.
+    entries: Cow<'a, [u8]>,
+    /// Bytes in one entry.
+    entry_len: usize,
+    /// Whether the entries are render-ready RGBA rather than base components.
+    is_rgba: bool,
+}
+
+impl<'a> Palette<'a> {
+    /// Returns the palette of `indexed`.
+    ///
+    /// A device base's components are drawn as they are, so its lookup table serves
+    /// directly. Any other base converts each entry to RGBA once, so no pixel goes
+    /// through the color space.
+    fn new(indexed: &'a Arc<IndexedColorSpace>) -> Result<Self, PdfImageError> {
+        if let Some(base) = indexed.base.device_equivalent() {
+            return Ok(Self {
+                entries: Cow::Borrowed(&indexed.lookup),
+                entry_len: base.num_color_components(),
+                is_rgba: false,
+            });
+        }
+        let color_space = ColorSpace::Indexed(Arc::clone(indexed));
+        let mut entries = Vec::with_capacity(
+            usize::from(indexed.hival)
+                .saturating_add(1)
+                .saturating_mul(4),
+        );
+        for index in 0..=indexed.hival {
+            entries.extend_from_slice(&color_space.apply(&[f32::from(index)])?.to_rgba8());
+        }
+        Ok(Self {
+            entries: Cow::Owned(entries),
+            entry_len: 4,
+            is_rgba: true,
         })
     }
 }
