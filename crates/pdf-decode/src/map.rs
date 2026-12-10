@@ -52,18 +52,35 @@ impl DecodeMap {
         if self.ranges.is_empty() {
             return Vec::new();
         }
+        let mut out = samples.to_vec();
+        self.apply_in_place(&mut out, sample_max, output_max);
+        out
+    }
 
+    /// Applies the decode map to packed sample bytes, replacing each with its mapped value.
+    pub fn apply_in_place(&self, samples: &mut [u8], sample_max: u8, output_max: u8) {
         // A range maps at most 256 distinct bytes, so map each once rather than per sample.
         let tables: Vec<[u8; 256]> = self
             .ranges
             .iter()
             .map(|range| range.byte_table(sample_max, output_max))
             .collect();
-        let mut out = Vec::with_capacity(samples.len());
-        for (sample, table) in samples.iter().zip(tables.iter().cycle()) {
-            out.push(table.get(usize::from(*sample)).copied().unwrap_or(u8::MAX));
+        let map = |table: &[u8; 256], sample: u8| {
+            table.get(usize::from(sample)).copied().unwrap_or(u8::MAX)
+        };
+        match tables.as_slice() {
+            [] => {}
+            [table] => {
+                for sample in samples {
+                    *sample = map(table, *sample);
+                }
+            }
+            tables => {
+                for (sample, table) in samples.iter_mut().zip(tables.iter().cycle()) {
+                    *sample = map(table, *sample);
+                }
+            }
         }
-        out
     }
 
     /// Maps packed Indexed image samples to palette indices.
