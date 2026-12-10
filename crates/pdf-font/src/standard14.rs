@@ -128,15 +128,24 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"Courier-BoldItalic"
         | b"CourierNew,BoldItalic"
         | b"CourierNewPS-BoldItalicMT" => Some(Standard14Font::CourierBoldOblique),
-        b"Helvetica" | b"ArialMT" | b"Arial" => Some(Standard14Font::Helvetica),
-        b"Helvetica-Bold" | b"Arial-BoldMT" | b"Arial,Bold" => Some(Standard14Font::HelveticaBold),
-        b"Helvetica-Oblique" | b"Helvetica-Italic" | b"Arial-ItalicMT" | b"Arial,Italic" => {
-            Some(Standard14Font::HelveticaOblique)
-        }
+        b"Helvetica" | b"ArialMT" | b"Arial" | b"ArialUnicodeMS" => Some(Standard14Font::Helvetica),
+        b"Helvetica-Bold"
+        | b"Arial-BoldMT"
+        | b"Arial,Bold"
+        | b"ArialUnicodeMS,Bold"
+        | b"ArialUnicodeMS-Bold" => Some(Standard14Font::HelveticaBold),
+        b"Helvetica-Oblique"
+        | b"Helvetica-Italic"
+        | b"Arial-ItalicMT"
+        | b"Arial,Italic"
+        | b"ArialUnicodeMS,Italic"
+        | b"ArialUnicodeMS-Italic" => Some(Standard14Font::HelveticaOblique),
         b"Helvetica-BoldOblique"
         | b"Helvetica-BoldItalic"
         | b"Arial-BoldItalicMT"
-        | b"Arial,BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
+        | b"Arial,BoldItalic"
+        | b"ArialUnicodeMS,BoldItalic"
+        | b"ArialUnicodeMS-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
         b"Times-Roman" | b"TimesNewRomanPSMT" | b"TimesNewRoman" | b"TimesNewRomanPS" => {
             Some(Standard14Font::TimesRoman)
         }
