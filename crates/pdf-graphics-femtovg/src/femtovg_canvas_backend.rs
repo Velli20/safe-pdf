@@ -112,11 +112,19 @@ impl CanvasBackend for CanvasImpl<'_> {
     }
 
     /// Returns the logical canvas width used by PDF painting.
+    #[allow(
+        clippy::as_conversions,
+        reason = "u32 has no lossless conversion to f32; canvas sizes stay far below 2^24"
+    )]
     fn width(&self) -> f32 {
         self.canvas.width() as f32
     }
 
     /// Returns the logical canvas height used by PDF painting.
+    #[allow(
+        clippy::as_conversions,
+        reason = "u32 has no lossless conversion to f32; canvas sizes stay far below 2^24"
+    )]
     fn height(&self) -> f32 {
         self.canvas.height() as f32
     }

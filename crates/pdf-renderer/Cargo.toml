@@ -3,6 +3,10 @@ name = "pdf-renderer"
 version = "0.1.0"
 edition = "2024"
 
+# Inherit all lint configurations from the workspace root
+[lints]
+workspace = true
+
 [features]
 default = ["script-fallback"]
 # Bundled Noto CJK and Hebrew fallback faces, about 16 MB.

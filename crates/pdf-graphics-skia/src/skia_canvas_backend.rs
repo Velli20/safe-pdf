@@ -176,7 +176,10 @@ fn to_skia_image(image: &Image) -> Result<skia_safe::Image, PdfCanvasError> {
     };
 
     let image_info = skia_safe::ImageInfo::new(
-        (width as i32, height as i32),
+        (
+            i32::try_from(width).map_err(SkiaCanvasBackendError::from)?,
+            i32::try_from(height).map_err(SkiaCanvasBackendError::from)?,
+        ),
         color_type,
         skia_safe::AlphaType::Unpremul,
         None,
@@ -184,7 +187,9 @@ fn to_skia_image(image: &Image) -> Result<skia_safe::Image, PdfCanvasError> {
 
     let pixel_data = skia_safe::Data::new_copy(&image.data);
 
-    let row_bytes = width * image_info.bytes_per_pixel();
+    let row_bytes = width
+        .checked_mul(image_info.bytes_per_pixel())
+        .ok_or(SkiaCanvasBackendError::RasterImageCreationFailed { width, height })?;
     skia_safe::images::raster_from_data(&image_info, pixel_data, row_bytes)
         .ok_or_else(|| SkiaCanvasBackendError::RasterImageCreationFailed { width, height }.into())
 }

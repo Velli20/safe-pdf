@@ -369,7 +369,7 @@ fn copy_artifacts(from: &Path, to: &Path) -> Result<()> {
 fn bash_single_quote(value: &str) -> String {
     // Safely single-quote a string for use in a bash -c script.
     // Example: abc'def -> 'abc'\''def'
-    let mut out = String::with_capacity(value.len() + 2);
+    let mut out = String::with_capacity(value.len().saturating_add(2));
     out.push('\'');
     for ch in value.chars() {
         if ch == '\'' {
