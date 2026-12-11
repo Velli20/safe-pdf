@@ -113,17 +113,14 @@ impl<'input> LinearObjectScanner<'input> {
         let mut trailer = None;
         let mut scanner = self.parser.at_offset(0)?;
 
-        while scanner.peek_byte().is_some() {
+        loop {
             // Comments must be skipped as units; otherwise object-shaped comment text
             // could be revisited one byte at a time and accepted as top-level syntax.
-            scanner.skip_whitespace_and_comments();
+            // Incremental PDFs may contain older %%EOF markers before newer revisions,
+            // so those are skipped as separators too.
+            scanner.skip_whitespace_and_all_comments();
             if scanner.peek_byte().is_none() {
                 break;
-            }
-            if scanner.skip_eof_marker_as_comment() {
-                // Incremental PDFs may contain older %%EOF markers before newer
-                // revisions. Treat them as separators and continue scanning.
-                continue;
             }
 
             let position = scanner.position();

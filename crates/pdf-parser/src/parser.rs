@@ -138,66 +138,51 @@ impl<'a> PdfParser<'a> {
         let _ = self.tokenizer.read_while_u8(Self::is_pdf_whitespace);
     }
 
-    /// Skips from the current position to the end of the current line.
+    /// Skips a comment from its leading `%` up to, but not including, the next CR or LF.
     ///
-    /// Call after the leading `%` (or `%%`) of a comment has already been consumed.
-    fn skip_comment_body(&mut self) {
+    /// The end-of-line marker is left for [`Self::skip_whitespace`].
+    fn skip_comment(&mut self) {
         let _ = self.tokenizer.read_while_u8(|c| c != b'\n' && c != b'\r');
-        self.try_read_end_of_line_marker();
     }
 
-    /// Returns `true` if the current position is at a `%%EOF` marker.
+    /// Returns whether the current position is at a `%%EOF` marker.
     ///
-    /// Uses [`Self::read_keyword`] for the `EOF` check (including the trailing
-    /// delimiter requirement) and always restores the original position.
-    fn is_at_eof_marker(&mut self) -> bool {
-        let mark = self.tokenizer.position;
-        let is_eof = matches!(self.tokenizer.peek(), Some(PdfToken::DoublePercent)) && {
-            self.tokenizer.read();
-            self.read_keyword(b"EOF").is_ok()
-        };
-        self.tokenizer.position = mark;
-        is_eof
+    /// The marker must be followed by the end of input or a PDF delimiter.
+    fn is_at_eof_marker(&self) -> bool {
+        self.remaining_input()
+            .strip_prefix(b"%%EOF")
+            .is_some_and(|rest| rest.first().is_none_or(|b| Self::is_pdf_delimiter(*b)))
     }
 
-    /// Skips whitespace and comments (`%` to end of line).
-    ///
-    /// Repeatedly advances past whitespace and `% … EOL` comment sequences
-    /// until a non-whitespace, non-comment token is reached.
+    /// Skips whitespace and comments (`%` to end of line), stopping at a `%%EOF` marker.
     ///
     /// Per the PDF spec (ISO 32000-1:2008 §7.2.3), a comment runs from `%`
-    /// to (but not including) the next CR, LF, or CRLF end-of-line sequence,
-    /// which is then consumed.  The `%%EOF` marker is the sole exception: it
-    /// is *not* a comment and is left unconsumed for the caller to handle.
+    /// to the next CR, LF, or CRLF end-of-line sequence, which is consumed as
+    /// whitespace. In the file structure `%%EOF` is not a comment, so it is left
+    /// unconsumed for the caller to handle. Embedded grammars, where `%%EOF` is
+    /// ordinary comment text, use [`Self::skip_whitespace_and_all_comments`].
     pub fn skip_whitespace_and_comments(&mut self) {
         loop {
             self.skip_whitespace();
-            match self.tokenizer.peek() {
-                Some(PdfToken::Percent) => {
-                    self.tokenizer.read();
-                    self.skip_comment_body();
-                }
-                Some(PdfToken::DoublePercent) if !self.is_at_eof_marker() => {
-                    self.tokenizer.read();
-                    self.skip_comment_body();
-                }
-                _ => break,
+            if self.peek_byte() != Some(b'%') || self.is_at_eof_marker() {
+                break;
             }
+            self.skip_comment();
         }
     }
 
-    /// Consumes a `%%EOF` marker as a line comment when parsing embedded grammars.
+    /// Skips whitespace and comments, treating `%%EOF` as an ordinary comment.
     ///
-    /// Normal PDF parsing must preserve `%%EOF`, but embedded streams such as
-    /// CMaps can contain it as ordinary PostScript-style comment text.
-    pub fn skip_eof_marker_as_comment(&mut self) -> bool {
-        if !self.is_at_eof_marker() {
-            return false;
+    /// For grammars where `%%EOF` carries no file-structure meaning, such as content
+    /// streams and CMaps, or scans that treat earlier revisions' markers as separators.
+    pub fn skip_whitespace_and_all_comments(&mut self) {
+        loop {
+            self.skip_whitespace();
+            if self.peek_byte() != Some(b'%') {
+                break;
+            }
+            self.skip_comment();
         }
-
-        self.tokenizer.read();
-        self.skip_comment_body();
-        true
     }
 
     fn read_regular_character_token(&mut self) -> Result<&'a [u8], ParserError> {
@@ -223,8 +208,10 @@ impl<'a> PdfParser<'a> {
     /// Best-effort parsing intentionally stops at the first non-digit byte instead of enforcing a
     /// trailing token delimiter. Higher-level parsers decide whether the remaining bytes form a
     /// meaningful continuation.
-    /// Optionally skips trailing whitespace when `skip_whitespace` is true.
-    pub fn read_number<T: FromStr>(&mut self, skip_whitespace: bool) -> Result<T, ParserError> {
+    ///
+    /// Consumes the whitespace and comments that follow the digits, so the next part of a
+    /// number sequence such as `1 0 R` or an xref row can be read directly.
+    pub fn read_number<T: FromStr>(&mut self) -> Result<T, ParserError> {
         let number_bytes = self.tokenizer.read_while_u8(|b| b.is_ascii_digit());
         if number_bytes.is_empty() {
             return match self.tokenizer.data().first().copied() {
@@ -244,10 +231,7 @@ impl<'a> PdfParser<'a> {
             .parse::<T>()
             .map_err(|_| ParserError::InvalidNumber(number_str.to_owned()))?;
 
-        if skip_whitespace {
-            self.skip_whitespace();
-        }
-
+        self.skip_whitespace_and_comments();
         Ok(number)
     }
 
@@ -450,7 +434,7 @@ mod tests {
     fn test_read_number_stops_at_first_non_digit_for_best_effort() {
         let mut parser = PdfParser::from(b"123abc".as_slice());
 
-        let number = parser.read_number::<usize>(false).unwrap();
+        let number = parser.read_number::<usize>().unwrap();
 
         assert_eq!(number, 123);
         assert_eq!(parser.tokenizer.data(), b"abc");
@@ -460,7 +444,7 @@ mod tests {
     fn test_read_number_returns_error_on_non_digit_input() {
         let mut parser = PdfParser::from(b"%123".as_slice());
 
-        let error = parser.read_number::<usize>(false).unwrap_err();
+        let error = parser.read_number::<usize>().unwrap_err();
 
         assert_eq!(
             error,

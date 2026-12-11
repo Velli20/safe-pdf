@@ -33,7 +33,7 @@ impl PdfParser<'_> {
         // or malformed so callers can recover the cross-reference data independently.
         let mark = self.tokenizer.position;
         let offset = if self.read_keyword(START_XREF_KEYWORD).is_ok() {
-            self.read_number::<usize>(true).ok()
+            self.read_number::<usize>().ok()
         } else {
             self.tokenizer.position = mark;
             None

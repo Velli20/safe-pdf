@@ -153,7 +153,7 @@ impl<'input> XrefBuilder<'input> {
             }
             let offset = self.parser.at_offset(position).and_then(|mut probe| {
                 probe.read_keyword(STARTXREF_KEYWORD)?;
-                probe.read_number::<usize>(true)
+                probe.read_number::<usize>()
             });
 
             if let Ok(offset) = offset {

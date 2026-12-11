@@ -23,8 +23,6 @@ impl PdfParser<'_> {
         // Expect the opening `<<` of the dictionary.
         self.tokenizer.expect(PdfToken::DoubleLeftAngleBracket)?;
 
-        self.skip_whitespace_and_comments();
-
         let dictionary = self.parse_dictionary_entries()?;
 
         // Consume the closing `>>` of the dictionary. A dictionary that runs into its

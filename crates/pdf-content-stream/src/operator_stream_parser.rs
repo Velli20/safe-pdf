@@ -74,7 +74,7 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
     /// Returns `false` when the stream is exhausted or stops at an unfinished item, and
     /// `true` after consuming one item. Malformed items are dropped.
     pub(super) fn parse_next_item(&mut self) -> bool {
-        self.skip_trivia();
+        self.parser.skip_whitespace_and_all_comments();
 
         let Some(next_byte) = self.peek_next_byte() else {
             return false;
@@ -112,11 +112,6 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
     /// where recovery resumes after an unterminated string, depends on what follows it.
     fn item_may_continue(&self) -> bool {
         self.more_input_follows && self.peek_next_byte().is_none()
-    }
-
-    /// Skips inter-token whitespace and comments before reading the next item.
-    fn skip_trivia(&mut self) {
-        self.parser.skip_whitespace_and_comments();
     }
 
     /// Returns the next raw byte without advancing the parser.

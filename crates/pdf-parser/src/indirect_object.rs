@@ -138,10 +138,10 @@ impl PdfParser<'_> {
         }
 
         let mut probe = PdfParser::from(data);
-        let Some(_) = probe.read_number::<u32>(true).ok() else {
+        let Some(_) = probe.read_number::<u32>().ok() else {
             return false;
         };
-        let Some(_) = probe.read_number::<u16>(true).ok() else {
+        let Some(_) = probe.read_number::<u16>().ok() else {
             return false;
         };
 
@@ -165,8 +165,8 @@ impl PdfParser<'_> {
     pub(crate) fn parse_number_or_reference(&mut self) -> Result<ObjectVariant, ParserError> {
         let mark = self.tokenizer.position;
         let reference = (|| {
-            let object_number = self.read_number(true).ok()?;
-            let generation_number = self.read_number(true).ok()?;
+            let object_number = self.read_number().ok()?;
+            let generation_number = self.read_number().ok()?;
             self.consume_reference_marker()
                 .then_some(ObjectId::new(object_number, generation_number))
         })();
@@ -186,8 +186,8 @@ impl PdfParser<'_> {
     pub fn parse_indirect_object_id(&mut self) -> Option<ObjectId> {
         let mark = self.tokenizer.position;
         let identifier = (|| {
-            let number = self.read_number(true).ok()?;
-            let generation = self.read_number(true).ok()?;
+            let number = self.read_number().ok()?;
+            let generation = self.read_number().ok()?;
             self.read_keyword(OBJ_KEYWORD).ok()?;
             Some(ObjectId { number, generation })
         })();

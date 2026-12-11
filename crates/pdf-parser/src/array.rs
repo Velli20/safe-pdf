@@ -16,7 +16,6 @@ impl PdfParser<'_> {
     /// there, leaving `>>` to close the dictionary.
     pub fn parse_array(&mut self) -> Result<PdfArray, ParserError> {
         self.tokenizer.expect(PdfToken::LeftSquareBracket)?;
-        self.skip_whitespace_and_comments();
 
         let mut values = Vec::new();
         loop {

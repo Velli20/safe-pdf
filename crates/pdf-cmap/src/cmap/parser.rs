@@ -25,16 +25,6 @@ impl<'a> From<&'a [u8]> for CMapParser<'a> {
 }
 
 impl<'a> CMapParser<'a> {
-    /// Skip whitespace and PostScript/PDF `%...EOL` comments used inside CMaps.
-    fn skip_cmap_whitespace_and_comments(&mut self) {
-        loop {
-            self.parser.skip_whitespace_and_comments();
-            if !self.parser.skip_eof_marker_as_comment() {
-                break;
-            }
-        }
-    }
-
     /// Return the next CMap token from the input stream.
     ///
     /// Before reading, this skips PDF whitespace and `%` line comments. Returns
@@ -56,7 +46,7 @@ impl<'a> CMapParser<'a> {
         &mut self,
         allow_unknown_operators: bool,
     ) -> Result<Option<CMapToken>, CMapError> {
-        self.skip_cmap_whitespace_and_comments();
+        self.parser.skip_whitespace_and_all_comments();
 
         let Some(byte) = self.parser.peek_byte() else {
             return Ok(None);

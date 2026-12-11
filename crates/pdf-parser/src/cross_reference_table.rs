@@ -76,9 +76,8 @@ impl PdfParser<'_> {
     fn parse_cross_reference_subsection(
         &mut self,
     ) -> Result<impl Iterator<Item = (u32, CrossReferenceEntryType)>, ParserError> {
-        let first: u32 = self.read_number(true)?;
-        self.skip_whitespace_and_comments();
-        let count: usize = self.read_number(true)?;
+        let first: u32 = self.read_number()?;
+        let count: usize = self.read_number()?;
         let rows = (0..count)
             .map(|_| self.parse_cross_reference_row())
             .collect::<Result<Vec<_>, _>>()?;
@@ -97,10 +96,8 @@ impl PdfParser<'_> {
     /// Parses one `offset generation status` row.
     pub fn parse_cross_reference_row(&mut self) -> Result<CrossReferenceRow, ParserError> {
         self.skip_whitespace_and_comments();
-        let byte_offset = self.read_number(true)?;
-        self.skip_whitespace_and_comments();
-        let generation = self.read_number(true)?;
-        self.skip_whitespace_and_comments();
+        let byte_offset = self.read_number()?;
+        let generation = self.read_number()?;
 
         let in_use = match self.tokenizer.read() {
             Some(PdfToken::Alphabetic(b'n')) => true,
