@@ -2162,6 +2162,7 @@ dependencies = [
  "pdf-parser",
  "pdf-resources",
  "pdf-utils",
+ "pdf-xref",
  "rc4",
  "serde",
  "sha2",
@@ -2367,8 +2368,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
- "flate2",
- "pdf-filter",
  "pdf-object-reader",
  "pdf-tokenizer",
  "thiserror 2.0.12",
@@ -2489,6 +2488,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
+]
+
+[[package]]
+name = "pdf-xref"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "pdf-filter",
+ "pdf-object-reader",
+ "pdf-parser",
+ "thiserror 2.0.12",
 ]
 
 [[package]]

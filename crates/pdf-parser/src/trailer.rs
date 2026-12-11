@@ -133,48 +133,4 @@ mod tests {
 
         assert_eq!(trailer.offset, Some(0));
     }
-
-    #[test]
-    fn test_build_xref_table_handles_trailer_spacing_before_startxref() {
-        let mut data = Vec::new();
-        data.extend_from_slice(b"%PDF-1.7\n");
-
-        let obj1_offset = data.len();
-        data.extend_from_slice(b"1 0 obj\n<< /Type /Catalog >>\nendobj\n");
-
-        let xref1_offset = data.len();
-        data.extend_from_slice(b"xref\n0 2\n");
-        data.extend_from_slice(b"0000000000 65535 f \n");
-        data.extend_from_slice(format!("{:010} {:05} n \n", obj1_offset, 0).as_bytes());
-        data.extend_from_slice(b"trailer\n<< /Size 2 /Root 1 0 R >>\n");
-        data.extend_from_slice(b"startxref\n");
-        data.extend_from_slice(format!("{}\n", xref1_offset).as_bytes());
-        data.extend_from_slice(b"%%EOF\n");
-
-        let obj1_v2_offset = data.len();
-        data.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Version /V2 >>\nendobj\n");
-
-        let xref2_offset = data.len();
-        data.extend_from_slice(b"xref\n0 2\n");
-        data.extend_from_slice(b"0000000000 65535 f \n");
-        data.extend_from_slice(format!("{:010} {:05} n \n", obj1_v2_offset, 0).as_bytes());
-        data.extend_from_slice(b"trailer\n<< /Size 2 /Root 1 0 R /Prev ");
-        data.extend_from_slice(format!("{xref1_offset}").as_bytes());
-        data.extend_from_slice(b" >> \r\n");
-        data.extend_from_slice(b"startxref\r\n");
-        data.extend_from_slice(format!("{}\r\n", xref2_offset).as_bytes());
-        data.extend_from_slice(b"%%EOF");
-
-        let parser = PdfParser::from(data.as_slice());
-        let table = parser.build_xref_table().unwrap();
-
-        let entry = table.entries.get(&1).unwrap();
-        assert_eq!(entry.byte_offset(), Some(obj1_v2_offset));
-        assert_eq!(
-            table.trailer.dictionary.get(b"Prev"),
-            Some(&ObjectVariant::Integer(
-                i64::try_from(xref1_offset).unwrap()
-            ))
-        );
-    }
 }

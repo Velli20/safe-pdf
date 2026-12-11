@@ -9,24 +9,25 @@
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
 };
 
-use bytes::Bytes;
 use pdf_object_reader::{
-    EmptySource, ObjectReader,
     cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
     object_id::ObjectId,
     object_variant::ObjectVariant,
-    pdf_name::PdfName,
+};
+
+use pdf_parser::{
+    indirect_object::{IndirectValue, StreamHeader},
+    parser::PdfParser,
 };
 
 use crate::{
-    cross_reference_stream::XrefStream,
-    error::ParserError,
-    indirect_object::{IndirectValue, StreamHeader},
+    error::XrefError,
     linear_object_scanner::LinearObjectScanner,
-    parser::PdfParser,
     xref_builder::{ParsedXrefSection, XrefSectionKind},
+    xref_objects::XrefObjects,
 };
 
 const XREF_KEYWORD: &[u8] = b"xref";
@@ -67,26 +68,23 @@ impl OffsetRepairPolicy {
 pub(crate) struct XrefRecovery<'input> {
     parser: PdfParser<'input>,
     /// The builder's objects, through which recovered sections are read.
-    objects: &'input ObjectReader<EmptySource>,
+    objects: &'input XrefObjects<'input>,
     /// File position that declared section and object offsets count from.
     document_start: usize,
 }
 
 impl<'input> XrefRecovery<'input> {
     /// Creates a recovery context over the parser's complete immutable input.
-    pub(crate) fn new(
-        parser: &PdfParser<'input>,
-        objects: &'input ObjectReader<EmptySource>,
-    ) -> Self {
+    pub(crate) fn new(parser: &PdfParser<'input>, objects: &'input XrefObjects<'input>) -> Self {
         Self {
-            parser: PdfParser::from(parser.tokenizer.input),
+            parser: PdfParser::from(parser.input()),
             objects,
             document_start: 0,
         }
     }
 
     /// Creates an independent recovery probe at an absolute byte offset.
-    fn at_offset(&self, offset: usize) -> Result<Self, ParserError> {
+    fn at_offset(&self, offset: usize) -> Result<Self, XrefError> {
         Ok(Self {
             parser: self.parser.at_offset(offset)?,
             objects: self.objects,
@@ -111,7 +109,7 @@ impl<'input> XrefRecovery<'input> {
     }
 
     /// Reconstructs an object index when no numeric `startxref` is available.
-    pub(crate) fn rebuild_without_xref(&self) -> Result<CrossReferenceTable, ParserError> {
+    pub(crate) fn rebuild_without_xref(&self) -> Result<CrossReferenceTable, XrefError> {
         self.validate(
             LinearObjectScanner::new(&self.parser, self.objects).scan()?,
             0,
@@ -132,42 +130,36 @@ impl<'input> XrefRecovery<'input> {
     ///
     /// # Errors
     ///
-    /// Returns [`ParserError::InvalidXrefAtOffset`] when `offset` is outside the input or
+    /// Returns [`XrefError::InvalidXrefAtOffset`] when `offset` is outside the input or
     /// the parsed object is not an xref section. Object, stream, filter, and xref-stream
     /// decoding errors are otherwise propagated unchanged.
-    pub(crate) fn parse_section_at(&self, offset: usize) -> Result<ParsedXrefSection, ParserError> {
+    pub(crate) fn parse_section_at(&self, offset: usize) -> Result<ParsedXrefSection, XrefError> {
         let mut parser = self
             .parser
             .at_offset(offset)
-            .map_err(|_| ParserError::InvalidXrefAtOffset { offset })?;
+            .map_err(|_| XrefError::InvalidXrefAtOffset { offset })?;
         let Some(identifier) = parser.parse_indirect_object_id() else {
             return match parser.parse_object()? {
                 ObjectVariant::CrossReferenceTable(table) => Ok(ParsedXrefSection {
                     kind: XrefSectionKind::Traditional,
                     table,
                 }),
-                _ => Err(ParserError::InvalidXrefAtOffset { offset }),
+                _ => Err(XrefError::InvalidXrefAtOffset { offset }),
             };
         };
         let IndirectValue::Stream(header) = parser.parse_indirect_object_value(identifier)? else {
-            return Err(ParserError::InvalidXrefAtOffset { offset });
+            return Err(XrefError::InvalidXrefAtOffset { offset });
         };
-        let length = self
-            .objects
-            .required::<usize>(header.dictionary(), b"Length")?;
+        let length = self.objects.length(&header)?;
         let body = parser.parse_stream_body(length)?;
-        let body = parser
-            .tokenizer
-            .input
-            .get(body)
-            .ok_or(ParserError::UnexpectedEndOfFile)?;
-        self.parse_stream_section(&header.into_stream(Bytes::copy_from_slice(body)))
+        self.parse_stream_section(header, body, offset)
     }
 
-    /// Decodes one parsed stream as a cross-reference stream section.
+    /// Decodes one parsed stream header and its body range as a cross-reference stream
+    /// section.
     ///
-    /// Stream filters and `/W`/`/Index` field interpretation belong to the [`XrefStream`]
-    /// decoder. Tagging the result as [`XrefSectionKind::Stream`] preserves the
+    /// Stream filters and `/W`/`/Index` field interpretation belong to
+    /// [`XrefObjects::read_xref_stream`]. Tagging the result as [`XrefSectionKind::Stream`] preserves the
     /// source-specific validation policy for recovery.
     ///
     /// # Errors
@@ -175,21 +167,18 @@ impl<'input> XrefRecovery<'input> {
     /// Propagates stream decoding and malformed xref-stream dictionary or entry errors.
     fn parse_stream_section(
         &self,
-        stream: &ObjectVariant,
-    ) -> Result<ParsedXrefSection, ParserError> {
-        let XrefStream(table) = self.objects.read(stream)?;
+        header: StreamHeader,
+        body: Range<usize>,
+        offset: usize,
+    ) -> Result<ParsedXrefSection, XrefError> {
+        let section = self
+            .objects
+            .read_xref_stream(header, body)?
+            .ok_or(XrefError::InvalidXrefAtOffset { offset })?;
         Ok(ParsedXrefSection {
             kind: XrefSectionKind::Stream,
-            table,
+            table: CrossReferenceTable::new(section.entries?, section.trailer),
         })
-    }
-
-    /// Returns a stream's direct `/Length`; nothing can be resolved before the xref table
-    /// exists, so a reference or a malformed value is no length.
-    fn direct_length(&self, header: &StreamHeader) -> Option<usize> {
-        header
-            .length()
-            .and_then(|length| self.objects.read::<usize>(length).ok())
     }
 
     /// Parses exactly first, then tries nearby sections and malformed row layouts.
@@ -198,7 +187,7 @@ impl<'input> XrefRecovery<'input> {
     pub(crate) fn parse_section_with_recovery(
         &mut self,
         declared_offset: usize,
-    ) -> Result<CrossReferenceTable, ParserError> {
+    ) -> Result<CrossReferenceTable, XrefError> {
         let declared_offset = declared_offset.saturating_add(self.document_start);
         match self.parse_section_at(declared_offset) {
             Ok(section) => Ok(self.repair_section(section, 0)),
@@ -228,36 +217,32 @@ impl<'input> XrefRecovery<'input> {
     fn parse_stream_section_recovering_length(
         &self,
         offset: usize,
-    ) -> Result<ParsedXrefSection, ParserError> {
+    ) -> Result<ParsedXrefSection, XrefError> {
         let mut parser = self.parser.at_offset(offset)?;
         let identifier = parser
             .parse_indirect_object_id()
-            .ok_or(ParserError::InvalidXrefAtOffset { offset })?;
+            .ok_or(XrefError::InvalidXrefAtOffset { offset })?;
         let IndirectValue::Stream(header) = parser.parse_indirect_object_value(identifier)? else {
-            return Err(ParserError::InvalidXrefAtOffset { offset });
+            return Err(XrefError::InvalidXrefAtOffset { offset });
         };
-        let length = self.direct_length(&header);
+        // A reference or a malformed value is no length: nothing can be resolved yet.
+        let length = self.objects.length(&header).ok();
         let body = parser.recover_stream_body(length)?;
-        let body = parser
-            .tokenizer
-            .input
-            .get(body)
-            .ok_or(ParserError::UnexpectedEndOfFile)?;
-        self.parse_stream_section(&header.into_stream(Bytes::copy_from_slice(body)))
+        self.parse_stream_section(header, body, offset)
     }
 
     /// Attempts to parse malformed xref rows at or near a declared offset.
-    fn parse_malformed_rows_at(&mut self, offset: usize) -> Result<ParsedXrefSection, ParserError> {
-        if offset > self.parser.tokenizer.input.len() {
+    fn parse_malformed_rows_at(&mut self, offset: usize) -> Result<ParsedXrefSection, XrefError> {
+        if offset > self.parser.input().len() {
             let recovered_offset = self
                 .recover_malformed_offset(offset)
-                .ok_or(ParserError::InvalidXrefAtOffset { offset })?;
+                .ok_or(XrefError::InvalidXrefAtOffset { offset })?;
             return self.parse_malformed_rows_at(recovered_offset);
         }
 
         let mut recovery = self
             .at_offset(offset)
-            .map_err(|_| ParserError::InvalidXrefAtOffset { offset })?;
+            .map_err(|_| XrefError::InvalidXrefAtOffset { offset })?;
         recovery.parser.skip_whitespace_and_comments();
         recovery.skip_optional_xref_keyword();
         recovery.parse_malformed_rows()
@@ -265,45 +250,38 @@ impl<'input> XrefRecovery<'input> {
 
     /// Consumes `xref` when malformed-row recovery happens to begin at it.
     fn skip_optional_xref_keyword(&mut self) {
-        let mark = self.parser.tokenizer.position;
-        if self.parser.read_keyword(XREF_KEYWORD).is_err() {
-            self.parser.tokenizer.position = mark;
+        if let Ok(mut probe) = self.parser.at_offset(self.parser.position())
+            && probe.read_keyword(XREF_KEYWORD).is_ok()
+        {
+            self.parser = probe;
         }
     }
 
     /// Tries subsection-aware parsing before interpreting a flat row sequence.
-    fn parse_malformed_rows(&mut self) -> Result<ParsedXrefSection, ParserError> {
-        let mark = self.parser.tokenizer.position;
+    fn parse_malformed_rows(&mut self) -> Result<ParsedXrefSection, XrefError> {
+        let start = self.parser.position();
         match self.parse_malformed_subsections() {
             Ok(section) => Ok(section),
             Err(_) => {
-                self.parser.tokenizer.position = mark;
+                self.parser = self.parser.at_offset(start)?;
                 self.parse_malformed_entries()
             }
         }
     }
 
     /// Parses malformed subsection blocks using their declared object ranges.
-    fn parse_malformed_subsections(&mut self) -> Result<ParsedXrefSection, ParserError> {
+    fn parse_malformed_subsections(&mut self) -> Result<ParsedXrefSection, XrefError> {
         let entries = self.parser.parse_cross_reference_subsections()?;
         self.finish_malformed_section(entries)
     }
 
     /// Parses a malformed table represented as an unnumbered flat row sequence.
-    fn parse_malformed_entries(&mut self) -> Result<ParsedXrefSection, ParserError> {
+    fn parse_malformed_entries(&mut self) -> Result<ParsedXrefSection, XrefError> {
         let mut entries = BTreeMap::new();
         let mut object_number = 0u32;
 
-        loop {
-            self.parser.skip_whitespace_and_comments();
-            if !matches!(
-                self.parser.tokenizer.peek(),
-                Some(pdf_tokenizer::PdfToken::Number(_))
-            ) {
-                break;
-            }
-
-            let entry = self.try_parse_malformed_entry()?;
+        while self.parser.next_is_number() {
+            let entry = self.parser.parse_cross_reference_row()?.entry();
             let _ = entries.insert(object_number, entry);
             object_number = object_number.saturating_add(1);
         }
@@ -315,7 +293,7 @@ impl<'input> XrefRecovery<'input> {
     fn finish_malformed_section(
         &mut self,
         entries: BTreeMap<u32, CrossReferenceEntryType>,
-    ) -> Result<ParsedXrefSection, ParserError> {
+    ) -> Result<ParsedXrefSection, XrefError> {
         if entries.is_empty() {
             return Err(self.invalid_xref_error());
         }
@@ -327,19 +305,9 @@ impl<'input> XrefRecovery<'input> {
         })
     }
 
-    /// Probes one malformed row and restores the cursor if parsing fails.
-    fn try_parse_malformed_entry(&mut self) -> Result<CrossReferenceEntryType, ParserError> {
-        let mark = self.parser.tokenizer.position;
-        let result = self.parser.parse_cross_reference_entry();
-        if result.is_err() {
-            self.parser.tokenizer.position = mark;
-        }
-        result
-    }
-
     /// Searches around a declared position for a strictly parseable xref section.
     fn recover_section_offset(&mut self, declared_offset: usize) -> Option<usize> {
-        let input = self.parser.tokenizer.input;
+        let input = self.parser.input();
         let search_start = declared_offset.saturating_sub(XREF_RECOVERY_WINDOW);
         let search_end = declared_offset
             .saturating_add(XREF_RECOVERY_WINDOW)
@@ -382,7 +350,7 @@ impl<'input> XrefRecovery<'input> {
 
     /// Searches the file tail for malformed rows when the declared offset is shifted.
     fn recover_malformed_offset(&mut self, declared_offset: usize) -> Option<usize> {
-        let input = self.parser.tokenizer.input;
+        let input = self.parser.input();
         let search_start = input.len().saturating_sub(MALFORMED_XREF_SEARCH_WINDOW);
         let mut candidates = Vec::new();
 
@@ -462,7 +430,7 @@ impl<'input> XrefRecovery<'input> {
             return false;
         };
         recovery.parser.skip_whitespace();
-        recovery.parser.parse_cross_reference_entry().is_ok()
+        recovery.parser.parse_cross_reference_row().is_ok()
             && recovery
                 .parser
                 .remaining_input()
@@ -565,7 +533,7 @@ impl<'input> XrefRecovery<'input> {
         let search_end = declared_offset
             .saturating_add(search_radius)
             .saturating_add(1)
-            .min(self.parser.tokenizer.input.len());
+            .min(self.parser.input().len());
 
         (search_start..search_end)
             .filter(|offset| self.is_indirect_object_at(*offset, object_number, generation_number))
@@ -582,7 +550,7 @@ impl<'input> XrefRecovery<'input> {
     /// same match as a reverse search per object, but costs one pass for the whole table
     /// instead of one pass per unrepairable entry.
     fn latest_indirect_object_offsets(&self) -> HashMap<ObjectId, usize> {
-        (0..self.parser.tokenizer.input.len())
+        (0..self.parser.input().len())
             .filter_map(|offset| {
                 self.parser
                     .parse_indirect_object_id_at(offset)
@@ -631,11 +599,7 @@ impl<'input> XrefRecovery<'input> {
         };
         match probe.parse_indirect_object_value(identifier) {
             Ok(IndirectValue::Object(ObjectVariant::Dictionary(catalog))) => {
-                catalog.get(b"Pages").is_some()
-                    || catalog
-                        .get(b"Type")
-                        .and_then(|type_name| self.objects.read::<PdfName>(type_name).ok())
-                        .is_some_and(|type_name| type_name.as_bytes() == b"Catalog")
+                catalog.get(b"Pages").is_some() || self.objects.has_type(&catalog, b"Catalog")
             }
             Ok(_) => false,
             Err(_) => true,
@@ -653,7 +617,7 @@ impl<'input> XrefRecovery<'input> {
         &self,
         table: CrossReferenceTable,
         xref_offset: usize,
-    ) -> Result<CrossReferenceTable, ParserError> {
+    ) -> Result<CrossReferenceTable, XrefError> {
         let is_valid = self.roots_catalog(&table)
             && table.entries.iter().all(|(&object_number, entry)| {
                 let CrossReferenceEntryType::Normal {
@@ -671,25 +635,27 @@ impl<'input> XrefRecovery<'input> {
         if is_valid {
             Ok(table)
         } else {
-            Err(ParserError::InvalidXrefAtOffset {
+            Err(XrefError::InvalidXrefAtOffset {
                 offset: xref_offset,
             })
         }
     }
 
     /// Creates an invalid-xref error at the recovery cursor's current position.
-    fn invalid_xref_error(&self) -> ParserError {
-        ParserError::InvalidXrefAtOffset {
-            offset: self.parser.tokenizer.position,
+    fn invalid_xref_error(&self) -> XrefError {
+        XrefError::InvalidXrefAtOffset {
+            offset: self.parser.position(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use bytes::Bytes;
     use pdf_object_reader::cross_reference_table::CrossReferenceEntryType;
 
     use super::*;
+    use crate::xref_builder::XrefBuilder;
 
     /// Formats one textual xref row for recovery tests.
     fn format_xref_entry(offset: usize, generation: usize, status: char) -> Vec<u8> {
@@ -731,7 +697,7 @@ mod tests {
             .as_bytes(),
         );
 
-        let table = PdfParser::from(data.as_slice()).build_xref_table().unwrap();
+        let table = XrefBuilder::new(&Bytes::from(data)).build().unwrap();
 
         assert_eq!(
             table.trailer.dictionary.get(b"Root"),
@@ -740,29 +706,15 @@ mod tests {
     }
 
     #[test]
-    fn malformed_entry_probe_restores_position_after_failure() {
-        let parser = PdfParser::from(b"not-an-xref entry".as_slice())
-            .at_offset(3)
-            .unwrap();
-        let objects = ObjectReader::new(EmptySource);
-        let mut recovery = XrefRecovery::new(&parser, &objects);
-        recovery.parser.tokenizer.position = 3;
-
-        let result = recovery.try_parse_malformed_entry();
-
-        assert!(result.is_err());
-        assert_eq!(recovery.parser.position(), 3);
-    }
-
-    #[test]
     fn malformed_entry_probe_parses_valid_entry() {
         let mut data = format_xref_entry(12, 34, 'n');
         data.extend_from_slice(b"trailer");
-        let parser = PdfParser::from(data.as_slice());
-        let objects = ObjectReader::new(EmptySource);
+        let data = Bytes::from(data);
+        let parser = PdfParser::from(data.as_ref());
+        let objects = XrefObjects::new(&data);
         let mut recovery = XrefRecovery::new(&parser, &objects);
 
-        let entry = recovery.try_parse_malformed_entry().unwrap();
+        let entry = recovery.parser.parse_cross_reference_row().unwrap().entry();
 
         assert_eq!(entry, CrossReferenceEntryType::new_normal(12, 34));
         assert!(matches!(
@@ -773,9 +725,9 @@ mod tests {
 
     #[test]
     fn malformed_entry_detection_requires_terminator() {
-        let data = format_xref_entry(12, 34, 'n');
-        let parser = PdfParser::from(data.as_slice());
-        let objects = ObjectReader::new(EmptySource);
+        let data = Bytes::from(format_xref_entry(12, 34, 'n'));
+        let parser = PdfParser::from(data.as_ref());
+        let objects = XrefObjects::new(&data);
         let recovery = XrefRecovery::new(&parser, &objects);
         assert!(recovery.looks_like_malformed_entry(0));
 

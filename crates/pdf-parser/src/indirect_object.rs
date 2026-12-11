@@ -86,7 +86,7 @@ impl PdfParser<'_> {
     ///
     /// Offsets inside a number are rejected without reading the digit run, which keeps
     /// byte-by-byte scans over long digit sequences linear.
-    pub(crate) fn parse_indirect_object_id_at(&self, offset: usize) -> Option<ObjectId> {
+    pub fn parse_indirect_object_id_at(&self, offset: usize) -> Option<ObjectId> {
         if offset
             .checked_sub(1)
             .and_then(|index| self.tokenizer.input.get(index))
@@ -100,7 +100,7 @@ impl PdfParser<'_> {
     }
 
     /// Returns whether an indirect object declaration with the requested identifier starts at `offset`.
-    pub(crate) fn matches_indirect_object_header_at(
+    pub fn matches_indirect_object_header_at(
         &self,
         offset: usize,
         object_number: u32,
@@ -113,7 +113,7 @@ impl PdfParser<'_> {
     }
 
     /// Returns whether an indirect object declaration, but not a reference, starts at `offset`.
-    pub(crate) fn looks_like_indirect_object_header_at(&self, offset: usize) -> bool {
+    pub fn looks_like_indirect_object_header_at(&self, offset: usize) -> bool {
         self.parse_indirect_object_id_at(offset).is_some()
     }
 

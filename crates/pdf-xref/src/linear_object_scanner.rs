@@ -26,19 +26,18 @@
 
 use std::collections::BTreeMap;
 
-use bytes::Bytes;
 use pdf_object_reader::{
-    EmptySource, ObjectReader,
     cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
-    object_id::ObjectId,
-    pdf_name::PdfName,
     trailer::Trailer,
 };
 
-use crate::{
-    cross_reference_stream::XrefStream, error::ParserError, indirect_object::IndirectValue,
+use pdf_parser::{
+    error::ParserError,
+    indirect_object::{IndirectValue, StreamHeader},
     parser::PdfParser,
 };
+
+use crate::{error::XrefError, xref_objects::XrefObjects};
 
 const TRAILER_KEYWORD: &[u8] = b"trailer";
 
@@ -61,6 +60,12 @@ enum ScanCandidate {
     Trailer(Trailer),
 }
 
+/// An accepted candidate and the absolute position immediately after it.
+struct ScanMatch {
+    candidate: ScanCandidate,
+    end: usize,
+}
+
 /// Reconstructs cross-reference entries by scanning complete top-level PDF constructs.
 ///
 /// The scanner owns an independent [`PdfParser`] over the original immutable input.
@@ -68,7 +73,7 @@ enum ScanCandidate {
 pub(crate) struct LinearObjectScanner<'input> {
     parser: PdfParser<'input>,
     /// The builder's objects, through which stream dictionaries are read.
-    objects: &'input ObjectReader<EmptySource>,
+    objects: &'input XrefObjects<'input>,
 }
 
 impl<'input> LinearObjectScanner<'input> {
@@ -76,12 +81,9 @@ impl<'input> LinearObjectScanner<'input> {
     ///
     /// Scanning always begins at byte zero, regardless of the supplied parser's current
     /// position. Only the input slice and its lifetime are shared.
-    pub(crate) fn new(
-        parser: &PdfParser<'input>,
-        objects: &'input ObjectReader<EmptySource>,
-    ) -> Self {
+    pub(crate) fn new(parser: &PdfParser<'input>, objects: &'input XrefObjects<'input>) -> Self {
         Self {
-            parser: PdfParser::from(parser.tokenizer.input),
+            parser: PdfParser::from(parser.input()),
             objects,
         }
     }
@@ -102,10 +104,10 @@ impl<'input> LinearObjectScanner<'input> {
     ///
     /// # Errors
     ///
-    /// Returns [`ParserError::MissingStartXref`] when no rooted, internally connected
+    /// Returns [`XrefError::MissingStartXref`] when no rooted, internally connected
     /// reconstruction can be produced. Parser offset errors are propagated if an
     /// accepted candidate reports an invalid end position.
-    pub(crate) fn scan(&self) -> Result<CrossReferenceTable, ParserError> {
+    pub(crate) fn scan(&self) -> Result<CrossReferenceTable, XrefError> {
         let mut objects = BTreeMap::new();
         let mut compressed = BTreeMap::new();
         let mut trailer = None;
@@ -125,7 +127,7 @@ impl<'input> LinearObjectScanner<'input> {
             }
 
             let position = scanner.position();
-            let Some((candidate, candidate_end)) = self.candidate_at(position) else {
+            let Some(ScanMatch { candidate, end }) = self.candidate_at(position) else {
                 // A failed probe is deliberately non-committing. Moving one byte keeps
                 // the scan exhaustive without trusting a partial parse.
                 let _ = scanner.read_byte();
@@ -156,10 +158,10 @@ impl<'input> LinearObjectScanner<'input> {
             }
             // Resume after the complete accepted construct. In particular, this skips
             // any object-like bytes that appeared inside its stream payload.
-            scanner = self.parser.at_offset(candidate_end)?;
+            scanner = self.parser.at_offset(end)?;
         }
 
-        let trailer = trailer.ok_or(ParserError::MissingStartXref)?;
+        let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
         // An object declared directly in the file is authoritative over the index.
         for (object_number, entry) in compressed {
             let _ = objects.entry(object_number).or_insert(entry);
@@ -169,7 +171,7 @@ impl<'input> LinearObjectScanner<'input> {
         // resemble a trailer. Requiring its referenced object number to have a complete
         // scanned declaration gives the reconstructed table a minimally connected root.
         if table.entries.is_empty() || !table.indexes_catalog() {
-            return Err(ParserError::MissingStartXref);
+            return Err(XrefError::MissingStartXref);
         }
 
         Ok(table)
@@ -183,12 +185,12 @@ impl<'input> LinearObjectScanner<'input> {
     ///
     /// Returns the accepted construct together with the absolute position immediately
     /// after it. Any syntax or bounds error makes the position a non-candidate.
-    fn candidate_at(&self, position: usize) -> Option<(ScanCandidate, usize)> {
+    fn candidate_at(&self, position: usize) -> Option<ScanMatch> {
         if !self.parser.is_token_start_at(position) {
             return None;
         }
 
-        match self.parser.tokenizer.input.get(position).copied()? {
+        match self.parser.input().get(position).copied()? {
             byte if byte.is_ascii_digit() => self.indirect_object_at(position),
             b't' => self.rooted_trailer_at(position),
             _ => None,
@@ -200,17 +202,13 @@ impl<'input> LinearObjectScanner<'input> {
     /// A fresh parser makes the probe transactional: failure cannot disturb the outer
     /// scan. On success only the identifier and final cursor are retained; the parsed
     /// value existed solely to prove the declaration's extent and structural validity.
-    fn indirect_object_at(&self, position: usize) -> Option<(ScanCandidate, usize)> {
+    fn indirect_object_at(&self, position: usize) -> Option<ScanMatch> {
         let mut probe = self.parser.at_offset(position).ok()?;
-        let (identifier, xref_stream) = self.scan_indirect_object(&mut probe).ok()?;
-        Some((
-            ScanCandidate::IndirectObject {
-                object_number: identifier.number,
-                generation_number: identifier.generation,
-                xref_stream,
-            },
-            probe.position(),
-        ))
+        let candidate = self.scan_indirect_object(&mut probe).ok()?;
+        Some(ScanMatch {
+            candidate,
+            end: probe.position(),
+        })
     }
 
     /// Parses one indirect object far enough to determine its complete byte extent.
@@ -235,45 +233,44 @@ impl<'input> LinearObjectScanner<'input> {
     fn scan_indirect_object(
         &self,
         probe: &mut PdfParser<'input>,
-    ) -> Result<(ObjectId, Option<CrossReferenceTable>), ParserError> {
+    ) -> Result<ScanCandidate, XrefError> {
         let object_start = probe.position();
         let identifier = probe.parse_indirect_object_id().ok_or(
             ParserError::ExpectedIndirectObjectDeclaration {
                 position: object_start,
             },
         )?;
-        let IndirectValue::Stream(header) = probe.parse_indirect_object_value(identifier)? else {
-            return Ok((identifier, None));
+        let xref_stream = match probe.parse_indirect_object_value(identifier)? {
+            IndirectValue::Stream(header) => self.scan_stream(probe, header)?,
+            IndirectValue::Object(_) => None,
         };
+        Ok(ScanCandidate::IndirectObject {
+            object_number: identifier.number,
+            generation_number: identifier.generation,
+            xref_stream,
+        })
+    }
 
-        let length = header
-            .length()
-            .and_then(|length| self.objects.read::<usize>(length).ok());
-        let body = probe.recover_stream_body(length)?;
+    /// Skips a stream's body, returning the table it decodes to when it is a rooted
+    /// cross-reference stream.
+    ///
+    /// A rooted stream whose entries cannot be decoded still anchors the catalog through
+    /// its dictionary.
+    fn scan_stream(
+        &self,
+        probe: &mut PdfParser<'input>,
+        header: StreamHeader,
+    ) -> Result<Option<CrossReferenceTable>, XrefError> {
+        // A reference or a malformed value is no length: nothing can be resolved yet.
+        let body = probe.recover_stream_body(self.objects.length(&header).ok())?;
         let dictionary = header.dictionary();
-        let is_rooted_xref_stream = dictionary
-            .get(b"Type")
-            .and_then(|type_name| self.objects.read::<PdfName>(type_name).ok())
-            .is_some_and(|type_name| type_name.as_bytes() == b"XRef")
-            && dictionary.get(b"Root").is_some();
-        if !is_rooted_xref_stream {
-            return Ok((identifier, None));
+        if !self.objects.has_type(dictionary, b"XRef") || dictionary.get(b"Root").is_none() {
+            return Ok(None);
         }
 
-        let trailer = Trailer::new(Box::new(dictionary.clone()), None);
-        let data = probe
-            .tokenizer
-            .input
-            .get(body)
-            .ok_or(ParserError::UnexpectedEndOfFile)?;
-        let xref_stream = self
-            .objects
-            .read::<XrefStream>(&header.into_stream(Bytes::copy_from_slice(data)))
-            .map_or_else(
-                |_| CrossReferenceTable::new(BTreeMap::new(), trailer),
-                |XrefStream(table)| table,
-            );
-        Ok((identifier, Some(xref_stream)))
+        Ok(self.objects.read_xref_stream(header, body)?.map(|section| {
+            CrossReferenceTable::new(section.entries.unwrap_or_default(), section.trailer)
+        }))
     }
 
     /// Probes a complete trailer that directly exposes `/Root`.
@@ -285,8 +282,8 @@ impl<'input> LinearObjectScanner<'input> {
     ///
     /// Returns the parsed trailer and the absolute end of the probe, or `None` for any
     /// mismatch, parsing error, or missing direct `/Root` entry.
-    fn rooted_trailer_at(&self, position: usize) -> Option<(ScanCandidate, usize)> {
-        let input = self.parser.tokenizer.input.get(position..)?;
+    fn rooted_trailer_at(&self, position: usize) -> Option<ScanMatch> {
+        let input = self.parser.input().get(position..)?;
         if !input.starts_with(TRAILER_KEYWORD) {
             return None;
         }
@@ -294,14 +291,25 @@ impl<'input> LinearObjectScanner<'input> {
         let mut probe = self.parser.at_offset(position).ok()?;
         let trailer = probe.parse_trailer().ok()?;
         let _ = trailer.dictionary.get(b"Root")?;
-        Some((ScanCandidate::Trailer(trailer), probe.position()))
+        Some(ScanMatch {
+            candidate: ScanCandidate::Trailer(trailer),
+            end: probe.position(),
+        })
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use bytes::Bytes;
+
     use super::*;
+
+    /// Scans a copy of `input` with a fresh scanner.
+    fn scan(input: &[u8]) -> Result<CrossReferenceTable, XrefError> {
+        let input = Bytes::copy_from_slice(input);
+        LinearObjectScanner::new(&PdfParser::from(input.as_ref()), &XrefObjects::new(&input)).scan()
+    }
 
     #[test]
     fn scans_objects_and_prefers_the_latest_declaration() {
@@ -312,12 +320,7 @@ mod tests {
             .position(|window| window == b"1 2 obj")
             .unwrap();
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_slice()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_slice()).unwrap();
         let object = table.entries.get(&1).expect("object 1 should be indexed");
 
         assert_eq!(
@@ -335,12 +338,7 @@ mod tests {
             String::from_utf8_lossy(fake_object)
         );
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_bytes()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_bytes()).unwrap();
 
         assert_eq!(table.entries.len(), 1);
         assert!(!table.entries.contains_key(&99));
@@ -350,12 +348,7 @@ mod tests {
     fn skips_object_syntax_inside_top_level_comments() {
         let input = b"%PDF-1.7\n% 99 0 obj null endobj\n1 0 obj\nnull\nendobj\ntrailer\n<< /Root 1 0 R >>\n";
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_slice()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_slice()).unwrap();
 
         assert_eq!(table.entries.len(), 1);
         assert!(!table.entries.contains_key(&99));
@@ -370,12 +363,7 @@ mod tests {
             payload.len()
         );
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_bytes()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_bytes()).unwrap();
 
         assert_eq!(table.entries.len(), 2);
         assert!(table.entries.contains_key(&1));
@@ -391,12 +379,7 @@ mod tests {
             String::from_utf8_lossy(payload),
         );
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_bytes()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_bytes()).unwrap();
 
         assert_eq!(table.entries.len(), 1);
         assert!(table.entries.contains_key(&1));
@@ -407,12 +390,7 @@ mod tests {
     fn recovers_stream_with_incorrect_direct_length() {
         let input = b"%PDF-1.7\n1 0 obj\n<< /Length 2 >>\nstream\nHello World\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n";
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_slice()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_slice()).unwrap();
 
         assert_eq!(table.entries.len(), 1);
         assert!(table.entries.contains_key(&1));
@@ -422,14 +400,10 @@ mod tests {
     fn requires_a_trailer_root_that_was_indexed() {
         let input = b"%PDF-1.7\n1 0 obj\nnull\nendobj\ntrailer\n<< /Root 2 0 R >>\n";
 
-        let error = LinearObjectScanner::new(
-            &PdfParser::from(input.as_slice()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .expect_err("the missing root object should reject recovery");
+        let error =
+            scan(input.as_slice()).expect_err("the missing root object should reject recovery");
 
-        assert_eq!(error, ParserError::MissingStartXref);
+        assert!(matches!(error, XrefError::MissingStartXref));
     }
 
     /// Indexes the page tree of a file whose malformed objects used to hide it: an
@@ -448,12 +422,7 @@ mod tests {
             .to_vec();
         input.extend_from_slice(b"\x02\x06\x00\nendstream\nendobj\n");
 
-        let table = LinearObjectScanner::new(
-            &PdfParser::from(input.as_slice()),
-            &ObjectReader::new(EmptySource),
-        )
-        .scan()
-        .unwrap();
+        let table = scan(input.as_slice()).unwrap();
 
         for object_number in [1, 2, 3, 4, 5, 6, 8] {
             assert!(

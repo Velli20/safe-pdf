@@ -128,6 +128,17 @@ where
         DictionaryContext::new(dictionary, &mut self.session()).required(key)
     }
 
+    /// Reads an optional dictionary entry in a fresh session; a missing key is `None`.
+    ///
+    /// Decoding failures are annotated with the entry's key.
+    pub fn optional<T: FromPdfObject>(
+        &self,
+        dictionary: &Dictionary,
+        key: &[u8],
+    ) -> ReadResult<Option<T>> {
+        DictionaryContext::new(dictionary, &mut self.session()).optional(key)
+    }
+
     /// Decodes through the typed cache, preserving recursive links as handles.
     ///
     /// For an indirect input, atomically reserve its typed entry before decoding.

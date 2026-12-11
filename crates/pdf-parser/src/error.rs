@@ -1,4 +1,3 @@
-use pdf_filter::error::FilterError;
 use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
 use pdf_tokenizer::error::TokenizerError;
 use thiserror::Error;
@@ -56,12 +55,6 @@ pub enum ParserError {
     ObjectError(#[from] ObjectError),
     #[error("Stream object found without a preceding dictionary")]
     StreamObjectWithoutDictionary,
-    #[error("Missing startxref marker in PDF")]
-    MissingStartXref,
-    #[error("Invalid cross-reference table at offset {offset}")]
-    InvalidXrefAtOffset { offset: usize },
-    #[error("Filter error: {0}")]
-    FilterError(#[from] FilterError),
     #[error("Inline image error: {0}")]
     InlineImageError(String),
     #[error("Object read error: {0}")]

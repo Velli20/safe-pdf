@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn load_plan_partitions_entries_and_groups_compressed_members() {
         let entries = BTreeMap::from([
-            (0, CrossReferenceEntryType::new_free(0, 65_535)),
+            (0, CrossReferenceEntryType::Free),
             (1, CrossReferenceEntryType::new_normal(10, 0)),
             (2, CrossReferenceEntryType::new_compressed(5)),
             (3, CrossReferenceEntryType::new_compressed(5)),
@@ -552,7 +552,7 @@ mod tests {
         );
         let entries = BTreeMap::from([
             (4, CrossReferenceEntryType::new_normal(9, 0)),
-            (5, CrossReferenceEntryType::new_free(0, 65_535)),
+            (5, CrossReferenceEntryType::Free),
             (6, CrossReferenceEntryType::new_normal(67, 0)),
             (7, CrossReferenceEntryType::new_compressed(9)),
         ]);

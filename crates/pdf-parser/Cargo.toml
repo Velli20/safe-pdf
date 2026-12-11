@@ -11,12 +11,10 @@ workspace = true
 bytes = "1.10.1"
 pdf-tokenizer = { path = "../pdf-tokenizer" }
 pdf-object-reader = { path = "../pdf-object-reader" }
-pdf-filter = { path = "../pdf-filter" }
 thiserror = "2.0.12"
 
 [dev-dependencies]
 criterion = "0.8"
-flate2 = "1.1.1"
 
 [[bench]]
 name = "number_parsing"
