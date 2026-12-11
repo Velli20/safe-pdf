@@ -5,7 +5,8 @@
 //! by index, relies on that order. After it, all four continue with the same Latin Extended,
 //! Greek and Hebrew glyphs, except from index 312 to 652: there Arial, Times New Roman and Courier
 //! New share arrows, box drawing, more Latin Extended, Greek and Cyrillic, and Tahoma has an order
-//! of its own.
+//! of its own. Arial Black keeps only the first 258 glyphs of the shared order; of its own order
+//! after them, only a few indices are known.
 
 use read_fonts::{ps::agl, tables::post::DEFAULT_GLYPH_NAMES};
 
@@ -16,6 +17,8 @@ pub(crate) enum CoreFontGlyphOrder {
     Standard,
     /// Tahoma's order, which follows the shared order only outside indices 312 to 652.
     Tahoma,
+    /// Arial Black's order, which follows the shared order only below index 258.
+    ArialBlack,
 }
 
 impl CoreFontGlyphOrder {
@@ -24,14 +27,18 @@ impl CoreFontGlyphOrder {
         if let Some(name) = DEFAULT_GLYPH_NAMES.get(index) {
             return agl::name_to_char(name);
         }
-        let extended: &[GlyphRun] = match self {
-            Self::Standard => &EXTENDED_GLYPH_RUNS,
-            Self::Tahoma => &[],
-        };
-        SHARED_GLYPH_RUNS
-            .iter()
-            .chain(extended)
-            .find_map(|run| run.character(index))
+        match self {
+            Self::Standard => SHARED_GLYPH_RUNS
+                .iter()
+                .chain(&EXTENDED_GLYPH_RUNS)
+                .find_map(|run| run.character(index)),
+            Self::Tahoma => SHARED_GLYPH_RUNS
+                .iter()
+                .find_map(|run| run.character(index)),
+            Self::ArialBlack => ARIAL_BLACK_GLYPH_RUNS
+                .iter()
+                .find_map(|run| run.character(index)),
+        }
     }
 }
 
@@ -90,6 +97,18 @@ const SHARED_GLYPH_RUNS: [GlyphRun; 3] = [
             '\u{FB4A}', '\u{FB4B}', '\u{FB4C}', '\u{FB4D}', '\u{FB4E}', '\u{FB4F}', '\u{200C}',
             '\u{200D}', '\u{200E}', '\u{200F}',
         ],
+    },
+];
+
+/// The known glyphs of Arial Black's own order from index 258 on.
+const ARIAL_BLACK_GLYPH_RUNS: [GlyphRun; 2] = [
+    GlyphRun {
+        first: 264,
+        characters: &['\u{0105}'],
+    },
+    GlyphRun {
+        first: 291,
+        characters: &['\u{015A}'],
     },
 ];
 

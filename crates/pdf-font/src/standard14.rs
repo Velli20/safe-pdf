@@ -133,7 +133,10 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"Arial-BoldMT"
         | b"Arial,Bold"
         | b"ArialUnicodeMS,Bold"
-        | b"ArialUnicodeMS-Bold" => Some(Standard14Font::HelveticaBold),
+        | b"ArialUnicodeMS-Bold"
+        | b"ArialBlack"
+        | b"ArialBlack,Bold"
+        | b"ArialBlack-Bold" => Some(Standard14Font::HelveticaBold),
         b"Helvetica-Oblique"
         | b"Helvetica-Italic"
         | b"Arial-ItalicMT"
@@ -145,7 +148,11 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"Arial-BoldItalicMT"
         | b"Arial,BoldItalic"
         | b"ArialUnicodeMS,BoldItalic"
-        | b"ArialUnicodeMS-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
+        | b"ArialUnicodeMS-BoldItalic"
+        | b"ArialBlack,Italic"
+        | b"ArialBlack-Italic"
+        | b"ArialBlack,BoldItalic"
+        | b"ArialBlack-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
         b"Times-Roman" | b"TimesNewRomanPSMT" | b"TimesNewRoman" | b"TimesNewRomanPS" => {
             Some(Standard14Font::TimesRoman)
         }
