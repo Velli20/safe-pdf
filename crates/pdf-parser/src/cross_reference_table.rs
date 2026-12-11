@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
-use pdf_object_reader::cross_reference_table::{
-    CrossReferenceEntryType, CrossReferenceStatus, CrossReferenceTable,
-};
+use pdf_object_reader::cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable};
 use pdf_tokenizer::PdfToken;
 use thiserror::Error;
 
@@ -19,7 +17,38 @@ pub enum CrossReferenceTableError {
     MissingStatus,
 }
 
+/// One `offset generation status` row of a traditional cross-reference table.
+pub struct CrossReferenceRow {
+    /// The object's byte offset, or the next free object number for a free row.
+    byte_offset: usize,
+    /// The generation number.
+    generation: u16,
+    /// Whether the status is `n`; `f` and `o` (old) rows are free.
+    in_use: bool,
+}
+
+impl CrossReferenceRow {
+    /// Returns whether this is the `0000000000 65535 f` row that heads the free list at
+    /// object zero.
+    fn is_free_list_head(&self) -> bool {
+        !self.in_use && self.byte_offset == 0 && self.generation == u16::MAX
+    }
+
+    /// Returns the entry this row declares.
+    pub fn entry(&self) -> CrossReferenceEntryType {
+        if self.in_use {
+            CrossReferenceEntryType::Normal {
+                byte_offset: self.byte_offset,
+                generation_number: self.generation,
+            }
+        } else {
+            CrossReferenceEntryType::Free
+        }
+    }
+}
+
 impl PdfParser<'_> {
+    /// Parses an `xref` keyword, its subsections and the trailer that follows them.
     pub fn parse_cross_reference_table(&mut self) -> Result<CrossReferenceTable, ParserError> {
         self.read_keyword(XREF_KEYWORD)?;
         let entries = self.parse_cross_reference_subsections()?;
@@ -29,119 +58,68 @@ impl PdfParser<'_> {
     }
 
     /// Parses the contiguous subsections that follow an `xref` keyword.
-    pub(crate) fn parse_cross_reference_subsections(
+    pub fn parse_cross_reference_subsections(
         &mut self,
     ) -> Result<BTreeMap<u32, CrossReferenceEntryType>, ParserError> {
         let mut entries = BTreeMap::new();
-
-        loop {
-            self.skip_whitespace_and_comments();
-            if !matches!(self.tokenizer.peek(), Some(PdfToken::Number(_))) {
-                break;
-            }
-
-            let (start_object_number, subsection_entries) =
-                self.parse_cross_reference_subsection()?;
-            entries.extend(normalize_xref_subsection_entries(
-                start_object_number,
-                subsection_entries,
-            ));
+        while self.next_is_number() {
+            entries.extend(self.parse_cross_reference_subsection()?);
         }
-
         Ok(entries)
     }
 
-    /// Parses one xref subsection header and its declared number of entries.
+    /// Parses one subsection header and its declared rows, numbering the entries they
+    /// declare.
+    ///
+    /// Some producers start a later subsection with object zero's free-list head; that
+    /// row numbers object zero and the rest start at the declared first number.
     fn parse_cross_reference_subsection(
         &mut self,
-    ) -> Result<(usize, Vec<CrossReferenceEntryType>), ParserError> {
-        let start_object_number = self.read_number::<usize>(true)?;
+    ) -> Result<impl Iterator<Item = (u32, CrossReferenceEntryType)>, ParserError> {
+        let first: u32 = self.read_number(true)?;
         self.skip_whitespace_and_comments();
-        let entry_count = self.read_number::<usize>(true)?;
-        let mut entries = Vec::with_capacity(entry_count);
+        let count: usize = self.read_number(true)?;
+        let rows = (0..count)
+            .map(|_| self.parse_cross_reference_row())
+            .collect::<Result<Vec<_>, _>>()?;
 
-        for _ in 0..entry_count {
-            entries.push(self.parse_cross_reference_entry()?);
-        }
-
-        Ok((start_object_number, entries))
+        let leads_with_free_list_head = first > 0
+            && rows
+                .first()
+                .is_some_and(CrossReferenceRow::is_free_list_head);
+        let numbers = leads_with_free_list_head
+            .then_some(0)
+            .into_iter()
+            .chain(first..=u32::MAX);
+        Ok(numbers.zip(rows).map(|(number, row)| (number, row.entry())))
     }
 
-    /// Parses a traditional xref row into its corresponding entry.
-    pub(crate) fn parse_cross_reference_entry(
-        &mut self,
-    ) -> Result<CrossReferenceEntryType, ParserError> {
+    /// Parses one `offset generation status` row.
+    pub fn parse_cross_reference_row(&mut self) -> Result<CrossReferenceRow, ParserError> {
         self.skip_whitespace_and_comments();
-        let field1 = self.read_number::<usize>(true)?;
+        let byte_offset = self.read_number(true)?;
         self.skip_whitespace_and_comments();
-        let field2 = self.read_number::<usize>(true)?;
+        let generation = self.read_number(true)?;
         self.skip_whitespace_and_comments();
 
-        let status_byte = match self.tokenizer.read() {
-            Some(PdfToken::Alphabetic(byte)) => byte,
+        let in_use = match self.tokenizer.read() {
+            Some(PdfToken::Alphabetic(b'n')) => true,
+            Some(PdfToken::Alphabetic(b'f' | b'o')) => false,
+            Some(PdfToken::Alphabetic(status)) => {
+                return Err(
+                    CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status))
+                        .into(),
+                );
+            }
             _ => return Err(CrossReferenceTableError::MissingStatus.into()),
         };
 
-        let status = CrossReferenceStatus::from_byte(status_byte).ok_or_else(|| {
-            CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status_byte))
-        })?;
-
-        let entry = (|| {
-            let generation = u16::try_from(field2).ok()?;
-            Some(match status {
-                CrossReferenceStatus::Normal => {
-                    CrossReferenceEntryType::new_normal(field1, generation)
-                }
-                CrossReferenceStatus::Free | CrossReferenceStatus::Old => {
-                    CrossReferenceEntryType::new_free(u32::try_from(field1).ok()?, generation)
-                }
-            })
-        })();
-        // A row whose numbers no object can carry is a placeholder that locates nothing.
-        Ok(entry.unwrap_or_else(|| CrossReferenceEntryType::new_free(0, 0)))
-    }
-}
-
-/// Normalizes an xref subsection's object numbers, including the malformed
-/// leading free-object-zero pattern encountered in some PDFs.
-fn normalize_xref_subsection_entries(
-    start_object_number: usize,
-    entries: Vec<CrossReferenceEntryType>,
-) -> Vec<(u32, CrossReferenceEntryType)> {
-    let has_leading_free_object_zero = start_object_number > 0
-        && entries
-            .first()
-            .is_some_and(is_malformed_leading_free_object_zero);
-
-    entries
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, entry)| {
-            let object_number = if has_leading_free_object_zero {
-                if index == 0 {
-                    0
-                } else {
-                    start_object_number.saturating_add(index.saturating_sub(1))
-                }
-            } else {
-                start_object_number.saturating_add(index)
-            };
-            // Rows past the largest object number name no object.
-            Some((u32::try_from(object_number).ok()?, entry))
+        Ok(CrossReferenceRow {
+            byte_offset,
+            generation,
+            in_use,
         })
-        .collect()
-}
-
-/// Returns whether an entry is the object-zero free entry incorrectly included
-/// at the start of a non-zero xref subsection.
-fn is_malformed_leading_free_object_zero(entry: &CrossReferenceEntryType) -> bool {
-    matches!(
-        entry,
-        CrossReferenceEntryType::Free {
-            next_free_object: 0,
-            generation_number: 65_535,
-        }
-    )
+    }
 }
 
 #[cfg(test)]
@@ -254,30 +232,25 @@ mod tests {
     }
 
     #[test]
-    fn test_normalize_xref_subsection_entries_uses_declared_range() {
-        let entries = vec![
-            CrossReferenceEntryType::new_normal(17, 0),
-            CrossReferenceEntryType::new_normal(81, 0),
-        ];
+    fn test_parse_subsection_uses_declared_range() {
+        let data = b"xref\n4 2\n0000000017 00000 n\n0000000081 00000 n\ntrailer\n<< >>\n";
+        let table = PdfParser::from(data.as_slice())
+            .parse_cross_reference_table()
+            .unwrap();
 
-        let normalized = normalize_xref_subsection_entries(4, entries);
-
-        assert_eq!(normalized[0].0, 4);
-        assert_eq!(normalized[1].0, 5);
+        assert_eq!(table.entries[&4].byte_offset(), Some(17));
+        assert_eq!(table.entries[&5].byte_offset(), Some(81));
     }
 
     #[test]
-    fn test_normalize_xref_subsection_entries_handles_leading_free_object_zero() {
-        let entries = vec![
-            CrossReferenceEntryType::new_free(0, 65_535),
-            CrossReferenceEntryType::new_normal(17, 0),
-            CrossReferenceEntryType::new_normal(81, 0),
-        ];
+    fn test_parse_subsection_handles_leading_free_object_zero() {
+        let data = b"xref\n4 3\n0000000000 65535 f\n0000000017 00000 n\n0000000081 00000 n\ntrailer\n<< >>\n";
+        let table = PdfParser::from(data.as_slice())
+            .parse_cross_reference_table()
+            .unwrap();
 
-        let normalized = normalize_xref_subsection_entries(4, entries);
-
-        assert_eq!(normalized[0].0, 0);
-        assert_eq!(normalized[1].0, 4);
-        assert_eq!(normalized[2].0, 5);
+        assert!(table.entries[&0].is_free());
+        assert_eq!(table.entries[&4].byte_offset(), Some(17));
+        assert_eq!(table.entries[&5].byte_offset(), Some(81));
     }
 }

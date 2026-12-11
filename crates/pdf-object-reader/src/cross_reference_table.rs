@@ -56,11 +56,9 @@ pub enum CrossReferenceEntryType {
     /// The member is found by its object number in the stream's header; the xref's
     /// in-stream index is not kept, because it can disagree with the header.
     Compressed { object_stream_number: u32 },
-    /// Type 0: free object (not in use).
-    Free {
-        next_free_object: u32,
-        generation_number: u16,
-    },
+    /// Type 0: not in use, or an entry that names no object; it resolves to the null
+    /// object.
+    Free,
 }
 
 impl CrossReferenceEntryType {
@@ -79,14 +77,6 @@ impl CrossReferenceEntryType {
         }
     }
 
-    /// Creates an entry for a free object.
-    pub fn new_free(next_free_object: u32, generation_number: u16) -> Self {
-        CrossReferenceEntryType::Free {
-            next_free_object,
-            generation_number,
-        }
-    }
-
     /// Returns the byte offset if this is a Normal entry.
     pub fn byte_offset(&self) -> Option<usize> {
         match self {
@@ -102,7 +92,7 @@ impl CrossReferenceEntryType {
 
     /// Returns true if this is a Free entry.
     pub fn is_free(&self) -> bool {
-        matches!(self, CrossReferenceEntryType::Free { .. })
+        matches!(self, CrossReferenceEntryType::Free)
     }
 
     /// Returns true if this is a Compressed entry.
@@ -119,7 +109,7 @@ impl CrossReferenceEntryType {
         match self {
             CrossReferenceEntryType::Normal { byte_offset, .. } => *byte_offset != 0,
             CrossReferenceEntryType::Compressed { .. } => true,
-            CrossReferenceEntryType::Free { .. } => false,
+            CrossReferenceEntryType::Free => false,
         }
     }
 
@@ -127,42 +117,22 @@ impl CrossReferenceEntryType {
     ///
     /// Only an in-use object at a higher generation does: the file's references still
     /// name that generation, so a newer revision declaring a lower one has not replaced
-    /// it. Free entries never compete, because their generation describes the next reuse
-    /// of the number, and producers write unused slots at generation 65535.
+    /// it. Free and compressed entries never compete.
     pub fn overrides_newer(&self, newer: &Self) -> bool {
-        match (self, newer) {
-            (
-                CrossReferenceEntryType::Normal {
-                    generation_number: older_generation,
-                    ..
-                },
-                CrossReferenceEntryType::Normal {
-                    generation_number: newer_generation,
-                    ..
-                },
-            ) => self.locates_object() && older_generation > newer_generation,
-            _ => false,
-        }
-    }
-}
-
-/// Represents the status of a cross-reference entry in a PDF file.
-/// The status indicates whether the object is normal, free, or old.
-/// Used by the traditional xref table parser.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum CrossReferenceStatus {
-    Normal,
-    Free,
-    Old,
-}
-
-impl CrossReferenceStatus {
-    pub fn from_byte(c: u8) -> Option<Self> {
-        match c {
-            b'n' => Some(CrossReferenceStatus::Normal),
-            b'f' => Some(CrossReferenceStatus::Free),
-            b'o' => Some(CrossReferenceStatus::Old),
-            _ => None,
-        }
+        let CrossReferenceEntryType::Normal {
+            generation_number: older_generation,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let CrossReferenceEntryType::Normal {
+            generation_number: newer_generation,
+            ..
+        } = newer
+        else {
+            return false;
+        };
+        self.locates_object() && older_generation > newer_generation
     }
 }

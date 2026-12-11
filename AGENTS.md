@@ -55,7 +55,7 @@ Use `thiserror::Error` for custom error types. Propagate errors with `?`.
 The crates form a pipeline from bytes to pixels:
 
 ```
-PDF bytes → pdf-tokenizer → pdf-parser → pdf-object → pdf-document
+PDF bytes → pdf-tokenizer → pdf-parser → pdf-xref → pdf-object → pdf-document
   → pdf-page → pdf-content-stream → pdf-canvas → pdf-graphics-{skia,femtovg} → display
 ```
 
@@ -72,6 +72,7 @@ Supporting crates:
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: Optional PostScript support
 - `pdf-object-collection`: Utility collections for PDF objects
+- `pdf-xref`: Cross-reference discovery, xref streams, and recovery of damaged tables; `pdf-parser` stays syntax-only
 
 ## Code Style
 

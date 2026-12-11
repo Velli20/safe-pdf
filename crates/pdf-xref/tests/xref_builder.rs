@@ -8,10 +8,12 @@
 
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
 use pdf_object_reader::{
     cross_reference_table::CrossReferenceEntryType, object_variant::ObjectVariant,
 };
-use pdf_parser::{error::ParserError, parser::PdfParser};
+use pdf_parser::parser::PdfParser;
+use pdf_xref::{error::XrefError, xref_builder::XrefBuilder};
 
 fn format_xref_entry(offset: usize, generation: u16, used: bool) -> String {
     let kind = if used { 'n' } else { 'f' };
@@ -37,7 +39,7 @@ fn assert_indirect_object_at_offset(
     assert_eq!(parsed.generation, generation_number);
 }
 
-fn build_issue139_like_pdf() -> (Vec<u8>, BTreeMap<u32, usize>) {
+fn build_pdf_with_misdeclared_offsets() -> (Vec<u8>, BTreeMap<u32, usize>) {
     let mut data = Vec::new();
     data.extend_from_slice(b"%PDF-1.4\n");
 
@@ -408,8 +410,9 @@ fn build_xref_table_simple() {
     data.extend_from_slice(b"trailer\n<< /Size 2 /Root 1 0 R >>\n");
     data.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(table.entries.len(), 2);
     assert_eq!(
@@ -448,7 +451,9 @@ fn build_xref_table_reconstructs_missing_xref_and_skips_stream_payload() {
     data.extend_from_slice(b"\nendstream\nendobj\n");
     data.extend_from_slice(b"trailer\n<< /Size 3 /Root 1 0 R >>\n%%EOF\n");
 
-    let table = PdfParser::from(data.as_slice()).build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(table.entries.len(), 2);
     assert_eq!(
@@ -486,7 +491,9 @@ fn build_xref_table_reconstruction_prefers_latest_object_declaration() {
     data.extend_from_slice(b"1 2 obj\n<< /Type /Catalog /Version /New >>\nendobj\n");
     data.extend_from_slice(b"trailer\n<< /Size 2 /Root 1 0 R >>\n%%EOF\n");
 
-    let table = PdfParser::from(data.as_slice()).build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
     let entry = table.entries.get(&1).expect("object 1 should be rebuilt");
 
     assert_eq!(entry.byte_offset(), Some(latest_offset));
@@ -500,11 +507,11 @@ fn build_xref_table_reconstruction_prefers_latest_object_declaration() {
 fn build_xref_table_without_xref_still_requires_a_rooted_trailer() {
     let data = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
 
-    let error = PdfParser::from(data.as_slice())
-        .build_xref_table()
+    let error = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
         .expect_err("a trailer-free file should not be reconstructed");
 
-    assert!(matches!(error, ParserError::MissingStartXref));
+    assert!(matches!(error, XrefError::MissingStartXref));
 }
 
 #[test]
@@ -537,8 +544,9 @@ fn build_xref_table_falls_back_from_invalid_newer_xref() {
     );
     data.extend_from_slice(format!("startxref\n{xref2_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -586,8 +594,9 @@ fn build_xref_table_repairs_valid_section_with_shifted_entry_offsets() {
     data.extend_from_slice(b"trailer\n<</Root 1 0 R/Size 6>>\n");
     data.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -628,8 +637,9 @@ fn build_xref_table_recovers_missing_xref_keyword_with_subsection_header() {
     data.extend_from_slice(b"trailer\n<< /Size 4 /Root 1 0 R >>\n");
     data.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -680,8 +690,9 @@ fn build_xref_table_recovers_stripped_header_offsets() {
         format!("startxref\n{}\n%%EOF", xref_offset + STRIPPED_HEADER_DELTA).as_bytes(),
     );
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -728,8 +739,9 @@ fn build_xref_table_recovers_startxref_inside_endstream() {
     data.extend_from_slice(b"trailer\n<< /Size 4 /Root 1 0 R >>\n");
     data.extend_from_slice(format!("startxref\n{bad_startxref_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -793,8 +805,9 @@ fn build_xref_table_recovers_nearby_xref_without_line_boundary() {
     data.extend_from_slice(b"trailer\n<< /Size 6 /Root 2 0 R /Info 1 0 R >>\n");
     data.extend_from_slice(format!("startxref\n{bad_startxref_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -834,10 +847,11 @@ fn build_xref_table_recovers_nearby_xref_without_line_boundary() {
 }
 
 #[test]
-fn build_xref_table_repairs_issue139_offsets() {
-    let (data, expected_offsets) = build_issue139_like_pdf();
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+fn build_xref_table_repairs_misdeclared_startxref_and_row_offsets() {
+    let (data, expected_offsets) = build_pdf_with_misdeclared_offsets();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     for object_number in 1..=6 {
         let entry = table
@@ -882,8 +896,9 @@ fn build_xref_table_repair_ignores_numeric_array_entries() {
     data.extend_from_slice(b"trailer\n<< /Size 3 /Root 1 0 R >>\n");
     data.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF").as_bytes());
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -897,8 +912,9 @@ fn build_xref_table_repair_ignores_numeric_array_entries() {
 #[test]
 fn build_xref_table_recovers_distant_shifted_xref_offsets() {
     let (data, expected_offsets) = build_far_shifted_xref_pdf(500, 105_359);
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert!(table.entries.get(&0).expect("obj 0 should exist").is_free());
 
@@ -919,8 +935,9 @@ fn build_xref_table_recovers_distant_shifted_xref_offsets() {
 #[test]
 fn build_xref_table_merges_hybrid_xref_stream_entries() {
     let data = build_hybrid_xref_pdf();
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     let pages_entry = table.entries.get(&2).expect("obj 2 should exist");
     match pages_entry {
@@ -946,8 +963,9 @@ fn build_xref_table_merges_hybrid_xref_stream_entries() {
 #[test]
 fn build_xref_table_drops_invalid_normal_entry_from_xref_stream() {
     let data = build_malformed_xref_stream_pdf();
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -1018,8 +1036,9 @@ fn build_xref_table_recovers_missing_xref_command() {
         format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF").as_bytes(),
     );
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert!(table.entries.get(&0).expect("obj 0 should exist").is_free());
     assert_eq!(
@@ -1077,8 +1096,9 @@ fn build_xref_table_recovers_xref_keyword_with_flat_entries() {
         format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF").as_bytes(),
     );
 
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     assert_eq!(
         table
@@ -1092,8 +1112,9 @@ fn build_xref_table_recovers_xref_keyword_with_flat_entries() {
 #[test]
 fn build_xref_table_normalizes_malformed_incremental_subsection_numbering() {
     let (data, expected_offsets) = build_malformed_incremental_xref_subsection_pdf();
-    let parser = PdfParser::from(data.as_slice());
-    let table = parser.build_xref_table().unwrap();
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+        .build()
+        .unwrap();
 
     for (object_number, expected_offset) in expected_offsets {
         let entry = table
@@ -1102,4 +1123,47 @@ fn build_xref_table_normalizes_malformed_incremental_subsection_numbering() {
             .expect("expected recovered entry");
         assert_eq!(entry.byte_offset(), Some(expected_offset));
     }
+}
+
+#[test]
+fn build_xref_table_handles_trailer_spacing_before_startxref() {
+    let mut data = Vec::new();
+    data.extend_from_slice(b"%PDF-1.7\n");
+
+    let obj1_offset = data.len();
+    data.extend_from_slice(b"1 0 obj\n<< /Type /Catalog >>\nendobj\n");
+
+    let xref1_offset = data.len();
+    data.extend_from_slice(b"xref\n0 2\n");
+    data.extend_from_slice(b"0000000000 65535 f \n");
+    data.extend_from_slice(format!("{:010} {:05} n \n", obj1_offset, 0).as_bytes());
+    data.extend_from_slice(b"trailer\n<< /Size 2 /Root 1 0 R >>\n");
+    data.extend_from_slice(b"startxref\n");
+    data.extend_from_slice(format!("{}\n", xref1_offset).as_bytes());
+    data.extend_from_slice(b"%%EOF\n");
+
+    let obj1_v2_offset = data.len();
+    data.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Version /V2 >>\nendobj\n");
+
+    let xref2_offset = data.len();
+    data.extend_from_slice(b"xref\n0 2\n");
+    data.extend_from_slice(b"0000000000 65535 f \n");
+    data.extend_from_slice(format!("{:010} {:05} n \n", obj1_v2_offset, 0).as_bytes());
+    data.extend_from_slice(b"trailer\n<< /Size 2 /Root 1 0 R /Prev ");
+    data.extend_from_slice(format!("{xref1_offset}").as_bytes());
+    data.extend_from_slice(b" >> \r\n");
+    data.extend_from_slice(b"startxref\r\n");
+    data.extend_from_slice(format!("{}\r\n", xref2_offset).as_bytes());
+    data.extend_from_slice(b"%%EOF");
+
+    let table = XrefBuilder::new(&Bytes::from(data)).build().unwrap();
+
+    let entry = table.entries.get(&1).unwrap();
+    assert_eq!(entry.byte_offset(), Some(obj1_v2_offset));
+    assert_eq!(
+        table.trailer.dictionary.get(b"Prev"),
+        Some(&ObjectVariant::Integer(
+            i64::try_from(xref1_offset).unwrap()
+        ))
+    );
 }

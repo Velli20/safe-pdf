@@ -23,13 +23,14 @@
 
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 
+use bytes::Bytes;
 use pdf_object_reader::{
-    EmptySource, ObjectReader,
     cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
     trailer::Trailer,
 };
+use pdf_parser::parser::PdfParser;
 
-use crate::{error::ParserError, parser::PdfParser, xref_recovery::XrefRecovery};
+use crate::{error::XrefError, xref_objects::XrefObjects, xref_recovery::XrefRecovery};
 
 const STARTXREF_KEYWORD: &[u8] = b"startxref";
 const HEADER_PREFIX: &[u8] = b"%PDF-";
@@ -70,33 +71,23 @@ pub(crate) struct ParsedXrefSection {
 
 /// Coordinates cross-reference discovery, revision traversal, and precedence.
 ///
-/// The builder owns an independent parser cursor over the complete input. Temporary
-/// probes are forked from it, so building a table never mutates the user's parser.
-struct XrefBuilder<'input> {
+/// The builder owns a parser cursor over the complete input. Temporary probes are forked
+/// from it, so building a table never moves it.
+pub struct XrefBuilder<'input> {
     parser: PdfParser<'input>,
-    /// The indirect objects readable while the table is built: none yet, so references
-    /// read as null and only direct values, such as a stream's `/Length`, are used.
-    objects: ObjectReader<EmptySource>,
+    /// The direct values readable while the table is built.
+    objects: XrefObjects<'input>,
 }
 
 impl<'input> XrefBuilder<'input> {
-    /// Creates a builder around an already independent parser cursor.
+    /// Creates a builder over a complete PDF input.
     ///
-    /// Callers normally provide a parser positioned at byte zero. The cursor itself is
-    /// used only as the source for further independent probes.
-    fn new(parser: PdfParser<'input>) -> Self {
+    /// Cross-reference stream bodies share `input`'s allocation.
+    pub fn new(input: &'input Bytes) -> Self {
         Self {
-            parser,
-            objects: ObjectReader::new(EmptySource),
+            parser: PdfParser::from(input.as_ref()),
+            objects: XrefObjects::new(input),
         }
-    }
-
-    /// Forks the builder at an absolute byte offset without changing this builder.
-    ///
-    /// This is used to validate individual `startxref` markers. Bounds failures are
-    /// propagated as parser errors instead of creating a partial probe.
-    fn at_offset(&self, offset: usize) -> Result<Self, ParserError> {
-        Ok(Self::new(self.parser.at_offset(offset)?))
     }
 
     /// Builds the best complete cross-reference table reachable from the file tail.
@@ -115,19 +106,12 @@ impl<'input> XrefBuilder<'input> {
     /// # Errors
     ///
     /// Returns the last section, chain, or validation error when all discovered offsets
-    /// fail and reconstruction cannot produce a rooted table. Missing-marker
-    /// reconstruction errors and input offset errors are propagated.
-    fn build(&mut self) -> Result<CrossReferenceTable, ParserError> {
-        let markers = match self.startxref_markers() {
-            Ok(markers) => markers,
-            Err(ParserError::MissingStartXref) => {
-                return XrefRecovery::new(&self.parser, &self.objects).rebuild_without_xref();
-            }
-            Err(error) => return Err(error),
-        };
+    /// fail and reconstruction cannot produce a rooted table; without any marker, the
+    /// reconstruction error.
+    pub fn build(&self) -> Result<CrossReferenceTable, XrefError> {
         let mut last_error = None;
 
-        for marker in markers {
+        for marker in self.startxref_markers() {
             match self.merge_chain(marker).and_then(|table| {
                 XrefRecovery::new(&self.parser, &self.objects).validate(table, marker.offset)
             }) {
@@ -154,15 +138,10 @@ impl<'input> XrefBuilder<'input> {
     /// appended to other bytes can count its offsets from its own header.
     ///
     /// The returned markers are in reverse file order, newest first. All parsing
-    /// occurs on forked cursors and leaves `self.parser` unchanged.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ParserError::MissingStartXref`] if no occurrence contains a valid
-    /// numeric value. It does not check whether any returned offset points to an xref
-    /// section; that is the responsibility of [`Self::build`].
-    fn startxref_markers(&self) -> Result<Vec<StartXref>, ParserError> {
-        let input = self.parser.tokenizer.input;
+    /// occurs on forked cursors and leaves `self.parser` unchanged. Whether a marker's
+    /// offset points to an xref section is checked by [`Self::build`].
+    fn startxref_markers(&self) -> Vec<StartXref> {
+        let input = self.parser.input();
         let mut document_start = 0;
         let mut markers = Vec::new();
         for (position, window) in input.windows(STARTXREF_KEYWORD.len()).enumerate() {
@@ -172,9 +151,9 @@ impl<'input> XrefBuilder<'input> {
             if window != STARTXREF_KEYWORD {
                 continue;
             }
-            let offset = self.at_offset(position).and_then(|mut builder| {
-                builder.parser.read_keyword(STARTXREF_KEYWORD)?;
-                builder.parser.read_number::<usize>(true)
+            let offset = self.parser.at_offset(position).and_then(|mut probe| {
+                probe.read_keyword(STARTXREF_KEYWORD)?;
+                probe.read_number::<usize>(true)
             });
 
             if let Ok(offset) = offset {
@@ -185,12 +164,8 @@ impl<'input> XrefBuilder<'input> {
             }
         }
 
-        if markers.is_empty() {
-            Err(ParserError::MissingStartXref)
-        } else {
-            markers.reverse();
-            Ok(markers)
-        }
+        markers.reverse();
+        markers
     }
 
     /// Traverses and merges the revision chain beginning at `marker`.
@@ -213,7 +188,7 @@ impl<'input> XrefBuilder<'input> {
     ///
     /// Returns an error if a section cannot be parsed or recovered, `/Prev` or
     /// `/XRefStm` is not a usable direct number, or no trailer can be selected.
-    fn merge_chain(&self, marker: StartXref) -> Result<CrossReferenceTable, ParserError> {
+    fn merge_chain(&self, marker: StartXref) -> Result<CrossReferenceTable, XrefError> {
         let mut entries = BTreeMap::new();
         let mut visited_offsets = HashSet::new();
         let mut current_offset = marker.offset;
@@ -223,8 +198,8 @@ impl<'input> XrefBuilder<'input> {
 
         while visited_offsets.insert(current_offset) {
             let table = recovery.parse_section_with_recovery(current_offset)?;
-            let auxiliary_offset = self.trailer_offset(&table.trailer, b"XRefStm")?;
-            let previous_offset = self.trailer_offset(&table.trailer, b"Prev")?;
+            let auxiliary_offset = self.objects.trailer_offset(&table.trailer, b"XRefStm")?;
+            let previous_offset = self.objects.trailer_offset(&table.trailer, b"Prev")?;
 
             // The loop walks newest to oldest, so the first visible declaration of each
             // object number stands unless an older one has a higher generation.
@@ -246,18 +221,8 @@ impl<'input> XrefBuilder<'input> {
             current_offset = previous_offset;
         }
 
-        let trailer = trailer.ok_or(ParserError::MissingStartXref)?;
+        let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
         Ok(CrossReferenceTable::new(entries, trailer))
-    }
-
-    /// Reads a trailer's byte-offset link, such as `/Prev`; a missing or null one is absent.
-    fn trailer_offset(&self, trailer: &Trailer, key: &[u8]) -> Result<Option<usize>, ParserError> {
-        Ok(trailer
-            .dictionary
-            .get(key)
-            .map(|offset| self.objects.read::<Option<usize>>(offset))
-            .transpose()?
-            .flatten())
     }
 
     /// Adds entries from an older section to those supplied by newer sections.
@@ -306,38 +271,17 @@ impl<'input> XrefBuilder<'input> {
     }
 }
 
-impl PdfParser<'_> {
-    /// Locates cross-reference sections and merges their visible revisions.
-    ///
-    /// The parser searches `startxref` declarations newest first, follows `/Prev` and
-    /// hybrid `/XRefStm` links, applies revision precedence, and validates the merged
-    /// object offsets. Exact section parsing is always attempted before malformed
-    /// sections or missing tables are delegated to isolated recovery.
-    ///
-    /// This method operates on independent cursors and leaves the parser position
-    /// unchanged.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when neither the marker-driven path nor its applicable recovery
-    /// strategy can produce a connected, internally valid cross-reference table.
-    pub fn build_xref_table(&self) -> Result<CrossReferenceTable, ParserError> {
-        XrefBuilder::new(self.at_offset(0)?).build()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Verifies scanning for `startxref` does not mutate the caller's cursor.
+    /// Verifies scanning for `startxref` does not move the builder's cursor.
     #[test]
     fn startxref_scan_restores_parser_position() {
-        let data = b"startxref\n12\n";
-        let parser = PdfParser::from(data.as_slice()).at_offset(4).unwrap();
-        let builder = XrefBuilder::new(parser);
+        let data = Bytes::from_static(b"startxref\n12\n");
+        let builder = XrefBuilder::new(&data);
 
-        let markers = builder.startxref_markers().unwrap();
+        let markers = builder.startxref_markers();
 
         assert_eq!(
             markers,
@@ -346,7 +290,7 @@ mod tests {
                 document_start: 0
             }]
         );
-        assert_eq!(builder.parser.position(), 4);
+        assert_eq!(builder.parser.position(), 0);
     }
 
     /// Verifies a document appended to another one is read through its own offsets, even
@@ -371,7 +315,7 @@ mod tests {
         // Padding moves the second table so its offset names no section of the first.
         let data = format!("{first}{}", document("% padding\n"));
 
-        let table = PdfParser::from(data.as_bytes()).build_xref_table().unwrap();
+        let table = XrefBuilder::new(&Bytes::from(data)).build().unwrap();
 
         for (number, offset) in [(1, catalog_offset), (2, pages_offset)] {
             assert_eq!(
@@ -397,8 +341,8 @@ mod tests {
             // A placeholder row with no offset declares nothing.
             (Entry::new_normal(900, 0), Entry::new_normal(0, 1), false),
             // Free and compressed entries never lose to or win on generation.
-            (Entry::new_free(0, 0), Entry::new_normal(100, 1), false),
-            (Entry::new_normal(900, 0), Entry::new_free(0, 65_535), false),
+            (Entry::Free, Entry::new_normal(100, 1), false),
+            (Entry::new_normal(900, 0), Entry::Free, false),
             (Entry::new_compressed(7), Entry::new_normal(100, 1), false),
         ];
 

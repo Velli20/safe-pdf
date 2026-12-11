@@ -89,12 +89,23 @@ impl<'a> PdfParser<'a> {
         !Self::is_pdf_delimiter(c)
     }
 
+    /// Returns the complete input this parser reads, independent of its cursor.
+    pub fn input(&self) -> &'a [u8] {
+        self.tokenizer.input
+    }
+
+    /// Skips whitespace and comments, then returns whether a number follows.
+    pub fn next_is_number(&mut self) -> bool {
+        self.skip_whitespace_and_comments();
+        matches!(self.tokenizer.peek(), Some(PdfToken::Number(_)))
+    }
+
     /// Returns whether an absolute input position can begin a PDF token.
     ///
     /// The beginning of the file is always a token boundary. Every later position is
     /// a boundary only when the preceding byte is PDF whitespace or a delimiter.
     /// Callers must separately verify that a token actually begins at `position`.
-    pub(crate) fn is_token_start_at(&self, position: usize) -> bool {
+    pub fn is_token_start_at(&self, position: usize) -> bool {
         position == 0
             || position
                 .checked_sub(1)

@@ -13,6 +13,7 @@ use pdf_object_reader::{
     ObjectReader, cross_reference_table::CrossReferenceTable, trailer::Trailer,
 };
 use pdf_parser::parser::PdfParser;
+use pdf_xref::xref_builder::XrefBuilder;
 
 /// Reads PDF documents from byte buffers.
 ///
@@ -29,13 +30,12 @@ impl PdfReader {
         password: Option<&[u8]>,
     ) -> Result<PdfReadReport, PdfReaderError> {
         let input = input.into();
-        let mut parser = PdfParser::from(input.as_ref());
-        self.check_version(&mut parser)?;
+        self.check_version(&mut PdfParser::from(input.as_ref()))?;
 
         let CrossReferenceTable {
             entries,
             mut trailer,
-        } = parser.build_xref_table()?;
+        } = XrefBuilder::new(&input).build()?;
         let mut diagnostics = Vec::new();
         let encryption = EncryptionContext::from_trailer(
             &mut trailer,

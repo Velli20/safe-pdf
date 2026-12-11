@@ -1,0 +1,18 @@
+[package]
+name = "pdf-xref"
+version = "0.1.0"
+edition = "2024"
+
+# Inherit all lint configurations from the workspace root
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.10.1"
+pdf-filter = { path = "../pdf-filter" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-parser = { path = "../pdf-parser" }
+thiserror = "2.0.12"
+
+[dev-dependencies]
+flate2 = "1.1.1"

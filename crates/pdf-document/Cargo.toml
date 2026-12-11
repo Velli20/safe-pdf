@@ -15,6 +15,7 @@ pdf-optional-content = { path = "../pdf-optional-content" }
 pdf-object-collection = { path = "../pdf-object-collection" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-parser = { path = "../pdf-parser" }
+pdf-xref = { path = "../pdf-xref" }
 pdf-resources = { path = "../pdf-resources" }
 pdf-graphics = { path = "../pdf-graphics" }
 thiserror = "2.0.12"

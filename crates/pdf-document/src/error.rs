@@ -2,6 +2,7 @@ use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
 use pdf_parser::{error::ParserError, header::HeaderError};
 use pdf_resources::error::PdfPagesError;
 use pdf_utils::{ErrorTrace, TracedError};
+use pdf_xref::error::XrefError;
 use thiserror::Error;
 
 use crate::decryption::DecryptionError;
@@ -22,12 +23,13 @@ pub enum PdfReaderError {
     PdfPagesError(#[source] TracedError<PdfPagesError>),
     #[error("{0}")]
     ParserError(#[source] TracedError<ParserError>),
+    /// No usable cross-reference table could be built.
+    #[error("{0}")]
+    Xref(#[source] TracedError<XrefError>),
     #[error("Error parsing PDF header: {0}")]
     HeaderError(#[source] TracedError<HeaderError>),
     #[error("unsupported PDF version: {0}.{1}")]
     UnsupportedVersion(u8, u8),
-    #[error("invalid cross-reference table at offset {offset}")]
-    InvalidXrefAtOffset { offset: usize },
     #[error("unsupported encryption version: {version}")]
     UnsupportedEncryptionVersion { version: i32 },
     #[error("incorrect password")]
@@ -46,6 +48,7 @@ impl PdfReaderError {
             Self::ObjectError(error) => Some(error.trace()),
             Self::PdfPagesError(error) => Some(error.trace()),
             Self::ParserError(error) => Some(error.trace()),
+            Self::Xref(error) => Some(error.trace()),
             Self::HeaderError(error) => Some(error.trace()),
             _ => None,
         }
@@ -104,6 +107,13 @@ impl From<ParserError> for PdfReaderError {
     #[track_caller]
     fn from(error: ParserError) -> Self {
         Self::ParserError(TracedError::new(error))
+    }
+}
+
+impl From<XrefError> for PdfReaderError {
+    #[track_caller]
+    fn from(error: XrefError) -> Self {
+        Self::Xref(TracedError::new(error))
     }
 }
 
