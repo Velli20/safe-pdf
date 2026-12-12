@@ -1,8 +1,11 @@
 use pdf_object_reader::pdf_name::PdfName;
-use pdf_tokenizer::{PdfToken, error::TokenizerError};
+use pdf_tokenizer::TokenKind;
 use thiserror::Error;
 
-use crate::parser::PdfParser;
+use crate::{
+    error::{ParserError, unexpected_token},
+    parser::PdfParser,
+};
 
 /// Represents an error that can occur while parsing a Name object.
 #[derive(Debug, PartialEq, Error)]
@@ -13,8 +16,6 @@ pub enum NameObjectError {
     IncompleteHexEscape,
     #[error("Invalid hex escape in name object: Non-hex character '{0}' found in sequence")]
     NonHexDigitInEscape(char),
-    #[error("Tokenizer error: {0}")]
-    TokenizerError(#[from] TokenizerError),
 }
 
 impl PdfParser<'_> {
@@ -22,17 +23,26 @@ impl PdfParser<'_> {
     ///
     /// # Returns
     ///
-    /// The decoded name (with hex escapes resolved), or a `NameObjectError` on failure.
-    /// A name without escapes is copied straight from the input.
-    pub fn parse_name(&mut self) -> Result<PdfName, NameObjectError> {
-        self.tokenizer.expect(PdfToken::Solidus)?;
-
-        let name = self.tokenizer.read_while_u8(|b| !Self::is_pdf_delimiter(b));
-        if name.contains(&b'#') {
-            escape(name).map(PdfName::from)
-        } else {
-            Ok(PdfName::from_bytes(name))
+    /// The decoded name (with hex escapes resolved), or an error if the next token is
+    /// not a name or holds an invalid escape. A name without escapes is copied straight
+    /// from the input.
+    pub fn parse_name(&mut self) -> Result<PdfName, ParserError> {
+        match self.lexer.next_token()? {
+            Some(token) => match token.kind {
+                TokenKind::Name(raw) => Ok(decode_name(raw)?),
+                _ => Err(unexpected_token(Some(token))),
+            },
+            None => Err(ParserError::UnexpectedEndOfFile),
         }
+    }
+}
+
+/// Decodes the raw bytes of a name token, resolving `#xx` escapes.
+pub(crate) fn decode_name(raw: &[u8]) -> Result<PdfName, NameObjectError> {
+    if raw.contains(&b'#') {
+        escape(raw).map(PdfName::from)
+    } else {
+        Ok(PdfName::from_bytes(raw))
     }
 }
 

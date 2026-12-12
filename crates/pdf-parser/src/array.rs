@@ -1,5 +1,5 @@
 use pdf_object_reader::pdf_array::PdfArray;
-use pdf_tokenizer::PdfToken;
+use pdf_tokenizer::TokenKind;
 
 use crate::{error::ParserError, parser::PdfParser};
 
@@ -15,24 +15,24 @@ impl PdfParser<'_> {
     /// An array that is still open when its enclosing dictionary's `>>` arrives ends
     /// there, leaving `>>` to close the dictionary.
     pub fn parse_array(&mut self) -> Result<PdfArray, ParserError> {
-        self.tokenizer.expect(PdfToken::LeftSquareBracket)?;
-        self.skip_whitespace_and_comments();
+        self.expect(TokenKind::ArrayOpen)?;
+        self.array_after_open()
+    }
 
+    /// Parses the elements of an array whose `[` has been read, through its `]`.
+    pub(crate) fn array_after_open(&mut self) -> Result<PdfArray, ParserError> {
         let mut values = Vec::new();
         loop {
-            self.skip_whitespace_and_comments();
-
-            match self.tokenizer.peek() {
-                Some(PdfToken::RightSquareBracket) => break,
-                Some(PdfToken::DoubleRightAngleBracket) => return Ok(PdfArray::from(values)),
+            match self.lexer.peek_token()?.map(|token| token.kind) {
+                Some(TokenKind::ArrayClose) => {
+                    let _ = self.lexer.next_token()?;
+                    return Ok(PdfArray::from(values));
+                }
+                Some(TokenKind::DictionaryClose) => return Ok(PdfArray::from(values)),
                 Some(_) => values.push(self.parse_object()?),
-                None => break,
-            };
+                None => return Err(ParserError::UnexpectedEndOfFile),
+            }
         }
-
-        self.tokenizer.expect(PdfToken::RightSquareBracket)?;
-
-        Ok(PdfArray::from(values))
     }
 }
 
@@ -71,7 +71,7 @@ mod tests {
         let mut parser = PdfParser::from(b"[]0".as_slice());
         let result = parser.parse_array().unwrap();
         assert!(result.is_empty());
-        assert_eq!(parser.tokenizer.peek_byte(), Some(b'0'));
+        assert_eq!(parser.peek_byte(), Some(b'0'));
     }
 
     #[test]

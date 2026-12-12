@@ -18,6 +18,7 @@ use pdf_object_reader::{
     object_variant::ObjectVariant,
 };
 
+use pdf_parser::character_class::is_pdf_whitespace;
 use pdf_parser::{
     indirect_object::{IndirectValue, StreamHeader},
     parser::PdfParser,
@@ -71,6 +72,9 @@ pub(crate) struct XrefRecovery<'input> {
     objects: &'input XrefObjects<'input>,
     /// File position that declared section and object offsets count from.
     document_start: usize,
+    /// Whether a section was found only by searching near a declared offset that named
+    /// none, so the index may describe another revision than the file's newest.
+    relocated: bool,
 }
 
 impl<'input> XrefRecovery<'input> {
@@ -80,6 +84,7 @@ impl<'input> XrefRecovery<'input> {
             parser: PdfParser::from(parser.input()),
             objects,
             document_start: 0,
+            relocated: false,
         }
     }
 
@@ -89,6 +94,7 @@ impl<'input> XrefRecovery<'input> {
             parser: self.parser.at_offset(offset)?,
             objects: self.objects,
             document_start: self.document_start,
+            relocated: self.relocated,
         })
     }
 
@@ -197,6 +203,7 @@ impl<'input> XrefRecovery<'input> {
                 }
                 if let Some(recovered_offset) = self.recover_section_offset(declared_offset) {
                     let section = self.parse_section_at(recovered_offset)?;
+                    self.relocated = true;
                     return Ok(
                         self.repair_section(section, declared_offset.abs_diff(recovered_offset))
                     );
@@ -366,7 +373,7 @@ impl<'input> XrefRecovery<'input> {
                 || candidate
                     .checked_sub(1)
                     .and_then(|index| input.get(index))
-                    .is_some_and(|byte| PdfParser::is_pdf_whitespace(*byte));
+                    .is_some_and(|byte| is_pdf_whitespace(*byte));
             if starts_on_line_boundary && !self.looks_like_malformed_entry(candidate) {
                 candidates.push(candidate);
             }
@@ -436,7 +443,7 @@ impl<'input> XrefRecovery<'input> {
                 .remaining_input()
                 .first()
                 .copied()
-                .is_some_and(PdfParser::is_pdf_whitespace)
+                .is_some_and(is_pdf_whitespace)
     }
 
     /// Repairs normal entries according to the syntax of their source section.
@@ -639,6 +646,28 @@ impl<'input> XrefRecovery<'input> {
                 offset: xref_offset,
             })
         }
+    }
+
+    /// Adds the objects a linear scan finds to a table whose sections were relocated.
+    ///
+    /// A section found only by searching near a wrong declared offset can belong to
+    /// another revision and omit objects the file declares, so each object number the
+    /// table lacks is taken from the scan. Declared entries always stand, and a table
+    /// whose sections were all found where declared is returned unchanged.
+    pub(crate) fn fill_relocated_gaps(
+        &self,
+        mut table: CrossReferenceTable,
+    ) -> CrossReferenceTable {
+        if !self.relocated {
+            return table;
+        }
+        let Ok(scanned) = LinearObjectScanner::new(&self.parser, self.objects).index() else {
+            return table;
+        };
+        for (object_number, entry) in scanned.entries {
+            let _ = table.entries.entry(object_number).or_insert(entry);
+        }
+        table
     }
 
     /// Creates an invalid-xref error at the recovery cursor's current position.

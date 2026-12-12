@@ -10,10 +10,11 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use pdf_object_reader::{
-    cross_reference_table::CrossReferenceEntryType, object_variant::ObjectVariant,
+    cross_reference_table::CrossReferenceEntryType, object_id::ObjectId,
+    object_variant::ObjectVariant,
 };
 use pdf_parser::parser::PdfParser;
-use pdf_xref::{error::XrefError, xref_builder::XrefBuilder};
+use pdf_xref::xref_builder::XrefBuilder;
 
 fn format_xref_entry(offset: usize, generation: u16, used: bool) -> String {
     let kind = if used { 'n' } else { 'f' };
@@ -504,14 +505,17 @@ fn build_xref_table_reconstruction_prefers_latest_object_declaration() {
 }
 
 #[test]
-fn build_xref_table_without_xref_still_requires_a_rooted_trailer() {
-    let data = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+fn build_xref_table_without_trailer_roots_at_the_catalog() {
+    let data = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Size 2 /ID [<904e";
 
-    let error = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
+    let table = XrefBuilder::new(&Bytes::copy_from_slice(data.as_slice()))
         .build()
-        .expect_err("a trailer-free file should not be reconstructed");
+        .unwrap();
 
-    assert!(matches!(error, XrefError::MissingStartXref));
+    assert_eq!(
+        table.trailer.dictionary.get(b"Root"),
+        Some(&ObjectVariant::Reference(ObjectId::new(1, 0)))
+    );
 }
 
 #[test]

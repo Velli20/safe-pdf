@@ -1,6 +1,10 @@
-use crate::{error::ParserError, name::hex_digit_value, parser::PdfParser};
+use crate::{
+    error::{ParserError, unexpected_token},
+    name::hex_digit_value,
+    parser::PdfParser,
+};
 use pdf_object_reader::inline_bytes::InlineBytes;
-use pdf_tokenizer::PdfToken;
+use pdf_tokenizer::{TokenKind, character_class::is_pdf_whitespace};
 
 impl PdfParser<'_> {
     /// Parses a hexadecimal string object from the current position in the input stream.
@@ -10,29 +14,33 @@ impl PdfParser<'_> {
     /// The decoded bytes, or an error if the string is unterminated or contains a
     /// character that is neither a hex digit nor whitespace.
     pub fn parse_hex_string(&mut self) -> Result<InlineBytes, ParserError> {
-        self.tokenizer.expect(PdfToken::LeftAngleBracket)?;
-
-        // Read until the closing `>` of the hex string; whitespace between digits is ignored.
-        let hex_string = self.tokenizer.read_while_u8(|c| c != b'>');
-        let mut digits = hex_string
-            .iter()
-            .copied()
-            .filter(|&byte| !Self::is_pdf_whitespace(byte));
-        if let Some(invalid) = digits.clone().find(|byte| !byte.is_ascii_hexdigit()) {
-            return Err(ParserError::NotHexDecimal(char::from(invalid)));
+        match self.lexer.next_token()? {
+            Some(token) => match token.kind {
+                TokenKind::HexString(body) => hex_string_bytes(body),
+                _ => Err(unexpected_token(Some(token))),
+            },
+            None => Err(ParserError::UnexpectedEndOfFile),
         }
-
-        // Consume the closing `>` of the hex string.
-        self.tokenizer.expect(PdfToken::RightAngleBracket)?;
-
-        // If the string contains an odd number of hex digits, the last digit is assumed to be 0.
-        Ok(std::iter::from_fn(|| {
-            let high = digits.next()?;
-            let low = digits.next().unwrap_or(b'0');
-            Some((hex_digit_value(high) << 4) | hex_digit_value(low))
-        })
-        .collect())
     }
+}
+
+/// Decodes the body of a hexadecimal string token; whitespace between digits is ignored.
+pub(crate) fn hex_string_bytes(body: &[u8]) -> Result<InlineBytes, ParserError> {
+    let mut digits = body
+        .iter()
+        .copied()
+        .filter(|&byte| !is_pdf_whitespace(byte));
+    if let Some(invalid) = digits.clone().find(|byte| !byte.is_ascii_hexdigit()) {
+        return Err(ParserError::NotHexDecimal(char::from(invalid)));
+    }
+
+    // If the string contains an odd number of hex digits, the last digit is assumed to be 0.
+    Ok(std::iter::from_fn(|| {
+        let high = digits.next()?;
+        let low = digits.next().unwrap_or(b'0');
+        Some((hex_digit_value(high) << 4) | hex_digit_value(low))
+    })
+    .collect())
 }
 
 #[cfg(test)]

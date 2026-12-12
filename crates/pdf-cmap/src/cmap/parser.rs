@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_parser::character_class::is_pdf_regular_character;
 use pdf_parser::{error::ParserError, parser::PdfParser};
 
 use crate::{UnicodeSequence, cmap::token::CMapToken, error::CMapError};
@@ -25,16 +26,6 @@ impl<'a> From<&'a [u8]> for CMapParser<'a> {
 }
 
 impl<'a> CMapParser<'a> {
-    /// Skip whitespace and PostScript/PDF `%...EOL` comments used inside CMaps.
-    fn skip_cmap_whitespace_and_comments(&mut self) {
-        loop {
-            self.parser.skip_whitespace_and_comments();
-            if !self.parser.skip_eof_marker_as_comment() {
-                break;
-            }
-        }
-    }
-
     /// Return the next CMap token from the input stream.
     ///
     /// Before reading, this skips PDF whitespace and `%` line comments. Returns
@@ -56,7 +47,7 @@ impl<'a> CMapParser<'a> {
         &mut self,
         allow_unknown_operators: bool,
     ) -> Result<Option<CMapToken>, CMapError> {
-        self.skip_cmap_whitespace_and_comments();
+        self.parser.skip_whitespace_and_all_comments();
 
         let Some(byte) = self.parser.peek_byte() else {
             return Ok(None);
@@ -71,12 +62,7 @@ impl<'a> CMapParser<'a> {
                 let _ = self.parser.read_byte();
                 CMapToken::RightSquareBracket
             }
-            b'(' => CMapToken::LiteralString(
-                self.parser
-                    .parse_literal_string()
-                    .map_err(ParserError::from)?
-                    .into_owned(),
-            ),
+            b'(' => CMapToken::LiteralString(self.parser.parse_literal_string()?.into_owned()),
             b'/' => self.parse_name_token()?,
             b'<' => self.parse_left_angle_token()?,
             b'>' if matches!(self.parser.remaining_input().get(1).copied(), Some(b'>')) => {
@@ -92,7 +78,7 @@ impl<'a> CMapParser<'a> {
                 CMapToken::Operator(b">".to_vec())
             }
             b'+' | b'-' | b'0'..=b'9' => self.parse_number_token(byte)?,
-            _ if PdfParser::is_pdf_regular_character(byte) => {
+            _ if is_pdf_regular_character(byte) => {
                 self.parse_keyword_token(allow_unknown_operators)?
             }
             _ => return Err(self.unexpected_token(byte).into()),

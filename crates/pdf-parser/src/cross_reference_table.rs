@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use pdf_object_reader::cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable};
-use pdf_tokenizer::PdfToken;
+use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
 use crate::{error::ParserError, parser::PdfParser};
@@ -21,8 +21,9 @@ pub enum CrossReferenceTableError {
 pub struct CrossReferenceRow {
     /// The object's byte offset, or the next free object number for a free row.
     byte_offset: usize,
-    /// The generation number.
-    generation: u16,
+    /// The generation number. Rows can carry values past the 65535 that a reference can
+    /// name, so it is wider than [`u16`].
+    generation: u32,
     /// Whether the status is `n`; `f` and `o` (old) rows are free.
     in_use: bool,
 }
@@ -31,18 +32,23 @@ impl CrossReferenceRow {
     /// Returns whether this is the `0000000000 65535 f` row that heads the free list at
     /// object zero.
     fn is_free_list_head(&self) -> bool {
-        !self.in_use && self.byte_offset == 0 && self.generation == u16::MAX
+        !self.in_use && self.byte_offset == 0 && self.generation == u32::from(u16::MAX)
     }
 
     /// Returns the entry this row declares.
+    ///
+    /// An in-use row whose generation is above 65535 declares an object no reference can
+    /// name, so it reads as free like a free row.
     pub fn entry(&self) -> CrossReferenceEntryType {
-        if self.in_use {
-            CrossReferenceEntryType::Normal {
+        if !self.in_use {
+            return CrossReferenceEntryType::Free;
+        }
+        match u16::try_from(self.generation) {
+            Ok(generation_number) => CrossReferenceEntryType::Normal {
                 byte_offset: self.byte_offset,
-                generation_number: self.generation,
-            }
-        } else {
-            CrossReferenceEntryType::Free
+                generation_number,
+            },
+            Err(_) => CrossReferenceEntryType::Free,
         }
     }
 }
@@ -51,6 +57,14 @@ impl PdfParser<'_> {
     /// Parses an `xref` keyword, its subsections and the trailer that follows them.
     pub fn parse_cross_reference_table(&mut self) -> Result<CrossReferenceTable, ParserError> {
         self.read_keyword(XREF_KEYWORD)?;
+        self.cross_reference_table_after_keyword()
+    }
+
+    /// Parses the subsections and trailer of a cross-reference table whose `xref` keyword
+    /// has been read.
+    pub(crate) fn cross_reference_table_after_keyword(
+        &mut self,
+    ) -> Result<CrossReferenceTable, ParserError> {
         let entries = self.parse_cross_reference_subsections()?;
         let trailer = self.parse_trailer()?;
 
@@ -76,9 +90,8 @@ impl PdfParser<'_> {
     fn parse_cross_reference_subsection(
         &mut self,
     ) -> Result<impl Iterator<Item = (u32, CrossReferenceEntryType)>, ParserError> {
-        let first: u32 = self.read_number(true)?;
-        self.skip_whitespace_and_comments();
-        let count: usize = self.read_number(true)?;
+        let first: u32 = self.read_number()?;
+        let count: usize = self.read_number()?;
         let rows = (0..count)
             .map(|_| self.parse_cross_reference_row())
             .collect::<Result<Vec<_>, _>>()?;
@@ -96,29 +109,44 @@ impl PdfParser<'_> {
 
     /// Parses one `offset generation status` row.
     pub fn parse_cross_reference_row(&mut self) -> Result<CrossReferenceRow, ParserError> {
-        self.skip_whitespace_and_comments();
-        let byte_offset = self.read_number(true)?;
-        self.skip_whitespace_and_comments();
-        let generation = self.read_number(true)?;
-        self.skip_whitespace_and_comments();
-
-        let in_use = match self.tokenizer.read() {
-            Some(PdfToken::Alphabetic(b'n')) => true,
-            Some(PdfToken::Alphabetic(b'f' | b'o')) => false,
-            Some(PdfToken::Alphabetic(status)) => {
-                return Err(
-                    CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status))
-                        .into(),
-                );
-            }
-            _ => return Err(CrossReferenceTableError::MissingStatus.into()),
-        };
+        let byte_offset = self.read_number()?;
+        let generation = self.read_number()?;
+        let in_use = self.read_row_status()?;
 
         Ok(CrossReferenceRow {
             byte_offset,
             generation,
             in_use,
         })
+    }
+
+    /// Reads the status letter that ends a row: `n` is in use, `f` and `o` are free.
+    ///
+    /// Only the letter belongs to the row; regular characters glued to it are left for
+    /// the next row.
+    fn read_row_status(&mut self) -> Result<bool, CrossReferenceTableError> {
+        let status = match self.lexer.next_token() {
+            Ok(Some(Token {
+                kind: TokenKind::Keyword(word),
+                start,
+                ..
+            })) => {
+                if word.len() > 1 {
+                    self.lexer.seek(start.saturating_add(1));
+                }
+                word.first().copied()
+            }
+            _ => None,
+        };
+
+        match status {
+            Some(b'n') => Ok(true),
+            Some(b'f' | b'o') => Ok(false),
+            Some(status) if status.is_ascii_alphabetic() => Err(
+                CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status)),
+            ),
+            _ => Err(CrossReferenceTableError::MissingStatus),
+        }
     }
 }
 
@@ -201,6 +229,17 @@ mod tests {
         let table = parser.parse_cross_reference_table().unwrap();
 
         assert!(table.entries[&1].is_free());
+    }
+
+    #[test]
+    fn test_parse_xref_entry_with_generation_above_u16_as_free() {
+        let data = b"xref\n0 2\n0000000006 65536 f \n0000000017 00000 n \ntrailer\n<< /Size 2 >>\n";
+        let mut parser = PdfParser::from(data.as_slice());
+
+        let table = parser.parse_cross_reference_table().unwrap();
+
+        assert!(table.entries[&0].is_free());
+        assert_eq!(table.entries[&1].byte_offset(), Some(17));
     }
 
     #[test]

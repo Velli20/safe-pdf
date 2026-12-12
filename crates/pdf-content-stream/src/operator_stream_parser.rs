@@ -4,6 +4,7 @@ use pdf_image::{InlineDataEnd, InlineImage, InlineImageHeader, PdfImage};
 use pdf_object_reader::{
     ArrayContext, EmptySource, ObjectAccess, ReadSession, object_variant::ObjectVariant,
 };
+use pdf_parser::character_class::is_pdf_regular_character;
 use pdf_parser::error::ParserError;
 use pdf_parser::parser::PdfParser;
 
@@ -74,7 +75,7 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
     /// Returns `false` when the stream is exhausted or stops at an unfinished item, and
     /// `true` after consuming one item. Malformed items are dropped.
     pub(super) fn parse_next_item(&mut self) -> bool {
-        self.skip_trivia();
+        self.parser.skip_whitespace_and_all_comments();
 
         let Some(next_byte) = self.peek_next_byte() else {
             return false;
@@ -112,11 +113,6 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
     /// where recovery resumes after an unterminated string, depends on what follows it.
     fn item_may_continue(&self) -> bool {
         self.more_input_follows && self.peek_next_byte().is_none()
-    }
-
-    /// Skips inter-token whitespace and comments before reading the next item.
-    fn skip_trivia(&mut self) {
-        self.parser.skip_whitespace_and_comments();
     }
 
     /// Returns the next raw byte without advancing the parser.
@@ -188,7 +184,7 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
 /// Returns whether a regular-character token starts an operator rather than a
 /// numeric operand.
 fn next_item_is_operator(byte: u8) -> bool {
-    PdfParser::is_pdf_regular_character(byte) && !matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
+    is_pdf_regular_character(byte) && !matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
 }
 
 #[cfg(test)]

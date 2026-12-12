@@ -25,17 +25,18 @@ impl PdfParser<'_> {
             other => return Err(ObjectError::TypeMismatch("Dictionary", other.name()).into()),
         };
 
-        self.skip_whitespace_and_comments();
-
         // A trailer located via /Prev may be followed by later body content or another xref
         // section rather than an immediate startxref footer. Preserve a usable startxref
         // offset when present, but retain the trailer dictionary when its footer is absent
         // or malformed so callers can recover the cross-reference data independently.
-        let mark = self.tokenizer.position;
-        let offset = if self.read_keyword(START_XREF_KEYWORD).is_ok() {
-            self.read_number::<usize>(true).ok()
+        let starts_footer = matches!(
+            self.lexer.peek_token(),
+            Ok(Some(token)) if token.is_keyword(START_XREF_KEYWORD)
+        );
+        let offset = if starts_footer {
+            let _ = self.lexer.next_token();
+            self.read_number::<usize>().ok()
         } else {
-            self.tokenizer.position = mark;
             None
         };
 

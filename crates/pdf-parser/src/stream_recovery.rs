@@ -19,6 +19,8 @@
 
 use std::ops::Range;
 
+use pdf_tokenizer::character_class::is_pdf_delimiter;
+
 use crate::{error::ParserError, parser::PdfParser};
 
 const STREAM_KEYWORD: &[u8] = b"stream";
@@ -41,7 +43,8 @@ impl PdfParser<'_> {
         length: Option<usize>,
     ) -> Result<Range<usize>, ParserError> {
         self.read_keyword(STREAM_KEYWORD)?;
-        let input = self.tokenizer.input;
+        self.lexer.read_line_end();
+        let input = self.input();
         let data_start = self.position();
         let declared_end = length.map(|length| data_start.saturating_add(length));
 
@@ -50,13 +53,13 @@ impl PdfParser<'_> {
         if let Some(data_end) = declared_end
             && let Some(terminator) = StreamTerminator::after_data(input, data_end)
         {
-            self.tokenizer.position = terminator.end;
+            self.lexer.seek(terminator.end);
             return Ok(data_start..data_end);
         }
 
         let terminator =
             StreamTerminator::first(input, data_start).ok_or(ParserError::UnexpectedEndOfFile)?;
-        self.tokenizer.position = terminator.end;
+        self.lexer.seek(terminator.end);
         Ok(data_start..trim_line_ending(input, data_start, terminator.start))
     }
 }
@@ -78,10 +81,7 @@ impl StreamTerminator {
             .get(start..)?
             .strip_prefix(TRUNCATED_ENDSTREAM_KEYWORD)?;
         let rest = rest.strip_prefix(b"m").unwrap_or(rest);
-        let ends_keyword = rest
-            .first()
-            .copied()
-            .is_none_or(PdfParser::is_pdf_delimiter);
+        let ends_keyword = rest.first().copied().is_none_or(is_pdf_delimiter);
         (ends_keyword && endobj_follows(rest)).then(|| Self {
             start,
             end: input.len().saturating_sub(rest.len()),
@@ -117,9 +117,7 @@ impl StreamTerminator {
 
 /// Checks whether `input` begins, apart from whitespace and comments, with `endobj`.
 fn endobj_follows(input: &[u8]) -> bool {
-    let mut probe = PdfParser::from(input);
-    probe.skip_whitespace_and_comments();
-    probe.read_keyword(b"endobj").is_ok()
+    PdfParser::from(input).read_keyword(b"endobj").is_ok()
 }
 
 /// Returns the stream data end before a recovered terminator at `terminator_start`.

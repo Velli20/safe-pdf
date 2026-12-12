@@ -19,11 +19,12 @@ impl PdfParser<'_> {
         const STREAM_END: &[u8] = b"endstream";
 
         self.read_keyword(STREAM_START)?;
+        self.lexer.read_line_end();
         let data_start = self.position();
-        self.tokenizer.read_exactly(length)?;
+        self.lexer.read_exactly(length)?;
         let data_end = self.position();
-        self.try_read_end_of_line_marker();
-        self.read_keyword(STREAM_END)?;
+        self.lexer.read_line_end();
+        self.read_adjacent_keyword(STREAM_END)?;
 
         Ok(data_start..data_end)
     }

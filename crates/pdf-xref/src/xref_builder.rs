@@ -19,7 +19,8 @@
 //! `XrefRecovery` type when exact parsing or offset validation fails, keeping the normal
 //! parser reusable by recovery probes without embedding heuristics in it. When no declared
 //! marker yields a table that can reach the document catalog, the builder falls back to
-//! that module's linear object reconstruction.
+//! that module's linear object reconstruction. A chain whose section was found only by
+//! searching near a wrong offset is completed from the same reconstruction.
 
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 
@@ -112,9 +113,7 @@ impl<'input> XrefBuilder<'input> {
         let mut last_error = None;
 
         for marker in self.startxref_markers() {
-            match self.merge_chain(marker).and_then(|table| {
-                XrefRecovery::new(&self.parser, &self.objects).validate(table, marker.offset)
-            }) {
+            match self.merge_chain(marker) {
                 Ok(table) => return Ok(table),
                 Err(error) => last_error = Some(error),
             }
@@ -153,7 +152,7 @@ impl<'input> XrefBuilder<'input> {
             }
             let offset = self.parser.at_offset(position).and_then(|mut probe| {
                 probe.read_keyword(STARTXREF_KEYWORD)?;
-                probe.read_number::<usize>(true)
+                probe.read_number::<usize>()
             });
 
             if let Ok(offset) = offset {
@@ -184,10 +183,15 @@ impl<'input> XrefBuilder<'input> {
     /// All offsets followed here are as declared. When they count from the marker's own
     /// document header, the recovery context translates them to file positions.
     ///
+    /// The merged table must validate against the source bytes. When a section was
+    /// found only by searching near a wrong offset, the objects it omits are then added
+    /// from a linear scan.
+    ///
     /// # Errors
     ///
     /// Returns an error if a section cannot be parsed or recovered, `/Prev` or
-    /// `/XRefStm` is not a usable direct number, or no trailer can be selected.
+    /// `/XRefStm` is not a usable direct number, no trailer can be selected, or the
+    /// merged table does not validate.
     fn merge_chain(&self, marker: StartXref) -> Result<CrossReferenceTable, XrefError> {
         let mut entries = BTreeMap::new();
         let mut visited_offsets = HashSet::new();
@@ -222,7 +226,9 @@ impl<'input> XrefBuilder<'input> {
         }
 
         let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
-        Ok(CrossReferenceTable::new(entries, trailer))
+        recovery
+            .validate(CrossReferenceTable::new(entries, trailer), marker.offset)
+            .map(|table| recovery.fill_relocated_gaps(table))
     }
 
     /// Adds entries from an older section to those supplied by newer sections.

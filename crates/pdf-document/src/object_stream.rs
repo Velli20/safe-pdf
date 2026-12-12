@@ -81,8 +81,8 @@ impl ObjectStreamEntries<'_> {
     /// Reads one `(object number, relative offset)` header pair.
     fn read_entry(&mut self) -> Result<ObjectStreamEntry, PdfReaderError> {
         Ok(ObjectStreamEntry {
-            number: self.parser.read_number(true)?,
-            relative_offset: self.parser.read_number::<usize>(true)?,
+            number: self.parser.read_number()?,
+            relative_offset: self.parser.read_number::<usize>()?,
         })
     }
 }
