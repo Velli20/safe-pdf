@@ -1,6 +1,7 @@
 use crate::{
     character_class::is_pdf_regular_character,
     cursor::Cursor,
+    segments::Segments,
     token::{Token, TokenKind},
     trivia::{EOF_MARKER, TriviaMode},
 };
@@ -20,12 +21,13 @@ use crate::{
 pub struct Lexer<'a> {
     /// The slice the cursor is in.
     input: &'a [u8],
-    /// The slices read in order, or none for a single input.
-    segments: &'a [&'a [u8]],
-    /// The index of `input` in `segments`.
-    segment: usize,
     position: usize,
+    /// The slices read in order, or none for a single input.
+    segments: &'a Segments<'a>,
     mode: TriviaMode,
+    /// The index of `input` in `segments`. With `mode`, it fits in one word, which keeps
+    /// the lexer as small as the hot parse loops need.
+    segment: u32,
     /// The token after the cursor, lexed by [`Self::peek_token`]; `Some(None)` caches the
     /// end of input. Every raw read that moves the cursor clears it.
     peeked: Option<Option<Token<'a>>>,
@@ -36,7 +38,7 @@ impl<'a> Lexer<'a> {
     pub fn new(input: &'a [u8], mode: TriviaMode) -> Self {
         Self {
             input,
-            segments: &[],
+            segments: &Segments::NONE,
             segment: 0,
             position: 0,
             mode,
@@ -45,9 +47,9 @@ impl<'a> Lexer<'a> {
     }
 
     /// Creates a lexer at the start of the first of `segments`, which it reads in order.
-    pub fn from_segments(segments: &'a [&'a [u8]], mode: TriviaMode) -> Self {
+    pub fn from_segments(segments: &'a Segments<'a>, mode: TriviaMode) -> Self {
         Self {
-            input: segments.first().copied().unwrap_or_default(),
+            input: segments.get(0).unwrap_or_default(),
             segments,
             ..Self::new(&[], mode)
         }
@@ -162,24 +164,38 @@ impl<'a> Lexer<'a> {
 
     /// Returns where the next token starts once the trivia at the cursor is skipped as
     /// `mode` defines it, moving into the next slice when the current one ends first.
-    #[inline]
+    #[inline(always)]
     fn token_start(&mut self, mode: TriviaMode) -> usize {
-        loop {
-            let start = mode.skip(self.input, self.position);
-            if start < self.input.len() || !self.enter_next_segment() {
-                return start;
+        let start = mode.skip(self.input, self.position);
+        if start < self.input.len() {
+            return start;
+        }
+        self.token_start_in_next_segment(mode, start)
+    }
+
+    /// Returns where the next token starts when the current slice ends in trivia at
+    /// `end`: in the first later slice that holds a token, else `end`.
+    #[cold]
+    #[inline(never)]
+    fn token_start_in_next_segment(&mut self, mode: TriviaMode, end: usize) -> usize {
+        let mut start = end;
+        while self.enter_next_segment() {
+            start = mode.skip(self.input, self.position);
+            if start < self.input.len() {
+                break;
             }
         }
+        start
     }
 
     /// Moves the cursor to the start of the next slice, returning whether there is one.
     ///
     /// Trivia skipping does this by itself; raw reads that reach the end of a slice,
     /// where the slice end separates tokens, call it to continue.
-    #[cold]
-    #[inline(never)]
     pub fn enter_next_segment(&mut self) -> bool {
-        let next = self.segment.saturating_add(1);
+        let Some(next) = self.segment.checked_add(1) else {
+            return false;
+        };
         let Some(input) = self.segments.get(next) else {
             return false;
         };
@@ -204,8 +220,10 @@ impl<'a> Lexer<'a> {
         if let Some(token) = self.peeked {
             return token;
         }
-        let start = self.token_start(self.mode);
-        let token = self.lex_at(start);
+        let token = match self.lex_at(self.mode.skip(self.input, self.position)) {
+            Some(token) => Some(token),
+            None => self.lex_in_next_segment(),
+        };
         self.peeked = Some(token);
         token
     }
@@ -218,13 +236,21 @@ impl<'a> Lexer<'a> {
     pub fn next_token(&mut self) -> Option<Token<'a>> {
         let token = match self.peeked.take() {
             Some(token) => token,
-            None => {
-                let start = self.token_start(self.mode);
-                self.lex_at(start)
-            }
+            None => match self.lex_at(self.mode.skip(self.input, self.position)) {
+                Some(token) => Some(token),
+                None => self.lex_in_next_segment(),
+            },
         };
         self.position = token.map_or(self.input.len(), |token| token.end());
         token
+    }
+
+    /// Lexes the first token of the later slices, once the current one has no more.
+    #[cold]
+    #[inline(never)]
+    fn lex_in_next_segment(&mut self) -> Option<Token<'a>> {
+        let start = self.token_start_in_next_segment(self.mode, self.input.len());
+        self.lex_at(start)
     }
 
     /// Lexes the token that begins at `start`, which must not be trivia.

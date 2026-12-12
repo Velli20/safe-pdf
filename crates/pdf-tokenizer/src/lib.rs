@@ -4,11 +4,13 @@
 pub mod character_class;
 mod cursor;
 mod lexer;
+mod segments;
 mod token;
 mod trivia;
 
 pub use cursor::Cursor;
 pub use lexer::Lexer;
+pub use segments::Segments;
 pub use token::{Token, TokenKind};
 pub use trivia::{TriviaMode, starts_with_eof_marker};
 

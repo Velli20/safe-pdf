@@ -4,7 +4,7 @@ use pdf_object_reader::{
     EmptySource, FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult,
     object_kind::ObjectKind, stream::StreamObject,
 };
-use pdf_parser::parser::PdfParser;
+use pdf_parser::{Segments, parser::PdfParser};
 use std::ops::Range;
 
 /// Represents one materialized PDF content stream as parsed operators.
@@ -68,9 +68,9 @@ impl FromPdfObject for ContentStream {
                     }
                 }
                 let segments: Vec<&[u8]> = streams.iter().map(StreamObject::raw_data).collect();
-                parse_operators(&segments)
+                parse_operators(&Segments::new(&segments))
             }
-            _ => parse_operators(&[context.stream()?.stream().raw_data()]),
+            _ => parse_operators(&Segments::new(&[context.stream()?.stream().raw_data()])),
         };
         Ok(Self { operators })
     }
@@ -78,7 +78,7 @@ impl FromPdfObject for ContentStream {
 
 /// Parses the operators of a content stream written across `segments`, best-effort,
 /// preserving operators recovered around malformed syntax.
-fn parse_operators(segments: &[&[u8]]) -> Vec<PdfOperatorVariant> {
+fn parse_operators(segments: &Segments<'_>) -> Vec<PdfOperatorVariant> {
     let reader = ObjectReader::new(EmptySource);
     let mut session = reader.session();
     let mut operators = Vec::new();
