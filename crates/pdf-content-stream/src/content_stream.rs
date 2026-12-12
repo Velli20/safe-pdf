@@ -1,10 +1,10 @@
 use crate::operator_stream_parser::OperatorStreamParser;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_object_reader::{
-    ArrayContext, EmptySource, FromPdfObject, ObjectAccess, ObjectContext, ObjectReader,
-    ReadResult, ReadSession, object_kind::ObjectKind, object_variant::ObjectVariant,
-    stream::StreamObject,
+    EmptySource, FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult,
+    object_kind::ObjectKind, stream::StreamObject,
 };
+use pdf_parser::parser::PdfParser;
 use std::ops::Range;
 
 /// Represents one materialized PDF content stream as parsed operators.
@@ -49,92 +49,43 @@ impl ContentStream {
 impl FromPdfObject for ContentStream {
     /// Parses a stream or an array of streams within the active object traversal.
     ///
+    /// The streams of an array form one content stream (ISO 32000 §7.8.2) and are parsed
+    /// in place, in order: an operation can continue from one stream into the next. They
+    /// divide only at token boundaries, so the end of a stream also ends a token, such as
+    /// a comment or an unterminated string, and inline-image data ends in its own stream.
+    ///
     /// Malformed content syntax is parsed best-effort, retaining recovered operators.
     /// Object resolution and shape errors propagate.
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let reader = ObjectReader::new(EmptySource);
-        let mut parsed = ParsedOperators::new(&reader);
-        match context.object().kind() {
-            ObjectKind::Array => parsed.parse_stream_array(&mut context.array()?)?,
-            _ => {
-                parsed.parse(context.stream()?.stream().raw_data(), false);
+        let operators = match context.object().kind() {
+            ObjectKind::Array => {
+                let mut array = context.array()?;
+                let mut streams = Vec::with_capacity(array.array().len());
+                for (index, element) in array.array().iter().enumerate() {
+                    // Null and dangling entries contribute no content (ISO 32000 §7.3.10).
+                    if !array.is_absent(element)? {
+                        streams.push(array.at::<StreamObject>(index)?);
+                    }
+                }
+                let segments: Vec<&[u8]> = streams.iter().map(StreamObject::raw_data).collect();
+                parse_operators(&segments)
             }
-        }
-        Ok(Self {
-            operators: parsed.operators,
-        })
+            _ => parse_operators(&[context.stream()?.stream().raw_data()]),
+        };
+        Ok(Self { operators })
     }
 }
 
-/// The operators parsed from a content stream so far, and the operands awaiting theirs.
-struct ParsedOperators<'reader> {
-    session: ReadSession<'reader, EmptySource>,
-    /// Reused across operators. Preallocated because PDF operators typically have a
-    /// small fixed number of operands.
-    operands: Vec<ObjectVariant>,
-    operators: Vec<PdfOperatorVariant>,
-}
-
-impl<'reader> ParsedOperators<'reader> {
-    fn new(reader: &'reader ObjectReader<EmptySource>) -> Self {
-        Self {
-            session: reader.session(),
-            operands: Vec::with_capacity(6),
-            operators: Vec::new(),
-        }
-    }
-
-    /// Parses the streams of an array, which form one content stream (ISO 32000 §7.8.2).
-    ///
-    /// Streams divide only at token boundaries, which need not fall between operations,
-    /// so an item can continue into the next stream. A newline separates them, which also
-    /// ends a trailing comment. Each stream is parsed in place until an item may continue
-    /// past its end; from that item on, the remaining content is joined and parsed once,
-    /// which keeps an item that never ends from being parsed again for every stream.
-    fn parse_stream_array(
-        &mut self,
-        context: &mut ArrayContext<'_, impl ObjectAccess + ?Sized>,
-    ) -> ReadResult<()> {
-        let elements = context.array();
-        let mut joined = Vec::new();
-        for (index, element) in elements.iter().enumerate() {
-            // Null and dangling entries contribute no content (ISO 32000 §7.3.10).
-            if context.is_absent(element)? {
-                continue;
-            }
-            let stream = context.at::<StreamObject>(index)?;
-            let unparsed = if joined.is_empty() {
-                let more_input_follows = index.saturating_add(1) < elements.len();
-                self.parse(stream.raw_data(), more_input_follows)
-            } else {
-                Some(stream.raw_data())
-            };
-            if let Some(unparsed) = unparsed {
-                joined.extend_from_slice(unparsed);
-                joined.push(b'\n');
-            }
-        }
-        self.parse(&joined, false);
-        Ok(())
-    }
-
-    /// Parses bytes best-effort, preserving operators recovered around malformed syntax.
-    ///
-    /// When `more_input_follows` is set, returns the input from the first item that later
-    /// content may continue, leaving that item unparsed.
-    fn parse<'a>(&mut self, input: &'a [u8], more_input_follows: bool) -> Option<&'a [u8]> {
-        let mut parser = OperatorStreamParser::new(
-            input,
-            more_input_follows,
-            std::mem::take(&mut self.operands),
-            &mut self.session,
-            &mut self.operators,
-        );
-        while parser.parse_next_item() {}
-        let unfinished = parser.unfinished();
-        self.operands = parser.into_operands();
-        unfinished
-    }
+/// Parses the operators of a content stream written across `segments`, best-effort,
+/// preserving operators recovered around malformed syntax.
+fn parse_operators(segments: &[&[u8]]) -> Vec<PdfOperatorVariant> {
+    let reader = ObjectReader::new(EmptySource);
+    let mut session = reader.session();
+    let mut operators = Vec::new();
+    let mut parser =
+        OperatorStreamParser::new(PdfParser::from(segments), &mut session, &mut operators);
+    while parser.parse_next_item() {}
+    operators
 }
 
 #[cfg(test)]

@@ -148,6 +148,9 @@ impl<'a> PdfParser<'a> {
         let Some(number) = first.unsigned::<u32>() else {
             return integer;
         };
+        // Peeking can move into the next segment, so the cursor, not an offset, marks
+        // where `first` ends.
+        let after_first = self.lexer.cursor();
         let Some(generation) = self
             .lexer
             .peek_token()
@@ -162,7 +165,7 @@ impl<'a> PdfParser<'a> {
             return ObjectVariant::Reference(ObjectId::new(number, generation));
         }
 
-        self.lexer.seek(first.end());
+        self.lexer.seek_cursor(after_first);
         integer
     }
 
