@@ -1,5 +1,4 @@
 use pdf_object_reader::version::Version;
-use pdf_tokenizer::PdfToken;
 use thiserror::Error;
 
 use crate::{error::ParserError, parser::PdfParser};
@@ -19,25 +18,18 @@ pub enum HeaderError {
 impl PdfParser<'_> {
     /// Parses the PDF file header from the current position in the input stream.
     ///
+    /// The header is written as a comment line, so it is read as raw bytes rather than
+    /// tokens.
+    ///
     /// # Returns
     ///
     /// A `Version` object containing the parsed major and minor version numbers,
     /// or a `ParserError` if the header is malformed.
     pub fn parse_header(&mut self) -> Result<Version, ParserError> {
-        self.tokenizer.expect(PdfToken::Percent)?;
-
-        const PDF_HEADER: &[u8] = b"PDF-";
+        const PDF_HEADER: &[u8] = b"%PDF-";
 
         // Read up to the EOL, but don't consume EOL yet.
-        let line_bytes = self.tokenizer.read_while_u8(|b| b != b'\n' && b != b'\r');
-        if !line_bytes.starts_with(PDF_HEADER) {
-            return Err(HeaderError::InvalidPrefix(
-                String::from_utf8_lossy(line_bytes).into_owned(),
-            )
-            .into());
-        }
-
-        // Extract the version part (after "PDF-").
+        let line_bytes = self.lexer.read_while(|b| b != b'\n' && b != b'\r');
         let version_bytes = line_bytes.strip_prefix(PDF_HEADER).ok_or_else(|| {
             HeaderError::InvalidPrefix(String::from_utf8_lossy(line_bytes).into_owned())
         })?;
@@ -57,7 +49,7 @@ impl PdfParser<'_> {
             .parse::<u8>()
             .map_err(|e| HeaderError::InvalidMinorVersion(minor_str.to_string(), e))?;
 
-        self.try_read_end_of_line_marker();
+        self.lexer.read_line_end();
 
         Ok(Version::new(major, minor))
     }
@@ -71,21 +63,22 @@ impl PdfParser<'_> {
         const HEADER_SEARCH_LIMIT: usize = 1024;
         const PDF_HEADER_PREFIX: &[u8] = b"%PDF-";
 
-        let mark = self.tokenizer.position;
-        let search_len = self.tokenizer.input.len().min(HEADER_SEARCH_LIMIT);
-        let opening_bytes = self.tokenizer.input.get(..search_len).unwrap_or(&[]);
+        let mark = self.position();
+        let input = self.input();
+        let search_len = input.len().min(HEADER_SEARCH_LIMIT);
+        let opening_bytes = input.get(..search_len).unwrap_or(&[]);
         let header_position = opening_bytes
             .windows(PDF_HEADER_PREFIX.len())
             .position(|window| window == PDF_HEADER_PREFIX);
 
         let version = match header_position {
             Some(position) => {
-                self.tokenizer.position = position;
+                self.lexer.seek(position);
                 match self.parse_header() {
                     Ok(version) => Some(version),
                     Err(ParserError::HeaderError(_)) => None,
                     Err(err) => {
-                        self.tokenizer.position = mark;
+                        self.lexer.seek(mark);
                         return Err(err);
                     }
                 }
@@ -93,7 +86,7 @@ impl PdfParser<'_> {
             None => None,
         };
 
-        self.tokenizer.position = mark;
+        self.lexer.seek(mark);
         Ok(version)
     }
 }
@@ -129,7 +122,7 @@ mod tests {
         let version = version.unwrap();
         assert_eq!(version.major(), 1);
         assert_eq!(version.minor(), 7);
-        assert_eq!(parser.tokenizer.position, 0);
+        assert_eq!(parser.position(), 0);
     }
 
     #[test]
@@ -140,7 +133,7 @@ mod tests {
         let version = version.unwrap();
         assert_eq!(version.major(), 1);
         assert_eq!(version.minor(), 4);
-        assert_eq!(parser.tokenizer.position, 0);
+        assert_eq!(parser.position(), 0);
     }
 
     #[test]
@@ -149,7 +142,7 @@ mod tests {
         let mut parser = PdfParser::from(input.as_slice());
         let version = parser.parse_header_in_opening_bytes().unwrap();
         assert!(version.is_none());
-        assert_eq!(parser.tokenizer.position, 0);
+        assert_eq!(parser.position(), 0);
     }
 
     #[test]
@@ -158,6 +151,6 @@ mod tests {
         let mut parser = PdfParser::from(input.as_slice());
         let version = parser.parse_header_in_opening_bytes().unwrap();
         assert!(version.is_none());
-        assert_eq!(parser.tokenizer.position, 0);
+        assert_eq!(parser.position(), 0);
     }
 }

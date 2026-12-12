@@ -1,15 +1,21 @@
-use std::str::FromStr;
-
-use crate::error::ParserError;
+use crate::{
+    error::{ParserError, unexpected_token},
+    hex_string::hex_string_bytes,
+    literal_string::literal_string_bytes,
+    name::decode_name,
+};
 use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_string::PdfString, string_kind::StringKind,
 };
-use pdf_tokenizer::{PdfToken, Tokenizer};
+use pdf_tokenizer::{
+    Lexer, Token, TokenKind, TriviaMode,
+    character_class::{is_pdf_delimiter, is_pdf_regular_character, is_pdf_whitespace},
+};
 
 /// Parses PDF objects from a borrowed byte slice.
 pub struct PdfParser<'a> {
-    /// The underlying tokenizer that drives byte-level reading.
-    pub(crate) tokenizer: Tokenizer<'a>,
+    /// The lexer that reads tokens, and raw bytes inside data regions.
+    pub(crate) lexer: Lexer<'a>,
     /// Tracks the current recursive nesting depth while parsing.
     ///
     /// The parser increments this on entry to each object and decrements on exit.
@@ -17,9 +23,10 @@ pub struct PdfParser<'a> {
 }
 
 impl<'a> From<&'a [u8]> for PdfParser<'a> {
+    /// Creates a parser for the file structure, where `%%EOF` is a marker.
     fn from(input: &'a [u8]) -> Self {
         PdfParser {
-            tokenizer: Tokenizer::new(input),
+            lexer: Lexer::new(input, TriviaMode::KeepEofMarker),
             current_nesting_depth: 0,
         }
     }
@@ -34,70 +41,53 @@ impl<'a> PdfParser<'a> {
     /// The returned parser borrows the same input, starts with a fresh nesting
     /// depth, and does not share cursor state with this parser.
     pub fn at_offset(&self, offset: usize) -> Result<Self, ParserError> {
-        if offset > self.tokenizer.input.len() {
+        let input = self.lexer.input();
+        if offset > input.len() {
             return Err(ParserError::InvalidOffset {
                 offset,
-                input_length: self.tokenizer.input.len(),
+                input_length: input.len(),
             });
         }
 
-        let mut parser = Self::from(self.tokenizer.input);
-        parser.tokenizer.position = offset;
-        Ok(parser)
+        let mut lexer = Lexer::new(input, self.lexer.mode());
+        lexer.seek(offset);
+        Ok(Self {
+            lexer,
+            current_nesting_depth: 0,
+        })
     }
 
     /// Returns the current absolute byte offset.
-    pub const fn position(&self) -> usize {
-        self.tokenizer.position
+    ///
+    /// After a token is read this is the end of that token, before any whitespace or
+    /// comment that follows it.
+    pub fn position(&self) -> usize {
+        self.lexer.position()
     }
 
     /// Returns the unconsumed input beginning at the current cursor.
-    pub fn remaining_input(&self) -> &[u8] {
-        self.tokenizer.data()
+    pub fn remaining_input(&self) -> &'a [u8] {
+        self.lexer.remaining()
     }
 
     /// Returns the next raw byte without consuming it.
     pub fn peek_byte(&self) -> Option<u8> {
-        self.tokenizer.peek_byte()
+        self.lexer.peek_byte()
     }
 
     /// Consumes and returns the next raw byte.
     pub fn read_byte(&mut self) -> Option<u8> {
-        self.tokenizer.next_byte()
-    }
-
-    /// Returns whether `c` is a PDF whitespace character (NUL, HT, LF, FF, CR, or SP).
-    pub const fn is_pdf_whitespace(c: u8) -> bool {
-        matches!(c, b'\0' | b'\t' | b'\n' | b'\x0C' | b'\r' | b' ')
-    }
-
-    /// Returns whether `c` is a PDF delimiter or whitespace character.
-    pub const fn is_pdf_delimiter(c: u8) -> bool {
-        if Self::is_pdf_whitespace(c) {
-            return true;
-        }
-        matches!(
-            c,
-            b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-        )
-    }
-
-    /// Returns whether `c` is a regular PDF character.
-    ///
-    /// Regular characters are any bytes that are neither whitespace nor delimiters.
-    pub const fn is_pdf_regular_character(c: u8) -> bool {
-        !Self::is_pdf_delimiter(c)
+        self.lexer.next_byte()
     }
 
     /// Returns the complete input this parser reads, independent of its cursor.
     pub fn input(&self) -> &'a [u8] {
-        self.tokenizer.input
+        self.lexer.input()
     }
 
-    /// Skips whitespace and comments, then returns whether a number follows.
+    /// Returns whether the next token is a number written with a leading digit.
     pub fn next_is_number(&mut self) -> bool {
-        self.skip_whitespace_and_comments();
-        matches!(self.tokenizer.peek(), Some(PdfToken::Number(_)))
+        matches!(self.lexer.peek_token(), Ok(Some(token)) if token.starts_with_digit())
     }
 
     /// Returns whether an absolute input position can begin a PDF token.
@@ -109,66 +99,22 @@ impl<'a> PdfParser<'a> {
         position == 0
             || position
                 .checked_sub(1)
-                .and_then(|index| self.tokenizer.input.get(index))
-                .is_some_and(|byte| Self::is_pdf_delimiter(*byte))
-    }
-
-    /// Consumes exactly one end-of-line marker from the input stream if one is present.
-    ///
-    /// Valid EOL sequences are `\r\n` (CRLF), `\r` (CR), or `\n` (LF), consumed in that
-    /// priority order. If no EOL marker is present at the current position, does nothing.
-    pub fn try_read_end_of_line_marker(&mut self) {
-        match self.tokenizer.peek_byte() {
-            Some(b'\r') => {
-                let _ = self.tokenizer.read();
-                // Consume a following LF to handle the CRLF sequence.
-                if matches!(self.tokenizer.peek_byte(), Some(b'\n')) {
-                    let _ = self.tokenizer.read();
-                }
-            }
-            Some(b'\n') => {
-                let _ = self.tokenizer.read();
-            }
-            _ => {}
-        }
+                .and_then(|index| self.lexer.input().get(index))
+                .is_some_and(|byte| is_pdf_delimiter(*byte))
     }
 
     /// Advances past any whitespace characters at the current position.
     pub fn skip_whitespace(&mut self) {
-        let _ = self.tokenizer.read_while_u8(Self::is_pdf_whitespace);
+        let _ = self.lexer.read_while(is_pdf_whitespace);
     }
 
-    /// Skips a comment from its leading `%` up to, but not including, the next CR or LF.
+    /// Skips whitespace and comments, stopping at a `%%EOF` marker.
     ///
-    /// The end-of-line marker is left for [`Self::skip_whitespace`].
-    fn skip_comment(&mut self) {
-        let _ = self.tokenizer.read_while_u8(|c| c != b'\n' && c != b'\r');
-    }
-
-    /// Returns whether the current position is at a `%%EOF` marker.
-    ///
-    /// The marker must be followed by the end of input or a PDF delimiter.
-    fn is_at_eof_marker(&self) -> bool {
-        self.remaining_input()
-            .strip_prefix(b"%%EOF")
-            .is_some_and(|rest| rest.first().is_none_or(|b| Self::is_pdf_delimiter(*b)))
-    }
-
-    /// Skips whitespace and comments (`%` to end of line), stopping at a `%%EOF` marker.
-    ///
-    /// Per the PDF spec (ISO 32000-1:2008 §7.2.3), a comment runs from `%`
-    /// to the next CR, LF, or CRLF end-of-line sequence, which is consumed as
-    /// whitespace. In the file structure `%%EOF` is not a comment, so it is left
-    /// unconsumed for the caller to handle. Embedded grammars, where `%%EOF` is
-    /// ordinary comment text, use [`Self::skip_whitespace_and_all_comments`].
+    /// For code that reads raw bytes at a token boundary; token reads skip trivia
+    /// themselves. Embedded grammars, where `%%EOF` is ordinary comment text, use
+    /// [`Self::skip_whitespace_and_all_comments`].
     pub fn skip_whitespace_and_comments(&mut self) {
-        loop {
-            self.skip_whitespace();
-            if self.peek_byte() != Some(b'%') || self.is_at_eof_marker() {
-                break;
-            }
-            self.skip_comment();
-        }
+        self.lexer.skip_trivia_with(TriviaMode::KeepEofMarker);
     }
 
     /// Skips whitespace and comments, treating `%%EOF` as an ordinary comment.
@@ -176,23 +122,7 @@ impl<'a> PdfParser<'a> {
     /// For grammars where `%%EOF` carries no file-structure meaning, such as content
     /// streams and CMaps, or scans that treat earlier revisions' markers as separators.
     pub fn skip_whitespace_and_all_comments(&mut self) {
-        loop {
-            self.skip_whitespace();
-            if self.peek_byte() != Some(b'%') {
-                break;
-            }
-            self.skip_comment();
-        }
-    }
-
-    fn read_regular_character_token(&mut self) -> Result<&'a [u8], ParserError> {
-        match self.tokenizer.peek_byte() {
-            Some(b) if Self::is_pdf_regular_character(b) => {
-                Ok(self.tokenizer.read_while_u8(Self::is_pdf_regular_character))
-            }
-            Some(b) => Err(ParserError::InvalidToken(char::from(b))),
-            None => Err(ParserError::UnexpectedEndOfFile),
-        }
+        self.lexer.skip_trivia_with(TriviaMode::EofMarkerIsComment);
     }
 
     /// Reads a PDF operator name from the current parser position.
@@ -200,158 +130,136 @@ impl<'a> PdfParser<'a> {
     /// Content stream operators are PDF keywords, so this reads a single token
     /// consisting of consecutive regular PDF characters.
     pub fn read_operator_name(&mut self) -> Result<&'a [u8], ParserError> {
-        self.read_regular_character_token()
-    }
-
-    /// Reads a sequence of ASCII digits and parses them into type `T`.
-    ///
-    /// Best-effort parsing intentionally stops at the first non-digit byte instead of enforcing a
-    /// trailing token delimiter. Higher-level parsers decide whether the remaining bytes form a
-    /// meaningful continuation.
-    ///
-    /// Consumes the whitespace and comments that follow the digits, so the next part of a
-    /// number sequence such as `1 0 R` or an xref row can be read directly.
-    pub fn read_number<T: FromStr>(&mut self) -> Result<T, ParserError> {
-        let number_bytes = self.tokenizer.read_while_u8(|b| b.is_ascii_digit());
-        if number_bytes.is_empty() {
-            return match self.tokenizer.data().first().copied() {
-                Some(byte) => Err(ParserError::UnexpectedTokenAt {
-                    token: String::from_utf8_lossy(&[byte]).into_owned(),
-                    position: self.tokenizer.position,
-                }),
-                None => Err(ParserError::UnexpectedEndOfFile),
-            };
-        }
-
-        // number_bytes is guaranteed to be ASCII digits from the predicate above,
-        // so from_utf8 always succeeds here.
-        let number_str = std::str::from_utf8(number_bytes)
-            .map_err(|_| ParserError::InvalidNumber("<non-UTF8 digit sequence>".to_owned()))?;
-        let number = number_str
-            .parse::<T>()
-            .map_err(|_| ParserError::InvalidNumber(number_str.to_owned()))?;
-
-        self.skip_whitespace_and_comments();
-        Ok(number)
-    }
-
-    /// Reads and validates a keyword literal from the input stream.
-    ///
-    /// Returns an error if the next bytes don't match `keyword` or if no delimiter follows.
-    /// Consumes any trailing end-of-line marker after the keyword.
-    pub fn read_keyword(&mut self, keyword: &[u8]) -> Result<(), ParserError> {
-        self.read_keyword_with_optional_eol(keyword, true)
-    }
-
-    /// Reads and validates a keyword literal from the input stream.
-    ///
-    /// When `consume_trailing_eol` is `false`, the parser leaves a following CR, LF,
-    /// or CRLF sequence untouched so callers can handle that boundary themselves.
-    pub(crate) fn read_keyword_with_optional_eol(
-        &mut self,
-        keyword: &[u8],
-        consume_trailing_eol: bool,
-    ) -> Result<(), ParserError> {
-        let keyword_start = self.tokenizer.position;
-        let literal = self.read_regular_character_token()?;
-
-        if literal != keyword {
-            if literal.starts_with(keyword)
-                && let Some(found) = literal.get(keyword.len()).copied()
-            {
-                return Err(ParserError::MissingDelimiterAfterKeyword {
-                    keyword: String::from_utf8_lossy(keyword).into_owned(),
-                    found,
-                    position: keyword_start.saturating_add(keyword.len()),
-                });
+        match self.lexer.peek_byte() {
+            Some(byte) if is_pdf_regular_character(byte) => {
+                Ok(self.lexer.read_while(is_pdf_regular_character))
             }
-
-            return Err(ParserError::InvalidKeyword(
-                String::from_utf8_lossy(keyword).to_string(),
-                String::from_utf8_lossy(literal).to_string(),
-            ));
+            Some(byte) => Err(ParserError::InvalidToken(char::from(byte))),
+            None => Err(ParserError::UnexpectedEndOfFile),
         }
+    }
 
-        if consume_trailing_eol {
-            // Consume trailing EOL if present (keywords in arrays/dicts may not have one).
-            self.try_read_end_of_line_marker();
+    /// Reads an integer written with digits only and converts it to `T`.
+    ///
+    /// Object numbers, generations, and cross-reference fields are written this way.
+    /// Lexing stops at the first byte that cannot continue the number, so `123abc`
+    /// reads `123` and leaves `abc`.
+    pub fn read_number<T: TryFrom<i64>>(&mut self) -> Result<T, ParserError> {
+        match self.lexer.next_token()? {
+            Some(token) => token.unsigned().ok_or_else(|| match token.kind {
+                TokenKind::Integer(_) | TokenKind::Real(_) => {
+                    ParserError::InvalidNumber(String::from_utf8_lossy(token.lexeme).into_owned())
+                }
+                _ => ParserError::UnexpectedTokenAt {
+                    token: String::from_utf8_lossy(token.lexeme.get(..1).unwrap_or_default())
+                        .into_owned(),
+                    position: token.start,
+                },
+            }),
+            None => Err(ParserError::UnexpectedEndOfFile),
         }
-        Ok(())
+    }
+
+    /// Reads the keyword `keyword` as the next token.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the next token is another keyword, including one that only
+    /// begins with `keyword` (no delimiter follows it), or not a keyword at all.
+    pub fn read_keyword(&mut self, keyword: &[u8]) -> Result<(), ParserError> {
+        let token = self.lexer.next_token()?;
+        match token {
+            Some(token) if token.is_keyword(keyword) => Ok(()),
+            Some(Token {
+                kind: TokenKind::Keyword(found),
+                start,
+                ..
+            }) => Err(
+                match found.strip_prefix(keyword).and_then(|rest| rest.first()) {
+                    Some(&next) => ParserError::MissingDelimiterAfterKeyword {
+                        keyword: String::from_utf8_lossy(keyword).into_owned(),
+                        found: next,
+                        position: start.saturating_add(keyword.len()),
+                    },
+                    None => ParserError::InvalidKeyword(
+                        String::from_utf8_lossy(keyword).into_owned(),
+                        String::from_utf8_lossy(found).into_owned(),
+                    ),
+                },
+            ),
+            Some(token) => Err(ParserError::InvalidToken(char::from(
+                token.lexeme.first().copied().unwrap_or_default(),
+            ))),
+            None => Err(ParserError::UnexpectedEndOfFile),
+        }
+    }
+
+    /// Reads the keyword `keyword`, which must begin exactly at the cursor.
+    ///
+    /// For keywords that follow raw data, such as `endstream` and `EI`: no trivia may
+    /// come first, and only a regular-character token is ever lexed, so a probe inside
+    /// binary data never scans an unbounded string.
+    pub(crate) fn read_adjacent_keyword(&mut self, keyword: &[u8]) -> Result<(), ParserError> {
+        match self.lexer.peek_byte() {
+            Some(byte) if is_pdf_regular_character(byte) => self.read_keyword(keyword),
+            Some(byte) => Err(ParserError::InvalidToken(char::from(byte))),
+            None => Err(ParserError::UnexpectedEndOfFile),
+        }
+    }
+
+    /// Consumes the next token, which must be of kind `kind`.
+    pub(crate) fn expect(&mut self, kind: TokenKind<'_>) -> Result<(), ParserError> {
+        match self.lexer.next_token()? {
+            Some(token) if token.kind == kind => Ok(()),
+            token => Err(unexpected_token(token)),
+        }
     }
 
     fn parse_object_internal(&mut self) -> Result<ObjectVariant, ParserError> {
-        self.skip_whitespace_and_comments();
+        match self.lexer.next_token()? {
+            Some(token) => self.object_from_token(token),
+            None => Ok(ObjectVariant::EndOfFile),
+        }
+    }
 
-        let Some(token) = self.tokenizer.peek() else {
-            // A remaining byte without a token (such as `{` or `}`) is malformed input, not
-            // the end of the data; reporting it as EOF would leave the cursor in place.
-            return match self.tokenizer.peek_byte() {
-                None => Ok(ObjectVariant::EndOfFile),
-                Some(byte) => Err(ParserError::UnexpectedTokenAt {
-                    token: format!("{:?}", char::from(byte)),
-                    position: self.tokenizer.position,
-                }),
-            };
-        };
-
-        let value = match token {
-            PdfToken::DoublePercent => {
-                self.tokenizer.read();
-                const EOF_KEYWORD: &[u8] = b"EOF";
-
-                self.read_keyword(EOF_KEYWORD)?;
-                return Ok(ObjectVariant::EndOfFile);
-            }
-            PdfToken::Alphabetic(t) => {
-                const BOOLEAN_LITERAL_TRUE: &[u8] = b"true";
-                const BOOLEAN_LITERAL_FALSE: &[u8] = b"false";
-                const NULL_LITERAL: &[u8] = b"null";
-
-                match t {
-                    b't' => {
-                        self.read_keyword(BOOLEAN_LITERAL_TRUE)?;
-                        ObjectVariant::Boolean(true)
-                    }
-                    b'f' => {
-                        self.read_keyword(BOOLEAN_LITERAL_FALSE)?;
-                        ObjectVariant::Boolean(false)
-                    }
-                    b'n' => {
-                        self.read_keyword(NULL_LITERAL)?;
-                        ObjectVariant::Null
-                    }
-                    b'x' => ObjectVariant::CrossReferenceTable(self.parse_cross_reference_table()?),
-                    other => {
-                        return Err(ParserError::InvalidToken(char::from(other)));
-                    }
-                }
-            }
-            PdfToken::DoubleLeftAngleBracket => ObjectVariant::Dictionary(self.parse_dictionary()?),
-            PdfToken::LeftAngleBracket => ObjectVariant::String(PdfString {
-                bytes: self.parse_hex_string()?,
+    /// Builds the object that `token` begins, reading the rest of it when it is compound.
+    fn object_from_token(&mut self, token: Token<'a>) -> Result<ObjectVariant, ParserError> {
+        Ok(match token.kind {
+            TokenKind::EofMarker => ObjectVariant::EndOfFile,
+            TokenKind::Keyword(_) => self.keyword_object(token)?,
+            TokenKind::DictionaryOpen => ObjectVariant::Dictionary(self.dictionary_after_open()?),
+            TokenKind::ArrayOpen => ObjectVariant::Array(self.array_after_open()?),
+            TokenKind::HexString(body) => ObjectVariant::String(PdfString {
+                bytes: hex_string_bytes(body)?,
                 kind: StringKind::Hexadecimal,
             }),
-            PdfToken::Solidus => ObjectVariant::String(PdfString {
-                bytes: self.parse_name()?.into(),
+            TokenKind::LiteralString(body) => {
+                PdfString::from(literal_string_bytes(body), StringKind::Literal)
+            }
+            TokenKind::Name(raw) => ObjectVariant::String(PdfString {
+                bytes: decode_name(raw)?.into(),
                 kind: StringKind::Name,
             }),
-            PdfToken::Number(_) => self.parse_number_or_reference()?,
-            PdfToken::Minus => self.parse_number()?,
-            PdfToken::Plus => self.parse_number()?,
-            PdfToken::Period => self.parse_number()?,
-            PdfToken::LeftSquareBracket => ObjectVariant::Array(self.parse_array()?),
-            PdfToken::LeftParenthesis => {
-                PdfString::from(self.parse_literal_string()?, StringKind::Literal)
+            TokenKind::Integer(value) if token.starts_with_digit() => {
+                self.number_or_reference(token, value)
             }
-            token => {
-                return Err(ParserError::UnexpectedTokenAt {
-                    token: format!("{token:?}"),
-                    position: self.tokenizer.position,
-                });
-            }
-        };
+            TokenKind::Integer(value) => ObjectVariant::Integer(value),
+            TokenKind::Real(value) => ObjectVariant::Real(value),
+            _ => return Err(unexpected_token(Some(token))),
+        })
+    }
 
-        Ok(value)
+    /// Builds the object a keyword token denotes.
+    fn keyword_object(&mut self, token: Token<'a>) -> Result<ObjectVariant, ParserError> {
+        Ok(match token.kind {
+            TokenKind::Keyword(b"true") => ObjectVariant::Boolean(true),
+            TokenKind::Keyword(b"false") => ObjectVariant::Boolean(false),
+            TokenKind::Keyword(b"null") => ObjectVariant::Null,
+            TokenKind::Keyword(b"xref") => {
+                ObjectVariant::CrossReferenceTable(self.cross_reference_table_after_keyword()?)
+            }
+            _ => return Err(unexpected_token(Some(token))),
+        })
     }
 
     /// Parses a single PDF object from the input stream at the current position.
@@ -437,19 +345,19 @@ mod tests {
         let number = parser.read_number::<usize>().unwrap();
 
         assert_eq!(number, 123);
-        assert_eq!(parser.tokenizer.data(), b"abc");
+        assert_eq!(parser.remaining_input(), b"abc");
     }
 
     #[test]
     fn test_read_number_returns_error_on_non_digit_input() {
-        let mut parser = PdfParser::from(b"%123".as_slice());
+        let mut parser = PdfParser::from(b"/123".as_slice());
 
         let error = parser.read_number::<usize>().unwrap_err();
 
         assert_eq!(
             error,
             ParserError::UnexpectedTokenAt {
-                token: "%".to_string(),
+                token: "/".to_string(),
                 position: 0,
             }
         );
@@ -489,7 +397,7 @@ mod tests {
                 .expect("operator test input should contain trailing whitespace");
 
             assert_eq!(operator, expected);
-            assert_eq!(parser.tokenizer.data(), b" ");
+            assert_eq!(parser.remaining_input(), b" ");
         }
     }
 
@@ -510,7 +418,7 @@ mod tests {
         use super::*;
 
         fn remaining<'a>(p: &'a PdfParser<'a>) -> &'a [u8] {
-            p.tokenizer.data()
+            p.remaining_input()
         }
 
         #[test]

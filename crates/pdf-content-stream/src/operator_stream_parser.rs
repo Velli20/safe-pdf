@@ -4,6 +4,7 @@ use pdf_image::{InlineDataEnd, InlineImage, InlineImageHeader, PdfImage};
 use pdf_object_reader::{
     ArrayContext, EmptySource, ObjectAccess, ReadSession, object_variant::ObjectVariant,
 };
+use pdf_parser::character_class::is_pdf_regular_character;
 use pdf_parser::error::ParserError;
 use pdf_parser::parser::PdfParser;
 
@@ -183,7 +184,7 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
 /// Returns whether a regular-character token starts an operator rather than a
 /// numeric operand.
 fn next_item_is_operator(byte: u8) -> bool {
-    PdfParser::is_pdf_regular_character(byte) && !matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
+    is_pdf_regular_character(byte) && !matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
 }
 
 #[cfg(test)]

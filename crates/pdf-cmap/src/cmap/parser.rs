@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_parser::character_class::is_pdf_regular_character;
 use pdf_parser::{error::ParserError, parser::PdfParser};
 
 use crate::{UnicodeSequence, cmap::token::CMapToken, error::CMapError};
@@ -61,12 +62,7 @@ impl<'a> CMapParser<'a> {
                 let _ = self.parser.read_byte();
                 CMapToken::RightSquareBracket
             }
-            b'(' => CMapToken::LiteralString(
-                self.parser
-                    .parse_literal_string()
-                    .map_err(ParserError::from)?
-                    .into_owned(),
-            ),
+            b'(' => CMapToken::LiteralString(self.parser.parse_literal_string()?.into_owned()),
             b'/' => self.parse_name_token()?,
             b'<' => self.parse_left_angle_token()?,
             b'>' if matches!(self.parser.remaining_input().get(1).copied(), Some(b'>')) => {
@@ -82,7 +78,7 @@ impl<'a> CMapParser<'a> {
                 CMapToken::Operator(b">".to_vec())
             }
             b'+' | b'-' | b'0'..=b'9' => self.parse_number_token(byte)?,
-            _ if PdfParser::is_pdf_regular_character(byte) => {
+            _ if is_pdf_regular_character(byte) => {
                 self.parse_keyword_token(allow_unknown_operators)?
             }
             _ => return Err(self.unexpected_token(byte).into()),

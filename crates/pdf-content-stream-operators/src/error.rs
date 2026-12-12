@@ -1,6 +1,5 @@
 use pdf_object_reader::object_error::ObjectError;
 use pdf_parser::error::ParserError;
-use pdf_tokenizer::error::TokenizerError;
 use thiserror::Error;
 
 /// Errors that can occur while parsing or validating PDF content stream operators.
@@ -27,8 +26,6 @@ pub enum PdfOperatorError {
         expected: usize,
         actual: usize,
     },
-    #[error("Tokenizer error while reading a content stream: {0}")]
-    TokenizerError(#[from] TokenizerError),
     #[error("Parser error while reading a content stream: {0}")]
     ParserError(#[from] ParserError),
     #[error("Text-showing operator received an empty text operand")]

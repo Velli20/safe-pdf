@@ -1,4 +1,5 @@
 use pdf_object_reader::dictionary::Dictionary;
+use pdf_tokenizer::character_class::is_pdf_whitespace;
 
 use crate::{error::ParserError, parser::PdfParser};
 
@@ -29,7 +30,7 @@ impl PdfParser<'_> {
     /// image decoder.
     pub fn parse_inline_image_dictionary(&mut self) -> Result<Dictionary, ParserError> {
         let dictionary = self.parse_inline_image_entries()?;
-        self.read_keyword_with_optional_eol(INLINE_IMAGE_DATA_BEGIN, false)?;
+        self.read_keyword(INLINE_IMAGE_DATA_BEGIN)?;
         self.consume_inline_image_data_separator()?;
         Ok(dictionary)
     }
@@ -43,7 +44,7 @@ impl PdfParser<'_> {
         &mut self,
         end: InlineImageDataEnd,
     ) -> Result<Vec<u8>, ParserError> {
-        let data_start = self.tokenizer.position;
+        let data_start = self.position();
         let data_end = self.find_inline_image_data_end(data_start, end)?;
         Ok(self.inline_image_data(data_start, data_end))
     }
@@ -54,21 +55,21 @@ impl PdfParser<'_> {
     /// Enforcing this avoids ambiguous parses where data bytes could be mistaken for
     /// dictionary or operator content.
     fn consume_inline_image_data_separator(&mut self) -> Result<(), ParserError> {
-        let Some(first) = self.tokenizer.peek_byte() else {
+        let Some(first) = self.peek_byte() else {
             return Err(ParserError::InlineImageMissingDataEnd);
         };
 
-        if !Self::is_pdf_whitespace(first) {
+        if !is_pdf_whitespace(first) {
             return Err(ParserError::InlineImageMissingDataSeparator {
                 found: first,
-                position: self.tokenizer.position,
+                position: self.position(),
             });
         }
 
         if matches!(first, b'\r' | b'\n') {
-            self.try_read_end_of_line_marker();
+            self.lexer.read_line_end();
         } else {
-            let _ = self.tokenizer.read_exactly(1)?;
+            let _ = self.lexer.next_byte();
         }
 
         Ok(())
@@ -79,7 +80,7 @@ impl PdfParser<'_> {
     /// We scan `E` candidates using byte iteration for efficiency, then validate each
     /// candidate with two guards:
     /// 1) preceding byte must be PDF whitespace (prevents common binary false matches),
-    /// 2) `read_keyword("EI")` must succeed (enforces trailing delimiter semantics).
+    /// 2) `EI` must be a whole keyword starting at the candidate (a delimiter follows it).
     ///
     /// Returning the absolute candidate offset allows callers to slice image data
     /// without recomputing ranges.
@@ -114,7 +115,7 @@ impl PdfParser<'_> {
     /// missing; searching further would reach a later image's marker in the same
     /// content stream.
     fn end_of_data_marker_end(&self, data_start: usize, marker: &[u8]) -> Option<usize> {
-        let data = self.tokenizer.input.get(data_start..)?;
+        let data = self.input().get(data_start..)?;
         let first = marker.first()?;
         let offset = data.iter().position(|byte| byte == first)?;
         data.get(offset..)?.starts_with(marker).then_some(())?;
@@ -146,7 +147,7 @@ impl PdfParser<'_> {
     /// sequences. Some producers write `EI` directly after the binary data, so when no
     /// guarded end exists the scan accepts the first `EI` keyword without that guard.
     fn find_inline_image_data_end_by_scan(&mut self, start: usize) -> Result<usize, ParserError> {
-        let input = self.tokenizer.input;
+        let input = self.input();
         let candidates = || {
             input
                 .get(start..)
@@ -183,18 +184,15 @@ impl PdfParser<'_> {
     fn has_whitespace_before(&self, position: usize) -> bool {
         position
             .checked_sub(1)
-            .and_then(|index| self.tokenizer.input.get(index))
+            .and_then(|index| self.input().get(index))
             .copied()
-            .is_some_and(Self::is_pdf_whitespace)
+            .is_some_and(is_pdf_whitespace)
     }
 
-    /// Attempts to consume `EI` as a parser keyword at `candidate_start`.
-    ///
-    /// Delegating to `read_keyword` centralizes delimiter validation and keeps inline
-    /// image termination rules aligned with parser keyword semantics.
+    /// Attempts to consume `EI` as a keyword beginning exactly at `candidate_start`.
     fn try_consume_inline_image_end(&mut self, candidate_start: usize) -> bool {
-        self.tokenizer.position = candidate_start;
-        self.read_keyword(INLINE_IMAGE_DATA_END).is_ok()
+        self.lexer.seek(candidate_start);
+        self.read_adjacent_keyword(INLINE_IMAGE_DATA_END).is_ok()
     }
 
     /// Extracts inline-image raw bytes in `[data_start, data_end)`.
@@ -202,8 +200,7 @@ impl PdfParser<'_> {
     /// The range is half-open by design: `data_end` points at the first `E` of `EI`,
     /// which must not be included in image payload bytes.
     fn inline_image_data(&self, data_start: usize, data_end: usize) -> Vec<u8> {
-        self.tokenizer
-            .input
+        self.input()
             .get(data_start..data_end)
             .unwrap_or(&[])
             .to_vec()
@@ -253,7 +250,7 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Length(1)).unwrap();
 
         assert_eq!(data, b"abcEIxdef\n");
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -267,7 +264,7 @@ mod tests {
 
         assert_eq!(data.len(), 34);
         assert!(data.iter().all(|byte| *byte == 0xFF));
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -278,7 +275,7 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Length(10)).unwrap();
 
         assert_eq!(data, b"abc EIxyzj");
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -288,7 +285,7 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Length(1)).unwrap();
 
         assert_eq!(data, b"\x00\n");
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -301,7 +298,7 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Length(2)).unwrap();
 
         assert_eq!(data, &[0xFF, 0x80, b'\n']);
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -313,7 +310,7 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Unknown).unwrap();
 
         assert_eq!(data, b"aa EIxyz\n");
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -328,7 +325,7 @@ mod tests {
                 .unwrap(),
             b"x\n"
         );
-        assert_eq!(parser.tokenizer.data(), b"");
+        assert_eq!(parser.remaining_input(), b"");
     }
 
     #[test]
@@ -338,7 +335,7 @@ mod tests {
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Length(1)).unwrap();
 
         assert_eq!(data, b"x\n");
-        assert_eq!(parser.tokenizer.data(), b"");
+        assert_eq!(parser.remaining_input(), b"");
     }
 
     #[test]
@@ -348,7 +345,7 @@ mod tests {
         );
 
         assert!(parse_inline_image(&mut parser, InlineImageDataEnd::Unknown).is_ok());
-        assert_eq!(parser.tokenizer.data(), b"Q");
+        assert_eq!(parser.remaining_input(), b"\nQ");
     }
 
     #[test]
@@ -366,7 +363,7 @@ mod tests {
 
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Marker(b"~>")).unwrap();
         assert_eq!(data, b"9jqo\r\nEI(^~>\r\n");
-        assert_eq!(parser.tokenizer.data(), b" Q");
+        assert_eq!(parser.remaining_input(), b" Q");
     }
 
     #[test]
@@ -377,6 +374,6 @@ mod tests {
 
         let data = parse_inline_image(&mut parser, InlineImageDataEnd::Marker(b"~>")).unwrap();
         assert_eq!(data, b"9jqo ~ \n");
-        assert_eq!(parser.tokenizer.data(), b" Q BI ID 9jqo~>\nEI");
+        assert_eq!(parser.remaining_input(), b" Q BI ID 9jqo~>\nEI");
     }
 }

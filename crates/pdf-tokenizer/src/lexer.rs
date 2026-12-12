@@ -1,0 +1,425 @@
+use crate::{
+    character_class::is_pdf_regular_character,
+    error::LexError,
+    token::{Token, TokenKind},
+    trivia::{EOF_MARKER, TriviaMode},
+};
+
+/// Reads whole PDF tokens from a byte slice, skipping the whitespace and comments before
+/// each one.
+///
+/// Parsers read tokens with [`Self::next_token`] and [`Self::peek_token`] and never skip
+/// trivia themselves. Regions whose bytes are data rather than syntax, such as stream
+/// bodies and inline-image samples, are read with the raw methods ([`Self::read_exactly`],
+/// [`Self::read_line_end`], [`Self::seek`]), which do not skip anything.
+#[derive(Clone)]
+pub struct Lexer<'a> {
+    input: &'a [u8],
+    position: usize,
+    mode: TriviaMode,
+    /// The token after the cursor, lexed by [`Self::peek_token`]; `Some(None)` caches the
+    /// end of input. Every raw read that moves the cursor clears it.
+    peeked: Option<Option<Token<'a>>>,
+}
+
+impl<'a> Lexer<'a> {
+    /// Creates a lexer at the start of `input` that skips trivia according to `mode`.
+    pub fn new(input: &'a [u8], mode: TriviaMode) -> Self {
+        Self {
+            input,
+            position: 0,
+            mode,
+            peeked: None,
+        }
+    }
+
+    /// Returns the complete input, independent of the cursor.
+    pub fn input(&self) -> &'a [u8] {
+        self.input
+    }
+
+    /// Returns the cursor's byte offset.
+    ///
+    /// Peeking does not move the cursor, so this is the end of the last token read,
+    /// before any trivia that follows it.
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
+    /// Returns how this lexer treats a `%%EOF` marker.
+    pub fn mode(&self) -> TriviaMode {
+        self.mode
+    }
+
+    /// Moves the cursor to `offset`.
+    ///
+    /// An offset past the end of the input reads as the end of input.
+    pub fn seek(&mut self, offset: usize) {
+        self.position = offset;
+        self.peeked = None;
+    }
+
+    /// Returns the unread input from the cursor.
+    pub fn remaining(&self) -> &'a [u8] {
+        self.input.get(self.position..).unwrap_or_default()
+    }
+
+    /// Returns the byte at the cursor without consuming it.
+    pub fn peek_byte(&self) -> Option<u8> {
+        self.input.get(self.position).copied()
+    }
+
+    /// Consumes and returns the byte at the cursor.
+    pub fn next_byte(&mut self) -> Option<u8> {
+        let byte = self.peek_byte()?;
+        self.seek(self.position.saturating_add(1));
+        Some(byte)
+    }
+
+    /// Consumes the bytes from the cursor for which `condition` holds and returns them.
+    pub fn read_while(&mut self, condition: impl Fn(u8) -> bool) -> &'a [u8] {
+        let remaining = self.remaining();
+        let length = remaining
+            .iter()
+            .take_while(|byte| condition(**byte))
+            .count();
+        self.seek(self.position.saturating_add(length));
+        remaining.get(..length).unwrap_or_default()
+    }
+
+    /// Consumes and returns exactly `length` bytes from the cursor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LexError::UnexpectedEndOfFile`] if fewer than `length` bytes remain; the
+    /// cursor does not move.
+    pub fn read_exactly(&mut self, length: usize) -> Result<&'a [u8], LexError> {
+        let remaining = self.remaining();
+        let bytes = remaining
+            .get(..length)
+            .ok_or(LexError::UnexpectedEndOfFile {
+                expected: length,
+                available: remaining.len(),
+            })?;
+        self.seek(self.position.saturating_add(length));
+        Ok(bytes)
+    }
+
+    /// Consumes one end-of-line marker (CRLF, CR, or LF) at the cursor, if present.
+    pub fn read_line_end(&mut self) {
+        let length = match self.remaining() {
+            [b'\r', b'\n', ..] => 2,
+            [b'\r' | b'\n', ..] => 1,
+            _ => return,
+        };
+        self.seek(self.position.saturating_add(length));
+    }
+
+    /// Moves the cursor past the trivia at it, to where the next token starts.
+    ///
+    /// For recovery code that inspects raw bytes at a token boundary; parsers read tokens
+    /// instead.
+    pub fn skip_trivia(&mut self) {
+        self.position = self.mode.skip(self.input, self.position);
+    }
+
+    /// Moves the cursor past the trivia at it as `mode` defines it.
+    pub fn skip_trivia_with(&mut self, mode: TriviaMode) {
+        if mode != self.mode {
+            self.peeked = None;
+        }
+        self.position = mode.skip(self.input, self.position);
+    }
+
+    /// Returns the first byte of the next token without lexing it.
+    ///
+    /// Probes that run at many offsets use this to reject a position before lexing a
+    /// token, such as a string, whose length is unbounded.
+    pub fn peek_token_start(&mut self) -> Option<u8> {
+        self.skip_trivia();
+        self.peek_byte()
+    }
+
+    /// Returns the next token without consuming it, or `None` at the end of input.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that lexing the next token raises; nothing is consumed.
+    pub fn peek_token(&mut self) -> Result<Option<Token<'a>>, LexError> {
+        if let Some(token) = self.peeked {
+            return Ok(token);
+        }
+        let start = self.mode.skip(self.input, self.position);
+        let token = self.lex_at(start)?;
+        self.peeked = Some(token);
+        Ok(token)
+    }
+
+    /// Consumes and returns the next token, or `None` at the end of input.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that lexing the next token raises. The cursor moves past an
+    /// invalid number and stays at the start of any other failing token.
+    pub fn next_token(&mut self) -> Result<Option<Token<'a>>, LexError> {
+        let token = match self.peeked.take() {
+            Some(token) => token,
+            None => {
+                let start = self.mode.skip(self.input, self.position);
+                self.lex_at(start).inspect_err(|error| {
+                    self.position = error.resume_position(start);
+                })?
+            }
+        };
+        self.position = token.map_or(self.input.len(), |token| token.end());
+        Ok(token)
+    }
+
+    /// Lexes the token that begins at `start`, which must not be trivia.
+    fn lex_at(&self, start: usize) -> Result<Option<Token<'a>>, LexError> {
+        let rest = self.input.get(start..).unwrap_or_default();
+        match rest.first() {
+            Some(&first) => Lexeme { rest, start }.token(first).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Returns the value of the decimal digits `high` followed by `low`, or `None` when
+/// there are more than fit in `u64` for certain.
+fn decimal_value(high: &[u8], low: &[u8]) -> Option<u64> {
+    // Up to 19 digits always fit in `u64`, so wrapping arithmetic never wraps.
+    const MAX_U64_DIGITS: usize = 19;
+    if high.len().saturating_add(low.len()) > MAX_U64_DIGITS {
+        return None;
+    }
+    Some(high.iter().chain(low).fold(0_u64, |value, digit| {
+        value
+            .wrapping_mul(10)
+            .wrapping_add(u64::from(digit.wrapping_sub(b'0')))
+    }))
+}
+
+/// The unread input where one token starts.
+struct Lexeme<'a> {
+    rest: &'a [u8],
+    start: usize,
+}
+
+impl<'a> Lexeme<'a> {
+    /// Lexes the token at the start of `rest`, whose first byte is `first`.
+    fn token(&self, first: u8) -> Result<Token<'a>, LexError> {
+        let second = self.rest.get(1).copied();
+        Ok(match first {
+            b'0'..=b'9' | b'+' | b'-' | b'.' => self.number()?,
+            b'/' => self.name(),
+            b'(' => self.literal_string()?,
+            b'<' if second == Some(b'<') => self.with_length(TokenKind::DictionaryOpen, 2),
+            b'<' => self.hex_string()?,
+            b'>' if second == Some(b'>') => self.with_length(TokenKind::DictionaryClose, 2),
+            b'>' => self.with_length(TokenKind::StrayCloseAngle, 1),
+            b'[' => self.with_length(TokenKind::ArrayOpen, 1),
+            b']' => self.with_length(TokenKind::ArrayClose, 1),
+            b'{' => self.with_length(TokenKind::ProcedureOpen, 1),
+            b'}' => self.with_length(TokenKind::ProcedureClose, 1),
+            b')' => self.with_length(TokenKind::StrayCloseParenthesis, 1),
+            // Trivia skipping stops at `%` only for a kept `%%EOF` marker.
+            b'%' => self.with_length(TokenKind::EofMarker, EOF_MARKER.len()),
+            _ => self.keyword(),
+        })
+    }
+
+    /// Returns a token of `kind` spanning the first `length` bytes.
+    fn with_length(&self, kind: TokenKind<'a>, length: usize) -> Token<'a> {
+        Token {
+            kind,
+            start: self.start,
+            lexeme: self.rest.get(..length).unwrap_or(self.rest),
+        }
+    }
+
+    /// Returns the number of ASCII digits starting at `from`.
+    ///
+    /// A plain loop rather than an iterator chain: under the size-optimized profile the
+    /// per-byte closure of `take_while` is not inlined.
+    #[inline]
+    fn digit_count(&self, from: usize) -> usize {
+        let mut end = from;
+        while matches!(self.rest.get(end), Some(b'0'..=b'9')) {
+            end = end.saturating_add(1);
+        }
+        end.saturating_sub(from)
+    }
+
+    /// Returns the value of the integer `[sign]digits` spanning the first `length` bytes,
+    /// or `None` when it does not fit in `i64`.
+    fn integer_value(&self, sign: usize, length: usize) -> Option<i64> {
+        let magnitude = decimal_value(self.rest.get(sign..length)?, &[])?;
+        match self.rest.first() {
+            Some(b'-') => 0_i64.checked_sub_unsigned(magnitude),
+            _ => i64::try_from(magnitude).ok(),
+        }
+    }
+
+    /// Returns the value of the real `[sign]integral.fraction` when it can be computed
+    /// exactly with one division (Clinger's fast path).
+    ///
+    /// When the digits form a mantissa of at most 2^53 and there are at most 22
+    /// fractional digits, both the mantissa and the power of ten are exact `f64` values,
+    /// so their correctly rounded quotient is the same value `str::parse` returns.
+    fn fast_real(&self, sign: usize, integral: usize, fraction: usize) -> Option<f64> {
+        const MAX_EXACT_MANTISSA: u64 = 1 << 53;
+        const POWERS_OF_TEN: [f64; 23] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+            1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+        ];
+        const TWO_POW_32: f64 = 4_294_967_296.0;
+
+        let integral_end = sign.saturating_add(integral);
+        let fraction_start = integral_end.saturating_add(1);
+        let integral_digits = self.rest.get(sign..integral_end)?;
+        let fraction_digits = self
+            .rest
+            .get(fraction_start..fraction_start.saturating_add(fraction))?;
+        if integral_digits.is_empty() && fraction_digits.is_empty() {
+            return None;
+        }
+
+        let mantissa = decimal_value(integral_digits, fraction_digits)
+            .filter(|mantissa| *mantissa <= MAX_EXACT_MANTISSA)?;
+        let divisor = POWERS_OF_TEN.get(fraction)?;
+        // Split into exact 32-bit halves: the workspace forbids `as` conversions.
+        let high = f64::from(u32::try_from(mantissa >> 32).ok()?);
+        let low = f64::from(u32::try_from(mantissa & u64::from(u32::MAX)).ok()?);
+        let magnitude = (high * TWO_POW_32 + low) / divisor;
+        Some(match self.rest.first() {
+            Some(b'-') => -magnitude,
+            _ => magnitude,
+        })
+    }
+
+    /// Lexes `[sign][integral digits][.[fractional digits]]`.
+    ///
+    /// The lexeme stops at the first byte that cannot continue it, so glued input such as
+    /// `61endobj` lexes as `61` followed by `endobj`. A lone sign followed by another
+    /// token is zero, as some writers emit it in text arrays.
+    fn number(&self) -> Result<Token<'a>, LexError> {
+        let sign = usize::from(matches!(self.rest.first(), Some(b'+' | b'-')));
+        let integral = self.digit_count(sign);
+        let mut end = sign.saturating_add(integral);
+        let is_real = self.rest.get(end) == Some(&b'.');
+
+        if !is_real
+            && integral > 0
+            && let Some(integer) = self.integer_value(sign, end)
+        {
+            return Ok(self.with_length(TokenKind::Integer(integer), end));
+        }
+
+        if is_real {
+            let fraction = self.digit_count(end.saturating_add(1));
+            end = end.saturating_add(1).saturating_add(fraction);
+            if let Some(value) = self.fast_real(sign, integral, fraction) {
+                return Ok(self.with_length(TokenKind::Real(value), end));
+            }
+        }
+
+        if sign == 1 && integral == 0 && !is_real {
+            match self.rest.get(end) {
+                None => return Err(LexError::SignAtEndOfInput { start: self.start }),
+                Some(b'+' | b'-') => {}
+                Some(_) => return Ok(self.with_length(TokenKind::Integer(0), end)),
+            }
+        }
+
+        // A real, an integer outside the `i64` range (read as a real, as other readers
+        // do), or an invalid lexeme such as `-` before `-`. A number too long for `f64`
+        // parses as infinity and is rejected, so every number is finite.
+        let lexeme = self.rest.get(..end).unwrap_or_default();
+        let invalid = || LexError::InvalidNumber {
+            lexeme: String::from_utf8_lossy(lexeme).into_owned(),
+            start: self.start,
+        };
+        // Every byte is a sign, digit, or point, so the lexeme is ASCII and borrowed.
+        let value = String::from_utf8_lossy(lexeme)
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .ok_or_else(invalid)?;
+        Ok(self.with_length(TokenKind::Real(value), end))
+    }
+
+    /// Lexes `/` and the regular characters that follow it.
+    fn name(&self) -> Token<'a> {
+        let body = self.rest.get(1..).unwrap_or_default();
+        let length = body
+            .iter()
+            .take_while(|byte| is_pdf_regular_character(**byte))
+            .count();
+        let lexeme = self
+            .rest
+            .get(..length.saturating_add(1))
+            .unwrap_or(self.rest);
+        Token {
+            kind: TokenKind::Name(body.get(..length).unwrap_or_default()),
+            start: self.start,
+            lexeme,
+        }
+    }
+
+    /// Lexes a literal string through the parenthesis that balances its opening one.
+    ///
+    /// A backslash escapes the byte after it, so `\(` and `\)` do not count.
+    fn literal_string(&self) -> Result<Token<'a>, LexError> {
+        let mut depth = 0_usize;
+        let mut bytes = self.rest.iter().enumerate().skip(1);
+        while let Some((index, byte)) = bytes.next() {
+            match byte {
+                b'\\' => {
+                    let _ = bytes.next();
+                }
+                b'(' => depth = depth.saturating_add(1),
+                b')' if depth == 0 => {
+                    let body = self.rest.get(1..index).unwrap_or_default();
+                    return Ok(
+                        self.with_length(TokenKind::LiteralString(body), index.saturating_add(1))
+                    );
+                }
+                b')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        Err(LexError::UnterminatedLiteralString { start: self.start })
+    }
+
+    /// Lexes a hexadecimal string through its closing `>`.
+    fn hex_string(&self) -> Result<Token<'a>, LexError> {
+        let body = self.rest.get(1..).unwrap_or_default();
+        let length = body
+            .iter()
+            .position(|byte| *byte == b'>')
+            .ok_or(LexError::UnterminatedHexString { start: self.start })?;
+        Ok(self.with_length(
+            TokenKind::HexString(body.get(..length).unwrap_or_default()),
+            length.saturating_add(2),
+        ))
+    }
+
+    /// Lexes a run of regular characters.
+    fn keyword(&self) -> Token<'a> {
+        // Trivia skipping guarantees a regular first byte; counting at least one byte
+        // keeps the cursor moving even if it did not.
+        let length = self
+            .rest
+            .iter()
+            .take_while(|byte| is_pdf_regular_character(**byte))
+            .count()
+            .max(1);
+        let lexeme = self.rest.get(..length).unwrap_or_default();
+        Token {
+            kind: TokenKind::Keyword(lexeme),
+            start: self.start,
+            lexeme,
+        }
+    }
+}

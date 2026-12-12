@@ -1,48 +1,54 @@
-use crate::PdfToken;
 use thiserror::Error;
 
-/// An error that can occur while tokenizing a PDF file.
-#[derive(Debug, PartialEq, Error)]
-pub enum TokenizerError {
-    /// Occurs when a specific token was expected, but a different token
-    /// (or end of input) was encountered.
-    /// The first `Option<PdfToken>` is the actual token found (None if end of input),
-    /// and the second `PdfToken` is the token that was expected.
-    #[error("Unexpected token: {0:?}, expected: {1:?}")]
-    UnexpectedToken(Option<PdfToken>, PdfToken),
-    /// Raised when the end of the input stream was reached prematurely
-    /// while trying to read a specific number of bytes.
-    /// The first `usize` is the expected number of bytes, and the second `usize`
-    /// is the number of bytes actually remaining or read.
-    #[error(
-        "Unexpected end of file: expected to read {0} bytes, but only {1} bytes were available"
-    )]
-    UnexpectedEndOfFile(usize, usize),
+/// An error that can occur while lexing PDF syntax.
+#[derive(Clone, Debug, PartialEq, Error)]
+pub enum LexError {
+    /// A numeric lexeme that is not a valid or finite number, such as `-` before `-`
+    /// or `.` alone.
+    #[error("Invalid number '{lexeme}' at byte offset {start}")]
+    InvalidNumber {
+        /// The lexeme as written.
+        lexeme: String,
+        /// The offset of the lexeme's first byte.
+        start: usize,
+    },
+    /// A `+` or `-` at the end of the input.
+    #[error("Sign at byte offset {start} ends the input")]
+    SignAtEndOfInput {
+        /// The offset of the sign.
+        start: usize,
+    },
+    /// A literal string whose parentheses never balance.
+    #[error("Literal string at byte offset {start} has no closing parenthesis")]
+    UnterminatedLiteralString {
+        /// The offset of the opening parenthesis.
+        start: usize,
+    },
+    /// A hexadecimal string with no closing `>`.
+    #[error("Hexadecimal string at byte offset {start} has no closing '>'")]
+    UnterminatedHexString {
+        /// The offset of the opening `<`.
+        start: usize,
+    },
+    /// A raw read of more bytes than remain.
+    #[error("Expected {expected} bytes, but only {available} remain")]
+    UnexpectedEndOfFile {
+        /// The number of bytes requested.
+        expected: usize,
+        /// The number of bytes remaining.
+        available: usize,
+    },
 }
 
-impl std::fmt::Display for PdfToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl LexError {
+    /// Returns where lexing resumes after this error for a token starting at `start`.
+    ///
+    /// An invalid number is skipped so that recovering parsers make progress; for the
+    /// other errors the cursor stays at the token.
+    pub fn resume_position(&self, start: usize) -> usize {
         match self {
-            PdfToken::DoublePercent => write!(f, "%%"),
-            PdfToken::Percent => write!(f, "%"),
-            PdfToken::Plus => write!(f, "+"),
-            PdfToken::Period => write!(f, "."),
-            PdfToken::Minus => write!(f, "-"),
-            PdfToken::DoubleLeftAngleBracket => write!(f, "<<"),
-            PdfToken::LeftAngleBracket => write!(f, "<"),
-            PdfToken::DoubleRightAngleBracket => write!(f, ">>"),
-            PdfToken::RightAngleBracket => write!(f, ">"),
-            PdfToken::LeftSquareBracket => write!(f, "["),
-            PdfToken::RightSquareBracket => write!(f, "]"),
-            PdfToken::LeftParenthesis => write!(f, "("),
-            PdfToken::RightParenthesis => write!(f, ")"),
-            PdfToken::Solidus => write!(f, "/"),
-            PdfToken::Number(num) => write!(f, "{num}"),
-            PdfToken::Alphabetic(c) => write!(f, "{}", char::from(*c)),
-            PdfToken::NewLine => writeln!(f),
-            PdfToken::CarriageReturn => write!(f, "\r"),
-            PdfToken::Unknown(byte) => write!(f, "Unknown token: {byte}"),
-            PdfToken::Space => write!(f, " "),
+            Self::InvalidNumber { lexeme, .. } => start.saturating_add(lexeme.len()),
+            _ => start,
         }
     }
 }

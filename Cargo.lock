@@ -827,7 +827,6 @@ dependencies = [
  "pdf-parser",
  "pdf-renderer",
  "pdf-resources",
- "pdf-tokenizer",
  "raw-window-handle",
  "serde_json",
  "skia-safe",
@@ -2116,7 +2115,6 @@ dependencies = [
  "pdf-image",
  "pdf-object-reader",
  "pdf-parser",
- "pdf-tokenizer",
  "thiserror 2.0.12",
 ]
 
@@ -2129,7 +2127,6 @@ dependencies = [
  "pdf-image",
  "pdf-object-reader",
  "pdf-parser",
- "pdf-tokenizer",
  "thiserror 2.0.12",
 ]
 

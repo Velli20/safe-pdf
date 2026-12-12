@@ -9,7 +9,6 @@ workspace = true
 
 [dependencies]
 pdf-parser = { path = "../pdf-parser" }
-pdf-tokenizer = { path = "../pdf-tokenizer" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-image = { path = "../pdf-image" }
 pdf-graphics = { path = "../pdf-graphics" }
