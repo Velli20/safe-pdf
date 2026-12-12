@@ -10,12 +10,21 @@ pub enum TokenKind<'a> {
     Integer(i64),
     /// A real number, such as `.5` or `-3.25`, or an integer too large for `i64`.
     Real(f64),
+    /// A run of signs, digits, and points that is not a finite number, such as `-`
+    /// before `-`, a lone `.`, or a sign that ends the input.
+    InvalidNumber,
     /// A name: the bytes after `/`, with `#xx` escapes not yet decoded.
     Name(&'a [u8]),
     /// A literal string: the bytes between the outer parentheses, escapes not yet decoded.
     LiteralString(&'a [u8]),
     /// A hexadecimal string: the bytes between `<` and `>`, not yet validated.
     HexString(&'a [u8]),
+    /// A literal string whose parentheses never balance: the bytes after `(` through the
+    /// end of the input.
+    UnterminatedLiteralString(&'a [u8]),
+    /// A hexadecimal string with no closing `>`: the bytes after `<` through the end of
+    /// the input.
+    UnterminatedHexString(&'a [u8]),
     /// `[`.
     ArrayOpen,
     /// `]`.

@@ -126,11 +126,11 @@ impl PdfParser<'_> {
     /// the next row.
     fn read_row_status(&mut self) -> Result<bool, CrossReferenceTableError> {
         let status = match self.lexer.next_token() {
-            Ok(Some(Token {
+            Some(Token {
                 kind: TokenKind::Keyword(word),
                 start,
                 ..
-            })) => {
+            }) => {
                 if word.len() > 1 {
                     self.lexer.seek(start.saturating_add(1));
                 }

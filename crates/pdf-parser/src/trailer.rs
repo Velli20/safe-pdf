@@ -31,7 +31,7 @@ impl PdfParser<'_> {
         // or malformed so callers can recover the cross-reference data independently.
         let starts_footer = matches!(
             self.lexer.peek_token(),
-            Ok(Some(token)) if token.is_keyword(START_XREF_KEYWORD)
+            Some(token) if token.is_keyword(START_XREF_KEYWORD)
         );
         let offset = if starts_footer {
             let _ = self.lexer.next_token();

@@ -23,9 +23,9 @@ impl PdfParser<'_> {
     pub(crate) fn array_after_open(&mut self) -> Result<PdfArray, ParserError> {
         let mut values = Vec::new();
         loop {
-            match self.lexer.peek_token()?.map(|token| token.kind) {
+            match self.lexer.peek_token().map(|token| token.kind) {
                 Some(TokenKind::ArrayClose) => {
-                    let _ = self.lexer.next_token()?;
+                    let _ = self.lexer.next_token();
                     return Ok(PdfArray::from(values));
                 }
                 Some(TokenKind::DictionaryClose) => return Ok(PdfArray::from(values)),

@@ -1,5 +1,5 @@
 use pdf_object_reader::pdf_name::PdfName;
-use pdf_tokenizer::TokenKind;
+use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
 use crate::{
@@ -27,12 +27,12 @@ impl PdfParser<'_> {
     /// not a name or holds an invalid escape. A name without escapes is copied straight
     /// from the input.
     pub fn parse_name(&mut self) -> Result<PdfName, ParserError> {
-        match self.lexer.next_token()? {
-            Some(token) => match token.kind {
-                TokenKind::Name(raw) => Ok(decode_name(raw)?),
-                _ => Err(unexpected_token(Some(token))),
-            },
-            None => Err(ParserError::UnexpectedEndOfFile),
+        match self.lexer.next_token() {
+            Some(Token {
+                kind: TokenKind::Name(raw),
+                ..
+            }) => Ok(decode_name(raw)?),
+            token => Err(unexpected_token(token)),
         }
     }
 }

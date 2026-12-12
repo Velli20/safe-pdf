@@ -2454,9 +2454,6 @@ dependencies = [
 [[package]]
 name = "pdf-tokenizer"
 version = "0.1.0"
-dependencies = [
- "thiserror 2.0.12",
-]
 
 [[package]]
 name = "pdf-utils"

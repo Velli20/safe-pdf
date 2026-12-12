@@ -43,9 +43,9 @@ impl PdfParser<'_> {
         let mut state = DictionaryEntryState::ExpectKeyOrTerminator;
 
         loop {
-            // A token that fails to lex is left to the state step: regular characters
-            // such as `--x` form no valid token, but can still continue a spaced name.
-            if matches!(self.lexer.peek_token(), Ok(None)) {
+            // A malformed token is left to the state step: regular characters such as
+            // `--x` form no valid token, but can still continue a spaced name.
+            if self.lexer.peek_token().is_none() {
                 return Err(ParserError::UnexpectedEndOfFile);
             }
 
@@ -68,8 +68,8 @@ impl PdfParser<'_> {
 
         loop {
             match self.lexer.peek_token() {
-                Ok(Some(token)) if matches!(token.kind, TokenKind::Name(_)) => {}
-                Ok(None) => return Err(ParserError::UnexpectedEndOfFile),
+                Some(token) if matches!(token.kind, TokenKind::Name(_)) => {}
+                None => return Err(ParserError::UnexpectedEndOfFile),
                 _ => return Ok(dictionary),
             }
 
@@ -163,7 +163,7 @@ impl PdfParser<'_> {
     fn next_is_name(&mut self) -> bool {
         matches!(
             self.lexer.peek_token(),
-            Ok(Some(token)) if matches!(token.kind, TokenKind::Name(_))
+            Some(token) if matches!(token.kind, TokenKind::Name(_))
         )
     }
 
@@ -172,7 +172,7 @@ impl PdfParser<'_> {
     fn is_at_dictionary_end(&mut self) -> bool {
         matches!(
             self.lexer.peek_token(),
-            Ok(Some(token)) if token.kind == TokenKind::DictionaryClose
+            Some(token) if token.kind == TokenKind::DictionaryClose
         ) || self.is_at_endobj()
     }
 }
