@@ -1,5 +1,5 @@
 use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
-use pdf_tokenizer::{Token, error::LexError};
+use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
 use crate::{
@@ -17,8 +17,6 @@ pub enum ParserError {
     UnexpectedEndOfFile,
     #[error("Byte offset {offset} exceeds input length {input_length}")]
     InvalidOffset { offset: usize, input_length: usize },
-    #[error("Lexer error: {0}")]
-    Lex(LexError),
     #[error("Cross-reference table error: {0}")]
     CrossReferenceTableError(#[from] CrossReferenceTableError),
     #[error("Invalid non-hex decimal character in the input: '{0}'")]
@@ -61,28 +59,25 @@ pub enum ParserError {
     ObjectRead(String),
 }
 
-impl From<LexError> for ParserError {
-    /// Keeps the parser's own variants for the lexing failures callers match on.
-    fn from(error: LexError) -> Self {
-        match error {
-            LexError::InvalidNumber { lexeme, .. } => Self::InvalidNumber(lexeme),
-            LexError::SignAtEndOfInput { .. } => Self::UnexpectedEndOfFile,
-            LexError::UnterminatedLiteralString { .. } => {
-                Self::LiteralStringObjectError(LiteralStringObjectError::UnbalancedParentheses)
-            }
-            error => Self::Lex(error),
-        }
-    }
-}
-
 /// Returns the error for a token, or the end of input, where another was required.
+///
+/// A malformed token reports what is wrong with it rather than only where it is.
 pub(crate) fn unexpected_token(token: Option<Token<'_>>) -> ParserError {
-    match token {
-        Some(token) => ParserError::UnexpectedTokenAt {
+    let Some(token) = token else {
+        return ParserError::UnexpectedEndOfFile;
+    };
+    match token.kind {
+        TokenKind::InvalidNumber => {
+            ParserError::InvalidNumber(String::from_utf8_lossy(token.lexeme).into_owned())
+        }
+        TokenKind::UnterminatedLiteralString(_) => {
+            ParserError::LiteralStringObjectError(LiteralStringObjectError::UnbalancedParentheses)
+        }
+        TokenKind::UnterminatedHexString(_) => ParserError::UnexpectedEndOfFile,
+        _ => ParserError::UnexpectedTokenAt {
             token: String::from_utf8_lossy(token.lexeme).into_owned(),
             position: token.start,
         },
-        None => ParserError::UnexpectedEndOfFile,
     }
 }
 

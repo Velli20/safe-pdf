@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use pdf_tokenizer::TokenKind;
+use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
 use crate::{
@@ -25,12 +25,12 @@ impl<'a> PdfParser<'a> {
     /// Returns an error if the next token is not a literal string or its parentheses
     /// never balance.
     pub fn parse_literal_string(&mut self) -> Result<Cow<'a, [u8]>, ParserError> {
-        match self.lexer.next_token()? {
-            Some(token) => match token.kind {
-                TokenKind::LiteralString(body) => Ok(literal_string_bytes(body)),
-                _ => Err(unexpected_token(Some(token))),
-            },
-            None => Err(ParserError::UnexpectedEndOfFile),
+        match self.lexer.next_token() {
+            Some(Token {
+                kind: TokenKind::LiteralString(body),
+                ..
+            }) => Ok(literal_string_bytes(body)),
+            token => Err(unexpected_token(token)),
         }
     }
 }

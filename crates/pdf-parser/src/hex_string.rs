@@ -4,7 +4,7 @@ use crate::{
     parser::PdfParser,
 };
 use pdf_object_reader::inline_bytes::InlineBytes;
-use pdf_tokenizer::{TokenKind, character_class::is_pdf_whitespace};
+use pdf_tokenizer::{Token, TokenKind, character_class::is_pdf_whitespace};
 
 impl PdfParser<'_> {
     /// Parses a hexadecimal string object from the current position in the input stream.
@@ -14,12 +14,12 @@ impl PdfParser<'_> {
     /// The decoded bytes, or an error if the string is unterminated or contains a
     /// character that is neither a hex digit nor whitespace.
     pub fn parse_hex_string(&mut self) -> Result<InlineBytes, ParserError> {
-        match self.lexer.next_token()? {
-            Some(token) => match token.kind {
-                TokenKind::HexString(body) => hex_string_bytes(body),
-                _ => Err(unexpected_token(Some(token))),
-            },
-            None => Err(ParserError::UnexpectedEndOfFile),
+        match self.lexer.next_token() {
+            Some(Token {
+                kind: TokenKind::HexString(body),
+                ..
+            }) => hex_string_bytes(body),
+            token => Err(unexpected_token(token)),
         }
     }
 }

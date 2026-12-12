@@ -116,16 +116,14 @@ impl<'a> PdfParser<'a> {
 
     /// Returns whether the next token is the `endobj` keyword.
     pub(crate) fn is_at_endobj(&mut self) -> bool {
-        matches!(self.lexer.peek_token(), Ok(Some(token)) if token.is_keyword(ENDOBJ_KEYWORD))
+        matches!(self.lexer.peek_token(), Some(token) if token.is_keyword(ENDOBJ_KEYWORD))
     }
 
     /// Returns whether the next token can terminate an object with an omitted `endobj`:
     /// the end of input, a file-structure keyword, `%%EOF`, or the next object's header.
     fn is_at_implicit_endobj_boundary(&mut self) -> bool {
-        let token = match self.lexer.peek_token() {
-            Ok(Some(token)) => token,
-            Ok(None) => return true,
-            Err(_) => return false,
+        let Some(token) = self.lexer.peek_token() else {
+            return true;
         };
         match token.kind {
             TokenKind::EofMarker => true,
@@ -150,16 +148,16 @@ impl<'a> PdfParser<'a> {
         let Some(number) = first.unsigned::<u32>() else {
             return integer;
         };
-        let generation = match self.lexer.peek_token() {
-            Ok(Some(second)) => second.unsigned::<u16>(),
-            _ => None,
-        };
-        let Some(generation) = generation else {
+        let Some(generation) = self
+            .lexer
+            .peek_token()
+            .and_then(|second| second.unsigned::<u16>())
+        else {
             return integer;
         };
 
         let _ = self.lexer.next_token();
-        if matches!(self.lexer.peek_token(), Ok(Some(marker)) if marker.is_keyword(b"R")) {
+        if matches!(self.lexer.peek_token(), Some(marker) if marker.is_keyword(b"R")) {
             let _ = self.lexer.next_token();
             return ObjectVariant::Reference(ObjectId::new(number, generation));
         }
@@ -192,7 +190,7 @@ impl<'a> PdfParser<'a> {
             self.lexer
                 .peek_token_start()
                 .is_some_and(|byte| byte.is_ascii_digit())
-                .then(|| self.lexer.next_token().ok().flatten())
+                .then(|| self.lexer.next_token())
                 .flatten()
         };
         let number = unsigned_part()?.unsigned::<u32>()?;
@@ -220,7 +218,7 @@ impl<'a> PdfParser<'a> {
     ) -> Result<IndirectValue, ParserError> {
         let object = self.parse_object()?;
 
-        if matches!(self.lexer.peek_token(), Ok(Some(token)) if token.is_keyword(STREAM_KEYWORD)) {
+        if matches!(self.lexer.peek_token(), Some(token) if token.is_keyword(STREAM_KEYWORD)) {
             let ObjectVariant::Dictionary(dictionary) = object else {
                 return Err(ParserError::StreamObjectWithoutDictionary);
             };

@@ -2,7 +2,6 @@
 //! (ISO 32000-1:2008 §7.2).
 
 pub mod character_class;
-pub mod error;
 mod lexer;
 mod token;
 mod trivia;
@@ -19,9 +18,9 @@ mod tests {
     #[test]
     fn test_tokenize_number() {
         let mut lexer = Lexer::new(b"123", TriviaMode::KeepEofMarker);
-        let token = lexer.next_token().unwrap().unwrap();
+        let token = lexer.next_token().unwrap();
         assert_eq!(token.kind, TokenKind::Integer(123));
-        assert_eq!(lexer.next_token().unwrap(), None);
+        assert_eq!(lexer.next_token(), None);
     }
 
     #[test]

@@ -172,11 +172,18 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
     }
 
     /// Drops malformed syntax and guarantees the parser can try the next byte.
+    ///
+    /// An item that made no progress, or that ran to the end of the input, such as an
+    /// unterminated string, resumes one byte after its start, so the operators after it
+    /// are still read.
     fn recover_after_malformed_item(&mut self, start_position: usize) {
         self.operands.clear();
 
-        if self.parser.position() <= start_position {
-            let _ = self.parser.read_byte();
+        let position = self.parser.position();
+        if (position <= start_position || self.parser.remaining_input().is_empty())
+            && let Ok(parser) = self.parser.at_offset(start_position.saturating_add(1))
+        {
+            self.parser = parser;
         }
     }
 }

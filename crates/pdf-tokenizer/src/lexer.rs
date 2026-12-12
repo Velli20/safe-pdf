@@ -1,6 +1,5 @@
 use crate::{
     character_class::is_pdf_regular_character,
-    error::LexError,
     token::{Token, TokenKind},
     trivia::{EOF_MARKER, TriviaMode},
 };
@@ -87,22 +86,12 @@ impl<'a> Lexer<'a> {
         remaining.get(..length).unwrap_or_default()
     }
 
-    /// Consumes and returns exactly `length` bytes from the cursor.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LexError::UnexpectedEndOfFile`] if fewer than `length` bytes remain; the
-    /// cursor does not move.
-    pub fn read_exactly(&mut self, length: usize) -> Result<&'a [u8], LexError> {
-        let remaining = self.remaining();
-        let bytes = remaining
-            .get(..length)
-            .ok_or(LexError::UnexpectedEndOfFile {
-                expected: length,
-                available: remaining.len(),
-            })?;
+    /// Consumes and returns exactly `length` bytes from the cursor, or returns `None`
+    /// without moving the cursor if fewer remain.
+    pub fn read_exactly(&mut self, length: usize) -> Option<&'a [u8]> {
+        let bytes = self.remaining().get(..length)?;
         self.seek(self.position.saturating_add(length));
-        Ok(bytes)
+        Some(bytes)
     }
 
     /// Consumes one end-of-line marker (CRLF, CR, or LF) at the cursor, if present.
@@ -141,47 +130,35 @@ impl<'a> Lexer<'a> {
     }
 
     /// Returns the next token without consuming it, or `None` at the end of input.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error that lexing the next token raises; nothing is consumed.
-    pub fn peek_token(&mut self) -> Result<Option<Token<'a>>, LexError> {
+    pub fn peek_token(&mut self) -> Option<Token<'a>> {
         if let Some(token) = self.peeked {
-            return Ok(token);
+            return token;
         }
         let start = self.mode.skip(self.input, self.position);
-        let token = self.lex_at(start)?;
+        let token = self.lex_at(start);
         self.peeked = Some(token);
-        Ok(token)
+        token
     }
 
     /// Consumes and returns the next token, or `None` at the end of input.
     ///
-    /// # Errors
-    ///
-    /// Returns the error that lexing the next token raises. The cursor moves past an
-    /// invalid number and stays at the start of any other failing token.
-    pub fn next_token(&mut self) -> Result<Option<Token<'a>>, LexError> {
+    /// Every byte sequence lexes: a lexeme the grammar rejects, such as an invalid
+    /// number or an unterminated string, is a token of its own kind, and the cursor moves
+    /// past it like past any other token.
+    pub fn next_token(&mut self) -> Option<Token<'a>> {
         let token = match self.peeked.take() {
             Some(token) => token,
-            None => {
-                let start = self.mode.skip(self.input, self.position);
-                self.lex_at(start).inspect_err(|error| {
-                    self.position = error.resume_position(start);
-                })?
-            }
+            None => self.lex_at(self.mode.skip(self.input, self.position)),
         };
         self.position = token.map_or(self.input.len(), |token| token.end());
-        Ok(token)
+        token
     }
 
     /// Lexes the token that begins at `start`, which must not be trivia.
-    fn lex_at(&self, start: usize) -> Result<Option<Token<'a>>, LexError> {
+    fn lex_at(&self, start: usize) -> Option<Token<'a>> {
         let rest = self.input.get(start..).unwrap_or_default();
-        match rest.first() {
-            Some(&first) => Lexeme { rest, start }.token(first).map(Some),
-            None => Ok(None),
-        }
+        let first = *rest.first()?;
+        Some(Lexeme { rest, start }.token(first))
     }
 }
 
@@ -208,14 +185,14 @@ struct Lexeme<'a> {
 
 impl<'a> Lexeme<'a> {
     /// Lexes the token at the start of `rest`, whose first byte is `first`.
-    fn token(&self, first: u8) -> Result<Token<'a>, LexError> {
+    fn token(&self, first: u8) -> Token<'a> {
         let second = self.rest.get(1).copied();
-        Ok(match first {
-            b'0'..=b'9' | b'+' | b'-' | b'.' => self.number()?,
+        match first {
+            b'0'..=b'9' | b'+' | b'-' | b'.' => self.number(),
             b'/' => self.name(),
-            b'(' => self.literal_string()?,
+            b'(' => self.literal_string(),
             b'<' if second == Some(b'<') => self.with_length(TokenKind::DictionaryOpen, 2),
-            b'<' => self.hex_string()?,
+            b'<' => self.hex_string(),
             b'>' if second == Some(b'>') => self.with_length(TokenKind::DictionaryClose, 2),
             b'>' => self.with_length(TokenKind::StrayCloseAngle, 1),
             b'[' => self.with_length(TokenKind::ArrayOpen, 1),
@@ -226,7 +203,7 @@ impl<'a> Lexeme<'a> {
             // Trivia skipping stops at `%` only for a kept `%%EOF` marker.
             b'%' => self.with_length(TokenKind::EofMarker, EOF_MARKER.len()),
             _ => self.keyword(),
-        })
+        }
     }
 
     /// Returns a token of `kind` spanning the first `length` bytes.
@@ -302,8 +279,10 @@ impl<'a> Lexeme<'a> {
     ///
     /// The lexeme stops at the first byte that cannot continue it, so glued input such as
     /// `61endobj` lexes as `61` followed by `endobj`. A lone sign followed by another
-    /// token is zero, as some writers emit it in text arrays.
-    fn number(&self) -> Result<Token<'a>, LexError> {
+    /// token is zero, as some writers emit it in text arrays. Any other run that is not
+    /// a finite number, such as `-` before `-` or a sign that ends the input, is an
+    /// [`TokenKind::InvalidNumber`].
+    fn number(&self) -> Token<'a> {
         let sign = usize::from(matches!(self.rest.first(), Some(b'+' | b'-')));
         let integral = self.digit_count(sign);
         let mut end = sign.saturating_add(integral);
@@ -313,40 +292,36 @@ impl<'a> Lexeme<'a> {
             && integral > 0
             && let Some(integer) = self.integer_value(sign, end)
         {
-            return Ok(self.with_length(TokenKind::Integer(integer), end));
+            return self.with_length(TokenKind::Integer(integer), end);
         }
 
         if is_real {
             let fraction = self.digit_count(end.saturating_add(1));
             end = end.saturating_add(1).saturating_add(fraction);
             if let Some(value) = self.fast_real(sign, integral, fraction) {
-                return Ok(self.with_length(TokenKind::Real(value), end));
+                return self.with_length(TokenKind::Real(value), end);
             }
         }
 
-        if sign == 1 && integral == 0 && !is_real {
-            match self.rest.get(end) {
-                None => return Err(LexError::SignAtEndOfInput { start: self.start }),
-                Some(b'+' | b'-') => {}
-                Some(_) => return Ok(self.with_length(TokenKind::Integer(0), end)),
-            }
+        if sign == 1
+            && integral == 0
+            && !is_real
+            && !matches!(self.rest.get(end), None | Some(b'+' | b'-'))
+        {
+            return self.with_length(TokenKind::Integer(0), end);
         }
 
         // A real, an integer outside the `i64` range (read as a real, as other readers
         // do), or an invalid lexeme such as `-` before `-`. A number too long for `f64`
         // parses as infinity and is rejected, so every number is finite.
         let lexeme = self.rest.get(..end).unwrap_or_default();
-        let invalid = || LexError::InvalidNumber {
-            lexeme: String::from_utf8_lossy(lexeme).into_owned(),
-            start: self.start,
-        };
         // Every byte is a sign, digit, or point, so the lexeme is ASCII and borrowed.
-        let value = String::from_utf8_lossy(lexeme)
+        let kind = String::from_utf8_lossy(lexeme)
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite())
-            .ok_or_else(invalid)?;
-        Ok(self.with_length(TokenKind::Real(value), end))
+            .map_or(TokenKind::InvalidNumber, TokenKind::Real);
+        self.with_length(kind, end)
     }
 
     /// Lexes `/` and the regular characters that follow it.
@@ -369,8 +344,9 @@ impl<'a> Lexeme<'a> {
 
     /// Lexes a literal string through the parenthesis that balances its opening one.
     ///
-    /// A backslash escapes the byte after it, so `\(` and `\)` do not count.
-    fn literal_string(&self) -> Result<Token<'a>, LexError> {
+    /// A backslash escapes the byte after it, so `\(` and `\)` do not count. A string
+    /// that never balances runs to the end of the input.
+    fn literal_string(&self) -> Token<'a> {
         let mut depth = 0_usize;
         let mut bytes = self.rest.iter().enumerate().skip(1);
         while let Some((index, byte)) = bytes.next() {
@@ -381,28 +357,28 @@ impl<'a> Lexeme<'a> {
                 b'(' => depth = depth.saturating_add(1),
                 b')' if depth == 0 => {
                     let body = self.rest.get(1..index).unwrap_or_default();
-                    return Ok(
-                        self.with_length(TokenKind::LiteralString(body), index.saturating_add(1))
-                    );
+                    return self
+                        .with_length(TokenKind::LiteralString(body), index.saturating_add(1));
                 }
                 b')' => depth = depth.saturating_sub(1),
                 _ => {}
             }
         }
-        Err(LexError::UnterminatedLiteralString { start: self.start })
+        let body = self.rest.get(1..).unwrap_or_default();
+        self.with_length(TokenKind::UnterminatedLiteralString(body), self.rest.len())
     }
 
-    /// Lexes a hexadecimal string through its closing `>`.
-    fn hex_string(&self) -> Result<Token<'a>, LexError> {
+    /// Lexes a hexadecimal string through its closing `>`. A string without one runs to
+    /// the end of the input.
+    fn hex_string(&self) -> Token<'a> {
         let body = self.rest.get(1..).unwrap_or_default();
-        let length = body
-            .iter()
-            .position(|byte| *byte == b'>')
-            .ok_or(LexError::UnterminatedHexString { start: self.start })?;
-        Ok(self.with_length(
-            TokenKind::HexString(body.get(..length).unwrap_or_default()),
-            length.saturating_add(2),
-        ))
+        match body.iter().position(|byte| *byte == b'>') {
+            Some(length) => self.with_length(
+                TokenKind::HexString(body.get(..length).unwrap_or_default()),
+                length.saturating_add(2),
+            ),
+            None => self.with_length(TokenKind::UnterminatedHexString(body), self.rest.len()),
+        }
     }
 
     /// Lexes a run of regular characters.

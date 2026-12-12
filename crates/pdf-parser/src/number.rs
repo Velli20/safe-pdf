@@ -1,7 +1,10 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_tokenizer::TokenKind;
 
-use crate::{error::ParserError, parser::PdfParser};
+use crate::{
+    error::{ParserError, unexpected_token},
+    parser::PdfParser,
+};
 
 impl PdfParser<'_> {
     /// Parses a PDF numeric object (integer or real) from the current position in the input stream.
@@ -13,17 +16,11 @@ impl PdfParser<'_> {
     /// the first byte that cannot continue it, an integer outside the `i64` range is a
     /// real, and a lone sign before another token is zero.
     pub fn parse_number(&mut self) -> Result<ObjectVariant, ParserError> {
-        match self.lexer.next_token()? {
-            Some(token) => match token.kind {
-                TokenKind::Integer(value) => Ok(ObjectVariant::Integer(value)),
-                TokenKind::Real(value) => Ok(ObjectVariant::Real(value)),
-                _ => Err(ParserError::UnexpectedTokenAt {
-                    token: String::from_utf8_lossy(token.lexeme.get(..1).unwrap_or_default())
-                        .into_owned(),
-                    position: token.start,
-                }),
-            },
-            None => Err(ParserError::UnexpectedEndOfFile),
+        let token = self.lexer.next_token();
+        match token.map(|token| token.kind) {
+            Some(TokenKind::Integer(value)) => Ok(ObjectVariant::Integer(value)),
+            Some(TokenKind::Real(value)) => Ok(ObjectVariant::Real(value)),
+            _ => Err(unexpected_token(token)),
         }
     }
 }

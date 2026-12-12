@@ -21,7 +21,9 @@ impl PdfParser<'_> {
         self.read_keyword(STREAM_START)?;
         self.lexer.read_line_end();
         let data_start = self.position();
-        self.lexer.read_exactly(length)?;
+        self.lexer
+            .read_exactly(length)
+            .ok_or(ParserError::UnexpectedEndOfFile)?;
         let data_end = self.position();
         self.lexer.read_line_end();
         self.read_adjacent_keyword(STREAM_END)?;

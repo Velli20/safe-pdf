@@ -87,7 +87,7 @@ impl<'a> PdfParser<'a> {
 
     /// Returns whether the next token is a number written with a leading digit.
     pub fn next_is_number(&mut self) -> bool {
-        matches!(self.lexer.peek_token(), Ok(Some(token)) if token.starts_with_digit())
+        matches!(self.lexer.peek_token(), Some(token) if token.starts_with_digit())
     }
 
     /// Returns whether an absolute input position can begin a PDF token.
@@ -145,9 +145,9 @@ impl<'a> PdfParser<'a> {
     /// Lexing stops at the first byte that cannot continue the number, so `123abc`
     /// reads `123` and leaves `abc`.
     pub fn read_number<T: TryFrom<i64>>(&mut self) -> Result<T, ParserError> {
-        match self.lexer.next_token()? {
+        match self.lexer.next_token() {
             Some(token) => token.unsigned().ok_or_else(|| match token.kind {
-                TokenKind::Integer(_) | TokenKind::Real(_) => {
+                TokenKind::Integer(_) | TokenKind::Real(_) | TokenKind::InvalidNumber => {
                     ParserError::InvalidNumber(String::from_utf8_lossy(token.lexeme).into_owned())
                 }
                 _ => ParserError::UnexpectedTokenAt {
@@ -167,8 +167,7 @@ impl<'a> PdfParser<'a> {
     /// Returns an error if the next token is another keyword, including one that only
     /// begins with `keyword` (no delimiter follows it), or not a keyword at all.
     pub fn read_keyword(&mut self, keyword: &[u8]) -> Result<(), ParserError> {
-        let token = self.lexer.next_token()?;
-        match token {
+        match self.lexer.next_token() {
             Some(token) if token.is_keyword(keyword) => Ok(()),
             Some(Token {
                 kind: TokenKind::Keyword(found),
@@ -209,14 +208,14 @@ impl<'a> PdfParser<'a> {
 
     /// Consumes the next token, which must be of kind `kind`.
     pub(crate) fn expect(&mut self, kind: TokenKind<'_>) -> Result<(), ParserError> {
-        match self.lexer.next_token()? {
+        match self.lexer.next_token() {
             Some(token) if token.kind == kind => Ok(()),
             token => Err(unexpected_token(token)),
         }
     }
 
     fn parse_object_internal(&mut self) -> Result<ObjectVariant, ParserError> {
-        match self.lexer.next_token()? {
+        match self.lexer.next_token() {
             Some(token) => self.object_from_token(token),
             None => Ok(ObjectVariant::EndOfFile),
         }
