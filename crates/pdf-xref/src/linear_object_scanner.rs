@@ -19,8 +19,9 @@
 //! files that use them have no `trailer` keyword. Their decoded entries supply the
 //! objects stored in object streams, which a byte scan cannot see; their byte offsets
 //! are not trusted, since the scan has located every object it can parse directly.
-//! Recovery succeeds only when that root reference names an object discovered by the
-//! scan. These checks reduce false positives, but arbitrary byte scanning is inherently
+//! When no rooted trailer parses, as in a file cut off inside its trailer, the newest
+//! object whose `/Type` is `/Catalog` becomes the root instead. Recovery succeeds only
+//! when that root reference names an object discovered by the scan. These checks reduce false positives, but arbitrary byte scanning is inherently
 //! less authoritative than a valid cross-reference section; callers should enter this
 //! path only after normal xref discovery has failed, or to complete a section that was
 //! found only by searching near a declared offset that named none.
@@ -29,6 +30,9 @@ use std::collections::BTreeMap;
 
 use pdf_object_reader::{
     cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
+    dictionary::Dictionary,
+    object_id::ObjectId,
+    object_variant::ObjectVariant,
     trailer::Trailer,
 };
 
@@ -56,6 +60,8 @@ enum ScanCandidate {
         object_number: u32,
         generation_number: u16,
         xref_stream: Option<CrossReferenceTable>,
+        /// Whether the object is a dictionary with `/Type /Catalog`.
+        is_catalog: bool,
     },
     /// A trailer dictionary that directly exposes the document catalog through `/Root`.
     Trailer(Trailer),
@@ -68,6 +74,8 @@ pub(crate) struct ScannedObjects {
     pub(crate) entries: BTreeMap<u32, CrossReferenceEntryType>,
     /// The newest trailer or cross-reference stream dictionary with a direct `/Root`.
     pub(crate) trailer: Option<Trailer>,
+    /// The newest object declared as a dictionary with `/Type /Catalog`.
+    pub(crate) catalog: Option<ObjectId>,
 }
 
 /// An accepted candidate and the absolute position immediately after it.
@@ -101,15 +109,30 @@ impl<'input> LinearObjectScanner<'input> {
     /// Scans the input and constructs a minimal usable cross-reference table.
     ///
     /// A table is returned only if [`Self::index`] found at least one object and a
-    /// retained trailer whose `/Root` points to one of those objects.
+    /// retained trailer whose `/Root` points to one of those objects. Without a rooted
+    /// trailer, a trailer whose `/Root` names the newest catalog object stands in for it.
     ///
     /// # Errors
     ///
     /// Returns [`XrefError::MissingStartXref`] when no rooted, internally connected
     /// reconstruction can be produced, and propagates [`Self::index`] errors.
     pub(crate) fn scan(&self) -> Result<CrossReferenceTable, XrefError> {
-        let ScannedObjects { entries, trailer } = self.index()?;
-        let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
+        let ScannedObjects {
+            entries,
+            trailer,
+            catalog,
+        } = self.index()?;
+        let trailer = trailer
+            .or_else(|| {
+                catalog.map(|catalog| {
+                    let root = Dictionary::from_entries([(
+                        b"Root".as_slice(),
+                        ObjectVariant::Reference(catalog),
+                    )]);
+                    Trailer::new(Box::new(root), None)
+                })
+            })
+            .ok_or(XrefError::MissingStartXref)?;
         let table = CrossReferenceTable::new(entries, trailer);
         // Merely finding a `/Root` key is insufficient: arbitrary stream bytes can
         // resemble a trailer. Requiring its referenced object number to have a complete
@@ -142,6 +165,7 @@ impl<'input> LinearObjectScanner<'input> {
         let mut objects = BTreeMap::new();
         let mut compressed = BTreeMap::new();
         let mut trailer = None;
+        let mut catalog = None;
         let mut scanner = self.parser.at_offset(0)?;
 
         loop {
@@ -167,7 +191,11 @@ impl<'input> LinearObjectScanner<'input> {
                     object_number,
                     generation_number,
                     xref_stream,
+                    is_catalog,
                 } => {
+                    if is_catalog {
+                        catalog = Some(ObjectId::new(object_number, generation_number));
+                    }
                     // BTreeMap::insert replaces an older declaration of the same object
                     // number, which models incremental updates encountered in file order.
                     let _ = objects.insert(
@@ -196,6 +224,7 @@ impl<'input> LinearObjectScanner<'input> {
         Ok(ScannedObjects {
             entries: objects,
             trailer,
+            catalog,
         })
     }
 
@@ -262,7 +291,13 @@ impl<'input> LinearObjectScanner<'input> {
                 position: object_start,
             },
         )?;
-        let xref_stream = match probe.parse_indirect_object_value(identifier)? {
+        let value = probe.parse_indirect_object_value(identifier)?;
+        let is_catalog = matches!(
+            &value,
+            IndirectValue::Object(ObjectVariant::Dictionary(dictionary))
+                if self.objects.has_type(dictionary, b"Catalog")
+        );
+        let xref_stream = match value {
             IndirectValue::Stream(header) => self.scan_stream(probe, header)?,
             IndirectValue::Object(_) => None,
         };
@@ -270,6 +305,7 @@ impl<'input> LinearObjectScanner<'input> {
             object_number: identifier.number,
             generation_number: identifier.generation,
             xref_stream,
+            is_catalog,
         })
     }
 
