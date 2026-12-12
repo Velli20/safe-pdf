@@ -8,7 +8,7 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_string::PdfString, string_kind::StringKind,
 };
 use pdf_tokenizer::{
-    Cursor, Lexer, Token, TokenKind, TriviaMode,
+    Cursor, Lexer, Segments, Token, TokenKind, TriviaMode,
     character_class::{is_pdf_delimiter, is_pdf_regular_character, is_pdf_whitespace},
 };
 
@@ -32,10 +32,10 @@ impl<'a> From<&'a [u8]> for PdfParser<'a> {
     }
 }
 
-impl<'a> From<&'a [&'a [u8]]> for PdfParser<'a> {
+impl<'a> From<&'a Segments<'a>> for PdfParser<'a> {
     /// Creates a parser that reads `segments` in order as one input, in which the end of
     /// each segment ends a token, such as the streams of a content stream array.
-    fn from(segments: &'a [&'a [u8]]) -> Self {
+    fn from(segments: &'a Segments<'a>) -> Self {
         PdfParser {
             lexer: Lexer::from_segments(segments, TriviaMode::KeepEofMarker),
             current_nesting_depth: 0,
