@@ -2,10 +2,12 @@
 //! (ISO 32000-1:2008 §7.2).
 
 pub mod character_class;
+mod cursor;
 mod lexer;
 mod token;
 mod trivia;
 
+pub use cursor::Cursor;
 pub use lexer::Lexer;
 pub use token::{Token, TokenKind};
 pub use trivia::{TriviaMode, starts_with_eof_marker};

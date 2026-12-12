@@ -1,11 +1,16 @@
 use crate::{
     character_class::is_pdf_regular_character,
+    cursor::Cursor,
     token::{Token, TokenKind},
     trivia::{EOF_MARKER, TriviaMode},
 };
 
-/// Reads whole PDF tokens from a byte slice, skipping the whitespace and comments before
-/// each one.
+/// Reads whole PDF tokens from a byte slice, or from a sequence of them, skipping the
+/// whitespace and comments before each one.
+///
+/// A sequence of slices reads as one input in which the end of each slice ends a token:
+/// skipping trivia at the end of one slice continues at the start of the next. Raw reads
+/// and [`Self::position`] work within the current slice.
 ///
 /// Parsers read tokens with [`Self::next_token`] and [`Self::peek_token`] and never skip
 /// trivia themselves. Regions whose bytes are data rather than syntax, such as stream
@@ -13,7 +18,12 @@ use crate::{
 /// [`Self::read_line_end`], [`Self::seek`]), which do not skip anything.
 #[derive(Clone)]
 pub struct Lexer<'a> {
+    /// The slice the cursor is in.
     input: &'a [u8],
+    /// The slices read in order, or none for a single input.
+    segments: &'a [&'a [u8]],
+    /// The index of `input` in `segments`.
+    segment: usize,
     position: usize,
     mode: TriviaMode,
     /// The token after the cursor, lexed by [`Self::peek_token`]; `Some(None)` caches the
@@ -26,18 +36,29 @@ impl<'a> Lexer<'a> {
     pub fn new(input: &'a [u8], mode: TriviaMode) -> Self {
         Self {
             input,
+            segments: &[],
+            segment: 0,
             position: 0,
             mode,
             peeked: None,
         }
     }
 
-    /// Returns the complete input, independent of the cursor.
+    /// Creates a lexer at the start of the first of `segments`, which it reads in order.
+    pub fn from_segments(segments: &'a [&'a [u8]], mode: TriviaMode) -> Self {
+        Self {
+            input: segments.first().copied().unwrap_or_default(),
+            segments,
+            ..Self::new(&[], mode)
+        }
+    }
+
+    /// Returns the complete slice the cursor is in, independent of the cursor.
     pub fn input(&self) -> &'a [u8] {
         self.input
     }
 
-    /// Returns the cursor's byte offset.
+    /// Returns the cursor's byte offset in the slice it is in.
     ///
     /// Peeking does not move the cursor, so this is the end of the last token read,
     /// before any trivia that follows it.
@@ -50,12 +71,31 @@ impl<'a> Lexer<'a> {
         self.mode
     }
 
-    /// Moves the cursor to `offset`.
+    /// Moves the cursor to `offset` in the slice it is in.
     ///
-    /// An offset past the end of the input reads as the end of input.
+    /// An offset past the end of the slice reads as its end.
     pub fn seek(&mut self, offset: usize) {
         self.position = offset;
         self.peeked = None;
+    }
+
+    /// Returns the cursor with the slice it is in.
+    pub fn cursor(&self) -> Cursor {
+        Cursor {
+            segment: self.segment,
+            offset: self.position,
+        }
+    }
+
+    /// Moves the cursor to `cursor`, which may be in another slice of the sequence.
+    pub fn seek_cursor(&mut self, cursor: Cursor) {
+        if cursor.segment != self.segment
+            && let Some(input) = self.segments.get(cursor.segment)
+        {
+            self.input = input;
+            self.segment = cursor.segment;
+        }
+        self.seek(cursor.offset);
     }
 
     /// Returns the unread input from the cursor.
@@ -109,7 +149,7 @@ impl<'a> Lexer<'a> {
     /// For recovery code that inspects raw bytes at a token boundary; parsers read tokens
     /// instead.
     pub fn skip_trivia(&mut self) {
-        self.position = self.mode.skip(self.input, self.position);
+        self.position = self.token_start(self.mode);
     }
 
     /// Moves the cursor past the trivia at it as `mode` defines it.
@@ -117,7 +157,37 @@ impl<'a> Lexer<'a> {
         if mode != self.mode {
             self.peeked = None;
         }
-        self.position = mode.skip(self.input, self.position);
+        self.position = self.token_start(mode);
+    }
+
+    /// Returns where the next token starts once the trivia at the cursor is skipped as
+    /// `mode` defines it, moving into the next slice when the current one ends first.
+    #[inline]
+    fn token_start(&mut self, mode: TriviaMode) -> usize {
+        loop {
+            let start = mode.skip(self.input, self.position);
+            if start < self.input.len() || !self.enter_next_segment() {
+                return start;
+            }
+        }
+    }
+
+    /// Moves the cursor to the start of the next slice, returning whether there is one.
+    ///
+    /// Trivia skipping does this by itself; raw reads that reach the end of a slice,
+    /// where the slice end separates tokens, call it to continue.
+    #[cold]
+    #[inline(never)]
+    pub fn enter_next_segment(&mut self) -> bool {
+        let next = self.segment.saturating_add(1);
+        let Some(input) = self.segments.get(next) else {
+            return false;
+        };
+        self.input = input;
+        self.segment = next;
+        self.position = 0;
+        self.peeked = None;
+        true
     }
 
     /// Returns the first byte of the next token without lexing it.
@@ -134,7 +204,7 @@ impl<'a> Lexer<'a> {
         if let Some(token) = self.peeked {
             return token;
         }
-        let start = self.mode.skip(self.input, self.position);
+        let start = self.token_start(self.mode);
         let token = self.lex_at(start);
         self.peeked = Some(token);
         token
@@ -148,7 +218,10 @@ impl<'a> Lexer<'a> {
     pub fn next_token(&mut self) -> Option<Token<'a>> {
         let token = match self.peeked.take() {
             Some(token) => token,
-            None => self.lex_at(self.mode.skip(self.input, self.position)),
+            None => {
+                let start = self.token_start(self.mode);
+                self.lex_at(start)
+            }
         };
         self.position = token.map_or(self.input.len(), |token| token.end());
         token

@@ -49,14 +49,20 @@ impl PdfParser<'_> {
         Ok(self.inline_image_data(data_start, data_end))
     }
 
-    /// Consumes the mandatory separator immediately after the `ID` keyword.
+    /// Consumes the mandatory separator immediately after the `ID` keyword, which may
+    /// be the end of a segment.
     ///
     /// PDF inline-image syntax requires whitespace after `ID` before data begins.
     /// Enforcing this avoids ambiguous parses where data bytes could be mistaken for
     /// dictionary or operator content.
     fn consume_inline_image_data_separator(&mut self) -> Result<(), ParserError> {
         let Some(first) = self.peek_byte() else {
-            return Err(ParserError::InlineImageMissingDataEnd);
+            // The end of a stream separates `ID` from data that starts the next one.
+            return if self.lexer.enter_next_segment() {
+                Ok(())
+            } else {
+                Err(ParserError::InlineImageMissingDataEnd)
+            };
         };
 
         if !is_pdf_whitespace(first) {

@@ -4,120 +4,67 @@ use pdf_image::{InlineDataEnd, InlineImage, InlineImageHeader, PdfImage};
 use pdf_object_reader::{
     ArrayContext, EmptySource, ObjectAccess, ReadSession, object_variant::ObjectVariant,
 };
+use pdf_parser::Cursor;
 use pdf_parser::character_class::is_pdf_regular_character;
 use pdf_parser::error::ParserError;
 use pdf_parser::parser::PdfParser;
 
 use pdf_content_stream_operators::{error::PdfOperatorError, variants::PdfOperatorVariant};
 
-/// How parsing one item left the stream.
-enum ItemProgress {
-    /// The item was parsed, or dropped as malformed; parsing continues after it.
-    Complete,
-    /// Later content may change how the item parses, so it starts the unfinished input.
-    Unfinished,
-}
-
-/// Incrementally parses one stream of a content stream into PDF operators.
+/// Incrementally parses a content stream, which may span several streams, into PDF
+/// operators.
 ///
-/// The operand buffer is reused across operator boundaries. It moves between the parsers of
-/// consecutive streams, so an operator's operands can end one stream and the operator start
+/// The operand buffer is reused across operator boundaries. One parser reads every stream
+/// of the content, so an operator's operands can end one stream and the operator start
 /// the next.
 pub(super) struct OperatorStreamParser<'a, 'out, 'session, 'reader> {
-    input: &'a [u8],
     parser: PdfParser<'a>,
     session: &'session mut ReadSession<'reader, EmptySource>,
     operands: Vec<ObjectVariant>,
     out: &'out mut Vec<PdfOperatorVariant>,
-    /// Whether later content can continue an item that reaches the end of `input`.
-    more_input_follows: bool,
-    /// The bytes from the start of an item that later content may continue.
-    unfinished: Option<&'a [u8]>,
 }
 
 impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'reader> {
-    /// Creates a parser for a single borrowed content stream.
+    /// Creates a parser that reads the content `parser` reads.
     ///
-    /// Operators read their operands in place through `session`. When
-    /// `more_input_follows` is set, parsing stops at the first item that later content
-    /// could change, leaving it to [`Self::unfinished`].
+    /// Operators read their operands in place through `session`.
     pub(super) fn new(
-        input: &'a [u8],
-        more_input_follows: bool,
-        operands: Vec<ObjectVariant>,
+        parser: PdfParser<'a>,
         session: &'session mut ReadSession<'reader, EmptySource>,
         out: &'out mut Vec<PdfOperatorVariant>,
     ) -> Self {
         Self {
-            input,
-            parser: PdfParser::from(input),
+            parser,
             session,
-            operands,
+            // Preallocated because PDF operators typically have a small fixed number of
+            // operands.
+            operands: Vec::with_capacity(6),
             out,
-            more_input_follows,
-            unfinished: None,
         }
     }
 
-    /// Returns the input from the item that stopped parsing because later content may
-    /// continue it. Its operands stay in the operand buffer.
-    pub(super) fn unfinished(&self) -> Option<&'a [u8]> {
-        self.unfinished
-    }
-
-    /// Returns the operand buffer, holding any operands still awaiting their operator.
-    pub(super) fn into_operands(self) -> Vec<ObjectVariant> {
-        self.operands
-    }
-
-    /// Parses the next operand or operator from the stream.
+    /// Parses the next operand or operator from the content.
     ///
-    /// Returns `false` when the stream is exhausted or stops at an unfinished item, and
-    /// `true` after consuming one item. Malformed items are dropped.
+    /// Returns `false` when the content is exhausted, and `true` after consuming one
+    /// item. Malformed items are dropped.
     pub(super) fn parse_next_item(&mut self) -> bool {
         self.parser.skip_whitespace_and_all_comments();
 
-        let Some(next_byte) = self.peek_next_byte() else {
+        let Some(next_byte) = self.parser.peek_byte() else {
             return false;
         };
 
-        let start_position = self.parser.position();
+        let item_start = self.parser.cursor();
         let result = if next_item_is_operator(next_byte) {
             self.parse_operator_from_stream()
         } else {
             self.parse_operand(next_byte)
-                .map(|()| ItemProgress::Complete)
         };
 
-        let progress = match result {
-            Ok(progress) => progress,
-            Err(_) if self.item_may_continue() => ItemProgress::Unfinished,
-            Err(_) => {
-                self.recover_after_malformed_item(start_position);
-                ItemProgress::Complete
-            }
-        };
-
-        match progress {
-            ItemProgress::Complete => true,
-            ItemProgress::Unfinished => {
-                self.unfinished = self.input.get(start_position..);
-                false
-            }
+        if result.is_err() {
+            self.recover_after_malformed_item(item_start);
         }
-    }
-
-    /// Returns whether a failed item could parse differently with the content after it.
-    ///
-    /// Only an item that ran into the end of the input can: whether it was truncated, or
-    /// where recovery resumes after an unterminated string, depends on what follows it.
-    fn item_may_continue(&self) -> bool {
-        self.more_input_follows && self.peek_next_byte().is_none()
-    }
-
-    /// Returns the next raw byte without advancing the parser.
-    fn peek_next_byte(&self) -> Option<u8> {
-        self.parser.peek_byte()
+        true
     }
 
     /// Parses one operand object and appends it to the reusable operand buffer.
@@ -135,14 +82,9 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
     ///
     /// An inline image (`BI`) is parsed from the stream bytes that follow it.
     /// An unknown operator, or one whose operands do not decode, is dropped.
-    fn parse_operator_from_stream(&mut self) -> Result<ItemProgress, PdfOperatorError> {
+    fn parse_operator_from_stream(&mut self) -> Result<(), PdfOperatorError> {
         let name = self.parser.read_operator_name()?;
         let operator = if name == b"BI" {
-            // A later stream can hold a better end for the data than any found in this
-            // one, so an image can be read only once the rest of the content is known.
-            if self.more_input_follows {
-                return Ok(ItemProgress::Unfinished);
-            }
             Some(PdfOperatorVariant::InlineImage(Arc::new(
                 self.parse_inline_image()?,
             )))
@@ -156,7 +98,7 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
             self.out.push(operator);
         }
         self.operands.clear();
-        Ok(ItemProgress::Complete)
+        Ok(())
     }
 
     /// Parses an inline image after its `BI` operator, through `EI`.
@@ -173,17 +115,14 @@ impl<'a, 'out, 'session, 'reader> OperatorStreamParser<'a, 'out, 'session, 'read
 
     /// Drops malformed syntax and guarantees the parser can try the next byte.
     ///
-    /// An item that made no progress, or that ran to the end of the input, such as an
+    /// An item that made no progress, or that ran to the end of its stream, such as an
     /// unterminated string, resumes one byte after its start, so the operators after it
     /// are still read.
-    fn recover_after_malformed_item(&mut self, start_position: usize) {
+    fn recover_after_malformed_item(&mut self, item_start: Cursor) {
         self.operands.clear();
 
-        let position = self.parser.position();
-        if (position <= start_position || self.parser.remaining_input().is_empty())
-            && let Ok(parser) = self.parser.at_offset(start_position.saturating_add(1))
-        {
-            self.parser = parser;
+        if self.parser.cursor() <= item_start || self.parser.remaining_input().is_empty() {
+            self.parser.seek_cursor(item_start.next_byte());
         }
     }
 }
@@ -260,9 +199,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"unknown q",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"unknown q".as_slice()),
             &mut session,
             &mut out,
         );
@@ -286,9 +223,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"BI /W 1 /H 1 /BPC 8 /CS /G ID x\nEI Q",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"BI /W 1 /H 1 /BPC 8 /CS /G ID x\nEI Q".as_slice()),
             &mut session,
             &mut out,
         );
@@ -324,9 +259,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"0 j 0 J [ ",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"0 j 0 J [ ".as_slice()),
             &mut session,
             &mut out,
         );
@@ -351,7 +284,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser =
-            OperatorStreamParser::new(b") q", false, Vec::with_capacity(6), &mut session, &mut out);
+            OperatorStreamParser::new(PdfParser::from(b") q".as_slice()), &mut session, &mut out);
 
         while parser.parse_next_item() {}
 
@@ -369,9 +302,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"[ ) 0 J",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"[ ) 0 J".as_slice()),
             &mut session,
             &mut out,
         );
@@ -392,9 +323,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"1 0 R q",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"1 0 R q".as_slice()),
             &mut session,
             &mut out,
         );
@@ -414,9 +343,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"/Tag << /Ref 5 0 R >> BDC EMC",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"/Tag << /Ref 5 0 R >> BDC EMC".as_slice()),
             &mut session,
             &mut out,
         );
@@ -439,13 +366,8 @@ mod tests {
         let mut out = Vec::new();
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
-        let mut parser = OperatorStreamParser::new(
-            b"9 J q",
-            false,
-            Vec::with_capacity(6),
-            &mut session,
-            &mut out,
-        );
+        let mut parser =
+            OperatorStreamParser::new(PdfParser::from(b"9 J q".as_slice()), &mut session, &mut out);
         let original_capacity = parser.operands.capacity();
 
         while parser.parse_next_item() {}
@@ -465,9 +387,7 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"BI /W 1 /H 1 ID abc Q",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(b"BI /W 1 /H 1 ID abc Q".as_slice()),
             &mut session,
             &mut out,
         );
@@ -487,13 +407,8 @@ mod tests {
         let mut out = Vec::new();
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
-        let mut parser = OperatorStreamParser::new(
-            b"} { q",
-            false,
-            Vec::with_capacity(6),
-            &mut session,
-            &mut out,
-        );
+        let mut parser =
+            OperatorStreamParser::new(PdfParser::from(b"} { q".as_slice()), &mut session, &mut out);
 
         while parser.parse_next_item() {}
 
@@ -511,9 +426,10 @@ mod tests {
         let reader = ObjectReader::new(EmptySource);
         let mut session = reader.session();
         let mut parser = OperatorStreamParser::new(
-            b"BI /IM true /W 8 /H 1 /F /CCF /DP << /K -1 /Columns 8 >> ID \x01}\x10EI\nQ",
-            false,
-            Vec::with_capacity(6),
+            PdfParser::from(
+                b"BI /IM true /W 8 /H 1 /F /CCF /DP << /K -1 /Columns 8 >> ID \x01}\x10EI\nQ"
+                    .as_slice(),
+            ),
             &mut session,
             &mut out,
         );

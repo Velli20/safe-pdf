@@ -8,7 +8,7 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_string::PdfString, string_kind::StringKind,
 };
 use pdf_tokenizer::{
-    Lexer, Token, TokenKind, TriviaMode,
+    Cursor, Lexer, Token, TokenKind, TriviaMode,
     character_class::{is_pdf_delimiter, is_pdf_regular_character, is_pdf_whitespace},
 };
 
@@ -27,6 +27,17 @@ impl<'a> From<&'a [u8]> for PdfParser<'a> {
     fn from(input: &'a [u8]) -> Self {
         PdfParser {
             lexer: Lexer::new(input, TriviaMode::KeepEofMarker),
+            current_nesting_depth: 0,
+        }
+    }
+}
+
+impl<'a> From<&'a [&'a [u8]]> for PdfParser<'a> {
+    /// Creates a parser that reads `segments` in order as one input, in which the end of
+    /// each segment ends a token, such as the streams of a content stream array.
+    fn from(segments: &'a [&'a [u8]]) -> Self {
+        PdfParser {
+            lexer: Lexer::from_segments(segments, TriviaMode::KeepEofMarker),
             current_nesting_depth: 0,
         }
     }
@@ -57,7 +68,8 @@ impl<'a> PdfParser<'a> {
         })
     }
 
-    /// Returns the current absolute byte offset.
+    /// Returns the current absolute byte offset, within the current segment when the
+    /// parser reads several.
     ///
     /// After a token is read this is the end of that token, before any whitespace or
     /// comment that follows it.
@@ -65,7 +77,17 @@ impl<'a> PdfParser<'a> {
         self.lexer.position()
     }
 
-    /// Returns the unconsumed input beginning at the current cursor.
+    /// Returns the current position, with the segment it is in.
+    pub fn cursor(&self) -> Cursor {
+        self.lexer.cursor()
+    }
+
+    /// Moves to `cursor`, which may be in an earlier or later segment.
+    pub fn seek_cursor(&mut self, cursor: Cursor) {
+        self.lexer.seek_cursor(cursor);
+    }
+
+    /// Returns the unconsumed input of the current segment, beginning at the cursor.
     pub fn remaining_input(&self) -> &'a [u8] {
         self.lexer.remaining()
     }
@@ -80,7 +102,8 @@ impl<'a> PdfParser<'a> {
         self.lexer.next_byte()
     }
 
-    /// Returns the complete input this parser reads, independent of its cursor.
+    /// Returns the complete input this parser reads, or the current segment when it
+    /// reads several, independent of its cursor.
     pub fn input(&self) -> &'a [u8] {
         self.lexer.input()
     }
