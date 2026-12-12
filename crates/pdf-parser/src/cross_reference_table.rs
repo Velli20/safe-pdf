@@ -21,8 +21,9 @@ pub enum CrossReferenceTableError {
 pub struct CrossReferenceRow {
     /// The object's byte offset, or the next free object number for a free row.
     byte_offset: usize,
-    /// The generation number.
-    generation: u16,
+    /// The generation number. Rows can carry values past the 65535 that a reference can
+    /// name, so it is wider than [`u16`].
+    generation: u32,
     /// Whether the status is `n`; `f` and `o` (old) rows are free.
     in_use: bool,
 }
@@ -31,18 +32,23 @@ impl CrossReferenceRow {
     /// Returns whether this is the `0000000000 65535 f` row that heads the free list at
     /// object zero.
     fn is_free_list_head(&self) -> bool {
-        !self.in_use && self.byte_offset == 0 && self.generation == u16::MAX
+        !self.in_use && self.byte_offset == 0 && self.generation == u32::from(u16::MAX)
     }
 
     /// Returns the entry this row declares.
+    ///
+    /// An in-use row whose generation is above 65535 declares an object no reference can
+    /// name, so it reads as free like a free row.
     pub fn entry(&self) -> CrossReferenceEntryType {
-        if self.in_use {
-            CrossReferenceEntryType::Normal {
+        if !self.in_use {
+            return CrossReferenceEntryType::Free;
+        }
+        match u16::try_from(self.generation) {
+            Ok(generation_number) => CrossReferenceEntryType::Normal {
                 byte_offset: self.byte_offset,
-                generation_number: self.generation,
-            }
-        } else {
-            CrossReferenceEntryType::Free
+                generation_number,
+            },
+            Err(_) => CrossReferenceEntryType::Free,
         }
     }
 }
@@ -223,6 +229,17 @@ mod tests {
         let table = parser.parse_cross_reference_table().unwrap();
 
         assert!(table.entries[&1].is_free());
+    }
+
+    #[test]
+    fn test_parse_xref_entry_with_generation_above_u16_as_free() {
+        let data = b"xref\n0 2\n0000000006 65536 f \n0000000017 00000 n \ntrailer\n<< /Size 2 >>\n";
+        let mut parser = PdfParser::from(data.as_slice());
+
+        let table = parser.parse_cross_reference_table().unwrap();
+
+        assert!(table.entries[&0].is_free());
+        assert_eq!(table.entries[&1].byte_offset(), Some(17));
     }
 
     #[test]
