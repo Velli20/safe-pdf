@@ -1,19 +1,18 @@
 use std::borrow::Cow;
 
-use pdf_tokenizer::{PdfToken, error::TokenizerError};
+use pdf_tokenizer::TokenKind;
 use thiserror::Error;
 
-use crate::parser::PdfParser;
+use crate::{
+    error::{ParserError, unexpected_token},
+    parser::PdfParser,
+};
 
 /// Represents an error that can occur while parsing a literal string object.
 #[derive(Debug, PartialEq, Error)]
 pub enum LiteralStringObjectError {
     #[error("Unbalanced parentheses in literal string")]
     UnbalancedParentheses,
-    #[error("Tokenizer error: {0}")]
-    TokenizerError(#[from] TokenizerError),
-    #[error("Too many opening parentheses in literal string")]
-    TooManyOpeningParentheses,
 }
 
 impl<'a> PdfParser<'a> {
@@ -23,145 +22,77 @@ impl<'a> PdfParser<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if parentheses are unbalanced or delimiters are missing.
-    pub fn parse_literal_string(&mut self) -> Result<Cow<'a, [u8]>, LiteralStringObjectError> {
-        // Expect the opening parenthesis `(`.
-        self.tokenizer.expect(PdfToken::LeftParenthesis)?;
-
-        match self.unescaped_literal_string() {
-            Some(characters) => Ok(Cow::Borrowed(characters)),
-            None => self.escaped_literal_string().map(Cow::Owned),
+    /// Returns an error if the next token is not a literal string or its parentheses
+    /// never balance.
+    pub fn parse_literal_string(&mut self) -> Result<Cow<'a, [u8]>, ParserError> {
+        match self.lexer.next_token()? {
+            Some(token) => match token.kind {
+                TokenKind::LiteralString(body) => Ok(literal_string_bytes(body)),
+                _ => Err(unexpected_token(Some(token))),
+            },
+            None => Err(ParserError::UnexpectedEndOfFile),
         }
     }
+}
 
-    /// Reads the body of a literal string that contains no backslash, consuming it and the
-    /// closing parenthesis. Returns `None` without consuming anything otherwise.
-    fn unescaped_literal_string(&mut self) -> Option<&'a [u8]> {
-        let remaining = self.tokenizer.input.get(self.tokenizer.position..)?;
-        let mut depth = 0_usize;
-        for (index, &byte) in remaining.iter().enumerate() {
-            match byte {
-                b'\\' => return None,
-                b'(' => depth = depth.checked_add(1)?,
-                b')' if depth == 0 => {
-                    self.tokenizer.read_exactly(index.checked_add(1)?).ok()?;
-                    return remaining.get(..index);
+/// Decodes the body of a literal string token, borrowing it when it holds no escape.
+pub(crate) fn literal_string_bytes(body: &[u8]) -> Cow<'_, [u8]> {
+    if body.contains(&b'\\') {
+        Cow::Owned(unescape(body))
+    } else {
+        Cow::Borrowed(body)
+    }
+}
+
+/// Resolves the escape sequences of a literal string body (ISO 32000 §7.3.4.2).
+///
+/// - `\n`, `\r`, `\t`, `\b` and `\f` are control characters, and up to three octal
+///   digits are one byte.
+/// - `\\`, `\(` and `\)` are the byte after the backslash.
+/// - A backslash before an end-of-line marker (LF, CR, or CRLF) continues the string on
+///   the next line; both are dropped.
+/// - Any other escaped byte keeps its backslash, as the spec permits.
+///
+/// Line endings written literally in the string are preserved as they are.
+fn unescape(body: &[u8]) -> Vec<u8> {
+    let mut characters = Vec::with_capacity(body.len());
+    let mut bytes = body.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            characters.push(byte);
+            continue;
+        }
+        let Some(escaped) = bytes.next() else {
+            break;
+        };
+        match escaped {
+            b'n' => characters.push(b'\n'),
+            b'r' => characters.push(b'\r'),
+            b't' => characters.push(b'\t'),
+            b'b' => characters.push(0x08),
+            b'f' => characters.push(0x0C),
+            b'0'..=b'7' => {
+                let mut value = u32::from(escaped.saturating_sub(b'0'));
+                for _ in 0..2 {
+                    let Some(digit) = bytes.next_if(|next| matches!(next, b'0'..=b'7')) else {
+                        break;
+                    };
+                    value = value.saturating_mul(8) | u32::from(digit.saturating_sub(b'0'));
                 }
-                b')' => depth = depth.saturating_sub(1),
-                _ => {}
+                characters.push(u8::try_from(value & 0xFF).unwrap_or(0));
             }
-        }
-        None
-    }
-
-    /// Reads the body of a literal string after its opening parenthesis, resolving escape
-    /// sequences.
-    fn escaped_literal_string(&mut self) -> Result<Vec<u8>, LiteralStringObjectError> {
-        let mut characters = Vec::new();
-        let mut depth = 0_usize;
-        let mut escaped = false;
-
-        // Read bytes until we find the matching, unescaped closing ')'.
-        // We handle the following minimal behaviors:
-        // - Balanced parentheses using a depth counter for nested parens
-        // - A backslash '\\' escapes the very next character. For '\\', '\(', and '\)',
-        //   we emit a single '\\', '(', or ')' respectively (i.e., we do NOT keep the
-        //   backslash in the output). For other characters following a backslash, we
-        //   emit the character as-is (backslash is ignored), which aligns with the PDF
-        //   spec's permissive behavior for unknown escapes.
-        // - A backslash followed by an end-of-line marker (LF, CR, or CRLF) continues
-        //   the string on the next line; both are dropped.
-        // - We still do not normalize line endings present literally in the input; they
-        //   are preserved as-is.
-        loop {
-            // Read exactly one byte; reaching EOF without closing means unbalanced parentheses
-            let b = self.tokenizer.next_byte();
-            match (escaped, b) {
-                // Previous char was a backslash: take this byte literally and clear escape state
-                (true, Some(byte)) => {
-                    // Interpret common escapes and special pairs. For any other byte, we
-                    // preserve the backslash and the byte literally (treat as not an escape).
-                    match byte {
-                        // Common PDF escapes.
-                        b'n' => characters.push(b'\n'),
-                        b'r' => characters.push(b'\r'),
-                        b't' => characters.push(b'\t'),
-                        b'b' => characters.push(0x08), // backspace
-                        b'f' => characters.push(0x0C), // form feed
-                        // Octal escape: up to three octal digits (0-7)
-                        b'0'..=b'7' => {
-                            // We've already consumed one octal digit in `byte`.
-                            let mut value = u32::from(byte.saturating_sub(b'0'));
-
-                            // Look ahead without consuming: take up to two additional octal digits.
-                            let lookahead = self.tokenizer.data();
-                            let mut extra = 0usize;
-                            for &nb in lookahead.iter().take(2) {
-                                if matches!(nb, b'0'..=b'7') {
-                                    extra = extra.saturating_add(1);
-                                } else {
-                                    break;
-                                }
-                            }
-                            if extra > 0 {
-                                // Consume exactly `extra` digits now.
-                                let next_bytes = self.tokenizer.read_exactly(extra)?;
-                                for &nb in next_bytes {
-                                    value = value.saturating_mul(8)
-                                        | u32::from(nb.saturating_sub(b'0'));
-                                }
-                            }
-                            // Clamp to single byte and push.
-                            let out = u8::try_from(value & 0xFF).unwrap_or(0);
-                            characters.push(out);
-                        }
-                        // Escaped delimiter/backslash
-                        b'(' | b')' | b'\\' => characters.push(byte),
-                        // Line continuation: neither the backslash nor the EOL marker
-                        // belongs to the string (ISO 32000 §7.3.4.2).
-                        b'\n' => {}
-                        b'\r' => {
-                            if self.tokenizer.data().first() == Some(&b'\n') {
-                                self.tokenizer.read_exactly(1)?;
-                            }
-                        }
-                        // Unknown escape: keep the backslash and the byte
-                        other => {
-                            characters.push(b'\\');
-                            characters.push(other);
-                        }
-                    }
-                    escaped = false;
-                }
-                // Start escape sequence; do NOT keep the backslash in output
-                (false, Some(b'\\')) => {
-                    escaped = true;
-                }
-                // Nested opening parenthesis
-                (false, Some(b'(')) => {
-                    depth = depth
-                        .checked_add(1)
-                        .ok_or(LiteralStringObjectError::TooManyOpeningParentheses)?;
-                    characters.push(b'(');
-                }
-                // Possible closing of the literal or a nested close
-                (false, Some(b')')) if depth == 0 => {
-                    return Ok(characters);
-                }
-                (false, Some(b')')) => {
-                    depth = depth
-                        .checked_sub(1)
-                        .ok_or(LiteralStringObjectError::UnbalancedParentheses)?;
-                    characters.push(b')');
-                }
-                // Regular byte
-                (false, Some(byte)) => characters.push(byte),
-                (_, None) => {
-                    return Err(LiteralStringObjectError::UnbalancedParentheses);
-                }
+            b'(' | b')' | b'\\' => characters.push(escaped),
+            b'\n' => {}
+            b'\r' => {
+                let _ = bytes.next_if_eq(&b'\n');
+            }
+            other => {
+                characters.push(b'\\');
+                characters.push(other);
             }
         }
     }
+    characters
 }
 
 #[cfg(test)]

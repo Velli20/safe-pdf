@@ -11,7 +11,6 @@ pdf-object-reader = { path = "../crates/pdf-object-reader" }
 pdf-resources        = { path = "../crates/pdf-resources" }
 pdf-content-stream = { path = "../crates/pdf-content-stream" }
 pdf-parser           = { path = "../crates/pdf-parser" }
-pdf-tokenizer        = { path = "../crates/pdf-tokenizer" }
 pdf-font             = { path = "../crates/pdf-font" }
 pdf-renderer         = { path = "../crates/pdf-renderer" }
 pdf-canvas         = { path = "../crates/pdf-canvas" }

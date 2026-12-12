@@ -2,7 +2,7 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
     pdf_string::PdfString, string_kind::StringKind,
 };
-use pdf_tokenizer::PdfToken;
+use pdf_tokenizer::{TokenKind, character_class::is_pdf_regular_character};
 
 use crate::{error::ParserError, parser::PdfParser};
 
@@ -20,15 +20,18 @@ impl PdfParser<'_> {
     /// A `Dictionary` object containing the parsed key-value pairs,
     /// or a `ParserError` if the input is malformed.
     pub fn parse_dictionary(&mut self) -> Result<Dictionary, ParserError> {
-        // Expect the opening `<<` of the dictionary.
-        self.tokenizer.expect(PdfToken::DoubleLeftAngleBracket)?;
+        self.expect(TokenKind::DictionaryOpen)?;
+        self.dictionary_after_open()
+    }
 
+    /// Parses the entries of a dictionary whose `<<` has been read, through its `>>`.
+    pub(crate) fn dictionary_after_open(&mut self) -> Result<Dictionary, ParserError> {
         let dictionary = self.parse_dictionary_entries()?;
 
         // Consume the closing `>>` of the dictionary. A dictionary that runs into its
         // object's `endobj` is closed there, leaving the keyword to the object parser.
         if !self.is_at_endobj() {
-            self.tokenizer.expect(PdfToken::DoubleRightAngleBracket)?;
+            self.expect(TokenKind::DictionaryClose)?;
         }
 
         Ok(dictionary)
@@ -40,11 +43,9 @@ impl PdfParser<'_> {
         let mut state = DictionaryEntryState::ExpectKeyOrTerminator;
 
         loop {
-            self.skip_whitespace_and_comments();
-
-            // Test the raw byte: regular characters such as `,` form no token, but can
-            // still continue a spaced name value.
-            if self.tokenizer.peek_byte().is_none() {
+            // A token that fails to lex is left to the state step: regular characters
+            // such as `--x` form no valid token, but can still continue a spaced name.
+            if matches!(self.lexer.peek_token(), Ok(None)) {
                 return Err(ParserError::UnexpectedEndOfFile);
             }
 
@@ -60,22 +61,19 @@ impl PdfParser<'_> {
 
     /// Parses the inline-image dictionary that precedes `ID`.
     ///
-    /// This stops as soon as the next non-whitespace token is no longer a name
-    /// key, leaving `ID` in the input stream for the caller to consume.
+    /// This stops as soon as the next token is no longer a name key, leaving `ID` in
+    /// the input stream for the caller to consume.
     pub(crate) fn parse_inline_image_entries(&mut self) -> Result<Dictionary, ParserError> {
         let mut dictionary = Dictionary::default();
 
         loop {
-            self.skip_whitespace_and_comments();
-
-            match self.tokenizer.peek() {
-                Some(PdfToken::Solidus) => {}
-                Some(_) => return Ok(dictionary),
-                None => return Err(ParserError::UnexpectedEndOfFile),
+            match self.lexer.peek_token() {
+                Ok(Some(token)) if matches!(token.kind, TokenKind::Name(_)) => {}
+                Ok(None) => return Err(ParserError::UnexpectedEndOfFile),
+                _ => return Ok(dictionary),
             }
 
             let key = self.parse_name()?;
-            self.skip_whitespace_and_comments();
             let object = self.parse_inline_image_dictionary_value()?;
             dictionary.insert(key, object);
         }
@@ -86,9 +84,10 @@ impl PdfParser<'_> {
     /// Inline-image dictionaries allow bare names as values, so this preserves
     /// the leading slash form when the next token is another name.
     fn parse_inline_image_dictionary_value(&mut self) -> Result<ObjectVariant, ParserError> {
-        match self.tokenizer.peek() {
-            Some(PdfToken::Solidus) => Ok(PdfString::from(self.parse_name()?, StringKind::Name)),
-            _ => self.parse_object(),
+        if self.next_is_name() {
+            Ok(PdfString::from(self.parse_name()?, StringKind::Name))
+        } else {
+            self.parse_object()
         }
     }
 
@@ -124,56 +123,56 @@ impl PdfParser<'_> {
         dictionary: &mut Dictionary,
         key: PdfName,
     ) -> Result<DictionaryEntryState, ParserError> {
-        match self.tokenizer.peek() {
-            Some(PdfToken::Solidus) => {
-                let value = self.parse_name()?;
-                Ok(DictionaryEntryState::ContinueNameValue { key, value })
-            }
-            _ => {
-                let object = self.parse_object()?;
-                dictionary.insert(key, object);
-                Ok(DictionaryEntryState::ExpectKeyOrTerminator)
-            }
+        if self.next_is_name() {
+            let value = self.parse_name()?;
+            return Ok(DictionaryEntryState::ContinueNameValue { key, value });
         }
+
+        let object = self.parse_object()?;
+        dictionary.insert(key, object);
+        Ok(DictionaryEntryState::ExpectKeyOrTerminator)
     }
 
     /// Extends a spaced name value until it reaches a real delimiter or key boundary.
+    ///
+    /// Recovery for malformed names such as `/Font Name`: the run of regular characters
+    /// after the name is read as raw bytes, whatever tokens it would lex as.
     fn continue_dictionary_name_value(
         &mut self,
         dictionary: &mut Dictionary,
         key: PdfName,
         value: PdfName,
     ) -> Result<DictionaryEntryState, ParserError> {
-        if self.is_at_dictionary_end() || matches!(self.tokenizer.peek(), Some(PdfToken::Solidus)) {
-            dictionary.insert(key, PdfString::from(value, StringKind::Name));
-            return Ok(DictionaryEntryState::ExpectKeyOrTerminator);
-        }
-
-        let Some(byte) = self.tokenizer.peek_byte() else {
+        self.lexer.skip_trivia();
+        let Some(byte) = self.lexer.peek_byte() else {
             return Err(ParserError::UnexpectedEndOfFile);
         };
 
-        if !Self::is_pdf_regular_character(byte) {
+        if !is_pdf_regular_character(byte) || self.is_at_endobj() {
             dictionary.insert(key, PdfString::from(value, StringKind::Name));
             return Ok(DictionaryEntryState::ExpectKeyOrTerminator);
         }
 
-        let suffix = self.tokenizer.read_while_u8(Self::is_pdf_regular_character);
-        let value = if suffix.is_empty() {
-            value
-        } else {
-            PdfName::from([value.as_bytes(), suffix].join(&b' '))
-        };
+        let suffix = self.lexer.read_while(is_pdf_regular_character);
+        let value = PdfName::from([value.as_bytes(), suffix].join(&b' '));
 
         Ok(DictionaryEntryState::ContinueNameValue { key, value })
+    }
+
+    /// Returns whether the next token is a name.
+    fn next_is_name(&mut self) -> bool {
+        matches!(
+            self.lexer.peek_token(),
+            Ok(Some(token)) if matches!(token.kind, TokenKind::Name(_))
+        )
     }
 
     /// Returns `true` when the next token closes the current dictionary: `>>`, or the
     /// `endobj` of an object whose dictionary was never closed.
     fn is_at_dictionary_end(&mut self) -> bool {
         matches!(
-            self.tokenizer.peek(),
-            Some(PdfToken::DoubleRightAngleBracket)
+            self.lexer.peek_token(),
+            Ok(Some(token)) if token.kind == TokenKind::DictionaryClose
         ) || self.is_at_endobj()
     }
 }
@@ -326,7 +325,7 @@ mod tests {
         let result = parser.parse_inline_image_entries().unwrap();
 
         assert_eq!(result.len(), 3);
-        assert!(parser.tokenizer.data().starts_with(b"ID \x00\x01"));
+        assert!(parser.remaining_input().starts_with(b" ID \x00\x01"));
     }
 
     #[test]
@@ -341,7 +340,7 @@ mod tests {
                 pdf_object_reader::string_kind::StringKind::Name
             ))
         );
-        assert!(parser.tokenizer.data().starts_with(b"ID \x00\x01"));
+        assert!(parser.remaining_input().starts_with(b" ID \x00\x01"));
     }
 
     #[test]

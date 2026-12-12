@@ -5,12 +5,13 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
-use pdf_tokenizer::PdfToken;
+use pdf_tokenizer::{Token, TokenKind};
 
 use crate::{error::ParserError, parser::PdfParser};
 
 const OBJ_KEYWORD: &[u8] = b"obj";
 const ENDOBJ_KEYWORD: &[u8] = b"endobj";
+const STREAM_KEYWORD: &[u8] = b"stream";
 
 /// The value of an indirect object, up to the body of a stream.
 #[derive(Debug)]
@@ -73,24 +74,20 @@ impl StreamHeader {
     }
 }
 
-fn starts_with_boundary_keyword(input: &[u8], keyword: &[u8]) -> bool {
-    input.starts_with(keyword)
-        && match input.get(keyword.len()).copied() {
-            Some(next) => PdfParser::is_pdf_delimiter(next),
-            None => true,
-        }
-}
-
-impl PdfParser<'_> {
-    /// Parses an indirect object declaration at `offset` without changing this parser's cursor.
+impl<'a> PdfParser<'a> {
+    /// Parses an indirect object declaration beginning exactly at `offset` without
+    /// changing this parser's cursor.
     ///
-    /// Offsets inside a number are rejected without reading the digit run, which keeps
-    /// byte-by-byte scans over long digit sequences linear.
+    /// The object number must start at `offset`, so an offset in the whitespace before a
+    /// header does not match it. Offsets inside a number are rejected without reading the
+    /// digit run, which keeps byte-by-byte scans over long digit sequences linear.
     pub fn parse_indirect_object_id_at(&self, offset: usize) -> Option<ObjectId> {
+        let input = self.input();
         if offset
             .checked_sub(1)
-            .and_then(|index| self.tokenizer.input.get(index))
+            .and_then(|index| input.get(index))
             .is_some_and(u8::is_ascii_digit)
+            || !input.get(offset)?.is_ascii_digit()
         {
             return None;
         }
@@ -117,66 +114,58 @@ impl PdfParser<'_> {
         self.parse_indirect_object_id_at(offset).is_some()
     }
 
-    /// Returns whether the current input begins with the `endobj` keyword.
-    pub(crate) fn is_at_endobj(&self) -> bool {
-        starts_with_boundary_keyword(self.tokenizer.data(), ENDOBJ_KEYWORD)
+    /// Returns whether the next token is the `endobj` keyword.
+    pub(crate) fn is_at_endobj(&mut self) -> bool {
+        matches!(self.lexer.peek_token(), Ok(Some(token)) if token.is_keyword(ENDOBJ_KEYWORD))
     }
 
-    /// Returns whether the current input can terminate an object with an omitted `endobj`.
-    fn is_at_implicit_endobj_boundary(&self) -> bool {
-        let data = self.tokenizer.data();
-        if data.is_empty() {
-            return true;
-        }
-
-        if starts_with_boundary_keyword(data, b"xref")
-            || starts_with_boundary_keyword(data, b"trailer")
-            || starts_with_boundary_keyword(data, b"startxref")
-            || data.starts_with(b"%%EOF")
-        {
-            return true;
-        }
-
-        let mut probe = PdfParser::from(data);
-        let Some(_) = probe.read_number::<u32>().ok() else {
-            return false;
+    /// Returns whether the next token can terminate an object with an omitted `endobj`:
+    /// the end of input, a file-structure keyword, `%%EOF`, or the next object's header.
+    fn is_at_implicit_endobj_boundary(&mut self) -> bool {
+        let token = match self.lexer.peek_token() {
+            Ok(Some(token)) => token,
+            Ok(None) => return true,
+            Err(_) => return false,
         };
-        let Some(_) = probe.read_number::<u16>().ok() else {
-            return false;
+        match token.kind {
+            TokenKind::EofMarker => true,
+            TokenKind::Keyword(keyword) => {
+                matches!(keyword, b"xref" | b"trailer" | b"startxref")
+            }
+            TokenKind::Integer(_) => self
+                .at_offset(token.start)
+                .ok()
+                .and_then(|mut probe| probe.parse_indirect_object_id())
+                .is_some(),
+            _ => false,
+        }
+    }
+
+    /// Completes a number that may begin an indirect reference `N G R`.
+    ///
+    /// `first` has been consumed. When no reference follows, the cursor is left just
+    /// after `first`.
+    pub(crate) fn number_or_reference(&mut self, first: Token<'a>, value: i64) -> ObjectVariant {
+        let integer = ObjectVariant::Integer(value);
+        let Some(number) = first.unsigned::<u32>() else {
+            return integer;
+        };
+        let generation = match self.lexer.peek_token() {
+            Ok(Some(second)) => second.unsigned::<u16>(),
+            _ => None,
+        };
+        let Some(generation) = generation else {
+            return integer;
         };
 
-        probe.read_keyword(b"obj").is_ok()
-    }
-
-    /// Consumes a standalone `R` reference marker, returning whether one was present.
-    fn consume_reference_marker(&mut self) -> bool {
-        let data = self.tokenizer.data();
-        let is_reference = data.first().copied() == Some(b'R')
-            && data.get(1).copied().is_none_or(Self::is_pdf_delimiter);
-
-        if is_reference {
-            let _ = self.tokenizer.read();
+        let _ = self.lexer.next_token();
+        if matches!(self.lexer.peek_token(), Ok(Some(marker)) if marker.is_keyword(b"R")) {
+            let _ = self.lexer.next_token();
+            return ObjectVariant::Reference(ObjectId::new(number, generation));
         }
 
-        is_reference
-    }
-
-    /// Parses a number, recognizing an indirect reference when present.
-    pub(crate) fn parse_number_or_reference(&mut self) -> Result<ObjectVariant, ParserError> {
-        let mark = self.tokenizer.position;
-        let reference = (|| {
-            let object_number = self.read_number().ok()?;
-            let generation_number = self.read_number().ok()?;
-            self.consume_reference_marker()
-                .then_some(ObjectId::new(object_number, generation_number))
-        })();
-
-        if let Some(object_number) = reference {
-            return Ok(ObjectVariant::Reference(object_number));
-        }
-
-        self.tokenizer.position = mark;
-        self.parse_number()
+        self.lexer.seek(first.end());
+        integer
     }
 
     /// Parses an indirect object identifier and consumes its declaration header.
@@ -184,19 +173,37 @@ impl PdfParser<'_> {
     /// The cursor is restored when the input is not an indirect object declaration.
     /// The object value and terminator are left for the caller.
     pub fn parse_indirect_object_id(&mut self) -> Option<ObjectId> {
-        let mark = self.tokenizer.position;
-        let identifier = (|| {
-            let number = self.read_number().ok()?;
-            let generation = self.read_number().ok()?;
-            self.read_keyword(OBJ_KEYWORD).ok()?;
-            Some(ObjectId { number, generation })
-        })();
+        let mark = self.position();
+        let identifier = self.indirect_object_header();
 
         if identifier.is_none() {
-            self.tokenizer.position = mark;
+            self.lexer.seek(mark);
         }
 
         identifier
+    }
+
+    /// Reads `N G obj`, rejecting each part by its first byte before lexing it.
+    ///
+    /// Probes run at many offsets, often inside binary data, so no token that could
+    /// scan far, such as a string, is ever lexed.
+    fn indirect_object_header(&mut self) -> Option<ObjectId> {
+        let mut unsigned_part = || {
+            self.lexer
+                .peek_token_start()
+                .is_some_and(|byte| byte.is_ascii_digit())
+                .then(|| self.lexer.next_token().ok().flatten())
+                .flatten()
+        };
+        let number = unsigned_part()?.unsigned::<u32>()?;
+        let generation = unsigned_part()?.unsigned::<u16>()?;
+
+        let starts_keyword = self
+            .lexer
+            .peek_token_start()
+            .is_some_and(|byte| byte.is_ascii_alphabetic());
+        (starts_keyword && self.read_keyword(OBJ_KEYWORD).is_ok())
+            .then(|| ObjectId::new(number, generation))
     }
 
     /// Parses the value following an indirect object identifier.
@@ -212,9 +219,8 @@ impl PdfParser<'_> {
         identifier: ObjectId,
     ) -> Result<IndirectValue, ParserError> {
         let object = self.parse_object()?;
-        self.skip_whitespace_and_comments();
 
-        if self.is_at_stream_start() {
+        if matches!(self.lexer.peek_token(), Ok(Some(token)) if token.is_keyword(STREAM_KEYWORD)) {
             let ObjectVariant::Dictionary(dictionary) = object else {
                 return Err(ParserError::StreamObjectWithoutDictionary);
             };
@@ -240,7 +246,7 @@ impl PdfParser<'_> {
     /// `endstream`, or `endobj` keyword is missing or malformed.
     pub fn parse_stream_body(&mut self, length: usize) -> Result<Range<usize>, ParserError> {
         let body = self.parse_stream(length)?;
-        self.consume_required_endobj()?;
+        self.read_keyword(ENDOBJ_KEYWORD)?;
         Ok(body)
     }
 
@@ -259,34 +265,19 @@ impl PdfParser<'_> {
         length: Option<usize>,
     ) -> Result<Range<usize>, ParserError> {
         let body = self.recover_stream_range(length)?;
-        self.consume_required_endobj()?;
+        self.read_keyword(ENDOBJ_KEYWORD)?;
         Ok(body)
     }
 
-    /// Requires `endobj`, unless the current input is a safe malformed-file recovery boundary.
+    /// Requires `endobj`, unless the next token is a safe malformed-file recovery boundary.
     pub(crate) fn consume_endobj_or_implicit_boundary(&mut self) -> Result<(), ParserError> {
-        let mark = self.tokenizer.position;
-        if self.read_keyword(ENDOBJ_KEYWORD).is_ok() {
-            return Ok(());
+        if self.is_at_endobj() {
+            return self.read_keyword(ENDOBJ_KEYWORD);
         }
-
-        self.tokenizer.position = mark;
         if self.is_at_implicit_endobj_boundary() {
             return Ok(());
         }
-
         self.read_keyword(ENDOBJ_KEYWORD)
-    }
-
-    /// Consumes the required `endobj` keyword without malformed-file recovery.
-    pub(crate) fn consume_required_endobj(&mut self) -> Result<(), ParserError> {
-        self.skip_whitespace_and_comments();
-        self.read_keyword(ENDOBJ_KEYWORD)
-    }
-
-    /// Returns whether the current position begins a stream suffix.
-    fn is_at_stream_start(&mut self) -> bool {
-        matches!(self.tokenizer.peek(), Some(PdfToken::Alphabetic(b's')))
     }
 }
 
@@ -320,7 +311,7 @@ mod tests {
                 let length = ObjectReader::new(EmptySource)
                     .required::<usize>(header.dictionary(), b"Length")?;
                 let body = parser.parse_stream_body(length)?;
-                header.into_stream_in(&Bytes::copy_from_slice(parser.tokenizer.input), body)?
+                header.into_stream_in(&Bytes::copy_from_slice(parser.input()), body)?
             }
         };
         Ok(Some((identifier, object)))
@@ -368,7 +359,7 @@ mod tests {
         let mut parser = PdfParser::from(b"12 3 obj\n42\nendobj".as_slice());
 
         assert_eq!(parser.parse_object().unwrap(), ObjectVariant::Integer(12));
-        assert_eq!(parser.tokenizer.data(), b"3 obj\n42\nendobj");
+        assert_eq!(parser.remaining_input(), b" 3 obj\n42\nendobj");
     }
 
     #[test]
@@ -472,8 +463,8 @@ mod tests {
         if let Some((identifier, _)) = parse_staged_indirect_object(&mut parser).unwrap() {
             assert_eq!(identifier.number, 1);
             assert_eq!(
-                parser.tokenizer.data(),
-                b"2 0 obj\n<< /Type /Pages >>\nendobj\n"
+                parser.remaining_input(),
+                b"\n2 0 obj\n<< /Type /Pages >>\nendobj\n"
             );
         } else {
             panic!("Expected indirect object declaration");
@@ -496,7 +487,7 @@ mod tests {
         let mut parser = PdfParser::from(b"1 0 R".as_slice());
 
         assert!(parser.parse_indirect_object_id().is_none());
-        assert_eq!(parser.tokenizer.position, 0);
+        assert_eq!(parser.position(), 0);
     }
 
     #[test]
@@ -523,7 +514,7 @@ mod tests {
             let mut parser = PdfParser::from(input);
 
             assert!(parser.parse_indirect_object_id().is_none());
-            assert_eq!(parser.tokenizer.position, 0);
+            assert_eq!(parser.position(), 0);
         }
     }
 

@@ -10,6 +10,8 @@ mod literal_string;
 mod name;
 mod number;
 pub mod parser;
+
+pub use pdf_tokenizer::character_class;
 mod stream;
 mod stream_recovery;
 mod trailer;

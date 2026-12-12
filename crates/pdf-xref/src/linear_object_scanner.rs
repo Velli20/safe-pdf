@@ -22,7 +22,8 @@
 //! Recovery succeeds only when that root reference names an object discovered by the
 //! scan. These checks reduce false positives, but arbitrary byte scanning is inherently
 //! less authoritative than a valid cross-reference section; callers should enter this
-//! path only after normal xref discovery has failed.
+//! path only after normal xref discovery has failed, or to complete a section that was
+//! found only by searching near a declared offset that named none.
 
 use std::collections::BTreeMap;
 
@@ -60,6 +61,15 @@ enum ScanCandidate {
     Trailer(Trailer),
 }
 
+/// Every object declaration a scan found, and the newest rooted trailer among them.
+pub(crate) struct ScannedObjects {
+    /// Entries keyed by object number: the newest direct declaration of each, then the
+    /// compressed entries of rooted cross-reference streams for numbers not declared.
+    pub(crate) entries: BTreeMap<u32, CrossReferenceEntryType>,
+    /// The newest trailer or cross-reference stream dictionary with a direct `/Root`.
+    pub(crate) trailer: Option<Trailer>,
+}
+
 /// An accepted candidate and the absolute position immediately after it.
 struct ScanMatch {
     candidate: ScanCandidate,
@@ -90,6 +100,29 @@ impl<'input> LinearObjectScanner<'input> {
 
     /// Scans the input and constructs a minimal usable cross-reference table.
     ///
+    /// A table is returned only if [`Self::index`] found at least one object and a
+    /// retained trailer whose `/Root` points to one of those objects.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`XrefError::MissingStartXref`] when no rooted, internally connected
+    /// reconstruction can be produced, and propagates [`Self::index`] errors.
+    pub(crate) fn scan(&self) -> Result<CrossReferenceTable, XrefError> {
+        let ScannedObjects { entries, trailer } = self.index()?;
+        let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
+        let table = CrossReferenceTable::new(entries, trailer);
+        // Merely finding a `/Root` key is insufficient: arbitrary stream bytes can
+        // resemble a trailer. Requiring its referenced object number to have a complete
+        // scanned declaration gives the reconstructed table a minimally connected root.
+        if table.entries.is_empty() || !table.indexes_catalog() {
+            return Err(XrefError::MissingStartXref);
+        }
+
+        Ok(table)
+    }
+
+    /// Scans the input for every complete object declaration and rooted trailer.
+    ///
     /// Whitespace, comments, file headers, and unrelated bytes are skipped. At each
     /// plausible token start, [`Self::candidate_at`] attempts a non-mutating complete
     /// parse. Successful objects advance the outer cursor past their full extent;
@@ -99,15 +132,13 @@ impl<'input> LinearObjectScanner<'input> {
     /// Inserting entries in byte order means the newest complete declaration of an
     /// object number wins. The same rule retains the newest rooted trailer. Compressed
     /// entries of rooted cross-reference streams are added last, for object numbers the
-    /// scan did not find. A table is returned only if at least one object was found and
-    /// the retained trailer's `/Root` points to one of those objects.
+    /// scan did not find.
     ///
     /// # Errors
     ///
-    /// Returns [`XrefError::MissingStartXref`] when no rooted, internally connected
-    /// reconstruction can be produced. Parser offset errors are propagated if an
-    /// accepted candidate reports an invalid end position.
-    pub(crate) fn scan(&self) -> Result<CrossReferenceTable, XrefError> {
+    /// Parser offset errors are propagated if an accepted candidate reports an invalid
+    /// end position.
+    pub(crate) fn index(&self) -> Result<ScannedObjects, XrefError> {
         let mut objects = BTreeMap::new();
         let mut compressed = BTreeMap::new();
         let mut trailer = None;
@@ -158,20 +189,14 @@ impl<'input> LinearObjectScanner<'input> {
             scanner = self.parser.at_offset(end)?;
         }
 
-        let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
         // An object declared directly in the file is authoritative over the index.
         for (object_number, entry) in compressed {
             let _ = objects.entry(object_number).or_insert(entry);
         }
-        let table = CrossReferenceTable::new(objects, trailer);
-        // Merely finding a `/Root` key is insufficient: arbitrary stream bytes can
-        // resemble a trailer. Requiring its referenced object number to have a complete
-        // scanned declaration gives the reconstructed table a minimally connected root.
-        if table.entries.is_empty() || !table.indexes_catalog() {
-            return Err(XrefError::MissingStartXref);
-        }
-
-        Ok(table)
+        Ok(ScannedObjects {
+            entries: objects,
+            trailer,
+        })
     }
 
     /// Classifies and completely probes a candidate beginning at `position`.

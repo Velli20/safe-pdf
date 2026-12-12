@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use pdf_object_reader::cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable};
-use pdf_tokenizer::PdfToken;
+use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
 use crate::{error::ParserError, parser::PdfParser};
@@ -51,6 +51,14 @@ impl PdfParser<'_> {
     /// Parses an `xref` keyword, its subsections and the trailer that follows them.
     pub fn parse_cross_reference_table(&mut self) -> Result<CrossReferenceTable, ParserError> {
         self.read_keyword(XREF_KEYWORD)?;
+        self.cross_reference_table_after_keyword()
+    }
+
+    /// Parses the subsections and trailer of a cross-reference table whose `xref` keyword
+    /// has been read.
+    pub(crate) fn cross_reference_table_after_keyword(
+        &mut self,
+    ) -> Result<CrossReferenceTable, ParserError> {
         let entries = self.parse_cross_reference_subsections()?;
         let trailer = self.parse_trailer()?;
 
@@ -95,27 +103,44 @@ impl PdfParser<'_> {
 
     /// Parses one `offset generation status` row.
     pub fn parse_cross_reference_row(&mut self) -> Result<CrossReferenceRow, ParserError> {
-        self.skip_whitespace_and_comments();
         let byte_offset = self.read_number()?;
         let generation = self.read_number()?;
-
-        let in_use = match self.tokenizer.read() {
-            Some(PdfToken::Alphabetic(b'n')) => true,
-            Some(PdfToken::Alphabetic(b'f' | b'o')) => false,
-            Some(PdfToken::Alphabetic(status)) => {
-                return Err(
-                    CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status))
-                        .into(),
-                );
-            }
-            _ => return Err(CrossReferenceTableError::MissingStatus.into()),
-        };
+        let in_use = self.read_row_status()?;
 
         Ok(CrossReferenceRow {
             byte_offset,
             generation,
             in_use,
         })
+    }
+
+    /// Reads the status letter that ends a row: `n` is in use, `f` and `o` are free.
+    ///
+    /// Only the letter belongs to the row; regular characters glued to it are left for
+    /// the next row.
+    fn read_row_status(&mut self) -> Result<bool, CrossReferenceTableError> {
+        let status = match self.lexer.next_token() {
+            Ok(Some(Token {
+                kind: TokenKind::Keyword(word),
+                start,
+                ..
+            })) => {
+                if word.len() > 1 {
+                    self.lexer.seek(start.saturating_add(1));
+                }
+                word.first().copied()
+            }
+            _ => None,
+        };
+
+        match status {
+            Some(b'n') => Ok(true),
+            Some(b'f' | b'o') => Ok(false),
+            Some(status) if status.is_ascii_alphabetic() => Err(
+                CrossReferenceTableError::InvalidCrossReferenceStatus(char::from(status)),
+            ),
+            _ => Err(CrossReferenceTableError::MissingStatus),
+        }
     }
 }
 

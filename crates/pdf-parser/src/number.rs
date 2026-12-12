@@ -1,4 +1,5 @@
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_tokenizer::TokenKind;
 
 use crate::{error::ParserError, parser::PdfParser};
 
@@ -8,108 +9,22 @@ impl PdfParser<'_> {
     /// # Returns
     ///
     /// A `Number` object containing the parsed integer (`i64`) or real (`f64`) value,
-    /// or a `ParserError` on failure.
+    /// or a `ParserError` on failure. The lexer's number rules apply: a lexeme stops at
+    /// the first byte that cannot continue it, an integer outside the `i64` range is a
+    /// real, and a lone sign before another token is zero.
     pub fn parse_number(&mut self) -> Result<ObjectVariant, ParserError> {
-        // Keep the starting offset so the complete numeric lexeme can be borrowed after
-        // scanning. Nothing is copied while identifying the token.
-        let start = self.tokenizer.position;
-
-        // A PDF number may begin with exactly one optional sign. Consume it separately
-        // from the digit runs so a second sign remains visible and causes parsing to fail.
-        let has_sign = if matches!(self.tokenizer.peek_byte(), Some(b'+' | b'-')) {
-            let _ = self.tokenizer.next_byte();
-            true
-        } else {
-            false
-        };
-
-        // Scan the integral digits. `read_while_u8` stops at the first non-digit, which
-        // preserves best-effort parsing of malformed glued tokens such as `61endobj`:
-        // only `61` belongs to the number and `endobj` remains for the next parser step.
-        let mut has_digits = !self
-            .tokenizer
-            .read_while_u8(|byte| byte.is_ascii_digit())
-            .is_empty();
-
-        // PDF real numbers contain one decimal point and permit digits on only one side
-        // (`.5` and `42.` are both valid). Consume at most one point, then scan the
-        // fractional digits. Recording `is_real` also selects the target Rust type below.
-        let is_real = if matches!(self.tokenizer.peek_byte(), Some(b'.')) {
-            let _ = self.tokenizer.next_byte();
-            has_digits |= !self
-                .tokenizer
-                .read_while_u8(|byte| byte.is_ascii_digit())
-                .is_empty();
-            true
-        } else {
-            false
-        };
-
-        // Some malformed PDFs use a standalone `+` or `-` as a zero-valued text-array
-        // adjustment. Retain that recovery only when another, non-sign object follows.
-        // A sign at EOF remains truncated input, while a second sign is left to fail as
-        // an invalid numeric lexeme instead of being silently accepted as zero.
-        if !has_digits && !is_real && has_sign {
-            match self.tokenizer.peek_byte() {
-                Some(b'+' | b'-') => {}
-                Some(_) => {
-                    self.skip_whitespace();
-                    return Ok(ObjectVariant::Integer(0));
-                }
-                None => return Err(ParserError::UnexpectedEndOfFile),
-            }
-        }
-
-        // The tokenizer cursor now marks the exclusive end of the lexeme:
-        // `[optional sign][integral digits][optional point][fractional digits]`.
-        // Borrow that exact range from the original input so successful parsing does not
-        // allocate. `get` keeps this safe even if an externally modified tokenizer cursor
-        // violates its normal bounds invariant.
-        let number_bytes = self
-            .tokenizer
-            .input
-            .get(start..self.tokenizer.position)
-            .unwrap_or(&[]);
-
-        // An empty range means the caller invoked number parsing at a byte that cannot
-        // begin a number. Report the byte without consuming it so higher-level recovery
-        // can decide how to proceed.
-        if number_bytes.is_empty() {
-            return match self.tokenizer.peek_byte() {
-                Some(byte) => Err(ParserError::UnexpectedTokenAt {
-                    token: String::from_utf8_lossy(&[byte]).into_owned(),
-                    position: self.tokenizer.position,
+        match self.lexer.next_token()? {
+            Some(token) => match token.kind {
+                TokenKind::Integer(value) => Ok(ObjectVariant::Integer(value)),
+                TokenKind::Real(value) => Ok(ObjectVariant::Real(value)),
+                _ => Err(ParserError::UnexpectedTokenAt {
+                    token: String::from_utf8_lossy(token.lexeme.get(..1).unwrap_or_default())
+                        .into_owned(),
+                    position: token.start,
                 }),
-                None => Err(ParserError::UnexpectedEndOfFile),
-            };
+            },
+            None => Err(ParserError::UnexpectedEndOfFile),
         }
-
-        // Every consumed byte is ASCII by construction, so `from_utf8_lossy` returns a
-        // borrowed string for valid parser state. It also gives the error path a safe,
-        // printable owned representation without unsafe UTF-8 assumptions.
-        let number_str = String::from_utf8_lossy(number_bytes);
-
-        // Parse the entire lexeme with the standard library. This handles the sign and
-        // overflow checks for integers and provides correctly rounded decimal-to-f64
-        // conversion for reals. An integer outside the `i64` range is read as a real, as
-        // other readers do. A number too long for `f64` parses as infinity and is
-        // rejected, so every decoded number is finite. Both conversion failures use one
-        // public numeric error.
-        let integer = (!is_real).then(|| number_str.parse::<i64>().ok()).flatten();
-        let number = match integer {
-            Some(integer) => ObjectVariant::Integer(integer),
-            None => number_str
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite())
-                .map(ObjectVariant::Real)
-                .ok_or_else(|| ParserError::InvalidNumber(number_str.into_owned()))?,
-        };
-
-        // A parsed PDF object consumes trailing PDF whitespace, matching the other
-        // primitive parsers while leaving the next non-whitespace token untouched.
-        self.skip_whitespace();
-        Ok(number)
     }
 }
 
@@ -191,7 +106,7 @@ mod tests {
             let result = parser.parse_number().unwrap();
 
             assert_eq!(result, ObjectVariant::Integer(0));
-            assert_eq!(parser.tokenizer.data(), trailing);
+            assert_eq!(parser.remaining_input(), trailing);
         }
     }
 
@@ -202,7 +117,7 @@ mod tests {
         let result = parser.parse_number().unwrap();
 
         assert_eq!(result, ObjectVariant::Integer(61));
-        assert_eq!(parser.tokenizer.data(), b"endobj");
+        assert_eq!(parser.remaining_input(), b"endobj");
     }
 
     #[test]
@@ -280,6 +195,6 @@ mod tests {
             whitespace.parse_number().unwrap(),
             ObjectVariant::Integer(1)
         );
-        assert_eq!(whitespace.remaining_input(), b"2");
+        assert_eq!(whitespace.remaining_input(), b"\0\t\n\x0c\r 2");
     }
 }
