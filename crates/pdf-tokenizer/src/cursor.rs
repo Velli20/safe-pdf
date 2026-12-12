@@ -5,7 +5,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cursor {
     /// The index of the segment in the lexer's sequence; always 0 for a single input.
-    pub segment: usize,
+    pub segment: u32,
     /// The byte offset within that segment.
     pub offset: usize,
 }

@@ -11,7 +11,7 @@ mod name;
 mod number;
 pub mod parser;
 
-pub use pdf_tokenizer::{Cursor, character_class};
+pub use pdf_tokenizer::{Cursor, Segments, character_class};
 mod stream;
 mod stream_recovery;
 mod trailer;
