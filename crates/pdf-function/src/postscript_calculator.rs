@@ -96,3 +96,59 @@ impl FromPdfObject for PostScriptCalculatorFunction {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn swap_inputs() -> PostScriptCalculatorFunction {
+        PostScriptCalculatorFunction {
+            operators: vec![Operator::Exch],
+            domain: vec![Interval::new(-1.0, 1.0), Interval::new(2.0, 4.0)],
+            range: vec![Interval::new(0.0, 5.0), Interval::new(-2.0, 2.0)],
+        }
+    }
+
+    #[test]
+    fn interpolate_clamps_each_input_before_execution() {
+        let f = swap_inputs();
+        assert_eq!(f.interpolate(&[0.5, 3.0]).unwrap(), [3.0, 0.5]);
+
+        // Both raw values would fit their output ranges after the swap.
+        assert_eq!(f.interpolate(&[-1.5, 4.5]).unwrap(), [4.0, -1.0]);
+    }
+
+    #[test]
+    fn outputs_clamps_each_number_to_its_range() {
+        let f = swap_inputs();
+        let result = f.outputs(&[Value::Integer(-1), Value::Real(2.5)]).unwrap();
+        assert_eq!(result, [0.0, 2.0]);
+    }
+
+    #[test]
+    fn interpolate_reports_expected_and_actual_input_counts() {
+        assert!(matches!(
+            swap_inputs().interpolate(&[0.5]),
+            Err(FunctionInterpolationError::InsufficientInputs {
+                expected: 2,
+                got: 1
+            })
+        ));
+    }
+
+    #[test]
+    fn outputs_rejects_a_short_result_stack() {
+        assert!(matches!(
+            swap_inputs().outputs(&[Value::Integer(1)]),
+            Err(FunctionInterpolationError::PostScriptResultStackUnderflow)
+        ));
+    }
+
+    #[test]
+    fn outputs_rejects_a_boolean_result() {
+        assert!(matches!(
+            swap_inputs().outputs(&[Value::Integer(1), Value::Bool(true)]),
+            Err(FunctionInterpolationError::NonNumericPostScriptOutput)
+        ));
+    }
+}
