@@ -9,7 +9,7 @@ use crate::UnicodeSequence;
 /// ToUnicode destinations are encoded as big-endian UTF-16 code units. This is
 /// intentionally lossy for malformed PDF input: an odd trailing byte and
 /// unpaired surrogates are skipped instead of failing the whole CMap parse.
-pub(super) fn utf16_destination(bytes: &[u8]) -> UnicodeSequence {
+pub(crate) fn utf16_destination(bytes: &[u8]) -> UnicodeSequence {
     Utf16BeUnits::from(bytes)
         .chars()
         .filter_map(Result::ok)
@@ -18,7 +18,7 @@ pub(super) fn utf16_destination(bytes: &[u8]) -> UnicodeSequence {
 
 /// UTF-16 destination of a sequential `bfrange`, whose final code unit advances
 /// by one for each source code in the range.
-pub(super) struct SequentialDestination {
+pub(crate) struct SequentialDestination {
     units: Vec<u16>,
 }
 
@@ -42,7 +42,7 @@ impl From<&[u8]> for SequentialDestination {
 impl SequentialDestination {
     /// Return the destination for the source code `offset` places after the
     /// range start, or `None` once the final code unit would overflow.
-    pub(super) fn at(&self, offset: u16) -> Option<UnicodeSequence> {
+    pub(crate) fn at(&self, offset: u16) -> Option<UnicodeSequence> {
         let (last, prefix) = self.units.split_last()?;
         let last = last.checked_add(offset)?;
         Some(

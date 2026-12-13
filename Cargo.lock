@@ -2085,8 +2085,6 @@ dependencies = [
 name = "pdf-cmap"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "clap",
  "criterion",
  "pdf-object-reader",
  "pdf-parser",
@@ -4386,6 +4384,7 @@ dependencies = [
  "anyhow",
  "clap",
  "pdf-annotation-core",
+ "pdf-cmap",
  "pdf-web",
  "ts-rs",
 ]
