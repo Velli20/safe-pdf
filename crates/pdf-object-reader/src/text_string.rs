@@ -16,7 +16,7 @@ pub enum TextStringError {
     /// A BOM-marked UTF-8 string contains invalid UTF-8.
     #[error("PDF text string contains invalid UTF-8")]
     InvalidUtf8,
-    /// A byte has no character assigned in PDFDocEncoding.
+    /// Retained for compatibility. [`decode`] replaces undefined PDFDocEncoding bytes.
     #[error("byte 0x{byte:02X} is undefined in PDFDocEncoding")]
     UndefinedPdfDocEncodingByte { byte: u8 },
 }
@@ -24,7 +24,8 @@ pub enum TextStringError {
 /// Decodes a PDF text string into Unicode.
 ///
 /// UTF-16BE and UTF-8 strings are identified by their required byte-order
-/// marks. An unmarked string is decoded using PDFDocEncoding.
+/// marks. An unmarked string is decoded using PDFDocEncoding, with one
+/// replacement character (U+FFFD) per undefined byte.
 pub fn decode(bytes: &[u8]) -> Result<String, TextStringError> {
     if let Some(body) = bytes.strip_prefix(UTF16_BIG_ENDIAN_BOM) {
         return decode_utf16_big_endian(body);
@@ -35,7 +36,7 @@ pub fn decode(bytes: &[u8]) -> Result<String, TextStringError> {
             .map_err(|_| TextStringError::InvalidUtf8);
     }
 
-    decode_pdf_doc_encoding(bytes)
+    Ok(bytes.iter().copied().map(decode_pdf_doc_byte).collect())
 }
 
 fn decode_utf16_big_endian(bytes: &[u8]) -> Result<String, TextStringError> {
@@ -50,11 +51,7 @@ fn decode_utf16_big_endian(bytes: &[u8]) -> Result<String, TextStringError> {
         .map_err(|_| TextStringError::InvalidUtf16)
 }
 
-fn decode_pdf_doc_encoding(bytes: &[u8]) -> Result<String, TextStringError> {
-    bytes.iter().copied().map(decode_pdf_doc_byte).collect()
-}
-
-fn decode_pdf_doc_byte(byte: u8) -> Result<char, TextStringError> {
+fn decode_pdf_doc_byte(byte: u8) -> char {
     let character = match byte {
         0x18..=0x1F => byte
             .checked_sub(0x18)
@@ -63,12 +60,11 @@ fn decode_pdf_doc_byte(byte: u8) -> Result<char, TextStringError> {
             .checked_sub(0x80)
             .and_then(|offset| PDF_DOC_PUNCTUATION.get(usize::from(offset))),
         0xA0 => Some(&'\u{20AC}'),
-        0x7F | 0x9F | 0xAD => None,
-        _ => return Ok(char::from(byte)),
+        // PDF Reference, Table D.2 marks these codes as undefined.
+        0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x17 | 0x7F | 0x9F | 0xAD => None,
+        _ => return char::from(byte),
     };
-    character
-        .copied()
-        .ok_or(TextStringError::UndefinedPdfDocEncodingByte { byte })
+    character.copied().unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 /// PDFDocEncoding characters for bytes 0x18 through 0x1F.
@@ -135,12 +131,24 @@ mod tests {
     }
 
     #[test]
-    fn rejects_undefined_pdf_doc_encoding_bytes() {
-        for byte in [0x7F, 0x9F, 0xAD] {
+    fn replaces_undefined_pdf_doc_bytes_without_losing_surrounding_text() {
+        for byte in [0x7F, 0x9F, 0xAD].into_iter().chain(0x00..=0x17) {
+            if matches!(byte, b'\t' | b'\n' | b'\r') {
+                continue;
+            }
             assert_eq!(
-                decode(&[byte]),
-                Err(TextStringError::UndefinedPdfDocEncodingByte { byte })
+                decode(&[b'A', byte, b'B']),
+                Ok("A\u{FFFD}B".to_owned()),
+                "byte 0x{byte:02X}"
             );
         }
+    }
+
+    #[test]
+    fn keeps_pdf_doc_whitespace_and_adjacent_defined_bytes() {
+        assert_eq!(
+            decode(b"\t\n\r\x18~\x80\x9E\xA0\xAC\xAE"),
+            Ok("\t\n\r\u{02D8}~\u{2022}\u{017E}\u{20AC}\u{AC}\u{AE}".to_owned())
+        );
     }
 }
