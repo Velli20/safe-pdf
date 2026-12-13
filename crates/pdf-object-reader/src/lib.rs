@@ -163,6 +163,8 @@ pub mod pdf_object;
 pub mod pdf_string;
 /// Reader configuration and session-local traversal contracts.
 pub mod reader;
+/// Objects whose top-level reference chain has been followed.
+pub mod resolved_object;
 /// Acquisition of raw indirect objects from a document snapshot.
 pub mod source;
 /// PDF string source representations.
@@ -174,6 +176,7 @@ pub use decode::FromPdfObject;
 pub use error::{BoxedError, ObjectReadError, ReadLocation, ReadResult};
 pub use handle::ObjectHandle;
 pub use reader::{ObjectAccess, ObjectReader, ReadLimits, ReadSession};
+pub use resolved_object::ResolvedObject;
 pub use source::{EmptySource, ObjectSource};
 
 /// PDF cross reference table model and parsing operations.

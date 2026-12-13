@@ -39,12 +39,6 @@ pub enum ObjectReadError {
         #[source]
         source: Box<ObjectReadError>,
     },
-    /// A checked direct-object conversion received an unresolved reference.
-    #[error("indirect reference {object_id:?} must be resolved before decoding")]
-    UnresolvedReference {
-        /// The ID that still requires source resolution.
-        object_id: ObjectId,
-    },
     /// The configured source failed while acquiring an indirect object.
     #[error("failed to read indirect object {object_id:?}")]
     Source {
@@ -141,8 +135,6 @@ pub enum ObjectReadError {
         #[source]
         source: BoxedError,
     },
-    #[error("unsupported XObject /Subtype: '{subtype}'")]
-    UnsupportedXObjectSubtype { subtype: String },
 }
 
 impl From<crate::object_error::ObjectError> for ObjectReadError {

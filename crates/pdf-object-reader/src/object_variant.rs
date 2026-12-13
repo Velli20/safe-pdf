@@ -21,7 +21,6 @@ pub enum ObjectVariant {
     Array(PdfArray),
     /// A literal string (enclosed in parentheses in PDF syntax), stored as raw bytes.
     String(PdfString),
-    /// A name object (prefixed with a slash in PDF syntax), stored as raw bytes.
     /// An integer number.
     Integer(i64),
     /// A real (floating point) number.
@@ -30,7 +29,6 @@ pub enum ObjectVariant {
     Boolean(bool),
     /// The null object.
     Null,
-    /// A hexadecimal string represented as raw bytes.
     /// The trailer dictionary object.
     Trailer(Trailer),
     /// The cross-reference table object.
@@ -118,29 +116,5 @@ impl ObjectVariant {
     /// Returns `true` if this value is a `Stream`.
     pub fn is_stream(&self) -> bool {
         matches!(self, ObjectVariant::Stream(_))
-    }
-
-    /// Returns the variant name as a static string, useful in error messages.
-    pub fn name(&self) -> &'static str {
-        match self {
-            ObjectVariant::Dictionary(_) => "Dictionary",
-            ObjectVariant::Array(_) => "Array",
-            ObjectVariant::String(value) => {
-                if value.kind() == StringKind::Name {
-                    "Name"
-                } else {
-                    "String"
-                }
-            }
-            ObjectVariant::Integer(_) => "Integer",
-            ObjectVariant::Real(_) => "Real",
-            ObjectVariant::Boolean(_) => "Boolean",
-            ObjectVariant::Null => "Null",
-            ObjectVariant::Stream(_) => "Stream",
-            ObjectVariant::Trailer(_) => "Trailer",
-            ObjectVariant::CrossReferenceTable(_) => "CrossReferenceTable",
-            ObjectVariant::EndOfFile => "EndOfFile",
-            ObjectVariant::Reference(_) => "Reference",
-        }
     }
 }

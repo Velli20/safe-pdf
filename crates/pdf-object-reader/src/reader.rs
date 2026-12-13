@@ -1,8 +1,8 @@
 //! Reader orchestration and session-local traversal state.
 
 use std::any::TypeId;
-use std::collections::HashSet;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 use crate::cache::Reservation;
 use crate::cache::{ConcurrentObjectCache, ObjectCache, TypedObjectCache};
@@ -14,8 +14,8 @@ use crate::handle::ObjectHandle;
 use crate::object_id::ObjectId;
 use crate::object_variant::ObjectVariant;
 use crate::pdf_object::PdfObject;
+use crate::resolved_object::ResolvedObject;
 use crate::source::ObjectSource;
-use std::sync::Arc;
 
 /// Bounds nested decoding, including direct containers and reference hops.
 ///
@@ -97,7 +97,7 @@ impl<S, C> ObjectReader<S, C> {
     pub fn session(&self) -> ReadSession<'_, S, C> {
         ReadSession {
             reader: self,
-            active_ids: HashSet::new(),
+            active: Vec::new(),
             decode_depth: 0,
         }
     }
@@ -182,11 +182,14 @@ pub trait ObjectAccess {
 
     /// Resolves a top-level reference chain with cycle and depth checks.
     ///
-    /// The returned object is never a reference.
+    /// The returned object is never a reference; a direct object is borrowed, not copied.
     ///
     /// This operation ends its tracking scope before returning. Recursive
     /// decoding must use the read operations, which retain the scope.
-    fn resolve(&mut self, object: &ObjectVariant) -> ReadResult<PdfObject>;
+    fn resolve<'object>(
+        &mut self,
+        object: &'object ObjectVariant,
+    ) -> ReadResult<ResolvedObject<'object>>;
 
     /// Resolves and eagerly decodes within the current traversal.
     fn read<T: FromPdfObject>(&mut self, object: &ObjectVariant) -> ReadResult<T>;
@@ -220,6 +223,15 @@ pub trait ObjectAccess {
         T: FromPdfObject + Send + Sync + 'static;
 }
 
+/// An object being decoded by reference, with the cycle key of the decoder reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ActiveRead {
+    /// The object reached by reference.
+    pub(crate) object_id: ObjectId,
+    /// The [`FromPdfObject::cycle_key`] of its decoder.
+    pub(crate) cycle_key: TypeId,
+}
+
 /// Borrows a reader and holds the active state of one logical traversal.
 ///
 /// An object an eager decoder reached by reference stays active until it returns. A cycle is a
@@ -243,8 +255,11 @@ pub trait ObjectAccess {
 /// ```
 pub struct ReadSession<'reader, S, C = ConcurrentObjectCache> {
     reader: &'reader ObjectReader<S, C>,
-    /// The objects being decoded, each with the cycle key of the decoder reading it.
-    active_ids: HashSet<(ObjectId, TypeId)>,
+    /// The objects being decoded by reference, innermost last.
+    ///
+    /// Each read pushes the links of its reference chain and truncates back on return, so
+    /// the stack never holds more than [`ReadLimits`] allows and is never copied.
+    active: Vec<ActiveRead>,
     /// The number of active decoder invocations, bounded by [`ReadLimits`].
     decode_depth: usize,
 }
@@ -285,33 +300,34 @@ where
             })
     }
 
-    fn resolve(&mut self, object: &ObjectVariant) -> ReadResult<PdfObject> {
-        // Raw probes have chain-local tracking, so shared recursive edges can be inspected.
-        let mut ids = HashSet::new();
-        let mut object = PdfObject::new(object.clone());
-        while let ObjectVariant::Reference(id) = object.value() {
-            let id = *id;
-            if !ids.insert(id) {
-                return Err(ObjectReadError::CyclicReference { repeated: id });
+    fn resolve<'object>(
+        &mut self,
+        object: &'object ObjectVariant,
+    ) -> ReadResult<ResolvedObject<'object>> {
+        let ObjectVariant::Reference(start) = object else {
+            return Ok(ResolvedObject::Direct(object));
+        };
+        // Raw probes mark nothing active, so shared recursive edges can be inspected. The walk
+        // is bounded instead, so a cycle of references alone still ends.
+        let mut id = *start;
+        for _ in 0..self.reader.limits.max_decode_depth().get() {
+            let object = self.load_object(id)?;
+            match object.value() {
+                ObjectVariant::Reference(next) => id = *next,
+                _ => return Ok(ResolvedObject::Loaded(object)),
             }
-            object = self.load_object(id)?;
         }
-        Ok(object)
+        Err(ObjectReadError::CyclicReference { repeated: id })
     }
 
     #[inline]
     fn read<T: FromPdfObject>(&mut self, object: &ObjectVariant) -> ReadResult<T> {
-        if self.decode_depth >= self.reader.limits.max_decode_depth().get() {
-            return Err(ObjectReadError::DecodeDepthExceeded {
-                maximum: self.reader.limits.max_decode_depth().get(),
-            });
-        }
         let ObjectVariant::Reference(id) = object else {
             // A direct value adds nothing to the active path, so it decodes in this
             // session without copying the value or the traversal state.
-            self.decode_depth = self.decode_depth.saturating_add(1);
+            self.descend()?;
             let result = T::from_pdf_object(ObjectContext::new(object, self));
-            self.decode_depth = self.decode_depth.saturating_sub(1);
+            self.ascend();
             return result;
         };
         self.read_reference(*id)
@@ -322,20 +338,13 @@ where
     }
 
     fn read_ancestor<T: FromPdfObject>(&mut self, object: &ObjectVariant) -> ReadResult<Option<T>> {
-        let mut link = object;
-        let mut loaded;
-        // The walk is bounded so a chain of references alone still ends; `read` reports it.
-        for _ in 0..self.reader.limits.max_decode_depth().get() {
-            let ObjectVariant::Reference(id) = link else {
-                break;
-            };
-            if self.active_ids.contains(&(*id, T::cycle_key())) {
-                return Ok(None);
-            }
-            loaded = self.load_object(*id)?;
-            link = loaded.value();
-        }
-        self.read(object).map(Some)
+        let ObjectVariant::Reference(id) = object else {
+            return self.read(object).map(Some);
+        };
+        Ok(match self.read_chain(*id)? {
+            ChainRead::Decoded(value) => Some(value),
+            ChainRead::Reentered(_) => None,
+        })
     }
 
     fn read_shared<T>(&mut self, object: &ObjectVariant) -> ReadResult<ObjectHandle<T>>
@@ -376,13 +385,14 @@ where
     where
         T: FromPdfObject + Send + Sync + 'static,
     {
-        // Each link's mark is removed at most once, so the walk ends even on a malformed chain.
-        let mut link = id;
-        while self.active_ids.remove(&(link, key)) {
-            match self.load_object(link)?.value() {
-                ObjectVariant::Reference(next) => link = *next,
-                _ => break,
-            }
+        // The reaching decoder's nested reads have all returned, so its chain, starting at
+        // `id`, is the top of the stack.
+        let mark = ActiveRead {
+            object_id: id,
+            cycle_key: key,
+        };
+        if let Some(start) = self.active.iter().rposition(|active| *active == mark) {
+            self.active.truncate(start);
         }
         self.read_shared_indirect(id)
     }
@@ -393,31 +403,101 @@ where
     S: ObjectSource,
     C: ObjectCache,
 {
-    /// Follows a reference chain and decodes its target in a child traversal scope.
+    /// Enters one decoding level, failing once [`ReadLimits`] are reached.
+    #[inline]
+    fn descend(&mut self) -> ReadResult<()> {
+        let maximum = self.reader.limits.max_decode_depth().get();
+        if self.decode_depth >= maximum {
+            return Err(ObjectReadError::DecodeDepthExceeded { maximum });
+        }
+        self.decode_depth = self.decode_depth.saturating_add(1);
+        Ok(())
+    }
+
+    /// Leaves the decoding level entered by [`Self::descend`].
+    #[inline]
+    fn ascend(&mut self) {
+        self.decode_depth = self.decode_depth.saturating_sub(1);
+    }
+
+    /// Follows a reference chain and decodes its target; reentering an object `T` is still
+    /// decoding is a cycle.
     ///
     /// Kept out of [`ObjectAccess::read`] so the direct-value path stays small enough to inline.
     fn read_reference<T: FromPdfObject>(&mut self, requested: ObjectId) -> ReadResult<T> {
-        let mut id = requested;
-        // The child owns its traversal scope. Parent state remains intact on errors and unwinding.
-        let mut child = ReadSession {
-            reader: self.reader,
-            active_ids: self.active_ids.clone(),
-            decode_depth: self.decode_depth.saturating_add(1),
-        };
-        let object = loop {
-            if !child.active_ids.insert((id, T::cycle_key())) {
-                return Err(ObjectReadError::CyclicReference { repeated: id });
+        match self.read_chain(requested)? {
+            ChainRead::Decoded(value) => Ok(value),
+            ChainRead::Reentered(repeated) => Err(ObjectReadError::CyclicReference { repeated }),
+        }
+    }
+
+    /// Follows the reference chain from `requested` and decodes its target as `T` with each
+    /// link marked active, unless a link reenters an object `T` is still decoding.
+    fn read_chain<T: FromPdfObject>(&mut self, requested: ObjectId) -> ReadResult<ChainRead<T>> {
+        self.descend()?;
+        let scope = self.active.len();
+        let result = self
+            .enter_chain(requested, T::cycle_key(), scope)
+            .and_then(|end| match end {
+                ChainEnd::Target(object) => T::from_pdf_object(ObjectContext::referenced(
+                    object.value(),
+                    ActiveRead {
+                        object_id: requested,
+                        cycle_key: T::cycle_key(),
+                    },
+                    self,
+                ))
+                .map(ChainRead::Decoded),
+                ChainEnd::Reentered(id) => Ok(ChainRead::Reentered(id)),
+            });
+        // Every return path restores the traversal state of the caller.
+        self.active.truncate(scope);
+        self.ascend();
+        result
+    }
+
+    /// Marks each link of the reference chain from `id` active for `cycle_key` and returns
+    /// the object the chain ends at.
+    ///
+    /// A link the caller's decoders, the marks below `scope`, are still decoding is reentered.
+    /// A link repeated within this chain is a cycle of references alone, which is an error.
+    fn enter_chain(
+        &mut self,
+        mut id: ObjectId,
+        cycle_key: TypeId,
+        scope: usize,
+    ) -> ReadResult<ChainEnd> {
+        loop {
+            let mark = ActiveRead {
+                object_id: id,
+                cycle_key,
+            };
+            match self.active.iter().position(|active| *active == mark) {
+                Some(position) if position < scope => return Ok(ChainEnd::Reentered(id)),
+                Some(_) => return Err(ObjectReadError::CyclicReference { repeated: id }),
+                None => self.active.push(mark),
             }
-            let object = child.load_object(id)?;
+            let object = self.load_object(id)?;
             match object.value() {
                 ObjectVariant::Reference(next) => id = *next,
-                _ => break object,
+                _ => return Ok(ChainEnd::Target(object)),
             }
-        };
-        T::from_pdf_object(ObjectContext::referenced(
-            object.value(),
-            (requested, T::cycle_key()),
-            &mut child,
-        ))
+        }
     }
+}
+
+/// Where a reference chain entered by [`ReadSession::enter_chain`] ends.
+enum ChainEnd {
+    /// The object the chain resolves to.
+    Target(PdfObject),
+    /// A link an enclosing decoder of the same kind is still decoding.
+    Reentered(ObjectId),
+}
+
+/// The result of reading through a reference chain.
+enum ChainRead<T> {
+    /// The chain's target, decoded.
+    Decoded(T),
+    /// The chain reentered an object an enclosing decoder of the same kind is still decoding.
+    Reentered(ObjectId),
 }
