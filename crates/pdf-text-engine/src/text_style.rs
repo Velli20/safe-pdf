@@ -65,3 +65,55 @@ impl TextStyle {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Point, TextStyle};
+    use pdf_cmap::WritingMode::{Horizontal, Vertical};
+
+    const STYLE: TextStyle = TextStyle {
+        font_size: 12.0,
+        character_spacing: 1.0,
+        word_spacing: 3.0,
+        horizontal_scale: 0.5,
+        rise: 0.0,
+    };
+
+    #[test]
+    fn horizontal_advance_scales_spacing_with_the_glyph_width() {
+        let natural = Point::new(0.5, -0.75);
+        assert_eq!(
+            STYLE.advance(natural, false, Horizontal),
+            Point::new(3.5, -9.0)
+        );
+        assert_eq!(
+            STYLE.advance(natural, true, Horizontal),
+            Point::new(5.0, -9.0)
+        );
+    }
+
+    #[test]
+    fn vertical_advance_adds_spacing_to_y_and_ignores_horizontal_scale() {
+        let natural = Point::new(0.5, -0.75);
+        assert_eq!(
+            STYLE.advance(natural, false, Vertical),
+            Point::new(6.0, -8.0)
+        );
+        assert_eq!(
+            STYLE.advance(natural, true, Vertical),
+            Point::new(6.0, -5.0)
+        );
+    }
+
+    #[test]
+    fn horizontal_adjustment_scales_the_reversed_tj_offset() {
+        assert_eq!(STYLE.adjustment(250.0, Horizontal), Point::new(-1.5, 0.0));
+        assert_eq!(STYLE.adjustment(-500.0, Horizontal), Point::new(3.0, 0.0));
+    }
+
+    #[test]
+    fn vertical_adjustment_reverses_the_tj_offset_without_scaling() {
+        assert_eq!(STYLE.adjustment(250.0, Vertical), Point::new(0.0, -3.0));
+        assert_eq!(STYLE.adjustment(-500.0, Vertical), Point::new(0.0, 6.0));
+    }
+}
