@@ -61,6 +61,17 @@ pub enum FontProgramFormat {
     Type3,
 }
 
+impl FontProgramFormat {
+    /// Whether the program carries a built-in encoding that maps codes to glyph names, which
+    /// an encoding dictionary without `/BaseEncoding` differs from.
+    ///
+    /// A [`CidCff`](Self::CidCff) program is excluded by its declared format even though it may
+    /// turn out to be name-keyed when loaded.
+    pub(crate) fn has_built_in_encoding(self) -> bool {
+        matches!(self, Self::Type1 | Self::Cff)
+    }
+}
+
 /// Origin and storage for a font program requested by the loader.
 #[derive(Debug, Clone)]
 pub enum FontSource {
