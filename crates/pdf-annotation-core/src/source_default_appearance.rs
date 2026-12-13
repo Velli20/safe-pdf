@@ -2,123 +2,90 @@
 //! and the `/Q` quadding.
 use crate::pdf_data::DefaultAppearance;
 use crate::style::Alignment;
+use pdf_content_stream::ContentStream;
+use pdf_content_stream_operators::variants::PdfOperatorVariant;
+use pdf_font::{GenericFontFamily, Standard14Font};
 use pdf_graphics::color::Color;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use std::sync::Arc;
 
-/// Operands retained before an operator; `k` takes the most.
-const MAX_OPERANDS: usize = 4;
+/// The font size a `/DA` `Tf` requests.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FontSizeRequest {
+    /// A positive size in text space units.
+    Fixed(f32),
+    /// Zero: the size that fits the text in its box.
+    Auto,
+}
 
 impl DefaultAppearance {
-    /// Parses the `/DA` string `bytes`.
+    /// Parses the `/DA` string `bytes` as content stream syntax.
     ///
-    /// `Tf` needs a name and a size, and `g`, `rg` and `k` take one, three and four finite
-    /// components; other operands are invalid and ignored. Unknown operators clear pending
-    /// operands. Parsing performs no resource access and does not panic.
+    /// `Tf` and the device fill colors `g`, `rg` and `k` are read; an operator with
+    /// malformed or non-finite operands is ignored, and the last valid occurrence of each
+    /// wins. Parsing performs no resource access and does not panic.
     #[must_use]
     pub fn parse(bytes: &[u8]) -> Self {
-        let mut font = None;
-        let mut font_size = None;
-        let mut color = None;
-        let mut operands: Vec<&[u8]> = Vec::with_capacity(MAX_OPERANDS);
-        for token in tokens(bytes) {
-            match token {
-                b"Tf" => {
-                    if let [name, size] = operands.as_slice()
-                        && let Some(name) = name.strip_prefix(b"/")
-                    {
-                        font = Some(Arc::from(name));
-                        font_size = number(size);
-                    }
-                }
-                b"g" | b"rg" | b"k" => {
-                    if let Some(selected) = device_color(token, &operands) {
-                        color = Some(selected);
-                    }
-                }
-                _ if (token.starts_with(b"/") || number(token).is_some())
-                    && operands.len() < MAX_OPERANDS =>
-                {
-                    operands.push(token);
-                    continue;
-                }
-                _ => {}
-            }
-            operands.clear();
+        ContentStream::parse(bytes)
+            .operators
+            .iter()
+            .fold(Self::default(), |appearance, operator| {
+                appearance.with_operator(operator)
+            })
+    }
+
+    /// This appearance after `operator`, which replaces the font or color it selects.
+    fn with_operator(self, operator: &PdfOperatorVariant) -> Self {
+        match operator {
+            PdfOperatorVariant::SetFont { name, size } if size.is_finite() => Self {
+                font: Some(Arc::from(name.as_bytes())),
+                font_size: Some(*size),
+                ..self
+            },
+            PdfOperatorVariant::SetGrayFill { gray } => self.with_fill(&[*gray]),
+            PdfOperatorVariant::SetRGBFill { r, g, b } => self.with_fill(&[*r, *g, *b]),
+            PdfOperatorVariant::SetCMYKFill { c, m, y, k } => self.with_fill(&[*c, *m, *y, *k]),
+            _ => self,
         }
+    }
+
+    /// This appearance filled with the device color `components` spell, when all are finite.
+    fn with_fill(self, components: &[f32]) -> Self {
+        let color = components
+            .iter()
+            .all(|component| component.is_finite())
+            .then(|| Color::from_device_components(components))
+            .flatten();
         Self {
-            font,
-            font_size,
-            color,
+            color: color.or(self.color),
+            ..self
         }
     }
 
-    /// The positive font size `Tf` selects; `None` when absent or automatic.
-    pub(crate) fn fixed_font_size(&self) -> Option<f32> {
-        self.font_size.filter(|size| *size > 0.0)
+    /// The font size `Tf` requests; `None` when absent or negative.
+    pub(crate) fn size_request(&self) -> Option<FontSizeRequest> {
+        match self.font_size? {
+            size if size > 0.0 => Some(FontSizeRequest::Fixed(size)),
+            0.0 => Some(FontSizeRequest::Auto),
+            _ => None,
+        }
     }
 
-    /// Whether `Tf` requests automatic sizing with a zero font size.
-    pub(crate) fn requests_auto_size(&self) -> bool {
-        self.font_size == Some(0.0)
-    }
-
-    /// The generic font family of the selected Standard 14 font; unknown resources and
-    /// an absent `Tf` use sans-serif.
+    /// The CSS generic font family of the selected font, as a `Tf` naming a font no
+    /// resources define draws it; an absent `Tf` uses sans-serif.
     pub(crate) fn generic_font_family(&self) -> &'static str {
-        match self.font.as_deref().unwrap_or_default() {
-            b"Courier"
-            | b"Courier-Bold"
-            | b"Courier-Oblique"
-            | b"Courier-BoldOblique"
-            | b"Cour" => "monospace",
-            b"Times-Roman" | b"Times-Bold" | b"Times-Italic" | b"Times-BoldItalic" | b"TiRo" => {
-                "serif"
-            }
-            _ => "sans-serif",
+        let family = self
+            .font
+            .as_deref()
+            .map_or(GenericFontFamily::SansSerif, |name| {
+                Standard14Font::for_missing_resource(name).generic_family()
+            });
+        match family {
+            GenericFontFamily::Serif => "serif",
+            GenericFontFamily::SansSerif => "sans-serif",
+            GenericFontFamily::Monospace => "monospace",
         }
     }
-}
-
-/// The tokens of `bytes`, with `%` comments removed.
-fn tokens(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-    bytes
-        .split(|byte| matches!(byte, b'\r' | b'\n'))
-        .flat_map(|line| {
-            line.split(|byte| *byte == b'%')
-                .next()
-                .unwrap_or_default()
-                .split(|byte| matches!(byte, b' ' | b'\t' | b'\x0c' | b'\0'))
-        })
-        .filter(|token| !token.is_empty())
-}
-
-/// The finite number `token` spells.
-fn number(token: &[u8]) -> Option<f32> {
-    std::str::from_utf8(token)
-        .ok()?
-        .parse::<f32>()
-        .ok()
-        .filter(|value| value.is_finite())
-}
-
-/// The color the device-color `operator` selects from `operands`, which must be exactly
-/// its component count of finite numbers.
-fn device_color(operator: &[u8], operands: &[&[u8]]) -> Option<Color> {
-    let count = match operator {
-        b"g" => 1,
-        b"rg" => 3,
-        b"k" => 4,
-        _ => return None,
-    };
-    if operands.len() != count {
-        return None;
-    }
-    let components = operands
-        .iter()
-        .map(|operand| number(operand))
-        .collect::<Option<Vec<_>>>()?;
-    Color::from_device_components(&components)
 }
 
 /// Reads a `/DA` string and keeps the font and color it selects.

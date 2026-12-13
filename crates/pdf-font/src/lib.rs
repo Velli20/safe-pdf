@@ -47,5 +47,5 @@ pub use pdf::{
     SimpleFontSpec, ToUnicodeMap, Type0FontSpec, Type3FontSpec,
 };
 pub use pdf_font_spec::PdfFontSpec;
-pub use standard14::Standard14Font;
+pub use standard14::{GenericFontFamily, Standard14Font};
 pub use standard14_fallback_provider::Standard14FallbackProvider;

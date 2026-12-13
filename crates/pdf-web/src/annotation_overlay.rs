@@ -86,7 +86,7 @@ impl WebAnnotationOverlay {
                 document
                     .interactive_form
                     .as_ref()
-                    .and_then(|form| form.default_appearance.as_ref()),
+                    .and_then(|form| form.default_appearance.as_deref()),
             )?,
             presentation: PresentationState::default(),
         })

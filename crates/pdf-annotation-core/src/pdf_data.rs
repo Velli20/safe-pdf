@@ -557,8 +557,8 @@ pub struct CircleAnnotation {
 
 /// The font and color a `/DA` default appearance string selects.
 ///
-/// Only `Tf` and the device-color operators `g`, `rg` and `k` are read; the last valid
-/// occurrence of each wins.
+/// The string is read as content stream syntax. Only `Tf` and the device fill-color
+/// operators `g`, `rg` and `k` are kept; the last valid occurrence of each wins.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]

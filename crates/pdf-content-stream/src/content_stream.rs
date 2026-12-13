@@ -15,6 +15,15 @@ pub struct ContentStream {
 }
 
 impl ContentStream {
+    /// Parses the content written in `bytes`, best-effort, as a stream does: malformed
+    /// syntax is dropped and the operators recovered around it are kept.
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Self {
+        Self {
+            operators: parse_operators(&Segments::new(&[bytes])),
+        }
+    }
+
     /// The range of operators from the first marked-content begin tagged `tag` up to, not
     /// including, the end that closes it; up to the last operator when it is not closed.
     #[must_use]
@@ -57,7 +66,7 @@ impl FromPdfObject for ContentStream {
     /// Malformed content syntax is parsed best-effort, retaining recovered operators.
     /// Object resolution and shape errors propagate.
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let operators = match context.object().kind() {
+        match context.object().kind() {
             ObjectKind::Array => {
                 let mut array = context.array()?;
                 let mut streams = Vec::with_capacity(array.array().len());
@@ -68,11 +77,12 @@ impl FromPdfObject for ContentStream {
                     }
                 }
                 let segments: Vec<&[u8]> = streams.iter().map(StreamObject::raw_data).collect();
-                parse_operators(&Segments::new(&segments))
+                Ok(Self {
+                    operators: parse_operators(&Segments::new(&segments)),
+                })
             }
-            _ => parse_operators(&Segments::new(&[context.stream()?.stream().raw_data()])),
-        };
-        Ok(Self { operators })
+            _ => Ok(Self::parse(context.stream()?.stream().raw_data())),
+        }
     }
 }
 

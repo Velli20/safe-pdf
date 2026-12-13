@@ -193,12 +193,62 @@ pub(crate) fn from_flags(flags: FontFlags) -> Standard14Font {
     }
 }
 
+/// The generic family a Standard 14 font belongs to, for presenting text in a host face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GenericFontFamily {
+    /// Proportional faces with serifs: the Times family.
+    Serif,
+    /// Proportional faces without serifs: Helvetica, and the symbol fonts.
+    SansSerif,
+    /// Fixed-pitch faces: the Courier family.
+    Monospace,
+}
+
+/// Matches the abbreviated font resource names interactive forms conventionally give the
+/// Standard 14 fonts in their default resources.
+fn from_form_resource_name(name: &[u8]) -> Option<Standard14Font> {
+    match name {
+        b"Helv" => Some(Standard14Font::Helvetica),
+        b"HeBo" => Some(Standard14Font::HelveticaBold),
+        b"Cour" => Some(Standard14Font::Courier),
+        b"CoBo" => Some(Standard14Font::CourierBold),
+        b"TiRo" => Some(Standard14Font::TimesRoman),
+        b"TiBo" => Some(Standard14Font::TimesBold),
+        b"Symb" => Some(Standard14Font::Symbol),
+        b"ZaDb" => Some(Standard14Font::ZapfDingbats),
+        _ => None,
+    }
+}
+
 impl Standard14Font {
     /// The font a `Tf` operand selects when no resources define the font resource `name`:
-    /// the Standard 14 font the name names, or Helvetica, as other viewers draw it.
+    /// the Standard 14 font the name or its conventional form resource name names, or
+    /// Helvetica, as other viewers draw it.
     #[must_use]
     pub fn for_missing_resource(name: &[u8]) -> Self {
-        from_base_font_name(name).unwrap_or(Self::Helvetica)
+        from_form_resource_name(name)
+            .or_else(|| from_base_font_name(name))
+            .unwrap_or(Self::Helvetica)
+    }
+
+    /// The generic family of this font: Times is serif, Courier monospace, and the rest
+    /// sans-serif.
+    #[must_use]
+    pub fn generic_family(self) -> GenericFontFamily {
+        match self {
+            Self::TimesRoman | Self::TimesBold | Self::TimesItalic | Self::TimesBoldItalic => {
+                GenericFontFamily::Serif
+            }
+            Self::Courier | Self::CourierBold | Self::CourierOblique | Self::CourierBoldOblique => {
+                GenericFontFamily::Monospace
+            }
+            Self::Helvetica
+            | Self::HelveticaBold
+            | Self::HelveticaOblique
+            | Self::HelveticaBoldOblique
+            | Self::Symbol
+            | Self::ZapfDingbats => GenericFontFamily::SansSerif,
+        }
     }
 
     /// Returns whether the TrueType core font behind this identity, such as Arial for Helvetica,
