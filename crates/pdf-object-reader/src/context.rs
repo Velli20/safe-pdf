@@ -7,6 +7,7 @@
 use crate::decode::FromPdfObject;
 use crate::error::{ObjectReadError, ReadLocation, ReadResult};
 use crate::handle::ObjectHandle;
+use crate::lazy_handle::LazyHandle;
 use crate::object_id::ObjectId;
 use crate::object_kind::ObjectKind;
 use crate::object_variant::ObjectVariant;
@@ -72,6 +73,17 @@ impl<'read, A: ObjectAccess + ?Sized> ObjectContext<'read, A> {
         match self.reference {
             Some((id, key)) => self.access.read_shared_reached(id, key),
             None => self.access.read_shared(self.object),
+        }
+    }
+
+    /// Reads the bound object as a [`LazyHandle`] to `T`.
+    ///
+    /// An object reached by reference is recorded by its requested id and not decoded. A
+    /// direct object is decoded now, as it is part of the object holding it.
+    pub fn lazy<T: FromPdfObject>(self) -> ReadResult<LazyHandle<T>> {
+        match self.reference {
+            Some((id, _)) => Ok(LazyHandle::indirect(id)),
+            None => self.decode::<T>().map(LazyHandle::from),
         }
     }
 

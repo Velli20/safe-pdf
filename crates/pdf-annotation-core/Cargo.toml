@@ -22,3 +22,4 @@ pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics", features = ["serde"] }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-optional-content = { path = "../pdf-optional-content" }
+pdf-resources = { path = "../pdf-resources" }

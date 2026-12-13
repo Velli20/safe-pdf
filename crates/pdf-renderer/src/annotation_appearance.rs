@@ -84,12 +84,12 @@ impl PdfRenderer {
             .as_ref()
     }
 
-    /// Reads the form XObject of `appearance`'s stream.
-    pub(crate) fn appearance_form(&self, appearance: &PaintedAppearance) -> Option<FormXObject> {
-        self.document
-            .objects()
-            .read::<FormXObject>(appearance.stream.value())
-            .ok()
+    /// Loads the form XObject of `appearance`'s stream, decoding it on first use.
+    pub(crate) fn appearance_form(
+        &self,
+        appearance: &PaintedAppearance,
+    ) -> Option<Arc<FormXObject>> {
+        appearance.stream.load(self.document.objects()).ok()
     }
 }
 

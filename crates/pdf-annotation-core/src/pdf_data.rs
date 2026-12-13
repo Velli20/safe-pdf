@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use crate::{metadata::AnnotationFlags, models::Quad, style::Alignment};
 use pdf_graphics::{AlphaConstant, DashPattern, color::Color, polyline::Polyline, rect::Rect};
-use pdf_object_reader::{pdf_name::PdfName, pdf_object::PdfObject};
+use pdf_object_reader::{LazyHandle, pdf_name::PdfName};
 use pdf_optional_content::{OcgState, OptionalContentMembership};
+use pdf_resources::form::FormXObject;
 
 bitflags::bitflags! {
     /// Widget form field flags parsed from the inherited `/Ff` entry.
@@ -215,7 +216,7 @@ pub struct AppearanceDictionary {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppearanceStreams {
     /// A single appearance stream drawn whatever the state.
-    Stream(PdfObject),
+    Stream(LazyHandle<FormXObject>),
     /// Appearance streams by state name, in key order.
     States(Vec<AppearanceState>),
 }
@@ -226,7 +227,7 @@ pub struct AppearanceState {
     /// The state name.
     pub name: PdfName,
     /// The state's appearance stream.
-    pub stream: PdfObject,
+    pub stream: LazyHandle<FormXObject>,
 }
 
 /// Owned FileSpecification data retained from the source PDF.

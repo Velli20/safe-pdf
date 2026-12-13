@@ -8,6 +8,7 @@ use crate::context::ObjectContext;
 use crate::error::{ObjectReadError, ReadResult};
 use crate::handle::ObjectHandle;
 use crate::inline_bytes::InlineBytes;
+use crate::lazy_handle::LazyHandle;
 use crate::object_error::ObjectError;
 use crate::object_kind::ObjectKind;
 use crate::object_variant::ObjectVariant;
@@ -147,6 +148,13 @@ impl<T: FromPdfObject> FromPdfObject for Option<T> {
 impl<T: FromPdfObject + Send + Sync + 'static> FromPdfObject for ObjectHandle<T> {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         context.shared()
+    }
+}
+
+/// Records an indirect object for decoding on first use (see [`ObjectContext::lazy`]).
+impl<T: FromPdfObject> FromPdfObject for LazyHandle<T> {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        context.lazy()
     }
 }
 

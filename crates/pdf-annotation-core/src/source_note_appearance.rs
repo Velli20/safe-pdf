@@ -2,11 +2,10 @@
 //! speech bubble with three lines on a square of fixed size, placed at the lower-left
 //! corner of its `/Rect` whatever the rectangle's size.
 use crate::pdf_data::{NativeAnnotation, SourceAnnotation};
-use pdf_graphics::rect::Rect;
-use pdf_object_reader::{
-    Dictionary, StreamObject, object_variant::ObjectVariant, pdf_array::PdfArray,
-    pdf_object::PdfObject, pdf_string::PdfString, string_kind::StringKind,
-};
+use pdf_content_stream::ContentStream;
+use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_object_reader::LazyHandle;
+use pdf_resources::form::FormXObject;
 
 /// Width and height of the generated note icon, in page units.
 const NOTE_ICON_SIZE: i16 = 20;
@@ -49,21 +48,18 @@ impl SourceAnnotation {
         })
     }
 
-    /// The generated note icon stream when [`Self::draws_note_icon`]; `None` otherwise.
-    pub(crate) fn note_icon_appearance(&self) -> Option<PdfObject> {
+    /// The generated note icon form when [`Self::draws_note_icon`]; `None` otherwise.
+    pub(crate) fn note_icon_appearance(&self) -> Option<LazyHandle<FormXObject>> {
         if !self.draws_note_icon() {
             return None;
         }
-        let name = |bytes: &[u8]| PdfString::from(bytes, StringKind::Name);
-        let size = ObjectVariant::Integer(i64::from(NOTE_ICON_SIZE));
-        let origin = ObjectVariant::Integer(0);
-        let bbox = PdfArray::new([origin.clone(), origin, size.clone(), size]);
-        let dictionary = Dictionary::from_entries([
-            (b"Type".as_slice(), name(b"XObject")),
-            (b"Subtype".as_slice(), name(b"Form")),
-            (b"BBox".as_slice(), ObjectVariant::Array(bbox)),
-        ]);
-        let stream = StreamObject::new(0, 0, dictionary, NOTE_ICON_CONTENT);
-        Some(PdfObject::new(ObjectVariant::Stream(stream)))
+        let size = f32::from(NOTE_ICON_SIZE);
+        Some(LazyHandle::from(FormXObject {
+            bbox: Some(Rect::from([0.0, 0.0, size, size])),
+            matrix: Transform::identity(),
+            resources: None,
+            content_stream: ContentStream::parse(NOTE_ICON_CONTENT),
+            group: None,
+        }))
     }
 }
