@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::{PdfCode, UnicodeSequence, cmap::parser::CMapParser, error::CMapError};
+use crate::{PdfCode, UnicodeSequence, error::CMapError, to_unicode_sections::ToUnicodeReader};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
@@ -78,7 +78,7 @@ impl TryFrom<&[u8]> for ToUnicodeCMap {
 
     /// Parses a `/ToUnicode` CMap stream.
     fn try_from(data: &[u8]) -> Result<Self, Self::Error> {
-        CMapParser::from(data).into_unicode_map().map(Self)
+        ToUnicodeReader::from(data).into_map().map(Self)
     }
 }
 

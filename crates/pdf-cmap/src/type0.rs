@@ -5,15 +5,13 @@ use std::{convert::TryFrom, sync::Arc};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
-mod embedded;
-mod parser;
 
 use crate::{
     Cid, CidMapping, PdfCMap, PdfCode, WritingMode, cmap_support::Type0CodeMap, error::CMapError,
     predefined::PredefinedCMap,
 };
 
-pub use embedded::EmbeddedCMap;
+pub use crate::type0_embedded::EmbeddedCMap;
 
 /// Parsed representation of a Type0 font `/Encoding` CMap.
 #[derive(Debug, Clone)]

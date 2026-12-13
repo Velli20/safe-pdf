@@ -1,12 +1,17 @@
+//! Reading the `bfchar` and `bfrange` sections of a `/ToUnicode` CMap, recovering from
+//! malformed entries.
+
+use std::collections::HashMap;
+
+use pdf_parser::error::ParserError;
+
 use crate::{
     UnicodeSequence,
-    cmap::{
-        parser::CMapParser,
-        token::CMapToken,
-        unicode::{SequentialDestination, utf16_destination},
-    },
+    cmap_parser::CMapParser,
     cmap_support::bytes_to_u32,
+    cmap_token::CMapToken,
     error::CMapError,
+    to_unicode_destination::{SequentialDestination, utf16_destination},
 };
 
 /// Largest number of source codes one sequential `bfrange` may map.
@@ -29,35 +34,80 @@ enum BfRangeState {
     Array { code: u32, end: u32 },
 }
 
-impl CMapParser<'_> {
-    /// Advance this parser until `end_operator` is found or the input ends.
-    ///
-    /// # Parameters
-    ///
-    /// - `end_operator`: Operator bytes to search for, such as
-    ///   `b"endbfrange"`.
+impl BfRangeState {
+    /// Close a bfrange array section when `]` is encountered.
     ///
     /// # Returns
     ///
-    /// Returns `Ok(true)` after consuming the requested operator, `Ok(false)`
-    /// when input ends first, or a [`CMapError`] if tokenization fails while
-    /// scanning.
-    fn consume_until_operator(&mut self, end_operator: CMapToken) -> Result<bool, CMapError> {
-        loop {
-            match self.next_token()? {
-                Some(token) if token == end_operator => return Ok(true),
-                Some(_) => {}
-                None => return Ok(false),
-            }
+    /// The next bfrange parser state after the closing bracket.
+    fn close_array(self) -> Self {
+        match self {
+            Self::Array { .. } => Self::NeedStart,
+            state => state,
         }
     }
 
+    /// Advance the array-entry state for a `beginbfrange` mapping.
+    ///
+    /// # Parameters
+    ///
+    /// - `code`: The current source code value.
+    /// - `end`: The inclusive end of the source code range.
+    ///
+    /// # Returns
+    ///
+    /// The next array state, or `NeedStart` once the inclusive end is reached.
+    fn after_array_entry(code: u32, end: u32) -> Self {
+        if code >= end {
+            Self::NeedStart
+        } else {
+            Self::Array {
+                code: code.saturating_add(1),
+                end,
+            }
+        }
+    }
+}
+
+/// Reads a `/ToUnicode` CMap's mapping sections into a code-to-Unicode map.
+pub(crate) struct ToUnicodeReader<'a> {
+    /// Tokens of the CMap stream.
+    parser: CMapParser<'a>,
+    /// Mappings read so far.
+    map: HashMap<u32, UnicodeSequence>,
+}
+
+impl<'a> From<&'a [u8]> for ToUnicodeReader<'a> {
+    fn from(data: &'a [u8]) -> Self {
+        Self {
+            parser: CMapParser::from(data),
+            map: HashMap::new(),
+        }
+    }
+}
+
+impl ToUnicodeReader<'_> {
+    /// Reads every `bfchar` and `bfrange` section, skipping the PostScript around them.
+    pub(crate) fn into_map(mut self) -> Result<HashMap<u32, UnicodeSequence>, CMapError> {
+        while let Some(token) = self.parser.next_token_lenient()? {
+            let closed = match token {
+                CMapToken::BeginBfChar => self.parse_bfchar_section()?,
+                CMapToken::BeginBfRange => self.parse_bfrange_section()?,
+                _ => true,
+            };
+            if !closed {
+                return Err(ParserError::UnexpectedEndOfFile.into());
+            }
+        }
+        Ok(self.map)
+    }
+
     /// Parse a ToUnicode `beginbfchar` section into direct mappings.
-    pub fn parse_bfchar_section(&mut self) -> Result<bool, CMapError> {
+    fn parse_bfchar_section(&mut self) -> Result<bool, CMapError> {
         let mut state = BfCharState::NeedSource;
 
         loop {
-            let Some(token) = self.next_token()? else {
+            let Some(token) = self.parser.next_token()? else {
                 return Ok(true);
             };
 
@@ -74,11 +124,11 @@ impl CMapParser<'_> {
     }
 
     /// Parse a ToUnicode `beginbfrange` section into range mappings.
-    pub fn parse_bfrange_section(&mut self) -> Result<bool, CMapError> {
+    fn parse_bfrange_section(&mut self) -> Result<bool, CMapError> {
         let mut state = BfRangeState::NeedStart;
 
         loop {
-            let Some(token) = self.next_token()? else {
+            let Some(token) = self.parser.next_token()? else {
                 return Ok(true);
             };
 
@@ -86,7 +136,7 @@ impl CMapParser<'_> {
                 CMapToken::EndBfRange => return Ok(true),
                 CMapToken::HexString(bytes) => Some(self.handle_bfrange_hex_token(state, &bytes)),
                 CMapToken::LeftSquareBracket => self.enter_bfrange_array(state)?,
-                CMapToken::RightSquareBracket => Some(Self::close_bfrange_array(state)),
+                CMapToken::RightSquareBracket => Some(state.close_array()),
                 _ => self.recover_bfrange_state(state)?,
             }) else {
                 return Ok(false);
@@ -124,7 +174,7 @@ impl CMapParser<'_> {
     /// - `destination`: The decoded Unicode destination.
     fn insert_mapping(&mut self, source: u32, destination: UnicodeSequence) {
         if destination != UnicodeSequence::Empty {
-            self.to_unicode_map.insert(source, destination);
+            self.map.insert(source, destination);
         }
     }
 
@@ -143,7 +193,7 @@ impl CMapParser<'_> {
         state: BfCharState,
     ) -> Result<Option<BfCharState>, CMapError> {
         if matches!(state, BfCharState::NeedDestination(_))
-            && !self.consume_until_operator(CMapToken::EndBfChar)?
+            && !self.parser.consume_until_operator(CMapToken::EndBfChar)?
         {
             return Ok(None);
         }
@@ -174,7 +224,7 @@ impl CMapParser<'_> {
             }
             BfRangeState::Array { code, end } => {
                 self.insert_mapping(code, utf16_destination(bytes));
-                Self::next_bfrange_array_state(code, end)
+                BfRangeState::after_array_entry(code, end)
             }
         }
     }
@@ -198,7 +248,7 @@ impl CMapParser<'_> {
                 Ok(Some(BfRangeState::Array { code: start, end }))
             }
             BfRangeState::Array { .. } => Ok(Some(state)),
-            _ if self.consume_until_operator(CMapToken::EndBfRange)? => {
+            _ if self.parser.consume_until_operator(CMapToken::EndBfRange)? => {
                 Ok(Some(BfRangeState::NeedStart))
             }
             _ => Ok(None),
@@ -221,47 +271,10 @@ impl CMapParser<'_> {
     ) -> Result<Option<BfRangeState>, CMapError> {
         match state {
             BfRangeState::NeedStart | BfRangeState::Array { .. } => Ok(Some(state)),
-            _ if self.consume_until_operator(CMapToken::EndBfRange)? => {
+            _ if self.parser.consume_until_operator(CMapToken::EndBfRange)? => {
                 Ok(Some(BfRangeState::NeedStart))
             }
             _ => Ok(None),
-        }
-    }
-
-    /// Close a bfrange array section when `]` is encountered.
-    ///
-    /// # Parameters
-    ///
-    /// - `state`: The current bfrange parser state.
-    ///
-    /// # Returns
-    ///
-    /// The next bfrange parser state after the closing bracket.
-    fn close_bfrange_array(state: BfRangeState) -> BfRangeState {
-        match state {
-            BfRangeState::Array { .. } => BfRangeState::NeedStart,
-            _ => state,
-        }
-    }
-
-    /// Advance the array-entry state for a `beginbfrange` mapping.
-    ///
-    /// # Parameters
-    ///
-    /// - `code`: The current source code value.
-    /// - `end`: The inclusive end of the source code range.
-    ///
-    /// # Returns
-    ///
-    /// The next array state, or `NeedStart` once the inclusive end is reached.
-    fn next_bfrange_array_state(code: u32, end: u32) -> BfRangeState {
-        if code >= end {
-            BfRangeState::NeedStart
-        } else {
-            BfRangeState::Array {
-                code: code.saturating_add(1),
-                end,
-            }
         }
     }
 
@@ -292,5 +305,34 @@ impl CMapParser<'_> {
             code = code.saturating_add(1);
             offset = offset.saturating_add(1);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::ToUnicodeReader;
+
+    #[test]
+    fn unicode_map_skips_a_lone_right_angle_outside_sections() {
+        let cmap = b"/CMapName /Adobe-Identity-UC> def\n1 beginbfchar\n<002B> <0048>\nendbfchar";
+
+        let map = ToUnicodeReader::from(cmap.as_slice()).into_map().unwrap();
+
+        assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn bfchar_recovery_propagates_token_errors() {
+        let mut reader = ToUnicodeReader::from(b"<41> bogus > endbfchar".as_slice());
+
+        assert!(reader.parse_bfchar_section().is_err());
+    }
+
+    #[test]
+    fn bfrange_recovery_propagates_token_errors() {
+        let mut reader = ToUnicodeReader::from(b"<41> <42> bogus > endbfrange".as_slice());
+
+        assert!(reader.parse_bfrange_section().is_err());
     }
 }

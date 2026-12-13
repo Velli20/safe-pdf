@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_parser::character_class::is_pdf_regular_character;
 use pdf_parser::{error::ParserError, parser::PdfParser};
 
-use crate::{UnicodeSequence, cmap::token::CMapToken, error::CMapError};
+use crate::{cmap_token::CMapToken, error::CMapError};
 
 /// Token reader for the small PostScript-like subset used in embedded CMaps.
 ///
@@ -12,7 +10,6 @@ use crate::{UnicodeSequence, cmap::token::CMapToken, error::CMapError};
 /// needed by font CMap consumers rather than the full PDF object grammar.
 pub struct CMapParser<'a> {
     parser: PdfParser<'a>,
-    pub(super) to_unicode_map: HashMap<u32, UnicodeSequence>,
 }
 
 impl<'a> From<&'a [u8]> for CMapParser<'a> {
@@ -20,7 +17,6 @@ impl<'a> From<&'a [u8]> for CMapParser<'a> {
     fn from(input: &'a [u8]) -> Self {
         Self {
             parser: PdfParser::from(input),
-            to_unicode_map: HashMap::new(),
         }
     }
 }
@@ -168,28 +164,44 @@ impl<'a> CMapParser<'a> {
         }
     }
 
-    /// Parse and return the ToUnicode mappings from this parser.
-    pub fn into_unicode_map(mut self) -> Result<HashMap<u32, UnicodeSequence>, CMapError> {
-        loop {
-            let token = self.next_token_lenient()?;
+    /// Returns the next token, failing when the input ends.
+    pub(crate) fn expect_token(&mut self) -> Result<CMapToken, CMapError> {
+        self.next_token()?
+            .ok_or(CMapError::ParserError(ParserError::UnexpectedEndOfFile))
+    }
 
-            match token {
-                Some(CMapToken::BeginBfChar) => {
-                    if !self.parse_bfchar_section()? {
-                        return Err(ParserError::UnexpectedEndOfFile.into());
-                    }
-                }
-                Some(CMapToken::BeginBfRange) => {
-                    if !self.parse_bfrange_section()? {
-                        return Err(ParserError::UnexpectedEndOfFile.into());
-                    }
-                }
+    /// Returns the next token of a section, or `None` after consuming the section's `end` token.
+    pub(crate) fn next_section_token(
+        &mut self,
+        end: &CMapToken,
+    ) -> Result<Option<CMapToken>, CMapError> {
+        let token = self.expect_token()?;
+        Ok((token != *end).then_some(token))
+    }
+
+    /// Advance this parser until `end_operator` is found or the input ends.
+    ///
+    /// # Parameters
+    ///
+    /// - `end_operator`: Operator bytes to search for, such as
+    ///   `b"endbfrange"`.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(true)` after consuming the requested operator, `Ok(false)`
+    /// when input ends first, or a [`CMapError`] if tokenization fails while
+    /// scanning.
+    pub(crate) fn consume_until_operator(
+        &mut self,
+        end_operator: CMapToken,
+    ) -> Result<bool, CMapError> {
+        loop {
+            match self.next_token()? {
+                Some(token) if token == end_operator => return Ok(true),
                 Some(_) => {}
-                None => break,
+                None => return Ok(false),
             }
         }
-
-        Ok(self.to_unicode_map)
     }
 }
 
@@ -314,30 +326,5 @@ mod tests {
             parser.next_token_lenient().unwrap(),
             Some(CMapToken::UseCMap)
         );
-    }
-
-    #[test]
-    fn unicode_map_skips_a_lone_right_angle_outside_sections() {
-        let cmap = b"/CMapName /Adobe-Identity-UC> def\n1 beginbfchar\n<002B> <0048>\nendbfchar";
-
-        let map = CMapParser::from(cmap.as_slice())
-            .into_unicode_map()
-            .unwrap();
-
-        assert_eq!(map.len(), 1);
-    }
-
-    #[test]
-    fn bfchar_recovery_propagates_token_errors() {
-        let mut parser = CMapParser::from(b"<41> bogus > endbfchar".as_slice());
-
-        assert!(parser.parse_bfchar_section().is_err());
-    }
-
-    #[test]
-    fn bfrange_recovery_propagates_token_errors() {
-        let mut parser = CMapParser::from(b"<41> <42> bogus > endbfrange".as_slice());
-
-        assert!(parser.parse_bfrange_section().is_err());
     }
 }

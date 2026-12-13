@@ -1,4 +1,8 @@
-#![allow(clippy::expect_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
 
 use std::hint::black_box;
 
@@ -20,6 +24,35 @@ fn shift_jis_text() -> Vec<u8> {
                 .flat_map(move |trail| [lead, trail])
                 .chain(*b"abc ")
         })
+        .collect()
+}
+
+/// An embedded CMap like a subset font's: scattered two-byte `cidchar` codes and short ranges.
+fn embedded_cmap() -> Vec<u8> {
+    let codes = (0..4096_u32).map(|index| index.wrapping_mul(7919) % 0xFFFF);
+    let chars: String = codes
+        .enumerate()
+        .map(|(cid, code)| format!("<{code:04X}> {}\n", cid + 1))
+        .collect();
+    let ranges: String = (0..64_u32)
+        .map(|index| {
+            let start = 0x4E00 + index * 32;
+            format!("<{start:04X}> <{:04X}> {}\n", start + 15, 5000 + index * 16)
+        })
+        .collect();
+    format!(
+        "begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+         4096 begincidchar\n{chars}endcidchar\n64 begincidrange\n{ranges}endcidrange\nendcmap\n"
+    )
+    .into_bytes()
+}
+
+/// Two-byte codes cycling through the embedded CMap's mapped and unmapped codes.
+fn embedded_text() -> Vec<u8> {
+    (0..16_384_u32)
+        .map(|index| index.wrapping_mul(7919) % 0xFFFF)
+        .chain(0x4E00..0x5600)
+        .flat_map(|code| u16::try_from(code).expect("two-byte code").to_be_bytes())
         .collect()
 }
 
@@ -45,6 +78,11 @@ fn predefined_lookup(c: &mut Criterion) {
             b.iter(|| decode_all(&cmap, black_box(text)));
         });
     }
+    let embedded = Type0EncodingCMap::from_bytes(&embedded_cmap()).expect("embedded CMap");
+    let text = embedded_text();
+    c.bench_function("decode/embedded", |b| {
+        b.iter(|| decode_all(&embedded, black_box(&text)));
+    });
     c.bench_function("resolve/UniJIS-UCS2-V", |b| {
         b.iter(|| Type0EncodingCMap::from_name(black_box(b"UniJIS-UCS2-V")).expect("resolve"));
     });
