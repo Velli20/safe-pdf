@@ -16,6 +16,9 @@ ts-rs = { version = "12", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2.0.12"
+pdf-content-stream = { path = "../pdf-content-stream" }
+pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
+pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics", features = ["serde"] }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-optional-content = { path = "../pdf-optional-content" }

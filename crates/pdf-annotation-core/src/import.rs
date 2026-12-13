@@ -15,7 +15,7 @@ use pdf_object_reader::{
     diagnostic::{PdfReadDiagnostic, PdfReadDiagnosticKind},
     object_id::ObjectId,
 };
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap};
 
 pub(crate) type Engine = AnnotationEngine<SessionStore>;
 
@@ -204,9 +204,9 @@ impl<'a> Importer<'a> {
 /// hierarchy has no `/DA` takes `form_appearance`, the interactive form's `/DA`.
 pub(crate) fn import<'a>(
     pages: impl IntoIterator<Item = &'a [SourceAnnotation]>,
-    form_appearance: Option<&Arc<[u8]>>,
+    form_appearance: Option<&[u8]>,
 ) -> AnnotationLayerResult<ImportedDocument> {
-    let form_appearance = form_appearance.map(|bytes| DefaultAppearance::parse(bytes));
+    let form_appearance = form_appearance.map(DefaultAppearance::parse);
     let pages = pages
         .into_iter()
         .map(|sources| {

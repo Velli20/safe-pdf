@@ -1,6 +1,9 @@
 //! The style a retained source record presents, resolved when it is adopted.
 use crate::error::SourceAdoptionError;
-use crate::pdf_data::{AnnotationBorder, BorderStyle, NativeAnnotation, SourceAnnotation};
+use crate::pdf_data::{
+    AnnotationBorder, BorderStyle, DefaultAppearance, NativeAnnotation, SourceAnnotation,
+};
+use crate::source_default_appearance::FontSizeRequest;
 use crate::style::{Alignment, ResolvedStyle};
 use crate::validate::Validate;
 use pdf_graphics::{DashPattern, color::Color};
@@ -97,16 +100,12 @@ impl ResolvedStyle {
             },
             border_width: border.width,
             opacity: annotation.opacity.value(),
-            font_size: appearance
-                .and_then(|appearance| {
-                    appearance.fixed_font_size().or_else(|| {
-                        appearance
-                            .requests_auto_size()
-                            .then(|| annotation.auto_font_size(border.width))
-                            .flatten()
-                    })
-                })
-                .unwrap_or(defaults.font_size),
+            font_size: match appearance.and_then(DefaultAppearance::size_request) {
+                Some(FontSizeRequest::Fixed(size)) => Some(size),
+                Some(FontSizeRequest::Auto) => annotation.auto_font_size(border.width),
+                None => None,
+            }
+            .unwrap_or(defaults.font_size),
             font_family: appearance
                 .map(|appearance| appearance.generic_font_family().into())
                 .unwrap_or(defaults.font_family),

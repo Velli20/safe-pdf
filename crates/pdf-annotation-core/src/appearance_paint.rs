@@ -292,7 +292,7 @@ mod tests {
             let mut overlay = AnnotationOverlay::new(
                 [std::slice::from_ref(&source)],
                 None,
-                Some(&form_appearance),
+                Some(form_appearance.as_ref()),
             )
             .unwrap();
             let appearances = overlay

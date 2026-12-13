@@ -89,7 +89,7 @@ impl AnnotationOverlay {
     pub fn new<'a>(
         pages: impl IntoIterator<Item = &'a [SourceAnnotation]>,
         optional_content: Option<&OptionalContentProperties>,
-        form_appearance: Option<&Arc<[u8]>>,
+        form_appearance: Option<&[u8]>,
     ) -> AnnotationLayerResult<Self> {
         let document = import::import(pages, form_appearance)?;
         let imported = document.engine.view().data().revision;

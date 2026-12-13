@@ -2040,6 +2040,9 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.9.1",
  "num-traits",
+ "pdf-content-stream",
+ "pdf-content-stream-operators",
+ "pdf-font",
  "pdf-graphics",
  "pdf-object-reader",
  "pdf-optional-content",
