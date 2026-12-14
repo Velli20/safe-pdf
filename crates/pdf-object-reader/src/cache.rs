@@ -133,28 +133,30 @@ impl TypedObjectCache {
         &self,
         object_id: ObjectId,
     ) -> ReadResult<Reservation<T>> {
+        let key = TypedKey {
+            object_id,
+            output_type: TypeId::of::<T>(),
+        };
+        // Most requests find an entry, so they share the read lock; only a miss takes the
+        // write lock, and checks again under it in case another reader reserved meanwhile.
+        let entries = self
+            .entries
+            .read()
+            .map_err(|_| ObjectReadError::TypedCache {
+                operation: "lookup",
+            })?;
+        if let Some(entry) = entries.get(&key) {
+            return key.existing(entry);
+        }
+        drop(entries);
         let mut entries = self
             .entries
             .write()
             .map_err(|_| ObjectReadError::TypedCache {
                 operation: "reserve",
             })?;
-        let key = TypedKey {
-            object_id,
-            output_type: TypeId::of::<T>(),
-        };
         if let Some(entry) = entries.get(&key) {
-            let entry = Arc::clone(entry).downcast::<TypedEntry<T>>().map_err(|_| {
-                ObjectReadError::TypedCache {
-                    operation: "downcast",
-                }
-            })?;
-            // Surface a stored failure, while leaving pending entries nonblocking.
-            entry.value()?;
-            return Ok(Reservation::Existing(ObjectHandle::indirect(
-                object_id,
-                Arc::downgrade(&entry),
-            )));
+            return key.existing(entry);
         }
         let entry = Arc::new(TypedEntry {
             object_id,
@@ -162,6 +164,27 @@ impl TypedObjectCache {
         });
         entries.insert(key, Arc::<TypedEntry<T>>::clone(&entry));
         Ok(Reservation::Vacant(TypedReservation { entry }))
+    }
+}
+
+impl TypedKey {
+    /// Hands out this key's occupied entry: its failure, or a handle to its value, pending
+    /// or ready.
+    fn existing<T: Send + Sync + 'static>(
+        &self,
+        entry: &Arc<dyn Any + Send + Sync>,
+    ) -> ReadResult<Reservation<T>> {
+        let entry = Arc::clone(entry).downcast::<TypedEntry<T>>().map_err(|_| {
+            ObjectReadError::TypedCache {
+                operation: "downcast",
+            }
+        })?;
+        // Surface a stored failure, while leaving pending entries nonblocking.
+        entry.value()?;
+        Ok(Reservation::Existing(ObjectHandle::indirect(
+            self.object_id,
+            Arc::downgrade(&entry),
+        )))
     }
 }
 

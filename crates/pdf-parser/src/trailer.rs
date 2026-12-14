@@ -1,6 +1,7 @@
 use crate::{error::ParserError, parser::PdfParser};
 use pdf_object_reader::{
-    object_error::ObjectError, object_variant::ObjectVariant, trailer::Trailer,
+    object_error::ObjectError, object_kind::ObjectKind, object_variant::ObjectVariant,
+    trailer::Trailer,
 };
 
 impl PdfParser<'_> {
@@ -22,7 +23,13 @@ impl PdfParser<'_> {
 
         let dictionary = match dictionary {
             ObjectVariant::Dictionary(value) => value,
-            other => return Err(ObjectError::TypeMismatch("Dictionary", other.name()).into()),
+            other => {
+                return Err(ObjectError::TypeMismatch {
+                    expected: ObjectKind::Dictionary,
+                    actual: other.kind(),
+                }
+                .into());
+            }
         };
 
         // A trailer located via /Prev may be followed by later body content or another xref

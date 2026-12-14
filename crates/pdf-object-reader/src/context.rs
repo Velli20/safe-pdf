@@ -11,11 +11,10 @@ use crate::object_id::ObjectId;
 use crate::object_kind::ObjectKind;
 use crate::object_variant::ObjectVariant;
 use crate::pdf_name::PdfName;
-use crate::pdf_object::PdfObject;
-use crate::reader::ObjectAccess;
+use crate::reader::{ActiveRead, ObjectAccess};
+use crate::resolved_object::ResolvedObject;
 use crate::{dictionary::Dictionary, stream::StreamObject};
 use pdf_graphics::interval::Interval;
-use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 /// The single argument passed to a typed decoder.
@@ -27,7 +26,7 @@ pub struct ObjectContext<'read, A: ObjectAccess + ?Sized> {
     object: &'read ObjectVariant,
     /// The reference this object was requested through, when it was reached by one, with
     /// the cycle key of the decoder reading it.
-    reference: Option<(ObjectId, TypeId)>,
+    reference: Option<ActiveRead>,
     access: &'read mut A,
 }
 
@@ -49,7 +48,7 @@ impl<'read, A: ObjectAccess + ?Sized> ObjectContext<'read, A> {
     /// requested id and the cycle key of the decoder reading it.
     pub(crate) fn referenced(
         object: &'read ObjectVariant,
-        reference: (ObjectId, TypeId),
+        reference: ActiveRead,
         access: &'read mut A,
     ) -> Self {
         Self {
@@ -70,7 +69,9 @@ impl<'read, A: ObjectAccess + ?Sized> ObjectContext<'read, A> {
         T: FromPdfObject + Send + Sync + 'static,
     {
         match self.reference {
-            Some((id, key)) => self.access.read_shared_reached(id, key),
+            Some(reference) => self
+                .access
+                .read_shared_reached(reference.object_id, reference.cycle_key),
             None => self.access.read_shared(self.object),
         }
     }
@@ -108,10 +109,14 @@ impl<'read, A: ObjectAccess + ?Sized> ObjectContext<'read, A> {
     /// Each indirect object is decoded once, so a repeated or cyclic link is skipped, as
     /// are null links. The walk is iterative, so its length is not limited by decode depth.
     pub fn linked<T: FromPdfObject>(self, key: &[u8]) -> ReadResult<Vec<T>> {
-        self.object.dictionary()?;
-        let mut visited: HashSet<ObjectId> = self.reference.iter().map(|(id, _)| *id).collect();
-        let mut pending = vec![self.object.clone()];
-        let mut nodes = Vec::new();
+        let root = self.object.dictionary()?;
+        let mut visited: HashSet<ObjectId> = self
+            .reference
+            .iter()
+            .map(|reference| reference.object_id)
+            .collect();
+        let mut nodes = vec![self.access.read(self.object)?];
+        let mut pending: Vec<ObjectVariant> = root.get(key).cloned().into_iter().collect();
         while let Some(link) = pending.pop() {
             if let ObjectVariant::Reference(id) = link
                 && !visited.insert(id)
@@ -232,21 +237,30 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
         }
     }
 
+    /// Runs `read` on the entry `key` names, annotating a failure with the key. A missing
+    /// key yields `None`.
+    #[inline]
+    fn entry<R>(
+        &mut self,
+        key: &[u8],
+        read: impl FnOnce(&mut A, &'read ObjectVariant) -> ReadResult<R>,
+    ) -> Option<ReadResult<R>> {
+        let object = self.dictionary.get(key)?;
+        Some(
+            read(&mut *self.access, object).map_err(|source| ObjectReadError::At {
+                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
+                source: Box::new(source),
+            }),
+        )
+    }
+
     /// Resolves an entry's reference chain without entering its eager decoding scope.
     ///
     /// For an entry that may refer back to an object being decoded, whose eager read would
     /// reenter an object still being decoded.
-    pub fn resolve_entry(&mut self, key: &[u8]) -> ReadResult<Option<PdfObject>> {
-        let Some(object) = self.dictionary.get(key) else {
-            return Ok(None);
-        };
-        self.access
-            .resolve(object)
-            .map(Some)
-            .map_err(|source| ObjectReadError::At {
-                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-                source: Box::new(source),
-            })
+    pub fn resolve_entry(&mut self, key: &[u8]) -> ReadResult<Option<ResolvedObject<'read>>> {
+        self.entry(key, |access, object| access.resolve(object))
+            .transpose()
     }
 
     /// Reads a required entry and annotates failures with its byte-oriented key.
@@ -264,28 +278,12 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
     /// Reads an entry that is present, whatever its value (null included), keeping any
     /// decoding error annotated with its key. A missing key yields `None`.
     pub fn present<T: FromPdfObject>(&mut self, key: &[u8]) -> Option<ReadResult<T>> {
-        let object = self.dictionary.get(key)?;
-        Some(
-            self.access
-                .read(object)
-                .map_err(|source| ObjectReadError::At {
-                    location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-                    source: Box::new(source),
-                }),
-        )
+        self.entry(key, |access, object| access.read(object))
     }
 
     /// Reads an optional entry, resolving references before testing for null.
     pub fn optional<T: FromPdfObject>(&mut self, key: &[u8]) -> ReadResult<Option<T>> {
-        let Some(object) = self.dictionary.get(key) else {
-            return Ok(None);
-        };
-        self.access
-            .read(object)
-            .map_err(|source| ObjectReadError::At {
-                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-                source: Box::new(source),
-            })
+        self.present(key).unwrap_or(Ok(None))
     }
 
     /// Reads an optional entry linking to an ancestor whose entries are inherited, such as a
@@ -294,16 +292,11 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
     /// A link back to an object still being decoded as `T` ends the chain and reads as
     /// absent rather than failing as a cycle. Otherwise this behaves as [`Self::optional`].
     pub fn inherited<T: FromPdfObject>(&mut self, key: &[u8]) -> ReadResult<Option<T>> {
-        let Some(object) = self.dictionary.get(key) else {
-            return Ok(None);
-        };
-        self.access
-            .read_ancestor::<Option<T>>(object)
-            .map(Option::flatten)
-            .map_err(|source| ObjectReadError::At {
-                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-                source: Box::new(source),
-            })
+        self.entry(key, |access, object| {
+            access.read_ancestor::<Option<T>>(object)
+        })
+        .unwrap_or(Ok(None))
+        .map(Option::flatten)
     }
 
     /// Reads an optional entry whose malformed value is treated as absent, for best-effort hints.
@@ -322,10 +315,10 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
         key: &[u8],
         mut convert: impl FnMut(T) -> ReadResult<R>,
     ) -> ReadResult<HashMap<PdfName, R>> {
-        let entries = self.with_optional_dictionary(key, |context, dictionary| {
+        let entries = self.with_optional_dictionary(key, |access, dictionary| {
             let mut entries = HashMap::with_capacity(dictionary.len());
             for (name, value) in dictionary.iter() {
-                if let Some(entry) = context.access.read::<Option<T>>(value)? {
+                if let Some(entry) = access.read::<Option<T>>(value)? {
                     entries.insert(PdfName::from_bytes(name), convert(entry)?);
                 }
             }
@@ -342,11 +335,11 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
         &mut self,
         key: &[u8],
     ) -> ReadResult<HashMap<PdfName, T>> {
-        let entries = self.with_optional_dictionary(key, |context, dictionary| {
+        let entries = self.with_optional_dictionary(key, |access, dictionary| {
             Ok(dictionary
                 .iter()
                 .filter_map(|(name, value)| {
-                    Some((PdfName::from_bytes(name), context.access.read(value).ok()?))
+                    Some((PdfName::from_bytes(name), access.read(value).ok()?))
                 })
                 .collect())
         })?;
@@ -354,26 +347,23 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
     }
 
     /// Runs `visit` on an optional sub-dictionary, borrowed from its resolved object rather
-    /// than copied. A missing or null entry yields `None`.
+    /// than copied. A missing or null entry yields `None`; a failure is annotated with `key`.
     fn with_optional_dictionary<R>(
         &mut self,
         key: &[u8],
-        visit: impl FnOnce(&mut Self, &Dictionary) -> ReadResult<R>,
+        visit: impl FnOnce(&mut A, &Dictionary) -> ReadResult<R>,
     ) -> ReadResult<Option<R>> {
-        let Some(object) = self.resolve_entry(key)? else {
-            return Ok(None);
-        };
-        match object.value() {
-            ObjectVariant::Null => Ok(None),
-            ObjectVariant::Dictionary(dictionary) => visit(self, dictionary).map(Some),
-            other => Err(ObjectReadError::At {
-                location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-                source: Box::new(ObjectReadError::TypeMismatch {
+        self.entry(key, |access, object| {
+            match access.resolve(object)?.value() {
+                ObjectVariant::Null => Ok(None),
+                ObjectVariant::Dictionary(dictionary) => visit(access, dictionary).map(Some),
+                other => Err(ObjectReadError::TypeMismatch {
                     expected: ObjectKind::Dictionary,
                     actual: other.kind(),
                 }),
-            }),
-        }
+            }
+        })
+        .unwrap_or(Ok(None))
     }
 
     /// Reads an entry holding one value or an array of values, as a list.
@@ -381,46 +371,36 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
     /// A missing or null entry yields an empty list, and null array members, such as
     /// references to missing objects, are skipped.
     pub fn optional_list<T: FromPdfObject>(&mut self, key: &[u8]) -> ReadResult<Vec<T>> {
-        let Some(object) = self.dictionary.get(key) else {
-            return Ok(Vec::new());
-        };
-        let resolved = self.access.resolve(object);
-        let result = resolved.and_then(|resolved| match resolved.value() {
-            ObjectVariant::Array(array) => array
-                .iter()
-                .filter_map(|member| self.access.read::<Option<T>>(member).transpose())
-                .collect(),
-            ObjectVariant::Null => Ok(Vec::new()),
-            _ => Ok(vec![self.access.read(object)?]),
-        });
-        result.map_err(|source| ObjectReadError::At {
-            location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-            source: Box::new(source),
+        self.entry(key, |access, object| {
+            match access.resolve(object)?.value() {
+                ObjectVariant::Array(array) => array
+                    .iter()
+                    .filter_map(|member| access.read::<Option<T>>(member).transpose())
+                    .collect(),
+                ObjectVariant::Null => Ok(Vec::new()),
+                _ => Ok(vec![access.read(object)?]),
+            }
         })
+        .unwrap_or(Ok(Vec::new()))
     }
 
     /// Reads an optional flat `[min0 max0 min1 max1 ...]` array as one interval per pair.
     ///
     /// A missing or null entry is absent, and a trailing unpaired value is ignored.
     pub fn optional_intervals(&mut self, key: &[u8]) -> ReadResult<Option<Vec<Interval>>> {
-        let Some(object) = self.dictionary.get(key) else {
-            return Ok(None);
-        };
-        let resolved = self.access.resolve(object);
-        let result = resolved.and_then(|resolved| match resolved.value() {
-            ObjectVariant::Array(array) => ArrayContext::new(array, &mut *self.access)
-                .read_intervals()
-                .map(Some),
-            ObjectVariant::Null => Ok(None),
-            value => Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::Array,
-                actual: value.kind(),
-            }),
-        });
-        result.map_err(|source| ObjectReadError::At {
-            location: ReadLocation::DictionaryKey(PdfName::from_bytes(key)),
-            source: Box::new(source),
+        self.entry(key, |access, object| {
+            match access.resolve(object)?.value() {
+                ObjectVariant::Array(array) => {
+                    ArrayContext::new(array, access).read_intervals().map(Some)
+                }
+                ObjectVariant::Null => Ok(None),
+                value => Err(ObjectReadError::TypeMismatch {
+                    expected: ObjectKind::Array,
+                    actual: value.kind(),
+                }),
+            }
         })
+        .unwrap_or(Ok(None))
     }
 
     /// Reads a required flat `[min0 max0 min1 max1 ...]` array as one interval per pair.
@@ -468,51 +448,49 @@ impl<'read, A: ObjectAccess + ?Sized> ArrayContext<'read, A> {
         }
     }
 
+    /// Runs `read` on the element at `index`, annotating a failure with the index. An index
+    /// past the end yields `None`.
+    #[inline]
+    fn element<R>(
+        &mut self,
+        index: usize,
+        read: impl FnOnce(&mut A, &'read ObjectVariant) -> ReadResult<R>,
+    ) -> Option<ReadResult<R>> {
+        let object = self.array.get(index)?;
+        Some(
+            read(&mut *self.access, object).map_err(|source| ObjectReadError::At {
+                location: ReadLocation::ArrayIndex(index),
+                source: Box::new(source),
+            }),
+        )
+    }
+
     /// Reads an element, reporting an out-of-bounds error for an invalid index.
     #[inline]
     pub fn at<T: FromPdfObject>(&mut self, index: usize) -> ReadResult<T> {
-        let Some(object) = self.array.get(index) else {
-            return Err(ObjectReadError::At {
-                location: ReadLocation::ArrayIndex(index),
-                source: Box::new(ObjectReadError::ArrayIndexOutOfBounds {
-                    index,
-                    length: self.array.len(),
-                }),
-            });
-        };
-        self.access
-            .read(object)
-            .map_err(|source| ObjectReadError::At {
-                location: ReadLocation::ArrayIndex(index),
-                source: Box::new(source),
+        self.element(index, |access, object| access.read(object))
+            .unwrap_or_else(|| {
+                Err(ObjectReadError::At {
+                    location: ReadLocation::ArrayIndex(index),
+                    source: Box::new(ObjectReadError::ArrayIndexOutOfBounds {
+                        index,
+                        length: self.array.len(),
+                    }),
+                })
             })
     }
 
     /// Reads an optional element: an index past the end or a value resolving to null is absent.
     pub fn optional_at<T: FromPdfObject>(&mut self, index: usize) -> ReadResult<Option<T>> {
-        let Some(object) = self.array.get(index) else {
-            return Ok(None);
-        };
-        self.access
-            .read(object)
-            .map_err(|source| ObjectReadError::At {
-                location: ReadLocation::ArrayIndex(index),
-                source: Box::new(source),
-            })
+        self.element(index, |access, object| access.read(object))
+            .unwrap_or(Ok(None))
     }
 
     /// Eagerly decodes every element in source order, stopping at the first error.
     pub fn read_all<T: FromPdfObject>(&mut self) -> ReadResult<Vec<T>> {
         let mut values = Vec::with_capacity(self.array.len());
-        for (index, object) in self.array.iter().enumerate() {
-            values.push(
-                self.access
-                    .read(object)
-                    .map_err(|source| ObjectReadError::At {
-                        location: ReadLocation::ArrayIndex(index),
-                        source: Box::new(source),
-                    })?,
-            );
+        for index in 0..self.array.len() {
+            values.push(self.at(index)?);
         }
         Ok(values)
     }
@@ -531,22 +509,19 @@ impl<'read, A: ObjectAccess + ?Sized> ArrayContext<'read, A> {
     /// for producers that inline a nested array into its parent.
     pub fn read_flattened_from<T: FromPdfObject>(&mut self, start: usize) -> ReadResult<Vec<T>> {
         let mut values = Vec::new();
-        for (index, object) in self.array.iter().enumerate().skip(start) {
-            let result = self.access.resolve(object).and_then(|resolved| {
-                match resolved.value() {
+        for index in start..self.array.len() {
+            self.element(index, |access, object| {
+                match access.resolve(object)?.value() {
                     ObjectVariant::Array(nested) => {
                         for member in nested.iter() {
-                            values.push(self.access.read(member)?);
+                            values.push(access.read(member)?);
                         }
                     }
-                    _ => values.push(self.access.read(object)?),
+                    _ => values.push(access.read(object)?),
                 }
                 Ok(())
-            });
-            result.map_err(|source| ObjectReadError::At {
-                location: ReadLocation::ArrayIndex(index),
-                source: Box::new(source),
-            })?;
+            })
+            .transpose()?;
         }
         Ok(values)
     }
@@ -583,23 +558,17 @@ impl<'read, A: ObjectAccess + ?Sized> ArrayContext<'read, A> {
         &mut self,
         start: usize,
     ) -> ReadResult<[T; N]> {
-        let objects = self
-            .array
-            .get(start..)
-            .and_then(|rest| rest.get(..N))
-            .ok_or_else(|| crate::object_error::ObjectError::InvalidArrayLength {
-                expected: start.saturating_add(N),
+        let end = start.saturating_add(N);
+        if self.array.len() < end {
+            return Err(crate::object_error::ObjectError::InvalidArrayLength {
+                expected: end,
                 found: self.array.len(),
-            })?;
+            }
+            .into());
+        }
         let mut values = std::array::from_fn(|_| T::default());
-        for (index, (value, object)) in (start..).zip(values.iter_mut().zip(objects)) {
-            *value = self
-                .access
-                .read(object)
-                .map_err(|source| ObjectReadError::At {
-                    location: ReadLocation::ArrayIndex(index),
-                    source: Box::new(source),
-                })?;
+        for (index, value) in (start..).zip(values.iter_mut()) {
+            *value = self.at(index)?;
         }
         Ok(values)
     }
@@ -640,10 +609,10 @@ macro_rules! context_access {
             }
 
             /// Resolves a raw child without entering its eager decoding scope.
-            pub fn resolve(
+            pub fn resolve<'object>(
                 &mut self,
-                object: &ObjectVariant,
-            ) -> ReadResult<crate::pdf_object::PdfObject> {
+                object: &'object ObjectVariant,
+            ) -> ReadResult<ResolvedObject<'object>> {
                 self.access.resolve(object)
             }
 

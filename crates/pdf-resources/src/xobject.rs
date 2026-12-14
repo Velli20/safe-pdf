@@ -25,8 +25,9 @@ impl FromPdfObject for XObjectSubtype {
         match subtype.as_ref() {
             b"Form" => Ok(Self::Form),
             b"Image" => Ok(Self::Image),
-            other => Err(ObjectReadError::UnsupportedXObjectSubtype {
-                subtype: String::from_utf8_lossy(other).into_owned(),
+            other => Err(ObjectReadError::Decode {
+                target: "XObject",
+                source: format!("unsupported /Subtype '{}'", String::from_utf8_lossy(other)).into(),
             }),
         }
     }

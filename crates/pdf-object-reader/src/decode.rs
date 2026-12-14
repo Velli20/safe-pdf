@@ -76,6 +76,7 @@ pub trait FromPdfObject: Sized + 'static {
 macro_rules! value_decoder {
     ($type:ty, $variant:ident, $kind:ident) => {
         impl FromPdfObject for $type {
+            #[inline]
             fn from_pdf_object(
                 context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
             ) -> ReadResult<Self> {
@@ -93,6 +94,9 @@ macro_rules! value_decoder {
 
 value_decoder!(Dictionary, Dictionary, Dictionary);
 value_decoder!(StreamObject, Stream, Stream);
+value_decoder!(PdfString, String, String);
+value_decoder!(PdfArray, Array, Array);
+value_decoder!(bool, Boolean, Boolean);
 
 impl FromPdfObject for () {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
@@ -157,31 +161,6 @@ impl<T: FromPdfObject> FromPdfObject for Vec<T> {
     }
 }
 
-impl FromPdfObject for PdfString {
-    #[inline]
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object() {
-            ObjectVariant::String(value) => Ok(value.clone()),
-            _ => Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::String,
-                actual: context.object().kind(),
-            }),
-        }
-    }
-}
-
-impl FromPdfObject for PdfArray {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object() {
-            ObjectVariant::Array(value) => Ok(value.clone()),
-            _ => Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::Array,
-                actual: context.object().kind(),
-            }),
-        }
-    }
-}
-
 macro_rules! number_decoder {
     ($($type:ty),+ $(,)?) => {
         $(
@@ -196,7 +175,10 @@ macro_rules! number_decoder {
                         ObjectVariant::Integer(value) => Self::from_i64(*value),
                         ObjectVariant::Real(value) => Self::from_f64(*value),
                         other => {
-                            return Err(ObjectError::TypeMismatch("Number", other.name()).into());
+                            return Err(ObjectReadError::TypeMismatch {
+                                expected: ObjectKind::Real,
+                                actual: other.kind(),
+                            });
                         }
                     };
                     Ok(value.ok_or(ObjectError::NumberConversionError)?)
@@ -232,18 +214,6 @@ enumerated_number_decoder!(
     LineJoin => "a line join style (0 miter, 1 round, 2 bevel)",
     TextRenderingMode => "a text rendering mode (0 to 7)",
 );
-
-impl FromPdfObject for bool {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object() {
-            ObjectVariant::Boolean(value) => Ok(*value),
-            _ => Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::Boolean,
-                actual: context.object().kind(),
-            }),
-        }
-    }
-}
 
 /// Reads the first N elements, validating length before decoding any child.
 ///
@@ -379,7 +349,10 @@ impl FromPdfObject for PdfName {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         match context.object() {
             ObjectVariant::String(value) => Ok(Self::from(value.bytes.clone())),
-            other => Err(ObjectError::TypeMismatch("Name", other.name()).into()),
+            other => Err(ObjectReadError::TypeMismatch {
+                expected: ObjectKind::Name,
+                actual: other.kind(),
+            }),
         }
     }
 }
@@ -391,7 +364,10 @@ impl FromPdfObject for InlineBytes {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         match context.object() {
             ObjectVariant::String(value) => Ok(value.bytes.clone()),
-            other => Err(ObjectError::TypeMismatch("Bytes", other.name()).into()),
+            other => Err(ObjectReadError::TypeMismatch {
+                expected: ObjectKind::String,
+                actual: other.kind(),
+            }),
         }
     }
 }
@@ -405,7 +381,10 @@ impl FromPdfObject for std::sync::Arc<[u8]> {
         match context.object() {
             ObjectVariant::String(value) => Ok(value.bytes.to_shared()),
             ObjectVariant::Stream(stream) => Ok(Self::from(stream.raw_data())),
-            other => Err(ObjectError::TypeMismatch("Bytes", other.name()).into()),
+            other => Err(ObjectReadError::TypeMismatch {
+                expected: ObjectKind::String,
+                actual: other.kind(),
+            }),
         }
     }
 }

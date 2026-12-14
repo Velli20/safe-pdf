@@ -140,8 +140,8 @@ impl FromPdfObject for WidgetFieldValue {
             other => Err(SourceDecodeError::InvalidEntry {
                 entry: b"V",
                 reason: format!(
-                    "expected string, name, dictionary, array, or null field value, found {}",
-                    other.name()
+                    "expected string, name, dictionary, array, or null field value, found {:?}",
+                    other.kind()
                 ),
             }
             .into()),
