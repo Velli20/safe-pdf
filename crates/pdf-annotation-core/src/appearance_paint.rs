@@ -12,8 +12,9 @@ use crate::{
     widget_control::PaintedState,
 };
 use pdf_graphics::rect::Rect;
-use pdf_object_reader::pdf_object::PdfObject;
+use pdf_object_reader::LazyHandle;
 use pdf_optional_content::OptionalContentState;
+use pdf_resources::form::FormXObject;
 
 /// The `/Off` appearance state of an unselected button.
 const OFF_STATE: &[u8] = b"Off";
@@ -31,8 +32,8 @@ pub struct PresentationState {
 /// One annotation's appearance stream, selected by its live state and placed at its rectangle.
 #[derive(Clone, Debug)]
 pub struct PaintedAppearance {
-    /// The appearance stream drawn: `/AP /D` while pressed when it has the state, else `/N`.
-    pub stream: PdfObject,
+    /// The appearance form drawn: `/AP /D` while pressed when it has the state, else `/N`.
+    pub stream: LazyHandle<FormXObject>,
     /// The annotation rectangle in PDF page user space.
     pub rect: Rect,
     /// The live value of a text-entry widget, drawn in place of the value inside the
@@ -227,7 +228,7 @@ impl SourceAnnotation {
 impl AppearanceStreams {
     /// The stream drawn for `state`: the single stream whatever the state, or the
     /// stream named `state`.
-    pub(crate) fn stream(&self, state: Option<&[u8]>) -> Option<&PdfObject> {
+    pub(crate) fn stream(&self, state: Option<&[u8]>) -> Option<&LazyHandle<FormXObject>> {
         match self {
             Self::Stream(stream) => Some(stream),
             Self::States(states) => {
@@ -252,14 +253,34 @@ mod tests {
             SquareAnnotation, TextAnnotation,
         },
     };
+    use pdf_content_stream::ContentStream;
+    use pdf_graphics::transform::Transform;
     use pdf_graphics::{
         AlphaConstant, point::Point, rect::Rect, size::Size, viewport::PageViewport,
     };
     use pdf_object_reader::{
-        Dictionary, EmptySource, ObjectReader, StreamObject, object_variant::ObjectVariant,
-        pdf_array::PdfArray, pdf_object::PdfObject, pdf_string::PdfString, string_kind::StringKind,
+        Dictionary, EmptySource, LazyHandle, ObjectReader, StreamObject,
+        object_variant::ObjectVariant, pdf_array::PdfArray, pdf_string::PdfString,
+        string_kind::StringKind,
     };
+    use pdf_resources::form::FormXObject;
     use std::sync::Arc;
+
+    /// The source's single `/N` appearance.
+    fn normal_appearance(source: &SourceAnnotation) -> Option<&LazyHandle<FormXObject>> {
+        source.appearance.as_ref()?.normal.as_ref()?.stream(None)
+    }
+
+    /// An `/N` appearance drawing nothing.
+    fn blank_appearance() -> AppearanceStreams {
+        AppearanceStreams::Stream(LazyHandle::from(FormXObject {
+            bbox: None,
+            matrix: Transform::identity(),
+            resources: None,
+            content_stream: ContentStream::default(),
+            group: None,
+        }))
+    }
 
     #[test]
     fn text_widget_draws_its_appearance_as_is_until_its_value_is_edited() {
@@ -301,10 +322,7 @@ mod tests {
             let painted = appearances.first().unwrap();
             assert_eq!(appearances.len(), 1, "/Ff {flags}");
             assert_eq!(Some(painted.rect), source.rect);
-            assert_eq!(
-                painted.stream.value(),
-                &ObjectVariant::Stream(appearance.clone())
-            );
+            assert_eq!(Some(&painted.stream), normal_appearance(&source));
             assert!(painted.text.is_none(), "/Ff {flags}");
             if flags == 4096 {
                 // An edited value is laid out in the form's `/DA` font instead.
@@ -400,10 +418,7 @@ mod tests {
                 .unwrap();
             let painted = appearances.first().unwrap();
             assert_eq!(appearances.len(), 1);
-            assert_eq!(
-                painted.stream.value(),
-                &ObjectVariant::Stream(appearance.clone())
-            );
+            assert_eq!(Some(&painted.stream), normal_appearance(&source));
             assert!(painted.text.is_none());
             if options.is_empty() {
                 continue;
@@ -487,8 +502,8 @@ mod tests {
             .unwrap();
         assert_eq!(appearances.len(), 1);
         assert_eq!(
-            appearances.first().unwrap().stream.value(),
-            &ObjectVariant::Stream(appearance)
+            Some(&appearances.first().unwrap().stream),
+            normal_appearance(&source)
         );
     }
 
@@ -545,8 +560,8 @@ mod tests {
             .unwrap();
         assert_eq!(appearances.len(), 1);
         assert_eq!(
-            appearances.first().unwrap().stream.value(),
-            &ObjectVariant::Stream(appearance)
+            Some(&appearances.first().unwrap().stream),
+            normal_appearance(&source)
         );
     }
 
@@ -591,7 +606,7 @@ mod tests {
         let painted = appearances.first().unwrap();
         assert_eq!(appearances.len(), 1);
         assert_eq!(Some(painted.rect), source.rect);
-        assert_eq!(painted.stream.value(), &ObjectVariant::Stream(appearance));
+        assert_eq!(Some(&painted.stream), normal_appearance(&source));
     }
 
     #[test]
@@ -611,9 +626,7 @@ mod tests {
             name: None,
             flags: None,
             appearance: Some(AppearanceDictionary {
-                normal: Some(AppearanceStreams::Stream(PdfObject::new(
-                    ObjectVariant::Null,
-                ))),
+                normal: Some(blank_appearance()),
                 down: None,
             }),
             appearance_state: None,
@@ -683,9 +696,7 @@ mod tests {
             name: None,
             flags: None,
             appearance: Some(AppearanceDictionary {
-                normal: Some(AppearanceStreams::Stream(PdfObject::new(
-                    ObjectVariant::Null,
-                ))),
+                normal: Some(blank_appearance()),
                 down: None,
             }),
             appearance_state: None,

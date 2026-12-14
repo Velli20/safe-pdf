@@ -147,6 +147,8 @@ pub mod error;
 pub mod handle;
 /// Immutable byte sequences stored inline when short.
 pub mod inline_bytes;
+/// Typed object edges decoded on first use.
+pub mod lazy_handle;
 /// Indirect PDF object identifiers.
 pub mod object_id;
 /// Runtime classifications of PDF objects.
@@ -175,6 +177,7 @@ pub use context::{ArrayContext, DictionaryContext, ObjectContext, StreamContext}
 pub use decode::FromPdfObject;
 pub use error::{BoxedError, ObjectReadError, ReadLocation, ReadResult};
 pub use handle::ObjectHandle;
+pub use lazy_handle::LazyHandle;
 pub use reader::{ObjectAccess, ObjectReader, ReadLimits, ReadSession};
 pub use resolved_object::ResolvedObject;
 pub use source::{EmptySource, ObjectSource};

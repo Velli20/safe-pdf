@@ -117,10 +117,7 @@ impl FromPdfObject for SimpleFontSpec {
         });
         // An encoding dictionary without `/BaseEncoding` differs from the built-in encoding of
         // an embedded Type 1 or CFF program, and from StandardEncoding for any other font.
-        let built_in_base = matches!(
-            embedded_format,
-            Some(FontProgramFormat::Type1 | FontProgramFormat::Cff)
-        );
+        let built_in_base = embedded_format.is_some_and(FontProgramFormat::has_built_in_encoding);
         let encoding = SimpleEncoding::new(encoding, symbolic, built_in_base);
         let to_unicode = entries.lenient(b"ToUnicode").map(Arc::new);
         let explicit = context.decode()?;

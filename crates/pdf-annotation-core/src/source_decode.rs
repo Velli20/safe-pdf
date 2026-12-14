@@ -14,9 +14,10 @@ use crate::pdf_data::{
 use pdf_graphics::DashPattern;
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
-    pdf_object::PdfObject, stream::StreamObject,
+    FromPdfObject, LazyHandle, ObjectAccess, ObjectContext, ObjectReadError, ReadResult,
+    object_kind::ObjectKind, object_variant::ObjectVariant,
 };
+use pdf_resources::form::FormXObject;
 
 impl FromPdfObject for SourceAnnotation {
     fn from_pdf_object(
@@ -84,22 +85,39 @@ impl FromPdfObject for AppearanceDictionary {
 impl FromPdfObject for AppearanceStreams {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let ObjectVariant::Dictionary(_) = context.object() else {
-            let stream = context.decode::<StreamObject>()?;
-            return Ok(Self::Stream(PdfObject::new(ObjectVariant::Stream(stream))));
+            let AppearanceForm(form) = context.decode()?;
+            return Ok(Self::Stream(form));
         };
         let mut states = context.dictionary()?;
         Ok(Self::States(
             states
                 .keys()
                 .filter_map(|name| {
-                    let stream = states.lenient::<StreamObject>(name)?;
+                    let AppearanceForm(stream) = states.lenient(name)?;
                     Some(AppearanceState {
                         name: PdfName::from_bytes(name),
-                        stream: PdfObject::new(ObjectVariant::Stream(stream)),
+                        stream,
                     })
                 })
                 .collect(),
         ))
+    }
+}
+
+/// An appearance stream, kept as its form XObject to decode when it is drawn.
+///
+/// Only a stream is an appearance; any other object is a type mismatch.
+struct AppearanceForm(LazyHandle<FormXObject>);
+
+impl FromPdfObject for AppearanceForm {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        match context.object().kind() {
+            ObjectKind::Stream => context.lazy().map(Self),
+            actual => Err(ObjectReadError::TypeMismatch {
+                expected: ObjectKind::Stream,
+                actual,
+            }),
+        }
     }
 }
 
