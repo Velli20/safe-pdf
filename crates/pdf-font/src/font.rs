@@ -222,6 +222,13 @@ pub trait FontFace: Send + Sync {
         None
     }
 
+    /// Returns the form of `glyph` the face draws in upright vertical writing, when it has a
+    /// separate one: its `vert` substitution, which rotates or repositions punctuation, small
+    /// kana and similar glyphs for vertical lines.
+    fn vertical_glyph(&self, _glyph: GlyphId) -> Option<GlyphId> {
+        None
+    }
+
     /// Returns the glyph's horizontal advance in font design units when available.
     ///
     /// A glyph the face does not contain has no advance: `Ok(None)`, not an error. Errors

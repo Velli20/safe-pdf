@@ -24,6 +24,8 @@
 mod open_type;
 #[path = "type0_raw.rs"]
 mod raw;
+#[path = "type0_open_type_vertical.rs"]
+mod vertical;
 
 use std::sync::Arc;
 
