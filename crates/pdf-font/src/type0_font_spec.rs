@@ -91,8 +91,14 @@ pub struct CidToUnicode(CidToUnicodeSource);
 /// Backing table or collection for [`CidToUnicode`].
 #[derive(Clone)]
 enum CidToUnicodeSource {
-    /// Inverted predefined Unicode CMap of a CJK character collection.
-    Collection(&'static PredefinedCidToUnicode),
+    /// Inverted predefined Unicode CMaps of a CJK character collection.
+    Collection {
+        /// Inverted horizontal Unicode CMap, which answers first.
+        horizontal: &'static PredefinedCidToUnicode,
+        /// Inverted vertical Unicode CMap, which maps the collection's vertical-form CIDs to
+        /// the characters they are the upright forms of.
+        vertical: Option<&'static PredefinedCidToUnicode>,
+    },
     /// CIDs are glyph indices in the glyph order of a TrueType core font.
     ///
     /// A non-embedded Identity CIDFontType2 font naming Arial, Times New Roman, Courier New, or
@@ -106,16 +112,29 @@ enum CidToUnicodeSource {
 }
 
 impl CidToUnicode {
-    /// Wraps a predefined CJK collection's inverted Unicode map.
-    pub(crate) fn collection(map: &'static PredefinedCidToUnicode) -> Self {
-        Self(CidToUnicodeSource::Collection(map))
+    /// Wraps a predefined CJK collection's inverted horizontal Unicode map and, when the
+    /// collection has one, its inverted vertical map, consulted only for CIDs the horizontal
+    /// map leaves unmapped.
+    pub(crate) fn collection(
+        horizontal: &'static PredefinedCidToUnicode,
+        vertical: Option<&'static PredefinedCidToUnicode>,
+    ) -> Self {
+        Self(CidToUnicodeSource::Collection {
+            horizontal,
+            vertical,
+        })
     }
 
     /// Returns the Unicode value of `cid`, if known.
     #[must_use]
     pub fn get(&self, cid: Cid) -> Option<char> {
         match self.0 {
-            CidToUnicodeSource::Collection(map) => map.get(cid),
+            CidToUnicodeSource::Collection {
+                horizontal,
+                vertical,
+            } => horizontal
+                .get(cid)
+                .or_else(|| vertical.and_then(|map| map.get(cid))),
             CidToUnicodeSource::CoreFont(order) => order.unicode(usize::try_from(cid.0).ok()?),
             CidToUnicodeSource::CalibriGlyphOrder => unicode_for_glyph(u16::try_from(cid.0).ok()?),
         }

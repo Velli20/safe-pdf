@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pdf_cmap::{Cid, PdfCode};
+use pdf_cmap::{Cid, PdfCode, WritingMode};
 use pdf_font::glyph_name_to_unicode::glyph_name_to_unicode;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontFace, GlyphFallbackRequest, GlyphId};
@@ -66,6 +66,19 @@ impl ResolvedGlyph {
         !font.uses_substitute() && matches!(self.face, ResolvedFace::Primary)
     }
 
+    /// Replaces a glyph drawn from a substitute or fallback face with the face's vertical form
+    /// in vertical writing. A font program's own CIDs already select its vertical forms, so
+    /// its glyphs are kept.
+    fn into_writing_mode(mut self, font: &PdfFontHandle) -> Self {
+        if font.spec().writing_mode() == WritingMode::Vertical
+            && !self.is_from_font_program(font)
+            && let Some(vertical) = self.face(font).vertical_glyph(self.glyph_id)
+        {
+            self.glyph_id = vertical;
+        }
+        self
+    }
+
     /// Whether the glyph is drawn from the primary face and is not `.notdef`.
     pub(crate) fn is_primary_glyph(&self) -> bool {
         matches!(self.face, ResolvedFace::Primary) && self.glyph_id != GlyphId(0)
@@ -110,7 +123,8 @@ impl<'a> GlyphResolver<'a> {
     /// Explicit selectors and Unicode lookup are attempted on the primary face first. If no glyph
     /// is found, the first Unicode scalar drives per-glyph fallback; multi-scalar mappings still
     /// describe one PDF glyph and therefore do not request several faces. Missing Unicode or
-    /// exhausted fallback resolves to glyph zero (`.notdef`) on the primary face.
+    /// exhausted fallback resolves to glyph zero (`.notdef`) on the primary face. In vertical
+    /// writing a glyph not drawn from the font program takes its face's vertical form.
     #[inline]
     pub(crate) fn resolve(
         &mut self,
@@ -128,7 +142,8 @@ impl<'a> GlyphResolver<'a> {
                 Some(character) => self.fallback(character)?,
                 None => ResolvedGlyph::NOTDEF,
             },
-        };
+        }
+        .into_writing_mode(self.font);
         self.by_code.insert(decoded.source_code, resolved.clone());
         Ok(resolved)
     }

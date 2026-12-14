@@ -58,17 +58,44 @@ impl FromPdfObject for CidSystemInfo {
     }
 }
 
+/// Names of a character collection's predefined Unicode CMaps in both writing modes.
+struct UnicodeCMapNames {
+    /// The horizontal Unicode CMap.
+    horizontal: &'static [u8],
+    /// The vertical Unicode CMap, which maps characters to their vertical-form CIDs.
+    vertical: &'static [u8],
+}
+
 impl CidSystemInfo {
     /// Finds the collection-based Unicode fallback when the ordering is known.
+    ///
+    /// The horizontal Unicode CMap leaves the collection's vertical-form CIDs unmapped; the
+    /// vertical one maps them, so it fills those gaps.
     pub(crate) fn cid_to_unicode_map(&self) -> Option<CidToUnicode> {
-        let cmap_name: &[u8] = match self.ordering.as_ref() {
-            b"Japan1" => b"UniJIS-UCS2-HW-H",
-            b"GB1" => b"UniGB-UCS2-H",
-            b"CNS1" => b"UniCNS-UCS2-H",
-            b"Korea1" => b"UniKS-UCS2-H",
+        let names = match self.ordering.as_ref() {
+            b"Japan1" => UnicodeCMapNames {
+                horizontal: b"UniJIS-UCS2-HW-H",
+                vertical: b"UniJIS-UCS2-HW-V",
+            },
+            b"GB1" => UnicodeCMapNames {
+                horizontal: b"UniGB-UCS2-H",
+                vertical: b"UniGB-UCS2-V",
+            },
+            b"CNS1" => UnicodeCMapNames {
+                horizontal: b"UniCNS-UCS2-H",
+                vertical: b"UniCNS-UCS2-V",
+            },
+            b"Korea1" => UnicodeCMapNames {
+                horizontal: b"UniKS-UCS2-H",
+                vertical: b"UniKS-UCS2-V",
+            },
             _ => return None,
         };
-        let cmap = PredefinedCMap::from_name(cmap_name).ok()??;
-        Some(CidToUnicode::collection(cmap.cid_to_unicode()))
+        let horizontal = PredefinedCMap::from_name(names.horizontal).ok()??;
+        let vertical = PredefinedCMap::from_name(names.vertical).ok().flatten();
+        Some(CidToUnicode::collection(
+            horizontal.cid_to_unicode(),
+            vertical.as_ref().map(PredefinedCMap::cid_to_unicode),
+        ))
     }
 }

@@ -21,6 +21,7 @@ use crate::font::{
 };
 use crate::pdf_path_pen::PdfPathPen;
 
+use super::vertical::VerticalSubstitution;
 use crate::type0::{CidGlyphMap, Type0FaceData, validate_cid_cff};
 
 /// Physical format reported in errors from the OpenType implementation.
@@ -63,6 +64,15 @@ impl FontFace for OpenTypeType0FontFace {
         let program = self.program.borrow_dependent();
         let physical_glyph = program.font.charmap().map(character)?;
         program.glyphs.cid(physical_glyph)
+    }
+
+    /// Resolves the CID to its physical glyph, substitutes the face's `vert` form, and returns
+    /// that form's CID.
+    fn vertical_glyph(&self, glyph: GlyphId) -> Option<GlyphId> {
+        let program = self.program.borrow_dependent();
+        let vertical = program.vertical.as_ref()?;
+        let physical_glyph = program.glyphs.glyph_id(glyph)?;
+        program.glyphs.cid(vertical.substitute(physical_glyph)?)
     }
 
     /// Returns no name mapping because CID charsets contain numeric CIDs.
@@ -117,6 +127,8 @@ struct OpenTypeProgramRef<'a> {
     metrics: Option<FontMetrics>,
     /// Retained CFF charset with lazy CID/GID lookup caches.
     glyphs: CidGlyphMap<'a>,
+    /// The face's vertical alternates, when it has any.
+    vertical: Option<VerticalSubstitution<'a>>,
 }
 
 impl<'a> OpenTypeProgramRef<'a> {
@@ -132,6 +144,7 @@ impl<'a> OpenTypeProgramRef<'a> {
         Ok(Self {
             metrics: open_type_metrics(&font, &cff),
             glyphs: CidGlyphMap::new(&cff, FORMAT)?,
+            vertical: VerticalSubstitution::read(&font),
             font,
         })
     }
