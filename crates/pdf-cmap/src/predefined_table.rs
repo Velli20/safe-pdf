@@ -58,6 +58,8 @@ pub(crate) struct PredefinedCMapEntry {
     body: OnceLock<Option<CMapBody>>,
     /// CID-to-Unicode inversion of the chain rooted at this CMap, built on first use.
     pub(crate) cid_to_unicode: OnceLock<PredefinedCidToUnicode>,
+    /// CID-to-Unicode inversion of the chain's one-byte ASCII codes, built on first use.
+    pub(crate) ascii_to_unicode: OnceLock<PredefinedCidToUnicode>,
 }
 
 /// The decoded index of the embedded table.
@@ -137,6 +139,7 @@ impl TableReader {
             body_bytes: self.take(body_len)?,
             body: OnceLock::new(),
             cid_to_unicode: OnceLock::new(),
+            ascii_to_unicode: OnceLock::new(),
         })
     }
 

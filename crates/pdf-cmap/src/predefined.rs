@@ -95,11 +95,24 @@ impl PredefinedCMap {
     pub fn cid_to_unicode(&self) -> &'static PredefinedCidToUnicode {
         self.root
             .cid_to_unicode
-            .get_or_init(|| self.invert_to_unicode())
+            .get_or_init(|| self.invert(CMapBody::write_unicode))
     }
 
-    /// Inverts the chain into a CID-indexed table, letting the root override its fallbacks.
-    fn invert_to_unicode(&self) -> PredefinedCidToUnicode {
+    /// Returns the CID-to-Unicode table inverted from this CMap chain's printable one-byte
+    /// ASCII codes.
+    ///
+    /// A character collection's EUC or Big5 CMap maps those codes to its half-width Latin
+    /// CIDs, which its Unicode CMaps leave unmapped. The table is built the first time any
+    /// document asks for it and shared afterwards.
+    pub fn ascii_cid_to_unicode(&self) -> &'static PredefinedCidToUnicode {
+        self.root
+            .ascii_to_unicode
+            .get_or_init(|| self.invert(CMapBody::write_ascii))
+    }
+
+    /// Inverts the chain into a CID-indexed table with `write`, letting the root override its
+    /// fallbacks.
+    fn invert(&self, write: fn(&CMapBody, &mut [Option<char>])) -> PredefinedCidToUnicode {
         let len = self
             .maps
             .iter()
@@ -108,7 +121,7 @@ impl PredefinedCMap {
             .map_or(0, |cid| usize::from(cid).saturating_add(1));
         let mut chars = vec![None; len].into_boxed_slice();
         for map in self.maps.iter().rev() {
-            map.write_unicode(&mut chars);
+            write(map, &mut chars);
         }
         PredefinedCidToUnicode { chars }
     }

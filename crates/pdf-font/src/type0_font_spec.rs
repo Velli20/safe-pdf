@@ -98,6 +98,9 @@ enum CidToUnicodeSource {
         /// Inverted vertical Unicode CMap, which maps the collection's vertical-form CIDs to
         /// the characters they are the upright forms of.
         vertical: Option<&'static PredefinedCidToUnicode>,
+        /// Inverted one-byte ASCII codes of the collection's EUC or Big5 CMap, which map its
+        /// half-width Latin CIDs to their characters.
+        half_width_ascii: Option<&'static PredefinedCidToUnicode>,
     },
     /// CIDs are glyph indices in the glyph order of a TrueType core font.
     ///
@@ -113,15 +116,17 @@ enum CidToUnicodeSource {
 
 impl CidToUnicode {
     /// Wraps a predefined CJK collection's inverted horizontal Unicode map and, when the
-    /// collection has one, its inverted vertical map, consulted only for CIDs the horizontal
-    /// map leaves unmapped.
+    /// collection has them, its inverted vertical map and half-width ASCII map, consulted in
+    /// that order only for CIDs the maps before them leave unmapped.
     pub(crate) fn collection(
         horizontal: &'static PredefinedCidToUnicode,
         vertical: Option<&'static PredefinedCidToUnicode>,
+        half_width_ascii: Option<&'static PredefinedCidToUnicode>,
     ) -> Self {
         Self(CidToUnicodeSource::Collection {
             horizontal,
             vertical,
+            half_width_ascii,
         })
     }
 
@@ -132,9 +137,11 @@ impl CidToUnicode {
             CidToUnicodeSource::Collection {
                 horizontal,
                 vertical,
+                half_width_ascii,
             } => horizontal
                 .get(cid)
-                .or_else(|| vertical.and_then(|map| map.get(cid))),
+                .or_else(|| vertical.and_then(|map| map.get(cid)))
+                .or_else(|| half_width_ascii.and_then(|map| map.get(cid))),
             CidToUnicodeSource::CoreFont(order) => order.unicode(usize::try_from(cid.0).ok()?),
             CidToUnicodeSource::CalibriGlyphOrder => unicode_for_glyph(u16::try_from(cid.0).ok()?),
         }

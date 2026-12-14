@@ -64,38 +64,47 @@ struct UnicodeCMapNames {
     horizontal: &'static [u8],
     /// The vertical Unicode CMap, which maps characters to their vertical-form CIDs.
     vertical: &'static [u8],
+    /// The EUC or Big5 CMap whose one-byte ASCII codes select the half-width Latin CIDs.
+    ascii: &'static [u8],
 }
 
 impl CidSystemInfo {
     /// Finds the collection-based Unicode fallback when the ordering is known.
     ///
-    /// The horizontal Unicode CMap leaves the collection's vertical-form CIDs unmapped; the
-    /// vertical one maps them, so it fills those gaps.
+    /// The horizontal Unicode CMap leaves the collection's vertical-form and half-width Latin
+    /// CIDs unmapped; the vertical Unicode CMap and the one-byte codes of the EUC or Big5 CMap
+    /// fill those gaps.
     pub(crate) fn cid_to_unicode_map(&self) -> Option<CidToUnicode> {
         let names = match self.ordering.as_ref() {
             b"Japan1" => UnicodeCMapNames {
                 horizontal: b"UniJIS-UCS2-HW-H",
                 vertical: b"UniJIS-UCS2-HW-V",
+                ascii: b"EUC-H",
             },
             b"GB1" => UnicodeCMapNames {
                 horizontal: b"UniGB-UCS2-H",
                 vertical: b"UniGB-UCS2-V",
+                ascii: b"GB-EUC-H",
             },
             b"CNS1" => UnicodeCMapNames {
                 horizontal: b"UniCNS-UCS2-H",
                 vertical: b"UniCNS-UCS2-V",
+                ascii: b"ETen-B5-H",
             },
             b"Korea1" => UnicodeCMapNames {
                 horizontal: b"UniKS-UCS2-H",
                 vertical: b"UniKS-UCS2-V",
+                ascii: b"KSC-EUC-H",
             },
             _ => return None,
         };
         let horizontal = PredefinedCMap::from_name(names.horizontal).ok()??;
         let vertical = PredefinedCMap::from_name(names.vertical).ok().flatten();
+        let ascii = PredefinedCMap::from_name(names.ascii).ok().flatten();
         Some(CidToUnicode::collection(
             horizontal.cid_to_unicode(),
             vertical.as_ref().map(PredefinedCMap::cid_to_unicode),
+            ascii.as_ref().map(PredefinedCMap::ascii_cid_to_unicode),
         ))
     }
 }

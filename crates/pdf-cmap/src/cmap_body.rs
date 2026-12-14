@@ -108,17 +108,40 @@ impl CMapBody {
         range_cids.chain(char_cids).max()
     }
 
+    /// Every code-to-CID mapping: ranges expanded first, then single codes.
+    fn mappings(&self) -> impl Iterator<Item = CidChar> + '_ {
+        let range_mappings = self.cid_ranges.iter().flat_map(|range| {
+            (range.start..=range.end)
+                .zip(range.cid_start..=u16::MAX)
+                .map(|(code, cid)| CidChar { code, cid })
+        });
+        range_mappings.chain(self.cid_chars.iter().copied())
+    }
+
     /// Writes the inverse of each mapping into `chars`: ranges first, then single codes.
     pub(crate) fn write_unicode(&self, chars: &mut [Option<char>]) {
-        let range_pairs = self
-            .cid_ranges
-            .iter()
-            .flat_map(|range| (range.start..=range.end).zip(range.cid_start..=u16::MAX));
-        let char_pairs = self.cid_chars.iter().map(|entry| (entry.code, entry.cid));
-        for (code, cid) in range_pairs.chain(char_pairs) {
-            if let (Some(c), Some(slot)) = (char::from_u32(code), chars.get_mut(usize::from(cid))) {
-                *slot = Some(c);
-            }
+        self.mappings()
+            .for_each(|mapping| mapping.write_unicode(chars));
+    }
+
+    /// Writes the inverse of each printable one-byte ASCII mapping into `chars`.
+    ///
+    /// An EUC or Big5 CMap's one-byte codes are ASCII, so they name the characters of the
+    /// half-width CIDs they select; its multibyte codes are not Unicode and are skipped.
+    pub(crate) fn write_ascii(&self, chars: &mut [Option<char>]) {
+        self.mappings()
+            .filter(|mapping| (0x20..=0x7E).contains(&mapping.code))
+            .for_each(|mapping| mapping.write_unicode(chars));
+    }
+}
+
+impl CidChar {
+    /// Records the code as the Unicode value of its CID in `chars`.
+    fn write_unicode(self, chars: &mut [Option<char>]) {
+        if let Some(character) = char::from_u32(self.code)
+            && let Some(slot) = chars.get_mut(usize::from(self.cid))
+        {
+            *slot = Some(character);
         }
     }
 }
