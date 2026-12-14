@@ -83,7 +83,7 @@ impl<'read, A: ObjectAccess + ?Sized> ObjectContext<'read, A> {
     /// direct object is decoded now, as it is part of the object holding it.
     pub fn lazy<T: FromPdfObject>(self) -> ReadResult<LazyHandle<T>> {
         match self.reference {
-            Some((id, _)) => Ok(LazyHandle::indirect(id)),
+            Some(reference) => Ok(LazyHandle::indirect(reference.object_id)),
             None => self.decode::<T>().map(LazyHandle::from),
         }
     }
