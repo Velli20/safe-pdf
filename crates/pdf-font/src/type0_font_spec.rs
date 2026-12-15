@@ -148,8 +148,9 @@ impl CidToUnicode {
     }
 
     /// The known glyph order of the TrueType font `base_font` names: Calibri's or Arial Black's
-    /// own order, the standard Macintosh order for Century Gothic, or the order the core fonts
-    /// share for a core font that keeps it; the symbol fonts do not.
+    /// own order, the standard Macintosh order for Century Gothic, Verdana's or Tahoma's variant
+    /// of the order the core fonts share, or that order itself for a core font that keeps it; the
+    /// symbol fonts do not.
     fn glyph_order(base_font: &[u8]) -> Option<Self> {
         let unprefixed = base_font
             .rsplit(|byte| *byte == b'+')
@@ -178,6 +179,11 @@ impl CidToUnicode {
         if family == Some(b"CenturyGothic".as_slice()) {
             return Some(Self(CidToUnicodeSource::CoreFont(
                 CoreFontGlyphOrder::Macintosh,
+            )));
+        }
+        if family == Some(b"Verdana".as_slice()) {
+            return Some(Self(CidToUnicodeSource::CoreFont(
+                CoreFontGlyphOrder::Verdana,
             )));
         }
         if family == Some(b"Tahoma".as_slice()) {
@@ -431,6 +437,27 @@ mod tests {
         assert_eq!(map.get(Cid(40)), Some('E'));
         assert_eq!(map.get(Cid(54)), Some('S'));
         assert_eq!(map.get(Cid(258)), None);
+    }
+
+    #[test]
+    fn non_embedded_verdana_maps_cids_through_its_glyph_order() {
+        let descendant = Dictionary::from_entries([
+            (b"Subtype".as_slice(), name(b"CIDFontType2")),
+            (b"BaseFont".as_slice(), name(b"Verdana-Bold")),
+            (b"CIDToGIDMap".as_slice(), name(b"Identity")),
+        ]);
+        let spec = ObjectReader::new(EmptySource)
+            .read::<CidFontSpec>(&ObjectVariant::Dictionary(descendant))
+            .expect("the descendant should decode");
+        let map = spec
+            .cid_to_unicode
+            .expect("Verdana has a known glyph order");
+        assert_eq!(map.get(Cid(57)), Some('V'));
+        assert_eq!(map.get(Cid(285)), Some('\u{015A}'));
+        assert_eq!(map.get(Cid(312)), Some('\u{0132}'));
+        assert_eq!(map.get(Cid(488)), Some('\u{0410}'));
+        assert_eq!(map.get(Cid(571)), None);
+        assert_eq!(map.get(Cid(672)), None);
     }
 
     #[test]

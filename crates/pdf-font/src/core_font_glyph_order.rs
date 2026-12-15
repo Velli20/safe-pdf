@@ -7,7 +7,8 @@
 //! New share arrows, box drawing, more Latin Extended, Greek and Cyrillic, and Tahoma has an order
 //! of its own. Arial Black keeps only the first 258 glyphs of the shared order; of its own order
 //! after them, only a few indices are known. Century Gothic also starts with those 258 glyphs, and
-//! its order after them is not known.
+//! its order after them is not known. Verdana follows the shared order below index 312, and from
+//! there the order of Arial, Times New Roman and Courier New without its arrows and box drawing.
 
 use read_fonts::{ps::agl, tables::post::DEFAULT_GLYPH_NAMES};
 
@@ -22,6 +23,9 @@ pub(crate) enum CoreFontGlyphOrder {
     ArialBlack,
     /// The standard Macintosh order alone, for a font whose glyphs from index 258 on are not known.
     Macintosh,
+    /// Verdana's order, which follows the shared order below index 312 and the order Arial, Times
+    /// New Roman and Courier New share from there to index 570, without its arrows and box drawing.
+    Verdana,
 }
 
 impl CoreFontGlyphOrder {
@@ -42,6 +46,15 @@ impl CoreFontGlyphOrder {
                 .iter()
                 .find_map(|run| run.character(index)),
             Self::Macintosh => None,
+            Self::Verdana if index < VERDANA_EXTENDED_START => SHARED_GLYPH_RUNS
+                .iter()
+                .find_map(|run| run.character(index)),
+            Self::Verdana => {
+                let index = index.checked_add(VERDANA_OMITTED_GLYPHS)?;
+                EXTENDED_GLYPH_RUNS
+                    .iter()
+                    .find_map(|run| run.character(index))
+            }
         }
     }
 }
@@ -115,6 +128,12 @@ const ARIAL_BLACK_GLYPH_RUNS: [GlyphRun; 2] = [
         characters: &['\u{015A}'],
     },
 ];
+
+/// Index from which Verdana follows [`EXTENDED_GLYPH_RUNS`] instead of [`SHARED_GLYPH_RUNS`].
+const VERDANA_EXTENDED_START: usize = 312;
+
+/// Number of arrow and box drawing glyphs that start [`EXTENDED_GLYPH_RUNS`] and Verdana lacks.
+const VERDANA_OMITTED_GLYPHS: usize = 82;
 
 /// Runs from index 312 to 652 that Arial, Times New Roman and Courier New share and Tahoma lacks.
 const EXTENDED_GLYPH_RUNS: [GlyphRun; 2] = [
