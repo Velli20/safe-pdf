@@ -171,12 +171,13 @@ impl CidToUnicode {
         {
             return Some(Self(CidToUnicodeSource::CalibriGlyphOrder));
         }
-        if family == Some(b"ArialBlack".as_slice()) {
+        if family == Some(b"ArialBlack".as_slice()) || unprefixed.starts_with(b"Arial Black") {
             return Some(Self(CidToUnicodeSource::CoreFont(
                 CoreFontGlyphOrder::ArialBlack,
             )));
         }
-        if family == Some(b"CenturyGothic".as_slice()) {
+        if family == Some(b"CenturyGothic".as_slice()) || unprefixed.starts_with(b"Century Gothic")
+        {
             return Some(Self(CidToUnicodeSource::CoreFont(
                 CoreFontGlyphOrder::Macintosh,
             )));
@@ -481,6 +482,29 @@ mod tests {
         let tahoma = descendant_map(b"Tahoma");
         assert_eq!(tahoma.get(Cid(570)), None);
         assert_eq!(tahoma.get(Cid(672)), Some('\u{05D0}'));
+    }
+
+    #[test]
+    fn non_embedded_font_names_with_spaces_keep_their_glyph_order() {
+        let descendant_map = |font_name: &[u8]| {
+            let descendant = Dictionary::from_entries([
+                (b"Subtype".as_slice(), name(b"CIDFontType2")),
+                (b"BaseFont".as_slice(), name(font_name)),
+            ]);
+            ObjectReader::new(EmptySource)
+                .read::<CidFontSpec>(&ObjectVariant::Dictionary(descendant))
+                .expect("the descendant should decode")
+                .cid_to_unicode
+                .expect("the font has a known glyph order")
+        };
+        let times = descendant_map(b"Times New Roman");
+        assert_eq!(times.get(Cid(57)), Some('V'));
+        assert_eq!(times.get(Cid(82)), Some('o'));
+        for font_name in [b"Arial Black".as_slice(), b"Century Gothic".as_slice()] {
+            let map = descendant_map(font_name);
+            assert_eq!(map.get(Cid(36)), Some('A'));
+            assert_eq!(map.get(Cid(258)), None);
+        }
     }
 
     #[test]
