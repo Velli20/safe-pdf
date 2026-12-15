@@ -128,9 +128,8 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"Courier-BoldItalic"
         | b"CourierNew,BoldItalic"
         | b"CourierNewPS-BoldItalicMT" => Some(Standard14Font::CourierBoldOblique),
-        b"Helvetica" | b"ArialMT" | b"Arial" | b"ArialUnicodeMS" | b"CenturyGothic" => {
-            Some(Standard14Font::Helvetica)
-        }
+        b"Helvetica" | b"ArialMT" | b"Arial" | b"ArialUnicodeMS" | b"CenturyGothic"
+        | b"Verdana" => Some(Standard14Font::Helvetica),
         b"Helvetica-Bold"
         | b"Arial-BoldMT"
         | b"Arial,Bold"
@@ -140,7 +139,9 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"ArialBlack,Bold"
         | b"ArialBlack-Bold"
         | b"CenturyGothic,Bold"
-        | b"CenturyGothic-Bold" => Some(Standard14Font::HelveticaBold),
+        | b"CenturyGothic-Bold"
+        | b"Verdana,Bold"
+        | b"Verdana-Bold" => Some(Standard14Font::HelveticaBold),
         b"Helvetica-Oblique"
         | b"Helvetica-Italic"
         | b"Arial-ItalicMT"
@@ -148,7 +149,9 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"ArialUnicodeMS,Italic"
         | b"ArialUnicodeMS-Italic"
         | b"CenturyGothic,Italic"
-        | b"CenturyGothic-Italic" => Some(Standard14Font::HelveticaOblique),
+        | b"CenturyGothic-Italic"
+        | b"Verdana,Italic"
+        | b"Verdana-Italic" => Some(Standard14Font::HelveticaOblique),
         b"Helvetica-BoldOblique"
         | b"Helvetica-BoldItalic"
         | b"Arial-BoldItalicMT"
@@ -160,7 +163,9 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"ArialBlack,BoldItalic"
         | b"ArialBlack-BoldItalic"
         | b"CenturyGothic,BoldItalic"
-        | b"CenturyGothic-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
+        | b"CenturyGothic-BoldItalic"
+        | b"Verdana,BoldItalic"
+        | b"Verdana-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
         b"Times-Roman" | b"TimesNewRomanPSMT" | b"TimesNewRoman" | b"TimesNewRomanPS" => {
             Some(Standard14Font::TimesRoman)
         }
