@@ -128,7 +128,9 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"Courier-BoldItalic"
         | b"CourierNew,BoldItalic"
         | b"CourierNewPS-BoldItalicMT" => Some(Standard14Font::CourierBoldOblique),
-        b"Helvetica" | b"ArialMT" | b"Arial" | b"ArialUnicodeMS" => Some(Standard14Font::Helvetica),
+        b"Helvetica" | b"ArialMT" | b"Arial" | b"ArialUnicodeMS" | b"CenturyGothic" => {
+            Some(Standard14Font::Helvetica)
+        }
         b"Helvetica-Bold"
         | b"Arial-BoldMT"
         | b"Arial,Bold"
@@ -136,13 +138,17 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"ArialUnicodeMS-Bold"
         | b"ArialBlack"
         | b"ArialBlack,Bold"
-        | b"ArialBlack-Bold" => Some(Standard14Font::HelveticaBold),
+        | b"ArialBlack-Bold"
+        | b"CenturyGothic,Bold"
+        | b"CenturyGothic-Bold" => Some(Standard14Font::HelveticaBold),
         b"Helvetica-Oblique"
         | b"Helvetica-Italic"
         | b"Arial-ItalicMT"
         | b"Arial,Italic"
         | b"ArialUnicodeMS,Italic"
-        | b"ArialUnicodeMS-Italic" => Some(Standard14Font::HelveticaOblique),
+        | b"ArialUnicodeMS-Italic"
+        | b"CenturyGothic,Italic"
+        | b"CenturyGothic-Italic" => Some(Standard14Font::HelveticaOblique),
         b"Helvetica-BoldOblique"
         | b"Helvetica-BoldItalic"
         | b"Arial-BoldItalicMT"
@@ -152,7 +158,9 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         | b"ArialBlack,Italic"
         | b"ArialBlack-Italic"
         | b"ArialBlack,BoldItalic"
-        | b"ArialBlack-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
+        | b"ArialBlack-BoldItalic"
+        | b"CenturyGothic,BoldItalic"
+        | b"CenturyGothic-BoldItalic" => Some(Standard14Font::HelveticaBoldOblique),
         b"Times-Roman" | b"TimesNewRomanPSMT" | b"TimesNewRoman" | b"TimesNewRomanPS" => {
             Some(Standard14Font::TimesRoman)
         }

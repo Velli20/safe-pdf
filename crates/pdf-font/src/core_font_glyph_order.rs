@@ -6,7 +6,8 @@
 //! Greek and Hebrew glyphs, except from index 312 to 652: there Arial, Times New Roman and Courier
 //! New share arrows, box drawing, more Latin Extended, Greek and Cyrillic, and Tahoma has an order
 //! of its own. Arial Black keeps only the first 258 glyphs of the shared order; of its own order
-//! after them, only a few indices are known.
+//! after them, only a few indices are known. Century Gothic also starts with those 258 glyphs, and
+//! its order after them is not known.
 
 use read_fonts::{ps::agl, tables::post::DEFAULT_GLYPH_NAMES};
 
@@ -19,6 +20,8 @@ pub(crate) enum CoreFontGlyphOrder {
     Tahoma,
     /// Arial Black's order, which follows the shared order only below index 258.
     ArialBlack,
+    /// The standard Macintosh order alone, for a font whose glyphs from index 258 on are not known.
+    Macintosh,
 }
 
 impl CoreFontGlyphOrder {
@@ -38,6 +41,7 @@ impl CoreFontGlyphOrder {
             Self::ArialBlack => ARIAL_BLACK_GLYPH_RUNS
                 .iter()
                 .find_map(|run| run.character(index)),
+            Self::Macintosh => None,
         }
     }
 }
