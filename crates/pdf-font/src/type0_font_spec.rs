@@ -148,8 +148,8 @@ impl CidToUnicode {
     }
 
     /// The known glyph order of the TrueType font `base_font` names: Calibri's or Arial Black's
-    /// own order, or the order the core fonts share for a core font that keeps it; the symbol
-    /// fonts do not.
+    /// own order, the standard Macintosh order for Century Gothic, or the order the core fonts
+    /// share for a core font that keeps it; the symbol fonts do not.
     fn glyph_order(base_font: &[u8]) -> Option<Self> {
         let unprefixed = base_font
             .rsplit(|byte| *byte == b'+')
@@ -173,6 +173,11 @@ impl CidToUnicode {
         if family == Some(b"ArialBlack".as_slice()) {
             return Some(Self(CidToUnicodeSource::CoreFont(
                 CoreFontGlyphOrder::ArialBlack,
+            )));
+        }
+        if family == Some(b"CenturyGothic".as_slice()) {
+            return Some(Self(CidToUnicodeSource::CoreFont(
+                CoreFontGlyphOrder::Macintosh,
             )));
         }
         if family == Some(b"Tahoma".as_slice()) {
@@ -408,6 +413,24 @@ mod tests {
         assert_eq!(map.get(Cid(227)), Some('ł'));
         assert_eq!(map.get(Cid(264)), Some('ą'));
         assert_eq!(map.get(Cid(291)), Some('Ś'));
+    }
+
+    #[test]
+    fn non_embedded_century_gothic_maps_cids_through_the_macintosh_glyph_order() {
+        let descendant = Dictionary::from_entries([
+            (b"Subtype".as_slice(), name(b"CIDFontType2")),
+            (b"BaseFont".as_slice(), name(b"CenturyGothic,Bold")),
+        ]);
+        let spec = ObjectReader::new(EmptySource)
+            .read::<CidFontSpec>(&ObjectVariant::Dictionary(descendant))
+            .expect("the descendant should decode");
+        let map = spec
+            .cid_to_unicode
+            .expect("Century Gothic keeps the standard Macintosh glyph order");
+        assert_eq!(map.get(Cid(39)), Some('D'));
+        assert_eq!(map.get(Cid(40)), Some('E'));
+        assert_eq!(map.get(Cid(54)), Some('S'));
+        assert_eq!(map.get(Cid(258)), None);
     }
 
     #[test]
