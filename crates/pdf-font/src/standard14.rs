@@ -1,5 +1,7 @@
 //! Standard 14 PDF font identities.
 
+use std::borrow::Cow;
+
 use crate::flags::FontFlags;
 use crate::standard14_widths::{
     HELVETICA_BOLD_WIDTHS, HELVETICA_WIDTHS, SYMBOL_WIDTHS, TIMES_BOLD_ITALIC_WIDTHS,
@@ -107,7 +109,8 @@ pub(crate) fn select(base_font: Option<&[u8]>, flags: FontFlags) -> Standard14Fo
         .unwrap_or_else(|| from_flags(flags))
 }
 
-/// Matches a PDF base-font name or common alias to a Standard 14 identity.
+/// Matches a PDF base-font name or common alias to a Standard 14 identity, ignoring a subset
+/// prefix and any spaces in the name.
 #[must_use]
 pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
     let name = name
@@ -115,7 +118,12 @@ pub fn from_base_font_name(name: &[u8]) -> Option<Standard14Font> {
         .position(|byte| *byte == b'+')
         .and_then(|position| name.get(position.saturating_add(1)..))
         .unwrap_or(name);
-    match name {
+    let name = if name.contains(&b' ') {
+        Cow::Owned(name.iter().copied().filter(|byte| *byte != b' ').collect())
+    } else {
+        Cow::Borrowed(name)
+    };
+    match name.as_ref() {
         b"Courier" | b"CourierNew" | b"CourierNewPSMT" => Some(Standard14Font::Courier),
         b"Courier-Bold" | b"CourierNew,Bold" | b"CourierNewPS-BoldMT" => {
             Some(Standard14Font::CourierBold)
