@@ -12,10 +12,14 @@ Thanks for your interest. Bug reports, failing PDFs, and pull requests are all w
   ```sh
   cargo test
   cargo clippy --workspace --all-targets --all-features -- -D warnings
-  cargo fmt --check
+  cargo fmt --all -- --check
   ```
 
 ## Good first issues
+
+Browse issues labeled [good first issue](https://github.com/Velli20/safe-pdf/labels/good%20first%20issue)
+for unit tests, small cleanups, and documentation tasks that do not require setting up the
+conformance corpus.
 
 Rendering is compared with PDFium on the PDFium and pdf.js test corpora on every push to `main`
 (see <https://velli20.github.io/pdf-conformance/>). Each distinct failure cause has its own issue
