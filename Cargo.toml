@@ -24,10 +24,28 @@ indexing_slicing = "deny"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
-# The JPEG 2000 codec stands in for the optimized C library it replaced, and reading a
-# document decodes every image it uses, so it is optimized even in debug builds.
+# Images are decoded when a page is first drawn, so a slow codec or pixel loop stalls every
+# page change. The crates on that path are optimized even in debug builds.
+[profile.dev.package.pdf-filter]
+opt-level = 3
+
+[profile.dev.package.pdf-graphics]
+opt-level = 3
+
+[profile.dev.package.pdf-image]
+opt-level = 3
+
 [profile.dev.package.pdf-jpeg2000]
 opt-level = 3
 
 [profile.dev.package.pdf-mq-coder]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
 opt-level = 3
