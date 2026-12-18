@@ -25,10 +25,8 @@ pub struct ExternalGraphicsState {
     /// Miter limit (`ML`): the largest ratio of miter length to line width before a miter
     /// join is drawn as a bevel.
     pub miter_limit: Option<f32>,
-    /// Dash pattern (`D`), read from a `[dash_array dash_phase]` array.
-    ///
-    /// An empty dash array means a solid line and leaves this `None`.
-    pub dash_pattern: Option<Arc<DashPattern>>,
+    /// Dash pattern (`D`) to select, or a solid line.
+    pub dash_pattern: Option<DashSelection>,
     /// Text font and size (`Font`), read from a `[font size]` array.
     pub font: Option<ExternalGraphicsStateFont>,
     /// Blend mode (`BM`) used when compositing.
@@ -55,10 +53,7 @@ impl FromPdfObject for ExternalGraphicsState {
             line_cap: context.optional(b"LC")?,
             line_join: context.optional(b"LJ")?,
             miter_limit: context.optional(b"ML")?,
-            dash_pattern: context
-                .optional::<DashEntry>(b"D")?
-                .and_then(|DashEntry(pattern)| pattern)
-                .map(Arc::new),
+            dash_pattern: context.optional(b"D")?,
             font: context.optional(b"Font")?,
             blend_mode: context
                 .optional::<BlendModeEntry>(b"BM")?
@@ -71,11 +66,13 @@ impl FromPdfObject for ExternalGraphicsState {
     }
 }
 
-/// A `/D` entry, `[dash_array dash_phase]`; `None` when the empty dash array draws a
-/// solid line.
-struct DashEntry(Option<DashPattern>);
+/// A `/D` entry, `[dash_array dash_phase]`.
+pub struct DashSelection {
+    /// The dash pattern, or `None` when the empty dash array selects a solid line.
+    pub pattern: Option<Arc<DashPattern>>,
+}
 
-impl FromPdfObject for DashEntry {
+impl FromPdfObject for DashSelection {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut array = context.array()?;
         let found = array.array().len();
@@ -84,9 +81,11 @@ impl FromPdfObject for DashEntry {
         }
         let intervals: Vec<f32> = array.at(0)?;
         let phase: f32 = array.at(1)?;
-        Ok(Self(
-            DashPattern::new(intervals, phase).map_err(PdfPagesError::from)?,
-        ))
+        Ok(Self {
+            pattern: DashPattern::new(intervals, phase)
+                .map_err(PdfPagesError::from)?
+                .map(Arc::new),
+        })
     }
 }
 
@@ -207,7 +206,9 @@ mod tests {
 
         let pattern = ext_gstate
             .dash_pattern
-            .expect("the dash pattern should be read");
+            .expect("the dash entry should be read")
+            .pattern
+            .expect("the dash pattern should be present");
         assert_eq!(pattern.intervals, vec![3.0, 1.0]);
         assert_eq!(pattern.phase, 2.0);
     }
@@ -238,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_dash_array_is_ignored() {
+    fn empty_dash_array_selects_a_solid_line() {
         let dictionary = dash_dict(Vec::new(), 0.0);
 
         let reader = pdf_object_reader::ObjectReader::new(EmptySource);
@@ -250,7 +251,10 @@ mod tests {
             .expect("extgstate should parse")
             .expect("extgstate should be present");
 
-        assert!(ext_gstate.dash_pattern.is_none());
+        let dash = ext_gstate
+            .dash_pattern
+            .expect("the dash entry should be read");
+        assert!(dash.pattern.is_none());
     }
 
     #[test]

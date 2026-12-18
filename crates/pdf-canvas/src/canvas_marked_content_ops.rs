@@ -11,8 +11,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             return Ok(());
         };
         // Optional content the resources do not declare stays visible.
-        let resources = self.state.resources.as_deref();
-        filter.begin(tag, || resources?.optional_content(properties?));
+        let resources = &self.state.resources;
+        filter.begin(tag, || resources.optional_content(properties?));
         Ok(())
     }
 }

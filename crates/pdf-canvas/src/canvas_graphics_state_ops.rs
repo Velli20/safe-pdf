@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use pdf_graphics::DashPattern;
+use pdf_object_reader::ObjectHandle;
 use pdf_resources::{
     external_graphics_state::{ExternalGraphicsStateFont, SoftMaskSelection},
     resource::Resource,
@@ -26,14 +27,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         &mut self,
         dict_name: &[u8],
     ) -> Result<(), PdfCanvasError> {
-        let resources = self
-            .state
-            .resources
-            .clone()
-            .ok_or(PdfCanvasError::PageResourcesMissing)?;
-
-        let Some(state) = resources.external_graphics_state(dict_name) else {
-            // If the specified `ExtGState` is not found, the ignored parameters should not cause an error.
+        let Some(state) = self.state.resources.external_graphics_state(dict_name) else {
+            // An unresolvable `ExtGState` leaves every parameter unchanged.
             return Ok(());
         };
 
@@ -50,8 +45,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         if let Some(miter) = state.miter_limit {
             paint.miter_limit = miter;
         }
-        if let Some(dash_pattern) = &state.dash_pattern {
-            paint.dash_pattern = Some(Arc::clone(dash_pattern));
+        if let Some(dash) = &state.dash_pattern {
+            paint.dash_pattern = dash.pattern.clone();
         }
         if let Some(mode) = state.blend_mode {
             paint.blend_mode = Some(mode);
@@ -89,12 +84,12 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 "ExtGState: Font resource is not a font".into(),
             ));
         };
+        let resources = resources.as_ref().map(ObjectHandle::get).transpose()?;
         let handle = self.load_pdf_font(pdf_font)?;
-        self.state.text_state.font = Some(handle);
-        if let Some(resources) = resources {
-            self.state.text_state.resources = Some(resources.get()?);
-        }
-        self.state.text_state.style.font_size = font.size;
+        let text_state = &mut self.state.text_state;
+        text_state.font = Some(handle);
+        text_state.resources = resources;
+        text_state.style.font_size = font.size;
         Ok(())
     }
 
