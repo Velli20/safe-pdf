@@ -52,8 +52,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         font_name: &[u8],
         size: f32,
     ) -> Result<(), PdfCanvasError> {
-        let resources = self.state.resources.clone();
-        let (handle, nested_resources) = self.load_named_font(font_name, resources.as_deref())?;
+        let resources = Arc::clone(&self.state.resources);
+        let (handle, nested_resources) = self.load_named_font(font_name, Some(&resources))?;
         let text_state = &mut self.state.text_state;
         text_state.font = Some(handle);
         text_state.resources = nested_resources;

@@ -593,7 +593,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             self.set_clip_path(PdfPath::from(bbox), PathFillType::EvenOdd)?;
         }
         if let Some(resources) = resources {
-            self.state.resources = Some(resources);
+            self.state.resources = resources;
         }
         for op in &content_stream.operators {
             self.apply_operator(op)?;
@@ -923,7 +923,7 @@ mod tests {
         let mut backend = RecordingCanvas::new(100.0, 100.0);
         let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())
             .expect("canvas should build");
-        canvas.state.resources = Some(Arc::new(Resources::default()));
+        canvas.state.resources = Arc::default();
 
         canvas
             .apply_operator(&PdfOperatorVariant::InvokeXObject {

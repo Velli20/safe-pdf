@@ -42,8 +42,8 @@ pub(crate) struct CanvasState {
     pub text_state: TextState,
     /// The current clipping path, if any, restricting drawing to a region.
     pub clip_path: Option<CanvasPath<'static>>,
-    /// The current resource dictionary, overriding the page's resources if set.
-    pub resources: Option<Arc<Resources>>,
+    /// The current resource dictionary; empty until a content stream supplies one.
+    pub resources: Arc<Resources>,
     /// The current color space and pattern for stroking operations.
     pub stroke: CurrentColor,
     /// The current color space and pattern for non-stroking operations.
@@ -109,7 +109,7 @@ impl Default for CanvasState {
             paint: CanvasPaint::default(),
             text_state: TextState::default(),
             clip_path: None,
-            resources: None,
+            resources: Arc::default(),
             stroke: CurrentColor::default(),
             fill: CurrentColor::default(),
             coloring: ContentColoring::Colored,

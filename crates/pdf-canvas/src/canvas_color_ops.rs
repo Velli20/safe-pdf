@@ -55,12 +55,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             self.state.set_paint_color(target, color);
         }
 
-        let Some(pattern) = self
-            .state
-            .resources
-            .as_ref()
-            .and_then(|resources| resources.pattern(pattern_name))
-        else {
+        let Some(pattern) = self.state.resources.pattern(pattern_name) else {
             return Err(PdfCanvasError::PatternNotFound(
                 String::from_utf8_lossy(pattern_name).into_owned(),
             ));
@@ -88,7 +83,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             Some(space @ (ColorSpace::DeviceGray | ColorSpace::DeviceRGB)) => {
                 return self.set_device_color(target, space, Color::from_gray(0.0));
             }
-            reserved => reserved.or_else(|| self.state.resources.as_ref()?.color_space(name)),
+            reserved => reserved.or_else(|| self.state.resources.color_space(name)),
         };
         // An unresolvable name leaves the current color untouched.
         if let Some(space) = space {

@@ -17,11 +17,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     pub(crate) fn paint_shading(&mut self, shading_name: &[u8]) -> Result<(), PdfCanvasError> {
         let state = &self.state;
 
-        let Some(shading) = state
-            .resources
-            .as_ref()
-            .and_then(|r| r.shading(shading_name))
-        else {
+        let Some(shading) = state.resources.shading(shading_name) else {
             // An unresolvable shading is skipped so the rest of the content still renders.
             return Ok(());
         };

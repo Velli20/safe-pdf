@@ -63,8 +63,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let Some(xobject) = self
             .state
             .resources
-            .as_ref()
-            .and_then(|resources| resources.xobject(xobject_name))
+            .xobject(xobject_name)
             .or_else(|| self.page.resources.as_ref()?.xobject(xobject_name))
         else {
             // An unresolvable XObject is skipped so the rest of the content still renders.
@@ -143,8 +142,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// image whose data cannot be decoded paints nothing, like an image XObject, as does
     /// one that names a color space missing from the current resources.
     pub(crate) fn paint_inline_image(&mut self, image: &InlineImage) -> Result<(), PdfCanvasError> {
-        let resources = self.state.resources.as_deref();
-        let image = match image.resolve(|name| resources?.color_space(name)) {
+        let resources = &self.state.resources;
+        let image = match image.resolve(|name| resources.color_space(name)) {
             Ok(Some(image)) => image,
             // Entries that do not fit the named color space leave nothing to draw, as they
             // do for an image whose header defines its color space.

@@ -27,12 +27,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         &mut self,
         dict_name: &[u8],
     ) -> Result<(), PdfCanvasError> {
-        let Some(state) = self
-            .state
-            .resources
-            .as_ref()
-            .and_then(|resources| resources.external_graphics_state(dict_name))
-        else {
+        let Some(state) = self.state.resources.external_graphics_state(dict_name) else {
             // An unresolvable `ExtGState` leaves every parameter unchanged.
             return Ok(());
         };
