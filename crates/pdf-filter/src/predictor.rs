@@ -86,21 +86,52 @@ impl PredictorParams {
 
     /// TIFF Predictor 2: each sample is stored as its difference from the same
     /// component of the previous pixel in the row.
+    ///
+    /// A truncated final row is decoded with the bytes available.
     fn undo_tiff(&self, mut data: Vec<u8>) -> Result<Vec<u8>, FilterError> {
-        if self.bits_per_component != 8 {
-            return Err(FilterError::Decompression(
-                "TIFF Predictor 2 only supports 8 bits per component".into(),
-            ));
-        }
-
         let row_bytes = self.row_bytes();
         if row_bytes == 0 {
             return Ok(Vec::new());
         }
-        for row in data.chunks_exact_mut(row_bytes) {
-            PredictedRow::from(row).add_left(self.colors);
+        let rows = data.chunks_mut(row_bytes);
+        match self.bits_per_component {
+            1 | 2 | 4 => rows.for_each(|row| self.undo_tiff_packed(row)),
+            8 => rows.for_each(|row| PredictedRow::from(row).add_left(self.colors)),
+            16 => rows.for_each(|row| self.undo_tiff_wide(row)),
+            other => {
+                return Err(FilterError::Decompression(format!(
+                    "TIFF Predictor 2 does not support {other} bits per component"
+                )));
+            }
         }
         Ok(data)
+    }
+
+    /// Undoes TIFF prediction in a row of big-endian 16-bit samples.
+    fn undo_tiff_wide(&self, row: &mut [u8]) {
+        let samples = Cell::from_mut(row.as_chunks_mut::<2>().0).as_slice_of_cells();
+        let current = samples.get(self.colors..).unwrap_or_default();
+        for (sample, left) in current.iter().zip(samples) {
+            let sum = u16::from_be_bytes(sample.get()).wrapping_add(u16::from_be_bytes(left.get()));
+            sample.set(sum.to_be_bytes());
+        }
+    }
+
+    /// Undoes TIFF prediction in a row of 1-, 2- or 4-bit samples, most significant
+    /// first, leaving the padding bits at the end of the row as they are.
+    fn undo_tiff_packed(&self, row: &mut [u8]) {
+        let bits = self.bits_per_component;
+        let mask = u8::MAX >> 8_usize.saturating_sub(bits);
+        for index in self.colors..self.columns.saturating_mul(self.colors) {
+            let left = PackedSample::new(index.saturating_sub(self.colors), bits);
+            let left = row.get(left.byte).map_or(0, |byte| byte >> left.shift);
+            let sample = PackedSample::new(index, bits);
+            let Some(byte) = row.get_mut(sample.byte) else {
+                return;
+            };
+            let sum = (*byte >> sample.shift).wrapping_add(left) & mask;
+            *byte = (*byte & !(mask << sample.shift)) | (sum << sample.shift);
+        }
     }
 
     /// PNG predictors: each row is prefixed by a tag byte naming its filter.
@@ -145,6 +176,25 @@ impl PredictorParams {
         }
         data.truncate(written);
         data
+    }
+}
+
+/// Where a 1-, 2- or 4-bit sample is in its row.
+struct PackedSample {
+    /// The byte holding the sample.
+    byte: usize,
+    /// The shift bringing the sample to the low bits of that byte.
+    shift: usize,
+}
+
+impl PackedSample {
+    /// Locates the sample at `index` in a row of `bits`-bit samples.
+    fn new(index: usize, bits: usize) -> Self {
+        let bit = index.saturating_mul(bits);
+        Self {
+            byte: bit / 8,
+            shift: 8_usize.saturating_sub(bits).saturating_sub(bit % 8),
+        }
     }
 }
 
