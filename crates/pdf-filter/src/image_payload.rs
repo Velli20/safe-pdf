@@ -387,20 +387,11 @@ impl Filter {
     fn apply(&self, data: &[u8], params: &FilterParams) -> Result<ImagePayload, FilterError> {
         let decoded = match (self, params) {
             (Self::FlateDecode, FilterParams::Predictor(predictor)) => {
-                let decoded = Self::decode_flate(data)?;
-                if predictor.is_none() {
-                    decoded
-                } else {
-                    crate::predictor::apply_predictor(&decoded, predictor)?
-                }
+                predictor.apply(Self::decode_flate(data)?)?
             }
             (Self::LZWDecode, FilterParams::Lzw(params)) => {
                 let decoded = crate::lzw::decode(data, params.early_change)?;
-                if params.predictor.is_none() {
-                    decoded
-                } else {
-                    crate::predictor::apply_predictor(&decoded, &params.predictor)?
-                }
+                params.predictor.apply(decoded)?
             }
             (Self::DCTDecode, FilterParams::Dct { height }) => {
                 return Self::decode_jpeg_baseline(data, *height);
