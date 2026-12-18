@@ -122,9 +122,8 @@ impl<'a> BitReader<'a> {
     /// stops silently at the end — identical to calling [`next_bit`] `n` times
     /// and ignoring the results.
     pub fn skip_bits(&mut self, n: usize) {
-        for _ in 0..n {
-            self.next_bit();
-        }
+        let end = self.src.len().saturating_mul(8).max(self.bit_pos);
+        self.bit_pos = self.bit_pos.saturating_add(n).min(end);
     }
 
     /// Read `n` bits MSB-first and return them as a `u16`.
@@ -142,23 +141,25 @@ impl<'a> BitReader<'a> {
     ///
     /// Returns `None` if there are fewer than `n` bits remaining or `n` exceeds
     /// 32. The reader position is unchanged when the read fails.
-    #[allow(clippy::arithmetic_side_effects)]
     pub fn read_bits_u32(&mut self, n: u8) -> Option<u32> {
         if n > 32 {
             return None;
         }
-        let total_bits = self.src.len().saturating_mul(8);
-        if self.bit_pos.saturating_add(usize::from(n)) > total_bits {
+        let end = self.bit_pos.saturating_add(usize::from(n));
+        if end > self.src.len().saturating_mul(8) {
             return None;
         }
-        let mut value: u32 = 0;
-        for _ in 0..n {
-            value <<= 1;
-            if self.next_bit()? {
-                value |= 1;
-            }
-        }
-        Some(value)
+        // At most 5 bytes hold 32 bits, so they all fit in the window.
+        let end_byte = end.div_ceil(8);
+        let window = self
+            .src
+            .get(self.byte_pos()..end_byte)?
+            .iter()
+            .fold(0_u64, |window, byte| (window << 8) | u64::from(*byte));
+        let mask = u64::from(u32::MAX) >> 32_u8.saturating_sub(n);
+        let value = (window >> (end_byte.saturating_mul(8).saturating_sub(end))) & mask;
+        self.bit_pos = end;
+        u32::try_from(value).ok()
     }
 
     /// Reads `n` bits MSB-first and returns them as a `u8`.

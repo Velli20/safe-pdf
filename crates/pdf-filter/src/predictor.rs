@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use crate::error::FilterError;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
@@ -45,163 +47,233 @@ impl FromPdfObject for PredictorParams {
 }
 
 impl PredictorParams {
-    /// Returns `true` if no prediction is needed.
-    pub fn is_none(&self) -> bool {
-        self.predictor == 1
+    /// Undoes the prediction in `data`, reusing its buffer for the reconstructed bytes.
+    ///
+    /// Predictor 1 (no prediction) returns the data unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterError::Decompression`] if the predictor, or its sample depth, is
+    /// not supported.
+    pub fn apply(&self, data: Vec<u8>) -> Result<Vec<u8>, FilterError> {
+        match self.predictor {
+            1 => Ok(data),
+            2 => self.undo_tiff(data),
+            10..=15 => Ok(self.undo_png(data)),
+            other => Err(FilterError::Decompression(format!(
+                "unsupported Predictor value {other}"
+            ))),
+        }
+    }
+
+    /// Number of bits in one pixel.
+    fn bits_per_pixel(&self) -> usize {
+        self.colors.saturating_mul(self.bits_per_component)
     }
 
     /// Number of bytes per complete row of sample data (before any filter byte).
     fn row_bytes(&self) -> usize {
-        let bits_per_pixel = self.colors.saturating_mul(self.bits_per_component);
-        let total_bits = self.columns.saturating_mul(bits_per_pixel);
-        total_bits.saturating_add(7) / 8
+        self.columns
+            .saturating_mul(self.bits_per_pixel())
+            .div_ceil(8)
     }
 
-    /// Bytes per pixel, rounded up (used by PNG sub/average/paeth filters).
-    fn bpp(&self) -> usize {
-        let bits = self.colors.saturating_mul(self.bits_per_component);
-        bits.saturating_add(7) / 8
-    }
-}
-
-/// Applies the predictor algorithm to `data`, returning the reconstructed bytes.
-///
-/// If `params.predictor` is 1 (no prediction), the data is returned unchanged.
-///
-/// # Errors
-///
-/// Returns [`FilterError::Decompression`] if the data length is inconsistent
-/// with the declared row width.
-pub(crate) fn apply_predictor(
-    data: &[u8],
-    params: &PredictorParams,
-) -> Result<Vec<u8>, FilterError> {
-    match params.predictor {
-        1 => Ok(data.to_vec()),
-        2 => apply_tiff_predictor(data, params),
-        10..=15 => apply_png_predictor(data, params),
-        other => Err(FilterError::Decompression(format!(
-            "unsupported Predictor value {other}"
-        ))),
-    }
-}
-
-/// TIFF Predictor 2: horizontal differencing (reverse).
-///
-/// Each sample is stored as the difference from the previous sample in the
-/// row. We reconstruct by accumulating across each row.
-fn apply_tiff_predictor(data: &[u8], params: &PredictorParams) -> Result<Vec<u8>, FilterError> {
-    if params.bits_per_component != 8 {
-        return Err(FilterError::Decompression(
-            "TIFF Predictor 2 only supports 8 bits per component".into(),
-        ));
+    /// Distance in bytes between a byte and its left neighbour in the PNG filters: the
+    /// bytes per pixel, rounded up, and at least one.
+    fn pixel_bytes(&self) -> usize {
+        self.bits_per_pixel().div_ceil(8).max(1)
     }
 
-    let row_bytes = params.row_bytes();
-    if row_bytes == 0 {
-        return Ok(Vec::new());
-    }
-
-    let colors = params.colors;
-    let mut output = data.to_vec();
-
-    for row in output.chunks_exact_mut(row_bytes) {
-        // The first `colors` bytes in each row are absolute; subsequent bytes
-        // are differences that we accumulate.
-        for i in colors..row.len() {
-            let Some(&prev) = row.get(i.wrapping_sub(colors)) else {
-                continue;
-            };
-            if let Some(cur) = row.get_mut(i) {
-                *cur = cur.wrapping_add(prev);
+    /// TIFF Predictor 2: each sample is stored as its difference from the same
+    /// component of the previous pixel in the row.
+    ///
+    /// A truncated final row is decoded with the bytes available.
+    fn undo_tiff(&self, mut data: Vec<u8>) -> Result<Vec<u8>, FilterError> {
+        let row_bytes = self.row_bytes();
+        if row_bytes == 0 {
+            return Ok(Vec::new());
+        }
+        let rows = data.chunks_mut(row_bytes);
+        match self.bits_per_component {
+            1 | 2 | 4 => rows.for_each(|row| self.undo_tiff_packed(row)),
+            8 => rows.for_each(|row| PredictedRow::from(row).add_left(self.colors)),
+            16 => rows.for_each(|row| self.undo_tiff_wide(row)),
+            other => {
+                return Err(FilterError::Decompression(format!(
+                    "TIFF Predictor 2 does not support {other} bits per component"
+                )));
             }
+        }
+        Ok(data)
+    }
+
+    /// Undoes TIFF prediction in a row of big-endian 16-bit samples.
+    fn undo_tiff_wide(&self, row: &mut [u8]) {
+        let samples = Cell::from_mut(row.as_chunks_mut::<2>().0).as_slice_of_cells();
+        let current = samples.get(self.colors..).unwrap_or_default();
+        for (sample, left) in current.iter().zip(samples) {
+            let sum = u16::from_be_bytes(sample.get()).wrapping_add(u16::from_be_bytes(left.get()));
+            sample.set(sum.to_be_bytes());
         }
     }
 
-    Ok(output)
-}
-
-/// PNG predictor: each row is prefixed by a filter-type byte.
-///
-/// Filter types (per PNG spec):
-/// - 0: None
-/// - 1: Sub (difference from left pixel)
-/// - 2: Up (difference from pixel above)
-/// - 3: Average of left and above
-/// - 4: Paeth predictor
-///
-/// A truncated final row is decoded with the bytes available, so short trailing data
-/// is not silently dropped.
-fn apply_png_predictor(data: &[u8], params: &PredictorParams) -> Result<Vec<u8>, FilterError> {
-    let row_bytes = params.row_bytes();
-    // Each PNG-predicted row has a 1-byte filter prefix.
-    let stride = row_bytes.saturating_add(1);
-
-    let bpp = params.bpp().max(1);
-    let mut output = Vec::with_capacity(data.len());
-    let mut prev_row: Vec<u8> = vec![0u8; row_bytes];
-
-    for chunk in data.chunks(stride) {
-        let Some((&filter_type, row_data)) = chunk.split_first() else {
-            break;
-        };
-
-        let mut current_row = vec![0u8; row_bytes];
-
-        for (i, &raw) in row_data.iter().enumerate() {
-            let left = if i >= bpp {
-                current_row.get(i.wrapping_sub(bpp)).copied().unwrap_or(0)
-            } else {
-                0
+    /// Undoes TIFF prediction in a row of 1-, 2- or 4-bit samples, most significant
+    /// first, leaving the padding bits at the end of the row as they are.
+    fn undo_tiff_packed(&self, row: &mut [u8]) {
+        let bits = self.bits_per_component;
+        let mask = u8::MAX >> 8_usize.saturating_sub(bits);
+        for index in self.colors..self.columns.saturating_mul(self.colors) {
+            let left = PackedSample::new(index.saturating_sub(self.colors), bits);
+            let left = row.get(left.byte).map_or(0, |byte| byte >> left.shift);
+            let sample = PackedSample::new(index, bits);
+            let Some(byte) = row.get_mut(sample.byte) else {
+                return;
             };
-            let above = prev_row.get(i).copied().unwrap_or(0);
-            let upper_left = if i >= bpp {
-                prev_row.get(i.wrapping_sub(bpp)).copied().unwrap_or(0)
-            } else {
-                0
-            };
-
-            let reconstructed = match filter_type {
-                0 => raw,
-                1 => raw.wrapping_add(left),
-                2 => raw.wrapping_add(above),
-                3 => {
-                    let avg = ((u16::from(left)).saturating_add(u16::from(above))) / 2;
-                    #[allow(clippy::as_conversions)]
-                    let avg_byte = avg as u8; // safe: avg of two u8s / 2 fits in u8
-                    raw.wrapping_add(avg_byte)
-                }
-                4 => raw.wrapping_add(paeth_predictor(left, above, upper_left)),
-                _ => raw, // Unknown filter type — treat as None.
-            };
-
-            if let Some(slot) = current_row.get_mut(i) {
-                *slot = reconstructed;
-            }
+            let sum = (*byte >> sample.shift).wrapping_add(left) & mask;
+            *byte = (*byte & !(mask << sample.shift)) | (sum << sample.shift);
         }
-
-        output.extend_from_slice(current_row.get(..row_data.len()).unwrap_or_default());
-        prev_row = current_row;
     }
 
-    Ok(output)
+    /// PNG predictors: each row is prefixed by a tag byte naming its filter.
+    ///
+    /// The tag, not the `/Predictor` value, selects the filter of a row; a row with an
+    /// unknown tag is kept as it is. A truncated final row is decoded with the bytes
+    /// available, so short trailing data is not silently dropped.
+    fn undo_png(&self, mut data: Vec<u8>) -> Vec<u8> {
+        let row_bytes = self.row_bytes();
+        let pixel_bytes = self.pixel_bytes();
+        // The row above the first one. No row is longer than the data, however wide the
+        // parameters claim it to be.
+        let zeros = vec![0; row_bytes.min(data.len())];
+
+        // Dropping the tags moves every row towards the start of the buffer, so `written`
+        // never passes `read`.
+        let mut read = 0_usize;
+        let mut written = 0_usize;
+        while let Some(&tag) = data.get(read) {
+            let start = read.saturating_add(1);
+            let end = start.saturating_add(row_bytes).min(data.len());
+            data.copy_within(start..end, written);
+            read = end;
+
+            let Some((decoded, rest)) = data.split_at_mut_checked(written) else {
+                break;
+            };
+            let above = written
+                .checked_sub(row_bytes)
+                .and_then(|above| decoded.get(above..))
+                .unwrap_or(&zeros);
+            let length = end.saturating_sub(start);
+            let row = PredictedRow::from(rest.get_mut(..length).unwrap_or_default());
+            match tag {
+                1 => row.add_left(pixel_bytes),
+                2 => row.add_above(above),
+                3 => row.add_average(above, pixel_bytes),
+                4 => row.add_paeth(above, pixel_bytes),
+                _ => {}
+            }
+            written = written.saturating_add(length);
+        }
+        data.truncate(written);
+        data
+    }
 }
 
-/// Paeth predictor function (PNG spec §9.4).
-fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
-    let pa = (i16::from(b)).wrapping_sub(i16::from(c)).abs();
-    let pb = (i16::from(a)).wrapping_sub(i16::from(c)).abs();
-    let pc = (i16::from(a))
-        .wrapping_add(i16::from(b))
-        .wrapping_sub(i16::from(c))
-        .wrapping_sub(i16::from(c))
-        .abs();
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
+/// Where a 1-, 2- or 4-bit sample is in its row.
+struct PackedSample {
+    /// The byte holding the sample.
+    byte: usize,
+    /// The shift bringing the sample to the low bits of that byte.
+    shift: usize,
+}
+
+impl PackedSample {
+    /// Locates the sample at `index` in a row of `bits`-bit samples.
+    fn new(index: usize, bits: usize) -> Self {
+        let bit = index.saturating_mul(bits);
+        Self {
+            byte: bit / 8,
+            shift: 8_usize.saturating_sub(bits).saturating_sub(bit % 8),
+        }
+    }
+}
+
+/// One row of differences, reconstructed in place from left to right.
+///
+/// Cells let a byte be updated while its already reconstructed left neighbour is read
+/// from the same row.
+struct PredictedRow<'a>(&'a [Cell<u8>]);
+
+impl<'a> From<&'a mut [u8]> for PredictedRow<'a> {
+    fn from(row: &'a mut [u8]) -> Self {
+        Self(Cell::from_mut(row).as_slice_of_cells())
+    }
+}
+
+impl PredictedRow<'_> {
+    /// Adds to each byte the one `distance` bytes to its left (PNG Sub, 8-bit TIFF).
+    fn add_left(&self, distance: usize) {
+        let current = self.0.get(distance..).unwrap_or_default();
+        for (byte, left) in current.iter().zip(self.0) {
+            byte.set(byte.get().wrapping_add(left.get()));
+        }
+    }
+
+    /// Adds to each byte the one above it (PNG Up).
+    fn add_above(&self, above: &[u8]) {
+        for (byte, above) in self.0.iter().zip(above) {
+            byte.set(byte.get().wrapping_add(*above));
+        }
+    }
+
+    /// Adds to each byte the average of its left and above neighbours (PNG Average).
+    fn add_average(&self, above: &[u8], distance: usize) {
+        // The first pixel has no left neighbour, which counts as zero.
+        for (byte, above) in self.0.iter().zip(above).take(distance) {
+            byte.set(byte.get().wrapping_add(above / 2));
+        }
+        let current = self.0.get(distance..).unwrap_or_default();
+        let above = above.get(distance..).unwrap_or_default();
+        for ((byte, left), above) in current.iter().zip(self.0).zip(above) {
+            let average = left.get().midpoint(*above);
+            byte.set(byte.get().wrapping_add(average));
+        }
+    }
+
+    /// Adds to each byte the Paeth prediction from its neighbours (PNG Paeth).
+    fn add_paeth(&self, above: &[u8], distance: usize) {
+        // With nothing to the left, the byte above is always the closest.
+        for (byte, above) in self.0.iter().zip(above).take(distance) {
+            byte.set(byte.get().wrapping_add(*above));
+        }
+        let current = self.0.get(distance..).unwrap_or_default();
+        let neighbours = above.get(distance..).unwrap_or_default().iter().zip(above);
+        for ((byte, left), (above, upper_left)) in current.iter().zip(self.0).zip(neighbours) {
+            let prediction = paeth_predictor(left.get(), *above, *upper_left);
+            byte.set(byte.get().wrapping_add(prediction));
+        }
+    }
+}
+
+/// Returns whichever of `left`, `above` and `upper_left` is closest to
+/// `left + above - upper_left`, preferring them in that order (PNG spec §9.4).
+///
+/// The closest one follows from where `3 * upper_left - left - above` lies relative to
+/// `left` and `above`. Each prediction depends on the previous one through `left`, so this
+/// form, which needs fewer dependent steps than comparing three distances, is faster.
+fn paeth_predictor(left: u8, above: u8, upper_left: u8) -> u8 {
+    let threshold = i16::from(upper_left)
+        .wrapping_mul(3)
+        .wrapping_sub(i16::from(above))
+        .wrapping_sub(i16::from(left));
+    let low = left.min(above);
+    let high = left.max(above);
+    if threshold <= i16::from(low) {
+        high
+    } else if threshold >= i16::from(high) {
+        low
     } else {
-        c
+        upper_left
     }
 }
 
@@ -229,7 +301,7 @@ mod tests {
     fn predictor_none_returns_unchanged() {
         let data = vec![1, 2, 3, 4, 5];
         let params = default_params_with(1, 1, 8, 5);
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data.clone()).unwrap();
         assert_eq!(result, data);
     }
 
@@ -242,7 +314,7 @@ mod tests {
         // Reconstructed:     [10, 15, 18, 20]
         let params = default_params_with(2, 1, 8, 4);
         let data = vec![10, 5, 3, 2];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 15, 18, 20]);
     }
 
@@ -254,7 +326,7 @@ mod tests {
         // Reconstructed: [10, 20, 30, 11, 22, 33]
         let params = default_params_with(2, 3, 8, 2);
         let data = vec![10, 20, 30, 1, 2, 3];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 20, 30, 11, 22, 33]);
     }
 
@@ -265,7 +337,7 @@ mod tests {
         // Reconstructed: [10, 15, 18] [20, 21, 22]
         let params = default_params_with(2, 1, 8, 3);
         let data = vec![10, 5, 3, 20, 1, 1];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 15, 18, 20, 21, 22]);
     }
 
@@ -277,7 +349,7 @@ mod tests {
         // 1 color, 8 bpc, 3 columns → row_bytes = 3, stride = 4
         let params = default_params_with(10, 1, 8, 3);
         let data = vec![0, 10, 20, 30]; // filter_byte=0, data=[10,20,30]
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 20, 30]);
     }
 
@@ -288,7 +360,7 @@ mod tests {
         // Reconstructed: [10, 15, 18]
         let params = default_params_with(11, 1, 8, 3);
         let data = vec![1, 10, 5, 3];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 15, 18]);
     }
 
@@ -303,7 +375,7 @@ mod tests {
             0, 10, 20, 30, // row 0: None
             2, 1, 2, 3, // row 1: Up
         ];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 20, 30, 11, 22, 33]);
     }
 
@@ -320,7 +392,7 @@ mod tests {
             0, 10, 20, 30, // row 0: None
             3, 5, 5, 5, // row 1: Average
         ];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 20, 30, 10, 20, 30]);
     }
 
@@ -337,7 +409,7 @@ mod tests {
             0, 10, 20, 30, // row 0: None
             4, 0, 0, 0, // row 1: Paeth
         ];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 20, 30, 10, 20, 30]);
     }
 
@@ -358,7 +430,7 @@ mod tests {
         // Reconstructed: [10, 20, 30, 11, 22, 33]
         let params = default_params_with(11, 3, 8, 2);
         let data = vec![1, 10, 20, 30, 1, 2, 3];
-        let result = apply_predictor(&data, &params).unwrap();
+        let result = params.apply(data).unwrap();
         assert_eq!(result, vec![10, 20, 30, 11, 22, 33]);
     }
 }

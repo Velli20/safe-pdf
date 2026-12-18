@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::{error::FilterError, predictor::PredictorParams};
 
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
@@ -9,6 +11,8 @@ const CLEAR_CODE: u16 = 256;
 const EOD_CODE: u16 = 257;
 /// First code available for string-table entries.
 const FIRST_CODE: u16 = 258;
+/// Code width in bits after the table was cleared.
+const MIN_CODE_WIDTH: u8 = 9;
 /// Maximum code width in bits (PDF spec §7.4.4.2).
 const MAX_CODE_WIDTH: u8 = 12;
 /// Maximum number of table entries (2^12).
@@ -62,7 +66,9 @@ pub(crate) fn decode(data: &[u8], early_change: bool) -> Result<Vec<u8>, FilterE
     let mut output = Vec::with_capacity(data.len().saturating_mul(2));
 
     let mut table = StringTable::new();
-    let mut code_width: u8 = 9;
+    let mut code_width = MIN_CODE_WIDTH;
+    // Where the string of the previous code is in `output`; none after a clear code.
+    let mut previous: Option<Range<usize>> = None;
 
     // The first code must be a clear code per PDF spec.
     let first = reader
@@ -74,101 +80,39 @@ pub(crate) fn decode(data: &[u8], early_change: bool) -> Result<Vec<u8>, FilterE
         ));
     }
 
-    // Read the first real code after the clear code.
-    let mut prev_code = loop {
-        let code = reader
-            .read_bits(code_width)
-            .ok_or_else(|| FilterError::Decompression("LZW: unexpected end of data".into()))?;
-        if code == CLEAR_CODE {
-            // Multiple clear codes in a row — just reset and continue.
-            table.reset();
-            code_width = 9;
-            continue;
-        }
-        if code == EOD_CODE {
-            return Ok(output);
-        }
-        // Must be a single-byte code (0–255) since the table was just cleared.
-        if code >= FIRST_CODE {
-            return Err(FilterError::Decompression(
-                "LZW: invalid code after clear".into(),
-            ));
-        }
-        #[allow(clippy::as_conversions)]
-        let byte = code as u8; // safe: code < 258
-        output.push(byte);
-        break code;
-    };
-
     while let Some(code) = reader.read_bits(code_width) {
-        if code == EOD_CODE {
-            break;
+        match code {
+            EOD_CODE => break,
+            CLEAR_CODE => {
+                table.reset();
+                code_width = MIN_CODE_WIDTH;
+                previous = None;
+                continue;
+            }
+            _ => {}
         }
 
-        if code == CLEAR_CODE {
-            table.reset();
-            code_width = 9;
-
-            // Read the next real code after the clear.
-            prev_code = loop {
-                let c = match reader.read_bits(code_width) {
-                    Some(c) => c,
-                    None => return Ok(output),
-                };
-                if c == CLEAR_CODE {
-                    table.reset();
-                    code_width = 9;
-                    continue;
-                }
-                if c == EOD_CODE {
-                    return Ok(output);
-                }
-                if c >= FIRST_CODE {
-                    return Err(FilterError::Decompression(
-                        "LZW: invalid code after clear".into(),
-                    ));
-                }
-                #[allow(clippy::as_conversions)]
-                let byte = c as u8; // safe: c < 258
-                output.push(byte);
-                break c;
-            };
-            continue;
-        }
-
-        let next_code = table.next_code();
-
-        if code < FIRST_CODE {
-            // Single-byte literal.
-            #[allow(clippy::as_conversions)]
-            let byte = code as u8; // safe: code < 258
+        let start = output.len();
+        if let Ok(byte) = u8::try_from(code) {
             output.push(byte);
-            // Add prev_string + first byte of current string to table.
-            table.add_entry(prev_code, byte)?;
-        } else if code < next_code {
-            // Code is already in the table.
-            let first_byte = table.first_byte(code)?;
-            table.add_entry(prev_code, first_byte)?;
-            table.emit(code, &mut output)?;
-        } else if code == next_code {
-            // Special case: code not yet in table. The string is
-            // prev_string + first byte of prev_string.
-            let first_byte = if prev_code < FIRST_CODE {
-                #[allow(clippy::as_conversions)]
-                let b = prev_code as u8; // safe: prev_code < 258
-                b
-            } else {
-                table.first_byte(prev_code)?
-            };
-            table.add_entry(prev_code, first_byte)?;
-            table.emit(code, &mut output)?;
+        } else if let Some(string) = table.get(code) {
+            output.extend_from_within(string);
+        } else if let Some(previous) = previous.clone().filter(|_| code == table.next_code()) {
+            // The string this very code adds: the previous one and its own first byte.
+            let first_byte = output.get(previous.start).copied();
+            output.extend_from_within(previous);
+            output.extend(first_byte);
         } else {
             return Err(FilterError::Decompression(format!(
-                "LZW: code {code} exceeds next available code {next_code}"
+                "LZW: code {code} is not in the table, whose next code is {}",
+                table.next_code()
             )));
         }
 
-        prev_code = code;
+        if let Some(previous) = previous {
+            table.add_following(previous);
+        }
+        previous = Some(start..output.len());
         code_width = bump_code_width(table.next_code(), code_width, early_change);
     }
 
@@ -197,11 +141,12 @@ fn bump_code_width(next_code: u16, current_width: u8, early_change: bool) -> u8 
 /// Entries 0–255 are implicit single-byte strings. Entries 256 (clear) and
 /// 257 (EOD) are reserved. Explicit entries start at index 258.
 ///
-/// Each explicit entry stores `(prefix_code, suffix_byte)` — the string is
-/// formed by recursively expanding the prefix and appending the suffix.
+/// An explicit entry is the string of one code followed by the first byte of the next
+/// code's string. Those bytes are adjacent in the decoded output, so an entry is only
+/// their range there.
 struct StringTable {
-    /// `(prefix_code, suffix_byte)` for each explicit entry.
-    entries: Vec<(u16, u8)>,
+    /// Where the string of each explicit entry is in the decoded output.
+    entries: Vec<Range<usize>>,
 }
 
 impl StringTable {
@@ -222,63 +167,20 @@ impl StringTable {
         FIRST_CODE.saturating_add(self.entries.len() as u16)
     }
 
-    /// Add a new table entry: the string for `prefix` followed by `suffix`.
-    fn add_entry(&mut self, prefix: u16, suffix: u8) -> Result<(), FilterError> {
-        if self.entries.len().saturating_add(usize::from(FIRST_CODE)) < MAX_TABLE_SIZE {
-            self.entries.push((prefix, suffix));
-        }
-        // Silently ignore if table is full (spec says no more entries until clear).
-        Ok(())
+    /// Returns where the string of an explicit entry is in the decoded output.
+    fn get(&self, code: u16) -> Option<Range<usize>> {
+        let index = code.checked_sub(FIRST_CODE)?;
+        self.entries.get(usize::from(index)).cloned()
     }
 
-    /// Returns the first byte of the string represented by `code`.
-    fn first_byte(&self, code: u16) -> Result<u8, FilterError> {
-        let mut c = code;
-        // Walk prefix chain until we reach a single-byte code.
-        loop {
-            if c < FIRST_CODE {
-                #[allow(clippy::as_conversions)]
-                return Ok(c as u8); // safe: c < 258
-            }
-            let idx = usize::from(c.saturating_sub(FIRST_CODE));
-            let &(prefix, _) = self.entries.get(idx).ok_or_else(|| {
-                FilterError::Decompression(format!("LZW: invalid table index {c}"))
-            })?;
-            c = prefix;
+    /// Adds the string at `previous` extended by the byte that follows it in the output.
+    ///
+    /// A full table stays as it is until the next clear code.
+    fn add_following(&mut self, previous: Range<usize>) {
+        if usize::from(self.next_code()) < MAX_TABLE_SIZE {
+            self.entries
+                .push(previous.start..previous.end.saturating_add(1));
         }
-    }
-
-    /// Emit the full string for `code` into `output`.
-    fn emit(&self, code: u16, output: &mut Vec<u8>) -> Result<(), FilterError> {
-        if code < FIRST_CODE {
-            #[allow(clippy::as_conversions)]
-            let byte = code as u8; // safe: code < 258
-            output.push(byte);
-            return Ok(());
-        }
-
-        // Walk the prefix chain, collecting bytes in reverse order.
-        let start = output.len();
-        let mut c = code;
-        loop {
-            if c < FIRST_CODE {
-                #[allow(clippy::as_conversions)]
-                let byte = c as u8; // safe: c < 258
-                output.push(byte);
-                break;
-            }
-            let idx = usize::from(c.saturating_sub(FIRST_CODE));
-            let &(prefix, suffix) = self.entries.get(idx).ok_or_else(|| {
-                FilterError::Decompression(format!("LZW: invalid table index {c}"))
-            })?;
-            output.push(suffix);
-            c = prefix;
-        }
-        // Reverse the portion we just emitted to get the correct order.
-        if let Some(slice) = output.get_mut(start..) {
-            slice.reverse();
-        }
-        Ok(())
     }
 }
 

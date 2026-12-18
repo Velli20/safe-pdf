@@ -201,20 +201,17 @@ impl FromPdfObject for FilterPipeline {
             .map(|(index, filter)| {
                 let entry = decode_parms.entry(index, listed);
                 let params = match filter {
-                    Filter::FlateDecode => entry
-                        .map(|entry| context.read::<Option<PredictorParams>>(entry))
-                        .transpose()
-                        .map(|params| FilterParams::Predictor(params.flatten().unwrap_or_default()))
+                    Filter::FlateDecode => context
+                        .read::<Option<PredictorParams>>(entry)
+                        .map(|params| FilterParams::Predictor(params.unwrap_or_default()))
                         .map_err(FilterError::from),
-                    Filter::LZWDecode => entry
-                        .map(|entry| context.read::<Option<LzwParams>>(entry))
-                        .transpose()
-                        .map(|params| FilterParams::Lzw(params.flatten().unwrap_or_default()))
+                    Filter::LZWDecode => context
+                        .read::<Option<LzwParams>>(entry)
+                        .map(|params| FilterParams::Lzw(params.unwrap_or_default()))
                         .map_err(FilterError::from),
-                    Filter::CCITTFaxDecode => entry
-                        .map(|entry| context.read::<Option<CCITTFaxParams>>(entry))
-                        .transpose()
-                        .map(|params| FilterParams::Ccitt(params.flatten().unwrap_or_default()))
+                    Filter::CCITTFaxDecode => context
+                        .read::<Option<CCITTFaxParams>>(entry)
+                        .map(|params| FilterParams::Ccitt(params.unwrap_or_default()))
                         .map_err(FilterError::from),
                     Filter::DCTDecode => context
                         .optional::<u16>(b"Height")
@@ -235,10 +232,8 @@ impl FromPdfObject for FilterPipeline {
                                 .optional::<u32>(b"Height")?
                                 .filter(|height| *height != 0)
                                 .ok_or_else(missing_dimensions_error)?;
-                            let globals = entry
-                                .map(|entry| context.read::<Option<Jbig2Params>>(entry))
-                                .transpose()?
-                                .flatten()
+                            let globals = context
+                                .read::<Option<Jbig2Params>>(entry)?
                                 .unwrap_or_default()
                                 .globals;
                             Ok(FilterParams::Jbig2 {
@@ -348,16 +343,16 @@ impl FromPdfObject for DecodeParms {
 }
 
 impl DecodeParms {
-    /// Returns the parameter entry of the filter at `index`, if it has one.
+    /// Returns the parameter entry of the filter at `index`, or null if it has none.
     ///
     /// `listed` is whether `/Filter` was written as an array. A `/DecodeParms`
     /// whose form does not match `/Filter`'s gives no parameters, so each filter
     /// keeps its defaults.
-    fn entry(&self, index: usize, listed: bool) -> Option<&ObjectVariant> {
+    fn entry(&self, index: usize, listed: bool) -> &ObjectVariant {
         match (self, listed) {
-            (Self::Dictionary(dictionary), false) => Some(dictionary),
-            (Self::Array(array), true) => array.get(index),
-            _ => None,
+            (Self::Dictionary(dictionary), false) => dictionary,
+            (Self::Array(array), true) => array.get(index).unwrap_or(&ObjectVariant::Null),
+            _ => &ObjectVariant::Null,
         }
     }
 }
@@ -387,20 +382,11 @@ impl Filter {
     fn apply(&self, data: &[u8], params: &FilterParams) -> Result<ImagePayload, FilterError> {
         let decoded = match (self, params) {
             (Self::FlateDecode, FilterParams::Predictor(predictor)) => {
-                let decoded = Self::decode_flate(data)?;
-                if predictor.is_none() {
-                    decoded
-                } else {
-                    crate::predictor::apply_predictor(&decoded, predictor)?
-                }
+                predictor.apply(Self::decode_flate(data)?)?
             }
             (Self::LZWDecode, FilterParams::Lzw(params)) => {
                 let decoded = crate::lzw::decode(data, params.early_change)?;
-                if params.predictor.is_none() {
-                    decoded
-                } else {
-                    crate::predictor::apply_predictor(&decoded, &params.predictor)?
-                }
+                params.predictor.apply(decoded)?
             }
             (Self::DCTDecode, FilterParams::Dct { height }) => {
                 return Self::decode_jpeg_baseline(data, *height);
