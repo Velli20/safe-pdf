@@ -248,12 +248,10 @@ fn inline_image_render_path_matches_image_xobject_path() {
             ),
         ))
         .expect("image XObject should be read");
-    let graphics_state = Resource::ExternalGraphicsState(pdf_object_reader::ObjectHandle::from(
-        ExternalGraphicsState {
-            blend_mode: Some(BlendMode::Multiply),
-            ..Default::default()
-        },
-    ));
+    let graphics_state = ObjectHandle::from(ExternalGraphicsState {
+        blend_mode: Some(BlendMode::Multiply),
+        ..Default::default()
+    });
     let resources = Arc::new(Resources {
         ext_g_states: HashMap::from([(PdfName::from(b"GS"), graphics_state)]),
         xobjects: HashMap::from([(PdfName::from(b"Im"), ObjectHandle::from(image))]),
@@ -326,16 +324,15 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
         content_stream: content_stream(b"q Q"),
         group: Some(TransparencyGroup { isolated: false }),
     };
-    let graphics_state =
-        Resource::ExternalGraphicsState(ObjectHandle::from(ExternalGraphicsState {
-            soft_mask: Some(SoftMaskSelection::Mask(ObjectHandle::from(SoftMask {
-                mask_type: MaskMode::Luminosity,
-                transfer: None,
-                backdrop: None,
-                shape: empty_group.into(),
-            }))),
-            ..Default::default()
-        }));
+    let graphics_state = ObjectHandle::from(ExternalGraphicsState {
+        soft_mask: Some(SoftMaskSelection::Mask(ObjectHandle::from(SoftMask {
+            mask_type: MaskMode::Luminosity,
+            transfer: None,
+            backdrop: None,
+            shape: empty_group.into(),
+        }))),
+        ..Default::default()
+    });
     let resources = Arc::new(Resources {
         ext_g_states: HashMap::from([(PdfName::from(b"GS0"), graphics_state)]),
         xobjects: HashMap::from([(PdfName::from(b"Im"), ObjectHandle::from(image))]),

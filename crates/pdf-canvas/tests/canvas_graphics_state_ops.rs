@@ -41,7 +41,7 @@ fn graphics_state_resource(state: ExternalGraphicsState) -> Resources {
     Resources {
         ext_g_states: HashMap::from([(
             PdfName::from(b"GS0"),
-            Resource::ExternalGraphicsState(pdf_object_reader::ObjectHandle::from(state)),
+            pdf_object_reader::ObjectHandle::from(state),
         )]),
         ..Default::default()
     }

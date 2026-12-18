@@ -1,6 +1,5 @@
 use crate::{
-    external_graphics_state::ExternalGraphicsState, form::FormXObject, image_xobject::ImageXObject,
-    pattern::Pattern, resources::Resources,
+    form::FormXObject, image_xobject::ImageXObject, pattern::Pattern, resources::Resources,
 };
 use pdf_color_space::color_space::ColorSpace;
 use pdf_font::PdfFontSpec;
@@ -9,7 +8,7 @@ use pdf_shading::model::Shading;
 use std::sync::Arc;
 
 /// Represents a PDF resource used on a page, such as fonts,
-/// graphics states, XObjects, patterns, or shadings.
+/// XObjects, patterns, or shadings.
 #[derive(Clone)]
 pub enum Resource {
     /// A font resource used for text rendering.
@@ -18,8 +17,6 @@ pub enum Resource {
         /// Optional nested resources for this font, such as ExtGState or XObjects used in Type 3 fonts.
         resources: Option<ObjectHandle<Resources>>,
     },
-    /// An external graphics state resource.
-    ExternalGraphicsState(ObjectHandle<ExternalGraphicsState>),
     /// An image XObject resource, decoded when it is drawn.
     Image(Arc<ImageXObject>),
     /// An image XObject whose dimensions or filter chain are malformed, so it cannot
@@ -45,13 +42,6 @@ impl Resource {
             Arc::clone(font),
             resources.as_ref().map(ObjectHandle::get).transpose().ok()?,
         ))
-    }
-
-    pub(crate) fn as_external_graphics_state(&self) -> Option<Arc<ExternalGraphicsState>> {
-        let Self::ExternalGraphicsState(state) = self else {
-            return None;
-        };
-        state.get().ok()
     }
 
     pub(crate) fn as_pattern(&self) -> Option<Arc<Pattern>> {

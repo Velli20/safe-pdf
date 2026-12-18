@@ -21,7 +21,7 @@ pub struct Resources {
     /// The /Font resource namespace.
     pub fonts: HashMap<PdfName, ObjectHandle<Resource>>,
     /// The /ExtGState resource namespace.
-    pub ext_g_states: HashMap<PdfName, Resource>,
+    pub ext_g_states: HashMap<PdfName, ObjectHandle<ExternalGraphicsState>>,
     /// The /Pattern resource namespace.
     pub patterns: HashMap<PdfName, Resource>,
     /// The /XObject resource namespace.
@@ -41,9 +41,7 @@ impl FromPdfObject for Resources {
         let mut context = context.dictionary()?;
         Ok(Self {
             fonts: context.optional_entries(b"Font", Ok)?,
-            ext_g_states: context.optional_entries(b"ExtGState", |state| {
-                Ok(Resource::ExternalGraphicsState(state))
-            })?,
+            ext_g_states: context.optional_entries(b"ExtGState", Ok)?,
             patterns: context
                 .optional_entries(b"Pattern", |pattern| Ok(Resource::Pattern(pattern)))?,
             xobjects: context.optional_entries(b"XObject", Ok)?,
@@ -89,14 +87,12 @@ impl Resources {
     /// # Returns
     ///
     /// An `Option` containing a reference to the [`ExternalGraphicsState`] if found,
-    /// or `None` if not present or not an external graphics state.
+    /// or `None` if not present or malformed.
     pub fn external_graphics_state<N: AsRef<[u8]>>(
         &self,
         name: N,
     ) -> Option<Arc<ExternalGraphicsState>> {
-        self.ext_g_states
-            .get(name.as_ref())?
-            .as_external_graphics_state()
+        self.ext_g_states.get(name.as_ref())?.get().ok()
     }
 
     /// Returns a reference to an XObject resource by name, if it exists.
