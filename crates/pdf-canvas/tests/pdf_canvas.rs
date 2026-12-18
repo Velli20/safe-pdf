@@ -199,11 +199,12 @@ fn releases_render_state_after_an_operator_error() {
     let mut canvas = PdfCanvas::new(&mut recording, &page, None, FontSystem::bundled())
         .expect("canvas should be constructed");
 
-    // Without resources, `/Self` is missing and the stream fails.
-    let result = canvas.render_content_stream(recursive, None, None, None);
+    // Here `/Self` names a form that selects a missing pattern, so the stream fails.
+    let failing = Arc::new(form_resource("Self", content_stream(b"/Missing scn")));
+    let result = canvas.render_content_stream(recursive, None, None, Some(failing));
     assert!(matches!(
         result,
-        Err(pdf_canvas::error::PdfCanvasError::PageResourcesMissing)
+        Err(pdf_canvas::error::PdfCanvasError::PatternNotFound(_))
     ));
 
     canvas
@@ -211,9 +212,10 @@ fn releases_render_state_after_an_operator_error() {
         .expect("the stream should be admitted again after an error");
     drop(canvas);
 
+    // The failed render entered the stream and its form, the second only the stream.
     let observer = replay(&recording);
-    assert_eq!(observer.save_count, 2);
-    assert_eq!(observer.restore_count, 2);
+    assert_eq!(observer.save_count, 3);
+    assert_eq!(observer.restore_count, 3);
 }
 
 #[test]

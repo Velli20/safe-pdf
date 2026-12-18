@@ -55,25 +55,24 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Form XObjects are self-contained content streams that can include
     /// their own resources. They are rendered by recursively processing
     /// the form's content stream with the form's transformation matrix.
+    ///
+    /// A name that resolves to no XObject paints nothing.
     pub(crate) fn invoke_xobject(&mut self, xobject_name: &[u8]) -> Result<(), PdfCanvasError> {
-        let resources = self.state.resources.as_deref();
-        let page_resources = self.page.resources.as_deref();
-        if resources.is_none() && page_resources.is_none() {
-            return Err(PdfCanvasError::PageResourcesMissing);
-        }
-
         // A name the current resources lack, such as one drawn by a pattern cell whose
         // own resources omit /XObject, resolves through the page's resources.
-        let xobj = resources
+        let Some(xobject) = self
+            .state
+            .resources
+            .as_ref()
             .and_then(|resources| resources.xobject(xobject_name))
-            .or_else(|| page_resources?.xobject(xobject_name))
-            .ok_or_else(|| {
-                PdfCanvasError::XObjectNotFound(String::from_utf8_lossy(xobject_name).into_owned())
-            })?;
+            .or_else(|| self.page.resources.as_ref()?.xobject(xobject_name))
+        else {
+            // An unresolvable XObject is skipped so the rest of the content still renders.
+            return Ok(());
+        };
 
-        match xobj.as_ref() {
+        match xobject.as_ref() {
             Resource::Image(image) => self.render_image_xobject(image)?,
-            Resource::UnavailableImage => {}
             Resource::Form(form) => {
                 let form = form.get()?;
                 match form.group {
@@ -83,11 +82,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                     None => self.render_form(&form, form.matrix)?,
                 }
             }
-            _ => {
-                return Err(PdfCanvasError::XObjectNotFound(
-                    String::from_utf8_lossy(xobject_name).into_owned(),
-                ));
-            }
+            // An unavailable image, or a resource that is not an XObject, paints nothing.
+            _ => {}
         }
 
         Ok(())

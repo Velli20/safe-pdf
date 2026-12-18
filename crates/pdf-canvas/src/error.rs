@@ -45,9 +45,6 @@ pub enum PdfCanvasError {
     #[error("The current operation requires a current font, but no font is selected")]
     /// Text painting needs a selected font.
     CurrentFontRequired,
-    #[error("Page resources are missing")]
-    /// The page has no resource dictionary.
-    PageResourcesMissing,
     #[error("Invalid font data: {0}")]
     /// Font data is invalid.
     InvalidFont(String),
@@ -60,9 +57,6 @@ pub enum PdfCanvasError {
     #[error("Pattern resource '{0}' was not found")]
     /// The named pattern or shading is absent from resources.
     PatternNotFound(String),
-    #[error("External object (XObject) '{0}' was not found in page resources")]
-    /// The named external object is absent from resources.
-    XObjectNotFound(String),
     #[error("Invalid image data: {0}")]
     /// Image data is invalid.
     InvalidImageData(String),
