@@ -8,7 +8,7 @@ Safe-PDF is a PDF reader and renderer. It's a modular monorepo organized as Carg
 cargo test                                  # Run all tests
 cargo test -p pdf-parser                    # Run tests for a single crate
 cargo test -p pdf-parser -- test_name       # Run a single test
-cargo check                                 # Type-check all crates
+cargo check                                 # Type-check crates/ and examples/ (not xtask or examples/web-canvas)
 cargo clippy --workspace --all-targets      # Run lints (CI adds --all-features -D warnings)
 cargo fmt                                   # Format code
 cargo build --example skia --features skia  # Build Skia example
@@ -32,8 +32,8 @@ cargo xtask web-canvas --profile debug --serve --port 8080
 ```
 
 The build compiles for `wasm32-unknown-unknown`, writes browser bindings to
-`examples/web-canvas/pkg/`, and copies the overlay fixture to
-`examples/web-canvas/sample.pdf`. The server serves that directory at
+`examples/web-canvas/pkg/`, and copies the annotation layer's JS and CSS from
+`crates/pdf-web/js/` there. The server serves `examples/web-canvas/` at
 `http://127.0.0.1:8080`; rerun the command after Rust changes to rebuild. It requires
 the `wasm-bindgen-cli` version pinned by the workspace (`wasm-bindgen --version`).
 
@@ -55,12 +55,12 @@ Use `thiserror::Error` for custom error types. Propagate errors with `?`.
 The crates form a pipeline from bytes to pixels:
 
 ```
-PDF bytes → pdf-tokenizer → pdf-parser → pdf-xref → pdf-object → pdf-document
-  → pdf-page → pdf-content-stream → pdf-canvas → pdf-graphics-{skia,femtovg} → display
+PDF bytes → pdf-tokenizer → pdf-parser → pdf-xref → pdf-object-reader → pdf-document
+  → pdf-content-stream → pdf-canvas → pdf-renderer → pdf-graphics-{skia,femtovg,web} → display
 ```
 
 Key architectural traits:
-- **`CanvasBackend`** (in `pdf-canvas`): Abstracts rendering. Skia and FemtoVG are current implementations.
+- **`CanvasBackend`** (in `pdf-canvas`): Abstracts rendering. Implemented by the Skia, FemtoVG and web (Canvas 2D) backends, and by `RecordingCanvas` in `pdf-canvas`.
 - **`PdfOperatorVariant`** (in `pdf-content-stream-operators`): A closed enum of parsed content stream operators. Consumers (the canvas, analyzers, exporters) match on it directly; `PdfCanvas::apply_operator` dispatches it for rendering.
 
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Raster`)
@@ -70,7 +70,7 @@ Supporting crates:
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
 - `pdf-graphics`: Common graphics types (color, transforms)
-- `pdf-postscript`: Optional PostScript support
+- `pdf-postscript`: PostScript calculator for Type 4 functions, used by `pdf-function`; not a full PostScript engine
 - `pdf-object-collection`: Utility collections for PDF objects
 - `pdf-xref`: Cross-reference discovery, xref streams, and recovery of damaged tables; `pdf-parser` stays syntax-only
 
@@ -88,8 +88,8 @@ Supporting crates:
 ## CI
 
 CI runs on push/PR to main (`.github/workflows/ci.yml`):
-1. `cargo check` + `cargo test` + `cargo clippy` + `cargo fmt --check`
-2. Minimal feature build (no optional features)
+1. `cargo check` + `cargo xtask annotation-types --check` + TypeScript check of `crates/pdf-web` + `cargo test` + `cargo clippy` + `cargo fmt --check`
+2. Default-feature build of the whole workspace (`cargo build --workspace`)
 3. Web Canvas (wasm-bindgen) build of `examples/web-canvas`, deployed to GitHub Pages on push to `main`
 
 Conformance runs in a separate repository, [pdf-conformance](https://github.com/Velli20/pdf-conformance),
