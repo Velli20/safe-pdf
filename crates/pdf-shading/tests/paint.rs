@@ -4,17 +4,19 @@ use pdf_color_space::color_space::ColorSpace;
 use pdf_graphics::{color::Color, point::Point, rect::Rect, transform::Transform};
 use pdf_shading::{
     color_stops::{ColorStops, MeshColorRamp},
-    model::{MeshTriangle, MeshTriangles, MeshVertex, Shading, ShadingType},
+    model::{MeshTriangle, MeshTriangles, MeshVertex, Shading},
     paint::{ShadingPaint, ShadingSource},
+    shading_attributes::ShadingAttributes,
 };
 
 #[test]
 fn builds_transformed_free_form_triangle_raster_paint() {
     let shading = Shading::TriangleMesh {
-        shading_type: ShadingType::FreeFormTriangleMesh,
-        color_space: ColorSpace::DeviceRGB,
-        bbox: None,
-        anti_alias: None,
+        attributes: ShadingAttributes {
+            color_space: ColorSpace::DeviceRGB,
+            background: None,
+            bbox: None,
+        },
         triangles: MeshTriangles::Direct(vec![MeshTriangle {
             vertices: [
                 MeshVertex {
@@ -39,6 +41,7 @@ fn builds_transformed_free_form_triangle_raster_paint() {
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
         transform,
+        ..
     } = paint
     else {
         return;
@@ -61,15 +64,16 @@ fn builds_transformed_free_form_triangle_raster_paint() {
 #[test]
 fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
     let shading = Shading::TriangleMesh {
-        shading_type: ShadingType::FreeFormTriangleMesh,
-        color_space: ColorSpace::DeviceRGB,
-        bbox: Some(Rect {
-            left: 0.0,
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-        }),
-        anti_alias: None,
+        attributes: ShadingAttributes {
+            color_space: ColorSpace::DeviceRGB,
+            background: None,
+            bbox: Some(Rect {
+                left: 0.0,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            }),
+        },
         triangles: MeshTriangles::Direct(vec![MeshTriangle {
             vertices: [
                 MeshVertex {
@@ -94,6 +98,7 @@ fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
         transform,
+        ..
     } = paint
     else {
         return;
@@ -111,10 +116,11 @@ fn fully_degenerate_free_form_mesh_builds_transparent_paint() {
         color: Color::from_rgb(1.0, 0.0, 0.0),
     };
     let shading = Shading::TriangleMesh {
-        shading_type: ShadingType::FreeFormTriangleMesh,
-        color_space: ColorSpace::DeviceRGB,
-        bbox: None,
-        anti_alias: None,
+        attributes: ShadingAttributes {
+            color_space: ColorSpace::DeviceRGB,
+            background: None,
+            bbox: None,
+        },
         triangles: MeshTriangles::Direct(vec![MeshTriangle {
             vertices: [vertex; 3],
         }]),
@@ -191,12 +197,13 @@ fn parametric_triangle_mesh_evaluates_ramp_at_interpolated_parameter() {
         },
     };
     let shading = Shading::TriangleMesh {
-        shading_type: ShadingType::LatticeFormTriangleMesh,
-        color_space: ColorSpace::DeviceRGB,
-        bbox: None,
-        anti_alias: None,
+        attributes: ShadingAttributes {
+            color_space: ColorSpace::DeviceRGB,
+            background: None,
+            bbox: None,
+        },
         triangles: MeshTriangles::Parametric {
-            triangles: vec![
+            elements: vec![
                 MeshTriangle {
                     vertices: [
                         MeshVertex {

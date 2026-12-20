@@ -4,9 +4,10 @@ use thiserror::Error;
 
 use crate::{
     error::PdfShadingError,
-    mesh_config::{FlaggedPacking, MeshConfig},
-    mesh_decoder::{ColorReader, MeshDecoder, MeshStreamDecoder},
-    model::{MeshTriangle, MeshTriangles, MeshVertex, Shading, ShadingType},
+    mesh_bit_widths::FlagWidth,
+    mesh_config::MeshRecords,
+    mesh_decoder::{ColorReader, MeshDecoder},
+    model::{MeshTriangle, MeshVertex},
 };
 
 /// Errors produced while reconstructing a Type 4 free-form triangle mesh.
@@ -26,29 +27,20 @@ pub enum FreeFormMeshError {
     EmptyMesh,
 }
 
-impl MeshConfig<FlaggedPacking> {
-    /// Decodes this Type 4 stream into independent mesh triangles.
-    pub(crate) fn free_form_triangle_mesh(self) -> Result<Shading, PdfShadingError> {
-        let triangles = match self.flagged_decoder("Free-form triangle mesh")? {
-            Some((MeshStreamDecoder::Direct(decoder), flag_width)) => {
-                MeshTriangles::Direct(decoder.triangles(flag_width)?)
-            }
-            Some((MeshStreamDecoder::Parametric { decoder, ramp }, flag_width)) => {
-                MeshTriangles::Parametric {
-                    triangles: decoder.triangles(flag_width)?,
-                    ramp,
-                }
-            }
-            None => MeshTriangles::Direct(Vec::new()),
-        };
+/// The records of a Type 4 mesh: flagged vertices forming independent or connected triangles.
+pub(crate) struct FreeFormTriangles;
 
-        Ok(Shading::TriangleMesh {
-            shading_type: ShadingType::FreeFormTriangleMesh,
-            color_space: self.color_space,
-            bbox: self.bbox,
-            anti_alias: self.anti_alias,
-            triangles,
-        })
+impl MeshRecords for FreeFormTriangles {
+    const NAME: &'static str = "Free-form triangle mesh";
+    type Framing = FlagWidth;
+    type Element<C: Copy> = MeshTriangle<C>;
+
+    fn read<R: ColorReader>(
+        self,
+        decoder: MeshDecoder<'_, R>,
+        flag_width: &FlagWidth,
+    ) -> Result<Vec<MeshTriangle<R::Color>>, PdfShadingError> {
+        decoder.triangles(flag_width.bits())
     }
 }
 

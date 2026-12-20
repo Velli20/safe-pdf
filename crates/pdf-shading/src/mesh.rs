@@ -16,7 +16,7 @@ use pdf_image::ImageRasterError;
 
 use crate::{
     color_stops::MeshColorRamp,
-    model::{MeshPatch, MeshTriangle, MeshVertex},
+    model::{MeshElements, MeshPatch, MeshTriangle, MeshVertex},
     paint::ShadingPaint,
     pixel_grid::{PIXEL_CENTER, PixelGrid},
 };
@@ -80,11 +80,30 @@ pub(crate) trait MeshElement<C: InterpolatableColor>: Bounds {
     fn fill(&self, raster: &mut MeshRaster, context: &C::Context);
 }
 
+impl<D, P> MeshElements<D, P> {
+    /// Builds a raster paint of the mesh over `bbox`, or over the bounds of its elements
+    /// without a usable `bbox`.
+    pub(crate) fn paint(
+        &self,
+        bbox: Option<Rect>,
+        transform: &Transform,
+    ) -> Result<ShadingPaint, ImageRasterError>
+    where
+        D: MeshElement<Color>,
+        P: MeshElement<f32>,
+    {
+        match self {
+            Self::Direct(elements) => paint_mesh(elements, &(), bbox, transform),
+            Self::Parametric { elements, ramp } => paint_mesh(elements, ramp, bbox, transform),
+        }
+    }
+}
+
 /// Builds a raster paint of `elements` over `bbox` in device space, or over the bounds of
 /// the elements without a usable `bbox`.
 ///
 /// A mesh that covers no area paints nothing.
-pub(crate) fn paint_mesh<C, E>(
+fn paint_mesh<C, E>(
     elements: &[E],
     context: &C::Context,
     bbox: Option<Rect>,

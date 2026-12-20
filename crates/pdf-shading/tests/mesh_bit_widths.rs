@@ -7,9 +7,13 @@ use pdf_object_reader::{
 
 use crate::{error::PdfShadingError, mesh_decoder::MeshDecoderError};
 
-use super::{MeshBitWidths, VerticesPerRow};
+use super::{FlagWidth, SampleBitWidths, VerticesPerRow};
 
-fn read_widths(dictionary: Dictionary) -> ReadResult<MeshBitWidths> {
+fn read_widths(dictionary: Dictionary) -> ReadResult<SampleBitWidths> {
+    ObjectReader::new(EmptySource).read(&ObjectVariant::Dictionary(dictionary))
+}
+
+fn read_flag_width(dictionary: Dictionary) -> ReadResult<FlagWidth> {
     ObjectReader::new(EmptySource).read(&ObjectVariant::Dictionary(dictionary))
 }
 
@@ -38,10 +42,11 @@ fn mesh_widths_dictionary(coordinate: i64, component: i64, flag: i64) -> Diction
 #[test]
 fn validates_pdf_mesh_bit_widths() {
     let valid = mesh_widths_dictionary(12, 4, 2);
-    let widths = read_widths(valid).expect("valid widths should parse");
-    assert_eq!(widths.sample.coordinate, 12);
-    assert_eq!(widths.sample.component, 4);
-    assert_eq!(widths.flag, 2);
+    let widths = read_widths(valid.clone()).expect("valid widths should parse");
+    assert_eq!(widths.coordinate, 12);
+    assert_eq!(widths.component, 4);
+    let flag = read_flag_width(valid).expect("a valid flag width should parse");
+    assert_eq!(flag.bits(), 2);
 
     let invalid_coordinate = mesh_widths_dictionary(3, 4, 2);
     assert_eq!(
@@ -57,7 +62,7 @@ fn validates_pdf_mesh_bit_widths() {
 
     let invalid_flag = mesh_widths_dictionary(8, 8, 1);
     assert_eq!(
-        decoder_error(read_widths(invalid_flag)),
+        decoder_error(read_flag_width(invalid_flag)),
         Some(MeshDecoderError::InvalidBitsPerFlag { value: 1 })
     );
 }
@@ -83,12 +88,12 @@ fn validates_vertices_per_row() {
 }
 
 #[test]
-fn mesh_bit_widths_require_all_dictionary_entries() {
+fn flag_width_requires_its_dictionary_entry() {
     let mut dictionary = mesh_widths_dictionary(8, 8, 2);
     dictionary.take(b"BitsPerFlag");
 
     assert!(matches!(
-        read_widths(dictionary),
+        read_flag_width(dictionary),
         Err(ObjectReadError::At { source, .. })
             if matches!(*source, ObjectReadError::MissingDictionaryKey { ref key } if key.as_bytes() == b"BitsPerFlag")
     ));

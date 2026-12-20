@@ -86,7 +86,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             return Ok(shader.clone());
         }
         // A shading pattern paints its `/Background`, which the `sh` operator ignores.
-        let shader = PatternShader::shading(shading, &transform, shading.background())?;
+        let shader = PatternShader::shading(shading, &transform, shading.attributes().background)?;
         self.shading_shaders.insert(key, shader.clone());
         Ok(shader)
     }

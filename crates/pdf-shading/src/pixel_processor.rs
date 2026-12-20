@@ -6,10 +6,13 @@
 //! Sampling and allocation are independent of rendering backends. Callers choose
 //! the output resolution and enforce their own memory budgets.
 
-use pdf_graphics::{Image, PixelFormat, point::Point, rect::Rect};
+use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, rect::Rect};
 use pdf_image::{ImageRasterError as Error, raster};
 
-use crate::paint::{ShadingPaint, ShadingSource};
+use crate::{
+    gradient_shading::Extend,
+    paint::{ShadingPaint, ShadingSource},
+};
 
 /// Samples a paint at pixel centers over `bounds`, returning straight-alpha RGBA8 pixels.
 ///
@@ -24,6 +27,7 @@ use crate::paint::{ShadingPaint, ShadingSource};
 /// domain, falling back to the largest circle outside it; samples on no circle are
 /// transparent. Raster paints use nearest-neighbor sampling in source-pixel
 /// coordinates. Samples outside the source image's half-open bounds are transparent.
+/// The paint's background, if any, shows through wherever a sample is transparent.
 ///
 /// # Errors
 ///
@@ -56,9 +60,12 @@ pub fn rasterize_shading(
     let local = paint.transform.try_inverse()?;
     // Finite corners keep every sample between them finite.
     local.try_map_rect(bounds)?;
+    let background = paint.background.map(Color::to_rgba8);
     for &y in &rows {
         for &x in &columns {
-            data.extend_from_slice(&paint.source.sample(local.map_point(Point::new(x, y))));
+            let sample = paint.source.sample(local.map_point(Point::new(x, y)));
+            let pixel = background.map_or(sample, |background| composite_over(sample, background));
+            data.extend_from_slice(&pixel);
         }
     }
     Ok(Image {
@@ -95,6 +102,26 @@ impl ShadingSource {
     }
 }
 
+/// Composites a straight-alpha RGBA8 `sample` over an opaque `background`.
+fn composite_over(sample: [u8; 4], background: [u8; 4]) -> [u8; 4] {
+    let [r, g, b, alpha] = sample;
+    match alpha {
+        0 => background,
+        u8::MAX => sample,
+        _ => {
+            let [back_r, back_g, back_b, _] = background.map(unit);
+            Color::from_rgb(back_r, back_g, back_b)
+                .lerp(Color::from_rgb(unit(r), unit(g), unit(b)), unit(alpha))
+                .to_rgba8()
+        }
+    }
+}
+
+/// Maps an 8-bit channel onto `0.0..=1.0`.
+fn unit(channel: u8) -> f32 {
+    f32::from(channel) / f32::from(u8::MAX)
+}
+
 /// Returns the parameter of `point` projected onto the axis from `start` to `end`.
 fn linear_parameter(start: Point, end: Point, point: Point) -> f64 {
     // t = dot(point - start, end - start) / |end - start|².
@@ -112,7 +139,7 @@ fn linear_parameter(start: Point, end: Point, point: Point) -> f64 {
 fn radial_parameter(
     (start, start_radius): (Point, f32),
     (end, end_radius): (Point, f32),
-    [extend_start, extend_end]: [bool; 2],
+    extend: Extend,
     point: Point,
 ) -> Option<f64> {
     let [x, y] = offset(start, point);
@@ -138,7 +165,7 @@ fn radial_parameter(
     let circles = roots
         .into_iter()
         .filter(|t| t.is_finite() && r + t * dr >= 0.0);
-    let in_domain = |t: &f64| (extend_start || *t >= 0.0) && (extend_end || *t <= 1.0);
+    let in_domain = |t: &f64| (extend.start || *t >= 0.0) && (extend.end || *t <= 1.0);
     circles
         .clone()
         .filter(in_domain)
@@ -158,7 +185,7 @@ fn offset(from: Point, to: Point) -> [f64; 2] {
 mod tests {
     use super::*;
     use crate::color_stops::ColorStops;
-    use pdf_graphics::{color::Color, transform::Transform};
+    use pdf_graphics::transform::Transform;
 
     fn stops() -> ColorStops {
         ColorStops {
@@ -182,9 +209,10 @@ mod tests {
                 start_radius: start_r,
                 end: Point::new(end_x, 0.0),
                 end_radius: end_r,
-                extend: [true; 2],
+                extend: Extend::BOTH,
                 stops: stops(),
             },
+            background: None,
             transform: Transform::identity(),
         }
     }
@@ -257,8 +285,17 @@ mod tests {
             start_radius: 0.0,
             end: Point::new(3.0, 0.0),
             end_radius: 1.0,
-            extend: [false; 2],
-            stops: stops().bounded([false; 2], Color::TRANSPARENT),
+            extend: Extend::default(),
+            stops: ColorStops {
+                positions: [0.0, 0.0, 1.0, 1.0].into(),
+                colors: [
+                    Color::TRANSPARENT,
+                    Color::from_rgb(0.0, 0.0, 0.0),
+                    Color::from_rgb(1.0, 1.0, 1.0),
+                    Color::TRANSPARENT,
+                ]
+                .into(),
+            },
         };
         assert_eq!(source.sample(Point::new(3.0, 0.0)), [191, 191, 191, 255]);
     }
@@ -351,6 +388,7 @@ mod tests {
                     pixel_format: PixelFormat::RGBA8888,
                     interpolate: false,
                 }),
+                background: None,
                 transform: Transform::identity(),
             };
             assert!(rasterize_shading(&paint, &Rect::UNIT_RECT, [1, 1]).is_err());
@@ -363,6 +401,7 @@ mod tests {
                 pixel_format: PixelFormat::Gray8,
                 interpolate: false,
             }),
+            background: None,
             transform: Transform::identity(),
         };
         assert!(paint.validate().is_err());

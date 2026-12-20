@@ -5,10 +5,7 @@ use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, transform::Tr
 use pdf_image::ImageRasterError;
 
 use crate::{
-    color_stops::ColorStops,
-    error::PdfShadingError,
-    mesh::paint_mesh,
-    model::{MeshPatches, MeshTriangles, Shading},
+    color_stops::ColorStops, error::PdfShadingError, gradient_shading::Extend, model::Shading,
 };
 
 /// A backend-ready representation of a parsed PDF shading.
@@ -20,6 +17,10 @@ use crate::{
 pub struct ShadingPaint {
     /// What is painted, in shading or source-pixel coordinates.
     pub source: ShadingSource,
+    /// Opaque color painted beneath the source, showing wherever the source is transparent.
+    ///
+    /// It covers everything painted through the shading, however far from the source.
+    pub background: Option<Color>,
     /// Transform mapping the source's coordinates into device space.
     pub transform: Transform,
 }
@@ -51,7 +52,7 @@ pub enum ShadingSource {
         /// Each point takes the circle with the largest parameter inside this domain,
         /// so a non-extended end can expose a smaller circle that a larger one past the
         /// end would otherwise hide.
-        extend: [bool; 2],
+        extend: Extend,
         /// The colors between both circles.
         stops: ColorStops,
     },
@@ -79,7 +80,7 @@ impl ShadingPaint {
     /// `[x0, y0, r0, x1, y1, r1]`, painting past each end that `extend` marks.
     pub fn radial_gradient(
         [x0, y0, start_radius, x1, y1, end_radius]: [f32; 6],
-        extend: [bool; 2],
+        extend: Extend,
         stops: &ColorStops,
         transform: Transform,
     ) -> Result<Self, ImageRasterError> {
@@ -99,7 +100,7 @@ impl ShadingPaint {
         ShadingSource::RasterImage(image).into_paint(transform)
     }
 
-    /// Returns a paint that leaves everything it covers unchanged.
+    /// Returns a paint whose source covers nothing.
     pub(crate) fn transparent() -> Self {
         Self {
             source: ShadingSource::RasterImage(Image {
@@ -109,6 +110,7 @@ impl ShadingPaint {
                 pixel_format: PixelFormat::RGBA8888,
                 interpolate: false,
             }),
+            background: None,
             transform: Transform::identity(),
         }
     }
@@ -117,21 +119,28 @@ impl ShadingPaint {
     pub fn with_parent_transform(&self, parent: &Transform) -> Self {
         Self {
             source: self.source.clone(),
+            background: self.background,
             transform: parent.post_concatenated(&self.transform),
         }
     }
 
     /// Checks gradient geometry and stops, or raster dimensions, format, and data length,
-    /// and that the transform can be inverted.
+    /// and that the background is a valid opaque color and the transform can be inverted.
     ///
     /// # Errors
     ///
     /// Returns [`ImageRasterError::InvalidInput`] for degenerate or nonfinite gradient
-    /// geometry, invalid stops, or a non-RGBA8 raster; [`ImageRasterError::Image`] for
-    /// a malformed raster; and [`ImageRasterError::Transform`] for a nonfinite or
-    /// singular transform.
+    /// geometry, invalid stops or background, or a non-RGBA8 raster;
+    /// [`ImageRasterError::Image`] for a malformed raster; and
+    /// [`ImageRasterError::Transform`] for a nonfinite or singular transform.
     pub fn validate(&self) -> Result<(), ImageRasterError> {
         self.source.validate()?;
+        if self
+            .background
+            .is_some_and(|color| !color.is_valid() || !color.is_opaque())
+        {
+            return Err(ImageRasterError::InvalidInput("shading background"));
+        }
         // Sampling maps device points back into shading or source-pixel space.
         self.transform.try_inverse()?;
         Ok(())
@@ -143,6 +152,7 @@ impl ShadingSource {
     fn into_paint(self, transform: Transform) -> Result<ShadingPaint, ImageRasterError> {
         let paint = ShadingPaint {
             source: self,
+            background: None,
             transform,
         };
         paint.validate()?;
@@ -198,41 +208,37 @@ impl Shading {
     /// Builds the backend-facing paint of this shading, mapped into device space by
     /// `transform`.
     ///
-    /// Gradients paint `background` past each end that does not extend, and nothing there
-    /// without one. Pattern fills pass [`Self::background`]; the `sh` operator ignores it.
+    /// `background` is painted wherever the shading does not cover; without one nothing is
+    /// painted there. Pattern fills pass the shading's own background; the `sh` operator
+    /// ignores it.
     pub fn paint(
         &self,
         transform: &Transform,
         background: Option<Color>,
     ) -> Result<ShadingPaint, PdfShadingError> {
         let paint = match self {
-            Self::Axial { coords, gradient } => ShadingPaint::linear_gradient(
-                *coords,
-                &gradient.bounded_stops(background),
-                *transform,
-            )?,
+            Self::Axial { coords, gradient } => {
+                ShadingPaint::linear_gradient(*coords, &gradient.color_stops, *transform)?
+            }
             Self::Radial { coords, gradient } => ShadingPaint::radial_gradient(
                 *coords,
                 gradient.extend,
-                &gradient.bounded_stops(background),
+                &gradient.color_stops,
                 *transform,
             )?,
-            Self::FunctionBased(shading) => shading.paint(transform, background)?,
+            Self::FunctionBased(shading) => shading.paint(transform)?,
             Self::TriangleMesh {
-                bbox, triangles, ..
-            } => match triangles {
-                MeshTriangles::Direct(triangles) => paint_mesh(triangles, &(), *bbox, transform)?,
-                MeshTriangles::Parametric { triangles, ramp } => {
-                    paint_mesh(triangles, ramp, *bbox, transform)?
-                }
-            },
-            Self::PatchMesh { bbox, patches, .. } => match patches {
-                MeshPatches::Direct(patches) => paint_mesh(patches, &(), *bbox, transform)?,
-                MeshPatches::Parametric { patches, ramp } => {
-                    paint_mesh(patches, ramp, *bbox, transform)?
-                }
-            },
+                attributes,
+                triangles,
+            } => triangles.paint(attributes.bbox, transform)?,
+            Self::PatchMesh {
+                attributes,
+                patches,
+            } => patches.paint(attributes.bbox, transform)?,
         };
-        Ok(paint)
+        Ok(ShadingPaint {
+            background: background.map(|color| color.clamped().opaque()),
+            ..paint
+        })
     }
 }

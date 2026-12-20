@@ -47,30 +47,25 @@ impl SampleBitWidths {
     }
 }
 
-/// Bit widths used to decode packed fields in a Type 4, 6, or 7 mesh stream.
-///
-/// Every width is one of the values the PDF specification permits for its field.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct MeshBitWidths {
-    /// Coordinate and color-component bit widths.
-    pub(crate) sample: SampleBitWidths,
-    /// Number of bits used to encode each vertex or patch edge flag.
-    pub(crate) flag: u8,
+/// Validated number of bits encoding each vertex or patch edge flag of a Type 4, 6, or 7 mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FlagWidth(u8);
+
+impl FlagWidth {
+    /// Returns the number of bits in each flag.
+    pub(crate) const fn bits(self) -> u8 {
+        self.0
+    }
 }
 
-/// Reads the required `/BitsPerCoordinate`, `/BitsPerComponent`, and `/BitsPerFlag` entries.
-impl FromPdfObject for MeshBitWidths {
-    fn from_pdf_object(
-        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
-    ) -> ReadResult<Self> {
-        let sample = context.reborrow().decode()?;
-        let flag = context.dictionary()?.required(b"BitsPerFlag")?;
-        Ok(Self {
-            sample,
-            flag: find_width(&VALID_FLAG_WIDTHS, flag)
-                .ok_or(MeshDecoderError::InvalidBitsPerFlag { value: flag })
-                .map_err(PdfShadingError::from)?,
-        })
+/// Reads and validates the required `/BitsPerFlag` entry.
+impl FromPdfObject for FlagWidth {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let value = context.dictionary()?.required(b"BitsPerFlag")?;
+        let width = find_width(&VALID_FLAG_WIDTHS, value)
+            .ok_or(MeshDecoderError::InvalidBitsPerFlag { value })
+            .map_err(PdfShadingError::from)?;
+        Ok(Self(width))
     }
 }
 

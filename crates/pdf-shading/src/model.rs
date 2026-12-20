@@ -1,12 +1,11 @@
 //! Public PDF shading model types.
 
-use pdf_color_space::color_space::ColorSpace;
-use pdf_graphics::{color::Color, point::Point, rect::Rect};
+use pdf_graphics::{color::Color, point::Point};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 use crate::{
     color_stops::MeshColorRamp, error::PdfShadingError, function_shading::FunctionShading,
-    gradient_shading::GradientShading,
+    gradient_shading::GradientShading, shading_attributes::ShadingAttributes,
 };
 
 /// The `/ShadingType` discriminator used by PDF shading dictionaries.
@@ -81,78 +80,47 @@ pub enum Shading {
     },
     /// Type 4 free-form or Type 5 lattice-form Gouraud-shaded triangle mesh.
     TriangleMesh {
-        /// The original mesh shading subtype.
-        shading_type: ShadingType,
-        /// The shading color space.
-        color_space: ColorSpace,
-        /// Optional mesh bounding box in shading space.
-        bbox: Option<Rect>,
-        /// Optional anti-aliasing preference.
-        anti_alias: Option<bool>,
+        /// The entries every shading type has in common.
+        attributes: ShadingAttributes,
         /// Parsed vertex-colored or parametric triangles.
         triangles: MeshTriangles,
     },
     /// Type 6 or 7 patch mesh shading.
     PatchMesh {
-        /// The original mesh shading subtype.
-        shading_type: ShadingType,
-        /// The shading color space.
-        color_space: ColorSpace,
-        /// Optional mesh bounding box in shading space.
-        bbox: Option<Rect>,
-        /// Optional anti-aliasing preference.
-        anti_alias: Option<bool>,
+        /// The entries every shading type has in common.
+        attributes: ShadingAttributes,
         /// Parsed mesh patches.
         patches: MeshPatches,
     },
 }
 
 /// Decoded triangles of a Type 4 or Type 5 mesh shading.
-#[derive(Debug, Clone)]
-pub enum MeshTriangles {
-    /// Vertices carry decoded colors in the shading color space.
-    Direct(Vec<MeshTriangle<Color>>),
-    /// Vertices carry scalar parameters interpolated across each triangle and
-    /// mapped through `ramp`.
-    Parametric {
-        /// Triangles whose vertices hold scalar function parameters.
-        triangles: Vec<MeshTriangle<f32>>,
-        /// Sampled color ramp for the shading's `/Function`.
-        ramp: MeshColorRamp,
-    },
-}
-
-impl MeshTriangles {
-    /// Returns `true` when the mesh contains no triangles.
-    pub fn is_empty(&self) -> bool {
-        match self {
-            Self::Direct(triangles) => triangles.is_empty(),
-            Self::Parametric { triangles, .. } => triangles.is_empty(),
-        }
-    }
-}
+pub type MeshTriangles = MeshElements<MeshTriangle<Color>, MeshTriangle<f32>>;
 
 /// Decoded patches of a Type 6 or Type 7 mesh shading.
+pub type MeshPatches = MeshElements<MeshPatch<Color>, MeshPatch<f32>>;
+
+/// The decoded triangles or patches of a mesh shading, by how they are colored.
 #[derive(Debug, Clone)]
-pub enum MeshPatches {
-    /// Patch corners carry decoded colors in the shading color space.
-    Direct(Vec<MeshPatch<Color>>),
-    /// Patch corners carry scalar parameters bilinearly interpolated across each
-    /// patch and mapped through `ramp`.
+pub enum MeshElements<D, P> {
+    /// Vertices or corners carry decoded colors in the shading color space.
+    Direct(Vec<D>),
+    /// Vertices or corners carry scalar parameters interpolated across each element and
+    /// mapped through `ramp`.
     Parametric {
-        /// Patches whose corners hold scalar function parameters.
-        patches: Vec<MeshPatch<f32>>,
+        /// Elements whose vertices or corners hold scalar function parameters.
+        elements: Vec<P>,
         /// Sampled color ramp for the shading's `/Function`.
         ramp: MeshColorRamp,
     },
 }
 
-impl MeshPatches {
-    /// Returns `true` when the mesh contains no patches.
+impl<D, P> MeshElements<D, P> {
+    /// Returns `true` when the mesh contains no triangles or patches.
     pub fn is_empty(&self) -> bool {
         match self {
-            Self::Direct(patches) => patches.is_empty(),
-            Self::Parametric { patches, .. } => patches.is_empty(),
+            Self::Direct(elements) => elements.is_empty(),
+            Self::Parametric { elements, .. } => elements.is_empty(),
         }
     }
 }
@@ -195,42 +163,20 @@ pub enum MeshPatch<C = Color> {
 }
 
 impl Shading {
-    /// Returns the shading color space.
-    pub fn color_space(&self) -> &ColorSpace {
+    /// Returns the entries every shading type has in common.
+    pub fn attributes(&self) -> &ShadingAttributes {
         match self {
-            Self::FunctionBased(shading) => &shading.color_space,
-            Self::Axial { gradient, .. } | Self::Radial { gradient, .. } => &gradient.color_space,
-            Self::TriangleMesh { color_space, .. } | Self::PatchMesh { color_space, .. } => {
-                color_space
-            }
-        }
-    }
-
-    /// Returns the color a shading pattern paints where the shading does not cover.
-    ///
-    /// The `/Background` of a mesh shading is not read, so it has none here.
-    pub fn background(&self) -> Option<Color> {
-        match self {
-            Self::FunctionBased(shading) => shading.background,
-            Self::Axial { gradient, .. } | Self::Radial { gradient, .. } => gradient.background,
-            Self::TriangleMesh { .. } | Self::PatchMesh { .. } => None,
-        }
-    }
-
-    /// Returns the optional bounding box associated with this shading.
-    pub fn bbox(&self) -> Option<&Rect> {
-        match self {
-            Self::FunctionBased(FunctionShading { bbox, .. })
+            Self::FunctionBased(FunctionShading { attributes, .. })
             | Self::Axial {
-                gradient: GradientShading { bbox, .. },
+                gradient: GradientShading { attributes, .. },
                 ..
             }
             | Self::Radial {
-                gradient: GradientShading { bbox, .. },
+                gradient: GradientShading { attributes, .. },
                 ..
             }
-            | Self::TriangleMesh { bbox, .. }
-            | Self::PatchMesh { bbox, .. } => bbox.as_ref(),
+            | Self::TriangleMesh { attributes, .. }
+            | Self::PatchMesh { attributes, .. } => attributes,
         }
     }
 }
