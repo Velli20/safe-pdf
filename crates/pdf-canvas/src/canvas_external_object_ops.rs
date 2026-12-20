@@ -196,12 +196,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         inline_image: bool,
     ) -> Result<(), PdfCanvasError> {
         if image.pixel_format == PixelFormat::Alpha8 {
+            // Hidden optional content paints nothing, so skip preparing its paint.
+            if self.content_hidden() {
+                return Ok(());
+            }
             // A fill pattern that leaves no marks paints nothing.
             let Some(fill) = self.prepare_source(PaintTarget::Fill)? else {
                 return Ok(());
             };
             if fill.pattern.is_some() {
-                return self.paint_image_mask_with_pattern(image, inline_image, &fill);
+                return self.paint_image_mask_with_pattern(image, &fill);
             }
             let [r, g, b, _] = self.state.paint.fill_color.to_rgba8();
             let stencil = stencil_image(image, [r, g, b])?;
@@ -241,44 +245,60 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
 
     /// Paints the pattern `fill` where the image mask's coverage paints.
     ///
-    /// The image's unit square is filled with the pattern, as a path fill would be, inside
-    /// a mask layer whose alpha is the stencil.
+    /// The device pixels the image can touch are filled with the pattern inside a mask
+    /// layer whose alpha is the stencil, so the stencil alone shapes the result.
     fn paint_image_mask_with_pattern(
         &mut self,
         image: &Image,
-        inline_image: bool,
         fill: &PaintSource,
     ) -> Result<(), PdfCanvasError> {
-        let stencil = self.image_mask_layer(image, inline_image)?;
-        let state = &self.state;
-        let unit_square = PdfPath::from(&Rect::new(1.0, 1.0));
-        let area = CanvasPath::transformed(&unit_square, state.transform)?;
-        let blend_mode = state.paint.blend_mode;
-        self.with_soft_mask(|backend| {
+        let transform = &self.state.transform;
+        transform.validate()?;
+        let cover = transform.map_rect(&Rect::UNIT_RECT).pixel_cover();
+        // An image outside the canvas paints nothing.
+        let Some(bounds) = cover.intersection(&self.device_rect()) else {
+            return Ok(());
+        };
+        let stencil = self.image_mask_layer(image, &bounds)?;
+        let area = PdfPath::from(&bounds);
+        let area = CanvasPath::device(&area);
+        let blend_mode = self
+            .state
+            .paint
+            .blend_mode
+            .filter(|mode| *mode != BlendMode::Normal);
+        let soft_mask = self.state.soft_mask.as_ref();
+        let paint = |backend: &mut B| {
             backend.with_mask_layer(&stencil, |backend| {
-                fill.fill(backend, &area, PathFillType::Winding, blend_mode)
+                fill.fill(backend, &area, PathFillType::Winding, None)
             })
-        })
+        };
+        let paint_masked = |backend: &mut B| match soft_mask {
+            Some(mask) => backend.with_mask_layer(mask, paint),
+            None => paint(backend),
+        };
+        // The group encloses the masks so that its blend mode meets the real backdrop.
+        match blend_mode {
+            Some(_) => self.canvas.with_group_layer(
+                AlphaConstant::OPAQUE.value(),
+                blend_mode,
+                paint_masked,
+            ),
+            None => paint_masked(self.canvas),
+        }
     }
 
-    /// Records the image mask at its device placement as an alpha mask layer.
-    fn image_mask_layer(
-        &self,
-        image: &Image,
-        inline_image: bool,
-    ) -> Result<MaskLayer, PdfCanvasError> {
-        let coverage = stencil_image(image, [0, 0, 0])?;
-        let transform = self.image_transform()?;
-        let mut recording = RecordingCanvas::new(self.canvas.width(), self.canvas.height());
+    /// Records the image mask at its device placement as an alpha mask layer covering the
+    /// device-space `bounds`.
+    fn image_mask_layer(&self, image: &Image, bounds: &Rect) -> Result<MaskLayer, PdfCanvasError> {
+        let transform = Transform::from_translate(-bounds.left, -bounds.top)
+            .post_concatenated(&self.image_transform()?);
+        let mut recording = RecordingCanvas::new(bounds.width(), bounds.height());
         // The recording becomes an alpha mask, so the stencil's samples are its only opacity.
-        let opaque = AlphaConstant::OPAQUE.value();
-        match inline_image {
-            true => recording.draw_inline_image(&coverage, None, opaque, transform)?,
-            false => recording.draw_image(&coverage, None, opaque, transform)?,
-        }
+        recording.draw_image(image, None, AlphaConstant::OPAQUE.value(), transform)?;
         Ok(MaskLayer::new(
             Arc::new(recording),
-            Transform::identity(),
+            Transform::from_translate(bounds.left, bounds.top),
             MaskMode::Alpha,
             None,
         )?)
