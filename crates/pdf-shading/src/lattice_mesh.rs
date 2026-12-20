@@ -2,35 +2,26 @@
 
 use crate::{
     error::PdfShadingError,
-    mesh_config::{LatticePacking, MeshConfig},
-    mesh_decoder::{ColorReader, MeshDecoder, MeshStreamDecoder},
-    model::{MeshTriangle, MeshTriangles, MeshVertex, Shading, ShadingType},
+    mesh_bit_widths::VerticesPerRow,
+    mesh_config::MeshRecords,
+    mesh_decoder::{ColorReader, MeshDecoder},
+    model::{MeshTriangle, MeshVertex},
 };
 
-impl MeshConfig<LatticePacking> {
-    /// Decodes this Type 5 stream into independent mesh triangles.
-    pub(crate) fn lattice_form_triangle_mesh(self) -> Result<Shading, PdfShadingError> {
-        let triangles = match self.lattice_decoder("Lattice-form triangle mesh")? {
-            Some((MeshStreamDecoder::Direct(decoder), vertices_per_row)) => {
-                MeshTriangles::Direct(triangles(decoder, vertices_per_row)?)
-            }
-            Some((MeshStreamDecoder::Parametric { decoder, ramp }, vertices_per_row)) => {
-                MeshTriangles::Parametric {
-                    triangles: triangles(decoder, vertices_per_row)?,
-                    ramp,
-                }
-            }
-            None => MeshTriangles::Direct(Vec::new()),
-        };
+/// The records of a Type 5 mesh: unflagged vertices laid out in rows.
+pub(crate) struct LatticeTriangles;
 
-        Ok(Shading::TriangleMesh {
-            shading_type: ShadingType::LatticeFormTriangleMesh,
-            color_space: self.color_space,
-            background: self.background,
-            bbox: self.bbox,
-            anti_alias: self.anti_alias,
-            triangles,
-        })
+impl MeshRecords for LatticeTriangles {
+    const NAME: &'static str = "Lattice-form triangle mesh";
+    type Framing = VerticesPerRow;
+    type Element<C: Copy> = MeshTriangle<C>;
+
+    fn read<R: ColorReader>(
+        self,
+        decoder: MeshDecoder<'_, R>,
+        vertices_per_row: &VerticesPerRow,
+    ) -> Result<Vec<MeshTriangle<R::Color>>, PdfShadingError> {
+        triangles(decoder, vertices_per_row.count())
     }
 }
 

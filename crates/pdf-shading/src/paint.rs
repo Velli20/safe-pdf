@@ -5,10 +5,7 @@ use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, transform::Tr
 use pdf_image::ImageRasterError;
 
 use crate::{
-    color_stops::ColorStops,
-    error::PdfShadingError,
-    mesh::paint_mesh,
-    model::{MeshPatches, MeshTriangles, Shading},
+    color_stops::ColorStops, error::PdfShadingError, gradient_shading::Extend, model::Shading,
 };
 
 /// A backend-ready representation of a parsed PDF shading.
@@ -55,7 +52,7 @@ pub enum ShadingSource {
         /// Each point takes the circle with the largest parameter inside this domain,
         /// so a non-extended end can expose a smaller circle that a larger one past the
         /// end would otherwise hide.
-        extend: [bool; 2],
+        extend: Extend,
         /// The colors between both circles.
         stops: ColorStops,
     },
@@ -83,7 +80,7 @@ impl ShadingPaint {
     /// `[x0, y0, r0, x1, y1, r1]`, painting past each end that `extend` marks.
     pub fn radial_gradient(
         [x0, y0, start_radius, x1, y1, end_radius]: [f32; 6],
-        extend: [bool; 2],
+        extend: Extend,
         stops: &ColorStops,
         transform: Transform,
     ) -> Result<Self, ImageRasterError> {
@@ -212,7 +209,8 @@ impl Shading {
     /// `transform`.
     ///
     /// `background` is painted wherever the shading does not cover; without one nothing is
-    /// painted there. Pattern fills pass [`Self::background`]; the `sh` operator ignores it.
+    /// painted there. Pattern fills pass the shading's own background; the `sh` operator
+    /// ignores it.
     pub fn paint(
         &self,
         transform: &Transform,
@@ -220,29 +218,23 @@ impl Shading {
     ) -> Result<ShadingPaint, PdfShadingError> {
         let paint = match self {
             Self::Axial { coords, gradient } => {
-                ShadingPaint::linear_gradient(*coords, &gradient.bounded_stops(), *transform)?
+                ShadingPaint::linear_gradient(*coords, &gradient.color_stops, *transform)?
             }
             Self::Radial { coords, gradient } => ShadingPaint::radial_gradient(
                 *coords,
                 gradient.extend,
-                &gradient.bounded_stops(),
+                &gradient.color_stops,
                 *transform,
             )?,
             Self::FunctionBased(shading) => shading.paint(transform)?,
             Self::TriangleMesh {
-                bbox, triangles, ..
-            } => match triangles {
-                MeshTriangles::Direct(triangles) => paint_mesh(triangles, &(), *bbox, transform)?,
-                MeshTriangles::Parametric { triangles, ramp } => {
-                    paint_mesh(triangles, ramp, *bbox, transform)?
-                }
-            },
-            Self::PatchMesh { bbox, patches, .. } => match patches {
-                MeshPatches::Direct(patches) => paint_mesh(patches, &(), *bbox, transform)?,
-                MeshPatches::Parametric { patches, ramp } => {
-                    paint_mesh(patches, ramp, *bbox, transform)?
-                }
-            },
+                attributes,
+                triangles,
+            } => triangles.paint(attributes.bbox, transform)?,
+            Self::PatchMesh {
+                attributes,
+                patches,
+            } => patches.paint(attributes.bbox, transform)?,
         };
         Ok(ShadingPaint {
             background: background.map(|color| color.clamped().opaque()),

@@ -367,13 +367,13 @@ fn to_skia_shading(paint: &ShadingPaint) -> Result<skia_safe::Shader, PdfCanvasE
             start_radius,
             end,
             end_radius,
-            extend: [_, extend_end],
+            extend,
             stops,
         } => (
             to_skia_radial_gradient(
                 (*start, *start_radius),
                 (*end, *end_radius),
-                *extend_end,
+                extend.end,
                 stops,
                 &matrix,
             ),

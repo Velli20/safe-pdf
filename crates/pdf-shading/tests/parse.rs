@@ -9,7 +9,7 @@ use pdf_object_reader::{
 };
 use pdf_shading::{
     error::{FreeFormMeshError, MeshDecoderError, PatchMeshError, PdfShadingError},
-    model::{MeshPatches, MeshTriangle, MeshTriangles, Shading, ShadingType},
+    model::{MeshPatches, MeshTriangle, MeshTriangles, Shading},
 };
 
 fn integer(value: i64) -> ObjectVariant {
@@ -330,9 +330,9 @@ fn applies_optional_function_to_vertex_parameter() {
         .expect("parametric free-form triangle mesh should parse");
     let (triangles, ramp) = match shading {
         Shading::TriangleMesh {
-            triangles: MeshTriangles::Parametric { triangles, ramp },
+            triangles: MeshTriangles::Parametric { elements, ramp },
             ..
-        } => Some((triangles, ramp)),
+        } => Some((elements, ramp)),
         _ => None,
     }
     .expect("expected parametric triangle mesh");
@@ -546,7 +546,6 @@ fn parses_type5_lattice_mesh_diagonal_and_cell_layout() {
         .expect("Type 5 lattice mesh should parse");
     let triangles = match shading {
         Shading::TriangleMesh {
-            shading_type: ShadingType::LatticeFormTriangleMesh,
             triangles: MeshTriangles::Direct(triangles),
             ..
         } => Some(triangles),
@@ -615,10 +614,9 @@ fn parses_parametric_type5_lattice_mesh_with_function() {
         .expect("parametric Type 5 mesh should parse");
     let (triangles, ramp) = match shading {
         Shading::TriangleMesh {
-            shading_type: ShadingType::LatticeFormTriangleMesh,
-            triangles: MeshTriangles::Parametric { triangles, ramp },
+            triangles: MeshTriangles::Parametric { elements, ramp },
             ..
-        } => Some((triangles, ramp)),
+        } => Some((elements, ramp)),
         _ => None,
     }
     .expect("expected parametric lattice triangle mesh");

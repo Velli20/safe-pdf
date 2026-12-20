@@ -1,11 +1,13 @@
 //! Type 1 function-based shadings, sampled into a raster over their domain.
 
-use pdf_color_space::color_space::ColorSpace;
 use pdf_function::function::Function;
 use pdf_graphics::{color::Color, point::Point, rect::Rect, transform::Transform};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
-use crate::{error::PdfShadingError, paint::ShadingPaint, pixel_grid::PixelGrid};
+use crate::{
+    error::PdfShadingError, paint::ShadingPaint, pixel_grid::PixelGrid,
+    shading_attributes::ShadingAttributes,
+};
 
 /// Largest raster edge sampled for a function-based shading, bounding per-pixel function calls.
 const MAX_RASTER_DIMENSION: u16 = 1024;
@@ -13,14 +15,8 @@ const MAX_RASTER_DIMENSION: u16 = 1024;
 /// A Type 1 function-based shading: color is a function of the point `(x, y)` in its domain.
 #[derive(Debug, Clone)]
 pub struct FunctionShading {
-    /// The shading color space.
-    pub color_space: ColorSpace,
-    /// Background color painted where a shading pattern does not cover.
-    pub background: Option<Color>,
-    /// Optional bounding box in shading space.
-    pub bbox: Option<Rect>,
-    /// Optional anti-aliasing preference.
-    pub anti_alias: Option<bool>,
+    /// The entries every shading type has in common.
+    pub attributes: ShadingAttributes,
     /// The function domain, whose top edge is its lowest y.
     pub domain: Rect,
     /// Maps the domain into shading space.
@@ -30,26 +26,18 @@ pub struct FunctionShading {
 }
 
 /// Reads a Type 1 function-based shading dictionary.
-///
-/// A background whose components the color space rejects is ignored rather than
-/// failing the shading.
 impl FromPdfObject for FunctionShading {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let attributes = context.reborrow().decode()?;
         let mut context = context.dictionary()?;
-        let color_space = context.required::<ColorSpace>(b"ColorSpace")?;
         let functions = context.optional_list::<Function>(b"Function")?;
         if functions.is_empty() {
             return Err(PdfShadingError::MissingRequiredEntry { entry: "Function" }.into());
         }
         Ok(Self {
-            background: context
-                .optional::<Vec<f32>>(b"Background")?
-                .and_then(|components| color_space.apply(&components).ok()),
-            color_space,
-            bbox: context
-                .lenient::<Rect>(b"BBox")
-                .map(|bbox| bbox.normalized()),
-            anti_alias: context.optional(b"AntiAlias")?,
+            attributes,
             domain: context.optional(b"Domain")?.map_or(
                 Rect::UNIT_RECT,
                 |[left, right, top, bottom]: [f32; 4]| Rect {
@@ -101,6 +89,6 @@ impl FunctionShading {
                 .flatten()
                 .collect(),
         };
-        Ok(self.color_space.apply(&components)?)
+        Ok(self.attributes.color_space.apply(&components)?)
     }
 }

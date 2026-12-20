@@ -9,7 +9,10 @@
 use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, rect::Rect};
 use pdf_image::{ImageRasterError as Error, raster};
 
-use crate::paint::{ShadingPaint, ShadingSource};
+use crate::{
+    gradient_shading::Extend,
+    paint::{ShadingPaint, ShadingSource},
+};
 
 /// Samples a paint at pixel centers over `bounds`, returning straight-alpha RGBA8 pixels.
 ///
@@ -136,7 +139,7 @@ fn linear_parameter(start: Point, end: Point, point: Point) -> f64 {
 fn radial_parameter(
     (start, start_radius): (Point, f32),
     (end, end_radius): (Point, f32),
-    [extend_start, extend_end]: [bool; 2],
+    extend: Extend,
     point: Point,
 ) -> Option<f64> {
     let [x, y] = offset(start, point);
@@ -162,7 +165,7 @@ fn radial_parameter(
     let circles = roots
         .into_iter()
         .filter(|t| t.is_finite() && r + t * dr >= 0.0);
-    let in_domain = |t: &f64| (extend_start || *t >= 0.0) && (extend_end || *t <= 1.0);
+    let in_domain = |t: &f64| (extend.start || *t >= 0.0) && (extend.end || *t <= 1.0);
     circles
         .clone()
         .filter(in_domain)
@@ -206,7 +209,7 @@ mod tests {
                 start_radius: start_r,
                 end: Point::new(end_x, 0.0),
                 end_radius: end_r,
-                extend: [true; 2],
+                extend: Extend::BOTH,
                 stops: stops(),
             },
             background: None,
@@ -282,8 +285,17 @@ mod tests {
             start_radius: 0.0,
             end: Point::new(3.0, 0.0),
             end_radius: 1.0,
-            extend: [false; 2],
-            stops: stops().bounded([false; 2]),
+            extend: Extend::default(),
+            stops: ColorStops {
+                positions: [0.0, 0.0, 1.0, 1.0].into(),
+                colors: [
+                    Color::TRANSPARENT,
+                    Color::from_rgb(0.0, 0.0, 0.0),
+                    Color::from_rgb(1.0, 1.0, 1.0),
+                    Color::TRANSPARENT,
+                ]
+                .into(),
+            },
         };
         assert_eq!(source.sample(Point::new(3.0, 0.0)), [191, 191, 191, 255]);
     }

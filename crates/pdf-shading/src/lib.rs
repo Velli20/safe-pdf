@@ -18,3 +18,4 @@ mod patch_mesh_kind;
 mod patch_mesh_parser;
 mod pixel_grid;
 pub mod pixel_processor;
+pub mod shading_attributes;

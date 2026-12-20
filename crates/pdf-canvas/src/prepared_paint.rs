@@ -162,7 +162,9 @@ impl PatternShader {
         background: Option<Color>,
     ) -> Result<Self, PdfCanvasError> {
         let clip = shading
-            .bbox()
+            .attributes()
+            .bbox
+            .as_ref()
             .map(|bbox| CanvasPath::shared(PdfPath::from(bbox), *transform))
             .transpose()?;
         Ok(Self {

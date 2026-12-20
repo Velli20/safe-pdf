@@ -2,11 +2,7 @@
 
 use pdf_graphics::point::Point;
 
-use crate::{
-    error::PdfShadingError,
-    model::{MeshPatch, ShadingType},
-    patch_mesh::PatchMeshError,
-};
+use crate::{error::PdfShadingError, model::MeshPatch, patch_mesh::PatchMeshError};
 
 const COONS_CONTROL_POINT_COUNT: usize = 12;
 const TENSOR_CONTROL_POINT_COUNT: usize = 16;
@@ -35,14 +31,6 @@ pub(crate) enum SharedEdge {
 impl PatchKind {
     /// Every PDF patch assigns a decoded color to each of its four corners.
     pub(crate) const CORNER_COLOR_COUNT: usize = 4;
-
-    /// Returns the `/ShadingType` that selects this layout.
-    pub(crate) const fn shading_type(self) -> ShadingType {
-        match self {
-            Self::Coons => ShadingType::CoonsPatchMesh,
-            Self::Tensor => ShadingType::TensorProductPatchMesh,
-        }
-    }
 
     /// Returns the number of control points in one complete patch.
     pub(crate) const fn control_point_count(self) -> usize {

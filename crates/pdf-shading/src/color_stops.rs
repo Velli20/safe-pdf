@@ -8,7 +8,7 @@ use pdf_function::function::Function;
 use pdf_graphics::{color::Color, interval::Interval};
 use pdf_image::ImageRasterError;
 
-use crate::{error::PdfShadingError, mesh_decoder::MeshDecoderError};
+use crate::{error::PdfShadingError, gradient_shading::Extend, mesh_decoder::MeshDecoderError};
 
 /// A collection of sampled colors and normalized positions for gradient-style shadings.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,20 +34,26 @@ impl ColorStops {
     /// makes the handover a hard edge. A function with a sample table gets one
     /// position per sample, up to [`Self::MAX_COLOR_STOPS`], so a table that
     /// repeats a pattern many times is not aliased by a coarse grid.
+    ///
+    /// Each end that does not extend also gets a transparent hard stop. Backends pad past
+    /// the end stops, so the area beyond that end stays unpainted instead of taking the
+    /// end color.
     pub fn from_function(
         function: &Function,
         color_space: &ColorSpace,
         domain: Interval,
+        extend: Extend,
     ) -> Result<Self, PdfShadingError> {
-        Self::from_functions(std::slice::from_ref(function), color_space, domain)
+        Self::from_functions(std::slice::from_ref(function), color_space, domain, extend)
     }
 
     /// Samples one 1-in n-out function or `n` 1-in 1-out functions across `domain`
-    /// into discrete color stops.
+    /// into discrete color stops, bounding each end that does not extend.
     pub(crate) fn from_functions(
         functions: &[Function],
         color_space: &ColorSpace,
         domain: Interval,
+        extend: Extend,
     ) -> Result<Self, PdfShadingError> {
         if !domain.is_increasing() {
             return Err(PdfShadingError::InvalidDomain(domain));
@@ -62,9 +68,16 @@ impl ColorStops {
             .unwrap_or(Self::MAX_COLOR_STOPS)
             .clamp(Self::MIN_COLOR_STOPS, Self::MAX_COLOR_STOPS);
         let breakpoints = merged_breakpoints(functions);
-        let capacity = usize::from(grid_len).saturating_add(breakpoints.len().saturating_mul(2));
+        // Two stops per breakpoint, and one for each end that does not extend.
+        let capacity = usize::from(grid_len)
+            .saturating_add(breakpoints.len().saturating_mul(2))
+            .saturating_add(2);
         let mut positions = Vec::with_capacity(capacity);
         let mut colors = Vec::with_capacity(capacity);
+        if !extend.start {
+            positions.push(0.0);
+            colors.push(Color::TRANSPARENT);
+        }
         let mut sample = |t: f32, x: f32| -> Result<(), PdfShadingError> {
             let components = apply_functions(functions, x)?;
             colors.push(color_space.apply(&components)?);
@@ -97,38 +110,15 @@ impl ColorStops {
         for g in grid {
             sample(g, domain.lerp(g))?;
         }
+        if !extend.end {
+            positions.push(1.0);
+            colors.push(Color::TRANSPARENT);
+        }
 
         Ok(Self {
             colors: colors.into(),
             positions: positions.into(),
         })
-    }
-
-    /// Returns stops that paint nothing past each end that does not extend.
-    ///
-    /// Each such end gets a transparent hard stop. Backends pad past the end stops, so
-    /// the area beyond that end stays unpainted instead of taking the end color.
-    pub fn bounded(&self, extend: [bool; 2]) -> Self {
-        let [extend_start, extend_end] = extend;
-        if extend_start && extend_end {
-            return self.clone();
-        }
-        let start = (!extend_start).then_some((0.0, Color::TRANSPARENT));
-        let end = (!extend_end).then_some((1.0, Color::TRANSPARENT));
-        let (positions, colors): (Vec<f32>, Vec<Color>) = start
-            .into_iter()
-            .chain(
-                self.positions
-                    .iter()
-                    .copied()
-                    .zip(self.colors.iter().copied()),
-            )
-            .chain(end)
-            .unzip();
-        Self {
-            colors: colors.into(),
-            positions: positions.into(),
-        }
     }
 
     /// Returns the stops mirrored around the middle, so position `p` moves to `1 - p`.
@@ -226,7 +216,7 @@ impl MeshColorRamp {
             return Ok(Self::Constant(color_space.apply(&components)?));
         }
         let domain = Interval::new(min, max);
-        let stops = ColorStops::from_functions(functions, color_space, domain)?;
+        let stops = ColorStops::from_functions(functions, color_space, domain, Extend::BOTH)?;
         Ok(Self::Sampled { domain, stops })
     }
 
@@ -288,9 +278,13 @@ mod tests {
             1.0,
             Interval::new(0.0, 10.0),
         ));
-        let stops =
-            ColorStops::from_function(&function, &ColorSpace::DeviceRGB, Interval::new(2.0, 8.0))
-                .unwrap();
+        let stops = ColorStops::from_function(
+            &function,
+            &ColorSpace::DeviceRGB,
+            Interval::new(2.0, 8.0),
+            Extend::BOTH,
+        )
+        .unwrap();
 
         assert_eq!(stops.positions.first(), Some(&0.0));
         assert_eq!(stops.positions.last(), Some(&1.0));
@@ -330,8 +324,13 @@ mod tests {
             .read::<Function>(&stream)
             .unwrap();
 
-        let stops =
-            ColorStops::from_function(&function, &ColorSpace::DeviceGray, Interval::UNIT).unwrap();
+        let stops = ColorStops::from_function(
+            &function,
+            &ColorSpace::DeviceGray,
+            Interval::UNIT,
+            Extend::BOTH,
+        )
+        .unwrap();
 
         for trough in 0..8u8 {
             let center = (32.0 + 64.0 * f32::from(trough)) / 511.0;

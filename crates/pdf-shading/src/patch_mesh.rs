@@ -8,9 +8,10 @@ use thiserror::Error;
 
 use crate::{
     error::PdfShadingError,
-    mesh_config::{FlaggedPacking, MeshConfig},
-    mesh_decoder::MeshStreamDecoder,
-    model::{MeshPatches, Shading},
+    mesh_bit_widths::FlagWidth,
+    mesh_config::MeshRecords,
+    mesh_decoder::{ColorReader, MeshDecoder},
+    model::MeshPatch,
     patch_mesh_kind::PatchKind,
     patch_mesh_parser::PatchMeshParser,
 };
@@ -29,29 +30,17 @@ pub enum PatchMeshError {
     EmptyMesh,
 }
 
-impl MeshConfig<FlaggedPacking> {
-    /// Decodes this Type 6 or Type 7 stream into a patch-mesh shading.
-    pub(crate) fn patch_mesh(self, kind: PatchKind) -> Result<Shading, PdfShadingError> {
-        let patches = match self.flagged_decoder("Patch mesh")? {
-            Some((MeshStreamDecoder::Direct(decoder), flag_width)) => {
-                MeshPatches::Direct(PatchMeshParser::new(decoder, flag_width, kind).parse()?)
-            }
-            Some((MeshStreamDecoder::Parametric { decoder, ramp }, flag_width)) => {
-                MeshPatches::Parametric {
-                    patches: PatchMeshParser::new(decoder, flag_width, kind).parse()?,
-                    ramp,
-                }
-            }
-            None => MeshPatches::Direct(Vec::new()),
-        };
+/// The records of a Type 6 or Type 7 mesh: flagged patches that can share an edge.
+impl MeshRecords for PatchKind {
+    const NAME: &'static str = "Patch mesh";
+    type Framing = FlagWidth;
+    type Element<C: Copy> = MeshPatch<C>;
 
-        Ok(Shading::PatchMesh {
-            shading_type: kind.shading_type(),
-            color_space: self.color_space,
-            background: self.background,
-            bbox: self.bbox,
-            anti_alias: self.anti_alias,
-            patches,
-        })
+    fn read<R: ColorReader>(
+        self,
+        decoder: MeshDecoder<'_, R>,
+        flag_width: &FlagWidth,
+    ) -> Result<Vec<MeshPatch<R::Color>>, PdfShadingError> {
+        PatchMeshParser::new(decoder, flag_width.bits(), self).parse()
     }
 }
