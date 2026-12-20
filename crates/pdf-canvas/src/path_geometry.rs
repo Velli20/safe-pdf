@@ -240,10 +240,13 @@ impl<'a> CanvasPath<'a> {
 impl CanvasPath<'static> {
     /// Retains shared geometry with a source-to-device mapping.
     /// Rejects nonfinite matrices; coordinates are validated when verbs are consumed.
-    pub fn shared(path: Arc<PdfPath>, transform: Transform) -> Result<Self, TransformError> {
+    pub fn shared(
+        path: impl Into<Arc<PdfPath>>,
+        transform: Transform,
+    ) -> Result<Self, TransformError> {
         transform.validate()?;
         Ok(Self {
-            geometry: Geometry::Shared(path),
+            geometry: Geometry::Shared(path.into()),
             transform: Some(transform),
         })
     }

@@ -68,18 +68,16 @@ impl FromPdfObject for FunctionShading {
 impl FunctionShading {
     /// Builds a raster paint covering the domain, mapped by `/Matrix` and then `transform`.
     ///
-    /// With `use_background`, a `/Background` also fills the part of `/BBox` outside the
-    /// domain; otherwise nothing is painted outside the domain. An empty or nonfinite domain
-    /// paints nothing.
+    /// A `background` also fills the part of `/BBox` outside the domain; without one nothing
+    /// is painted outside the domain. An empty or nonfinite domain paints nothing.
     pub fn paint(
         &self,
         transform: &Transform,
-        use_background: bool,
+        background: Option<Color>,
     ) -> Result<ShadingPaint, PdfShadingError> {
         if !self.domain.is_valid() {
             return Ok(ShadingPaint::transparent());
         }
-        let background = self.background.filter(|_| use_background);
         let area = background
             .and(self.bbox)
             .map_or(self.domain, |bbox| self.domain_with_bbox(&bbox));

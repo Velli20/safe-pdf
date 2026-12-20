@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use pdf_graphics::{
     AlphaConstant, BlendMode, PathFillType, color::Color, pdf_path::PdfPath, transform::Transform,
 };
@@ -153,22 +151,22 @@ impl PreparedPaint {
 impl PatternShader {
     /// Prepares `shading` painted under `transform`, clipped to its `/BBox`.
     ///
-    /// `use_background` paints the shading's `/Background`, which only pattern fills do;
-    /// the `sh` operator ignores it.
+    /// `background` is painted where the shading leaves its surroundings uncovered. Pattern
+    /// fills pass the shading's `/Background`; the `sh` operator ignores it.
     ///
     /// # Errors
     /// Returns an error if the shading cannot be prepared or `transform` is invalid.
     pub(crate) fn shading(
         shading: &Shading,
         transform: &Transform,
-        use_background: bool,
+        background: Option<Color>,
     ) -> Result<Self, PdfCanvasError> {
         let clip = shading
             .bbox()
-            .map(|bbox| CanvasPath::shared(Arc::new(PdfPath::from(bbox)), *transform))
+            .map(|bbox| CanvasPath::shared(PdfPath::from(bbox), *transform))
             .transpose()?;
         Ok(Self {
-            shader: Shader::Shading(shading.paint(transform, use_background)?),
+            shader: Shader::Shading(shading.paint(transform, background)?),
             clip,
         })
     }
@@ -224,8 +222,8 @@ impl PaintSource {
         let result = backend
             .set_clip_region(clip, PathFillType::Winding)
             .and_then(|()| paint(backend, Some(&pattern.shader)));
-        backend.restore()?;
-        result
+        let restored = backend.restore();
+        result.and(restored)
     }
 }
 

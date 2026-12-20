@@ -496,7 +496,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         path: PdfPath,
         mode: PathFillType,
     ) -> Result<(), PdfCanvasError> {
-        let path = CanvasPath::shared(Arc::new(path), self.state.transform)?;
+        let path = CanvasPath::shared(path, self.state.transform)?;
         self.canvas.set_clip_region(&path, mode)?;
         self.state.clip_path = Some(path);
         Ok(())

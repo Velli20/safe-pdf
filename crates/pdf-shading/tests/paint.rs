@@ -34,7 +34,7 @@ fn builds_transformed_free_form_triangle_raster_paint() {
     };
 
     let paint = shading
-        .paint(&Transform::from_translate(2.0, 3.0), false)
+        .paint(&Transform::from_translate(2.0, 3.0), None)
         .expect("free-form triangle mesh should build raster paint");
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
@@ -89,7 +89,7 @@ fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
     };
 
     let paint = shading
-        .paint(&Transform::identity(), false)
+        .paint(&Transform::identity(), None)
         .expect("triangle geometry should provide bounds");
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
@@ -121,7 +121,7 @@ fn fully_degenerate_free_form_mesh_builds_transparent_paint() {
     };
 
     let paint = shading
-        .paint(&Transform::identity(), false)
+        .paint(&Transform::identity(), None)
         .expect("degenerate mesh should be a no-op");
     let ShadingSource::RasterImage(image) = paint.source else {
         return;
@@ -235,7 +235,7 @@ fn parametric_triangle_mesh_evaluates_ramp_at_interpolated_parameter() {
     };
 
     let paint = shading
-        .paint(&Transform::identity(), false)
+        .paint(&Transform::identity(), None)
         .expect("parametric mesh should rasterize");
     let ShadingSource::RasterImage(image) = paint.source else {
         assert!(matches!(paint.source, ShadingSource::RasterImage(_)));
