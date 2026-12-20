@@ -13,6 +13,7 @@ fn builds_transformed_free_form_triangle_raster_paint() {
     let shading = Shading::TriangleMesh {
         shading_type: ShadingType::FreeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
+        background: None,
         bbox: None,
         anti_alias: None,
         triangles: MeshTriangles::Direct(vec![MeshTriangle {
@@ -39,6 +40,7 @@ fn builds_transformed_free_form_triangle_raster_paint() {
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
         transform,
+        ..
     } = paint
     else {
         return;
@@ -63,6 +65,7 @@ fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
     let shading = Shading::TriangleMesh {
         shading_type: ShadingType::FreeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
+        background: None,
         bbox: Some(Rect {
             left: 0.0,
             top: 0.0,
@@ -94,6 +97,7 @@ fn free_form_triangle_mesh_falls_back_from_empty_bbox_to_geometry() {
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
         transform,
+        ..
     } = paint
     else {
         return;
@@ -113,6 +117,7 @@ fn fully_degenerate_free_form_mesh_builds_transparent_paint() {
     let shading = Shading::TriangleMesh {
         shading_type: ShadingType::FreeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
+        background: None,
         bbox: None,
         anti_alias: None,
         triangles: MeshTriangles::Direct(vec![MeshTriangle {
@@ -193,6 +198,7 @@ fn parametric_triangle_mesh_evaluates_ramp_at_interpolated_parameter() {
     let shading = Shading::TriangleMesh {
         shading_type: ShadingType::LatticeFormTriangleMesh,
         color_space: ColorSpace::DeviceRGB,
+        background: None,
         bbox: None,
         anti_alias: None,
         triangles: MeshTriangles::Parametric {

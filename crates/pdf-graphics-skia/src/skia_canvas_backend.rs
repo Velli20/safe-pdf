@@ -12,7 +12,10 @@ use pdf_graphics::{
     BlendMode, DashPattern, Image, PathFillType, PixelFormat, color::Color, pdf_path::PathVerb,
     point::Point, size::Size, transform::Transform,
 };
-use pdf_shading::{color_stops::ColorStops, paint::ShadingSource};
+use pdf_shading::{
+    color_stops::ColorStops,
+    paint::{ShadingPaint, ShadingSource},
+};
 use skia_safe::{SamplingOptions, TileMode, gradient_shader::GradientShaderColors};
 
 /// Native allocation, conversion, and mask replay failures.
@@ -328,61 +331,72 @@ fn to_skia_shader(
     shader: &Shader,
     device_to_backing: &Transform,
 ) -> Result<skia_safe::Shader, PdfCanvasError> {
-    let (shader, name) = match shader {
-        Shader::Shading(paint) => {
-            let matrix = to_skia_matrix(&paint.transform);
-            match &paint.source {
-                ShadingSource::LinearGradient { start, end, stops } => (
-                    skia_safe::Shader::linear_gradient(
-                        (to_skia_point(*start), to_skia_point(*end)),
-                        GradientShaderColors::Colors(&to_skia_colors(&stops.colors)),
-                        Some(stops.positions.as_ref()),
-                        TileMode::Clamp,
-                        None,
-                        Some(&matrix),
-                    ),
-                    "linear_gradient",
-                ),
-                ShadingSource::RadialGradient {
-                    start,
-                    start_radius,
-                    end,
-                    end_radius,
-                    extend: [_, extend_end],
-                    stops,
-                } => (
-                    to_skia_radial_gradient(
-                        (*start, *start_radius),
-                        (*end, *end_radius),
-                        *extend_end,
-                        stops,
-                        &matrix,
-                    ),
-                    "two_point_conical_gradient",
-                ),
-                ShadingSource::RasterImage(image) => (
-                    to_skia_image(image)?.to_shader(
-                        (TileMode::Decal, TileMode::Decal),
-                        SamplingOptions::default(),
-                        Some(&matrix),
-                    ),
-                    "raster_image",
-                ),
-            }
-        }
+    match shader {
+        Shader::Shading(paint) => to_skia_shading(paint),
         Shader::TilingPatternImage(pattern) => {
             let (image, matrix) = to_skia_tiling_image(pattern, device_to_backing)?;
-            (
-                image.to_shader(
-                    (TileMode::Repeat, TileMode::Repeat),
-                    SamplingOptions::default(),
-                    Some(&matrix),
-                ),
-                "tiling_pattern_image",
-            )
+            let shader = image.to_shader(
+                (TileMode::Repeat, TileMode::Repeat),
+                SamplingOptions::default(),
+                Some(&matrix),
+            );
+            Ok(shader.ok_or(SkiaCanvasBackendError::ShaderCreationFailed {
+                shader: "tiling_pattern_image",
+            })?)
         }
+    }
+}
+
+/// Creates the shader of a shading, layered over its background if it has one.
+fn to_skia_shading(paint: &ShadingPaint) -> Result<skia_safe::Shader, PdfCanvasError> {
+    let matrix = to_skia_matrix(&paint.transform);
+    let (shader, name) = match &paint.source {
+        ShadingSource::LinearGradient { start, end, stops } => (
+            skia_safe::Shader::linear_gradient(
+                (to_skia_point(*start), to_skia_point(*end)),
+                GradientShaderColors::Colors(&to_skia_colors(&stops.colors)),
+                Some(stops.positions.as_ref()),
+                TileMode::Clamp,
+                None,
+                Some(&matrix),
+            ),
+            "linear_gradient",
+        ),
+        ShadingSource::RadialGradient {
+            start,
+            start_radius,
+            end,
+            end_radius,
+            extend: [_, extend_end],
+            stops,
+        } => (
+            to_skia_radial_gradient(
+                (*start, *start_radius),
+                (*end, *end_radius),
+                *extend_end,
+                stops,
+                &matrix,
+            ),
+            "two_point_conical_gradient",
+        ),
+        ShadingSource::RasterImage(image) => (
+            to_skia_image(image)?.to_shader(
+                (TileMode::Decal, TileMode::Decal),
+                SamplingOptions::default(),
+                Some(&matrix),
+            ),
+            "raster_image",
+        ),
     };
-    Ok(shader.ok_or(SkiaCanvasBackendError::ShaderCreationFailed { shader: name })?)
+    let shader = shader.ok_or(SkiaCanvasBackendError::ShaderCreationFailed { shader: name })?;
+    Ok(match paint.background {
+        Some(background) => skia_safe::shaders::blend(
+            skia_safe::BlendMode::SrcOver,
+            skia_safe::shaders::color(to_skia_color(background)),
+            shader,
+        ),
+        None => shader,
+    })
 }
 
 /// Creates the shader of a radial gradient from its start and end circles.
@@ -436,10 +450,11 @@ fn to_skia_point(point: Point) -> skia_safe::Point {
 }
 
 fn to_skia_colors(colors: &[Color]) -> Vec<skia_safe::Color> {
-    colors
-        .iter()
-        .map(|color| skia_safe::Color4f::new(color.r, color.g, color.b, color.a).to_color())
-        .collect()
+    colors.iter().copied().map(to_skia_color).collect()
+}
+
+fn to_skia_color(color: Color) -> skia_safe::Color {
+    skia_safe::Color4f::new(color.r, color.g, color.b, color.a).to_color()
 }
 
 /// Creates a Skia Paint object for a given color and style.

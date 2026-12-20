@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use pdf_color_space::color_space::ColorSpace;
 use pdf_function::function::Function;
-use pdf_graphics::rect::Rect;
+use pdf_graphics::{color::Color, rect::Rect};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
@@ -21,6 +21,8 @@ use crate::{
 pub(crate) struct MeshConfig<P = FlaggedPacking> {
     /// The shading color space.
     pub(crate) color_space: ColorSpace,
+    /// Background color painted where a shading pattern's mesh does not cover.
+    pub(crate) background: Option<Color>,
     /// Optional mesh bounding box in shading space.
     pub(crate) bbox: Option<Rect>,
     /// Optional anti-aliasing preference.
@@ -35,6 +37,9 @@ pub(crate) struct MeshConfig<P = FlaggedPacking> {
 }
 
 /// Reads the mesh entries of a Type 4, 5, 6, or 7 shading stream.
+///
+/// A background that is malformed or whose components the color space rejects is
+/// ignored rather than failing the shading.
 impl<P: FromPdfObject> FromPdfObject for MeshConfig<P> {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
@@ -49,8 +54,12 @@ impl<P: FromPdfObject> FromPdfObject for MeshConfig<P> {
             _ => (None, Bytes::new()),
         };
         let mut dictionary = context.entries()?;
+        let color_space = dictionary.required::<ColorSpace>(b"ColorSpace")?;
         Ok(Self {
-            color_space: dictionary.required(b"ColorSpace")?,
+            background: dictionary
+                .lenient::<Vec<f32>>(b"Background")
+                .and_then(|components| color_space.apply(&components).ok()),
+            color_space,
             bbox: dictionary
                 .lenient::<Rect>(b"BBox")
                 .map(|bbox| bbox.normalized()),

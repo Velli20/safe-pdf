@@ -48,6 +48,7 @@ impl MeshConfig<FlaggedPacking> {
         Ok(Shading::PatchMesh {
             shading_type: kind.shading_type(),
             color_space: self.color_space,
+            background: self.background,
             bbox: self.bbox,
             anti_alias: self.anti_alias,
             patches,

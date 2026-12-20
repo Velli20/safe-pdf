@@ -6,7 +6,7 @@
 //! Sampling and allocation are independent of rendering backends. Callers choose
 //! the output resolution and enforce their own memory budgets.
 
-use pdf_graphics::{Image, PixelFormat, point::Point, rect::Rect};
+use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, rect::Rect};
 use pdf_image::{ImageRasterError as Error, raster};
 
 use crate::paint::{ShadingPaint, ShadingSource};
@@ -24,6 +24,7 @@ use crate::paint::{ShadingPaint, ShadingSource};
 /// domain, falling back to the largest circle outside it; samples on no circle are
 /// transparent. Raster paints use nearest-neighbor sampling in source-pixel
 /// coordinates. Samples outside the source image's half-open bounds are transparent.
+/// The paint's background, if any, shows through wherever a sample is transparent.
 ///
 /// # Errors
 ///
@@ -56,9 +57,12 @@ pub fn rasterize_shading(
     let local = paint.transform.try_inverse()?;
     // Finite corners keep every sample between them finite.
     local.try_map_rect(bounds)?;
+    let background = paint.background.map(Color::to_rgba8);
     for &y in &rows {
         for &x in &columns {
-            data.extend_from_slice(&paint.source.sample(local.map_point(Point::new(x, y))));
+            let sample = paint.source.sample(local.map_point(Point::new(x, y)));
+            let pixel = background.map_or(sample, |background| composite_over(sample, background));
+            data.extend_from_slice(&pixel);
         }
     }
     Ok(Image {
@@ -93,6 +97,26 @@ impl ShadingSource {
         };
         sample.unwrap_or_default()
     }
+}
+
+/// Composites a straight-alpha RGBA8 `sample` over an opaque `background`.
+fn composite_over(sample: [u8; 4], background: [u8; 4]) -> [u8; 4] {
+    let [r, g, b, alpha] = sample;
+    match alpha {
+        0 => background,
+        u8::MAX => sample,
+        _ => {
+            let [back_r, back_g, back_b, _] = background.map(unit);
+            Color::from_rgb(back_r, back_g, back_b)
+                .lerp(Color::from_rgb(unit(r), unit(g), unit(b)), unit(alpha))
+                .to_rgba8()
+        }
+    }
+}
+
+/// Maps an 8-bit channel onto `0.0..=1.0`.
+fn unit(channel: u8) -> f32 {
+    f32::from(channel) / f32::from(u8::MAX)
 }
 
 /// Returns the parameter of `point` projected onto the axis from `start` to `end`.
@@ -158,7 +182,7 @@ fn offset(from: Point, to: Point) -> [f64; 2] {
 mod tests {
     use super::*;
     use crate::color_stops::ColorStops;
-    use pdf_graphics::{color::Color, transform::Transform};
+    use pdf_graphics::transform::Transform;
 
     fn stops() -> ColorStops {
         ColorStops {
@@ -185,6 +209,7 @@ mod tests {
                 extend: [true; 2],
                 stops: stops(),
             },
+            background: None,
             transform: Transform::identity(),
         }
     }
@@ -258,7 +283,7 @@ mod tests {
             end: Point::new(3.0, 0.0),
             end_radius: 1.0,
             extend: [false; 2],
-            stops: stops().bounded([false; 2], Color::TRANSPARENT),
+            stops: stops().bounded([false; 2]),
         };
         assert_eq!(source.sample(Point::new(3.0, 0.0)), [191, 191, 191, 255]);
     }
@@ -351,6 +376,7 @@ mod tests {
                     pixel_format: PixelFormat::RGBA8888,
                     interpolate: false,
                 }),
+                background: None,
                 transform: Transform::identity(),
             };
             assert!(rasterize_shading(&paint, &Rect::UNIT_RECT, [1, 1]).is_err());
@@ -363,6 +389,7 @@ mod tests {
                 pixel_format: PixelFormat::Gray8,
                 interpolate: false,
             }),
+            background: None,
             transform: Transform::identity(),
         };
         assert!(paint.validate().is_err());

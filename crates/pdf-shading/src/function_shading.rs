@@ -15,7 +15,7 @@ const MAX_RASTER_DIMENSION: u16 = 1024;
 pub struct FunctionShading {
     /// The shading color space.
     pub color_space: ColorSpace,
-    /// Background color painted where a shading pattern's `/BBox` extends past the domain.
+    /// Background color painted where a shading pattern does not cover.
     pub background: Option<Color>,
     /// Optional bounding box in shading space.
     pub bbox: Option<Rect>,
@@ -68,55 +68,25 @@ impl FromPdfObject for FunctionShading {
 impl FunctionShading {
     /// Builds a raster paint covering the domain, mapped by `/Matrix` and then `transform`.
     ///
-    /// A `background` also fills the part of `/BBox` outside the domain; without one nothing
-    /// is painted outside the domain. An empty or nonfinite domain paints nothing.
-    pub fn paint(
-        &self,
-        transform: &Transform,
-        background: Option<Color>,
-    ) -> Result<ShadingPaint, PdfShadingError> {
+    /// Nothing is painted outside the domain, and an empty or nonfinite domain paints nothing.
+    pub fn paint(&self, transform: &Transform) -> Result<ShadingPaint, PdfShadingError> {
         if !self.domain.is_valid() {
             return Ok(ShadingPaint::transparent());
         }
-        let area = background
-            .and(self.bbox)
-            .map_or(self.domain, |bbox| self.domain_with_bbox(&bbox));
-        let outside = background.unwrap_or(Color::TRANSPARENT);
-
         let to_device = transform.post_concatenated(&self.matrix);
         let grid = PixelGrid::new(
-            area,
-            to_device.map_edge_lengths(area.size()),
+            self.domain,
+            to_device.map_edge_lengths(self.domain.size()),
             MAX_RASTER_DIMENSION,
         );
         let pixels = grid
             .centers()
-            .map(|center| {
-                let color = if self.domain.contains(center) {
-                    self.color_at(center)?
-                } else {
-                    outside
-                };
-                Ok(color.to_rgba8())
-            })
+            .map(|center| Ok(self.color_at(center)?.to_rgba8()))
             .collect::<Result<_, PdfShadingError>>()?;
         Ok(ShadingPaint::raster_image(
             grid.image(pixels, true),
             to_device.post_concatenated(&grid.placement()),
         )?)
-    }
-
-    /// Returns the smallest rectangle in domain space holding the domain and `bbox`.
-    ///
-    /// `bbox` is in shading space, so it is mapped back through `/Matrix`. A singular
-    /// matrix or a nonfinite result leaves the domain alone.
-    fn domain_with_bbox(&self, bbox: &Rect) -> Rect {
-        self.matrix
-            .inverse_map_rect(bbox)
-            .map(|bbox| self.domain.union(&bbox))
-            .ok()
-            .filter(Rect::<f32>::is_valid)
-            .unwrap_or(self.domain)
     }
 
     /// Evaluates the shading functions at a domain point and converts the result to a color.

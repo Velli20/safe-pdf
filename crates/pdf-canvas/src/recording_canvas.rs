@@ -841,6 +841,7 @@ mod tests {
                 end: Point::new(1.0, 1.0),
                 stops: stops.clone(),
             },
+            background: None,
             transform: Transform::identity(),
         }));
         let mut canvas = RecordingCanvas::new(1.0, 1.0);

@@ -45,6 +45,7 @@ impl MeshConfig<FlaggedPacking> {
         Ok(Shading::TriangleMesh {
             shading_type: ShadingType::FreeFormTriangleMesh,
             color_space: self.color_space,
+            background: self.background,
             bbox: self.bbox,
             anti_alias: self.anti_alias,
             triangles,

@@ -85,6 +85,8 @@ pub enum Shading {
         shading_type: ShadingType,
         /// The shading color space.
         color_space: ColorSpace,
+        /// Background color painted where a shading pattern's mesh does not cover.
+        background: Option<Color>,
         /// Optional mesh bounding box in shading space.
         bbox: Option<Rect>,
         /// Optional anti-aliasing preference.
@@ -98,6 +100,8 @@ pub enum Shading {
         shading_type: ShadingType,
         /// The shading color space.
         color_space: ColorSpace,
+        /// Background color painted where a shading pattern's mesh does not cover.
+        background: Option<Color>,
         /// Optional mesh bounding box in shading space.
         bbox: Option<Rect>,
         /// Optional anti-aliasing preference.
@@ -207,13 +211,13 @@ impl Shading {
     }
 
     /// Returns the color a shading pattern paints where the shading does not cover.
-    ///
-    /// The `/Background` of a mesh shading is not read, so it has none here.
     pub fn background(&self) -> Option<Color> {
         match self {
             Self::FunctionBased(shading) => shading.background,
             Self::Axial { gradient, .. } | Self::Radial { gradient, .. } => gradient.background,
-            Self::TriangleMesh { .. } | Self::PatchMesh { .. } => None,
+            Self::TriangleMesh { background, .. } | Self::PatchMesh { background, .. } => {
+                *background
+            }
         }
     }
 

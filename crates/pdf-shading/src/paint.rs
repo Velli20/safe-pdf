@@ -20,6 +20,10 @@ use crate::{
 pub struct ShadingPaint {
     /// What is painted, in shading or source-pixel coordinates.
     pub source: ShadingSource,
+    /// Opaque color painted beneath the source, showing wherever the source is transparent.
+    ///
+    /// It covers everything painted through the shading, however far from the source.
+    pub background: Option<Color>,
     /// Transform mapping the source's coordinates into device space.
     pub transform: Transform,
 }
@@ -99,7 +103,7 @@ impl ShadingPaint {
         ShadingSource::RasterImage(image).into_paint(transform)
     }
 
-    /// Returns a paint that leaves everything it covers unchanged.
+    /// Returns a paint whose source covers nothing.
     pub(crate) fn transparent() -> Self {
         Self {
             source: ShadingSource::RasterImage(Image {
@@ -109,6 +113,7 @@ impl ShadingPaint {
                 pixel_format: PixelFormat::RGBA8888,
                 interpolate: false,
             }),
+            background: None,
             transform: Transform::identity(),
         }
     }
@@ -117,21 +122,28 @@ impl ShadingPaint {
     pub fn with_parent_transform(&self, parent: &Transform) -> Self {
         Self {
             source: self.source.clone(),
+            background: self.background,
             transform: parent.post_concatenated(&self.transform),
         }
     }
 
     /// Checks gradient geometry and stops, or raster dimensions, format, and data length,
-    /// and that the transform can be inverted.
+    /// and that the background is a valid opaque color and the transform can be inverted.
     ///
     /// # Errors
     ///
     /// Returns [`ImageRasterError::InvalidInput`] for degenerate or nonfinite gradient
-    /// geometry, invalid stops, or a non-RGBA8 raster; [`ImageRasterError::Image`] for
-    /// a malformed raster; and [`ImageRasterError::Transform`] for a nonfinite or
-    /// singular transform.
+    /// geometry, invalid stops or background, or a non-RGBA8 raster;
+    /// [`ImageRasterError::Image`] for a malformed raster; and
+    /// [`ImageRasterError::Transform`] for a nonfinite or singular transform.
     pub fn validate(&self) -> Result<(), ImageRasterError> {
         self.source.validate()?;
+        if self
+            .background
+            .is_some_and(|color| !color.is_valid() || !color.is_opaque())
+        {
+            return Err(ImageRasterError::InvalidInput("shading background"));
+        }
         // Sampling maps device points back into shading or source-pixel space.
         self.transform.try_inverse()?;
         Ok(())
@@ -143,6 +155,7 @@ impl ShadingSource {
     fn into_paint(self, transform: Transform) -> Result<ShadingPaint, ImageRasterError> {
         let paint = ShadingPaint {
             source: self,
+            background: None,
             transform,
         };
         paint.validate()?;
@@ -198,26 +211,24 @@ impl Shading {
     /// Builds the backend-facing paint of this shading, mapped into device space by
     /// `transform`.
     ///
-    /// Gradients paint `background` past each end that does not extend, and nothing there
-    /// without one. Pattern fills pass [`Self::background`]; the `sh` operator ignores it.
+    /// `background` is painted wherever the shading does not cover; without one nothing is
+    /// painted there. Pattern fills pass [`Self::background`]; the `sh` operator ignores it.
     pub fn paint(
         &self,
         transform: &Transform,
         background: Option<Color>,
     ) -> Result<ShadingPaint, PdfShadingError> {
         let paint = match self {
-            Self::Axial { coords, gradient } => ShadingPaint::linear_gradient(
-                *coords,
-                &gradient.bounded_stops(background),
-                *transform,
-            )?,
+            Self::Axial { coords, gradient } => {
+                ShadingPaint::linear_gradient(*coords, &gradient.bounded_stops(), *transform)?
+            }
             Self::Radial { coords, gradient } => ShadingPaint::radial_gradient(
                 *coords,
                 gradient.extend,
-                &gradient.bounded_stops(background),
+                &gradient.bounded_stops(),
                 *transform,
             )?,
-            Self::FunctionBased(shading) => shading.paint(transform, background)?,
+            Self::FunctionBased(shading) => shading.paint(transform)?,
             Self::TriangleMesh {
                 bbox, triangles, ..
             } => match triangles {
@@ -233,6 +244,9 @@ impl Shading {
                 }
             },
         };
-        Ok(paint)
+        Ok(ShadingPaint {
+            background: background.map(|color| color.clamped().opaque()),
+            ..paint
+        })
     }
 }

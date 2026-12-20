@@ -12,6 +12,7 @@ fn patch_mesh_paints_its_transformed_bounds() {
     let shading = Shading::PatchMesh {
         shading_type: ShadingType::CoonsPatchMesh,
         color_space: ColorSpace::DeviceRGB,
+        background: None,
         bbox: None,
         anti_alias: None,
         patches: MeshPatches::Direct(vec![MeshPatch::Coons {
@@ -44,6 +45,7 @@ fn patch_mesh_paints_its_transformed_bounds() {
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
         transform,
+        ..
     } = paint
     else {
         return;
