@@ -104,8 +104,8 @@ impl GlyphFit {
     ///
     /// PDF widths remain authoritative for glyphs of the PDF font program and in vertical
     /// writing. Horizontal glyphs supplied by a substitute or fallback face advance by the
-    /// explicit PDF width when the font lists one, and are compressed to it when the face glyph
-    /// is wider. Without an explicit width they use the face's own advance, falling back to the
+    /// PDF width when the font declares one, and are compressed to it when the face glyph
+    /// is wider. Without a declared width they use the face's own advance, falling back to the
     /// PDF default when the face lacks the glyph.
     ///
     /// # Errors
@@ -127,7 +127,7 @@ impl GlyphFit {
             Some(advance) => Self::foreign(
                 advance / metrics.units_per_em,
                 decoded.advance,
-                decoded.explicit_width,
+                decoded.declared_width,
             ),
             None => Self::unscaled(decoded.advance),
         })

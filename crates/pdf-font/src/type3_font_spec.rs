@@ -3,7 +3,7 @@
 use crate::{
     error::FontError,
     font::{GlyphId, GlyphName},
-    pdf::{PdfMetrics, SimpleEncoding, ToUnicodeMap},
+    pdf::{GlyphWidth, PdfMetrics, SimpleEncoding, ToUnicodeMap},
 };
 use pdf_content_stream::ContentStream;
 use pdf_graphics::{rect::Rect, transform::Transform};
@@ -90,7 +90,10 @@ impl FromPdfObject for Type3FontSpec {
             font_matrix,
             bounds,
             encoding,
-            metrics: PdfMetrics::new(Some(0.0), context.decode()?),
+            metrics: PdfMetrics {
+                default: GlyphWidth::Assumed(0.0),
+                explicit: context.decode()?,
+            },
             char_procedures,
             to_unicode,
         })

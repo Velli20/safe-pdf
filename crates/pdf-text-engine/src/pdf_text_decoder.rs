@@ -35,8 +35,8 @@ pub(crate) struct DecodedGlyph<'a> {
     pub(crate) unicode: UnicodeSequence,
     /// PDF-specified advance in text space per unit of font size.
     pub(crate) advance: Point,
-    /// Whether `advance` comes from a width entry rather than the font's default width.
-    pub(crate) explicit_width: bool,
+    /// Whether the PDF states the glyph's width, rather than leaving it to be assumed.
+    pub(crate) declared_width: bool,
     /// Position vector from the glyph's horizontal origin to its vertical origin, in text space
     /// per unit of font size; zero in horizontal writing.
     pub(crate) vertical_origin: Point,
@@ -159,8 +159,8 @@ where
 /// drawn displaced by its position vector; otherwise it advances by its `/W` or `/DW` width.
 fn decode_type0_mapping(font: &Type0FontSpec, mapping: CidMapping) -> DecodedGlyph<'static> {
     let metrics = &font.descendant.metrics;
-    let width = metrics.explicit.get(mapping.cid.0);
-    let w0 = width.unwrap_or(metrics.default);
+    let width = metrics.width(mapping.cid.0);
+    let w0 = width.value();
     let vertical = (font.encoding.writing_mode() == WritingMode::Vertical)
         .then(|| font.descendant.vertical.get(mapping.cid.0, w0));
     DecodedGlyph {
@@ -170,7 +170,7 @@ fn decode_type0_mapping(font: &Type0FontSpec, mapping: CidMapping) -> DecodedGly
         advance: GlyphSpace::Thousandths.to_text_space(
             vertical.map_or_else(|| Point::new(w0, 0.0), |metric| Point::new(0.0, metric.w1y)),
         ),
-        explicit_width: width.is_some(),
+        declared_width: width.is_declared(),
         vertical_origin: GlyphSpace::Thousandths
             .to_text_space(vertical.map(|metric| metric.position).unwrap_or_default()),
     }
@@ -261,7 +261,7 @@ fn decode_one_byte_mapping<'a>(
     code: u8,
 ) -> Result<DecodedGlyph<'a>, TextError> {
     let source = PdfCode::new(u32::from(code), 1)?;
-    let width = metrics.explicit.get(u32::from(code));
+    let width = metrics.width(u32::from(code));
     let name = encoding.names.get(&code);
     let unicode = to_unicode
         .and_then(|map| map.map(source))
@@ -280,8 +280,8 @@ fn decode_one_byte_mapping<'a>(
             .map(GlyphSelector::GlyphName)
             .unwrap_or(GlyphSelector::Unspecified),
         unicode,
-        advance: glyph_space.to_text_space(Point::new(width.unwrap_or(metrics.default), 0.0)),
-        explicit_width: width.is_some(),
+        advance: glyph_space.to_text_space(Point::new(width.value(), 0.0)),
+        declared_width: width.is_declared(),
         vertical_origin: Point::default(),
     })
 }
@@ -294,7 +294,7 @@ mod tests {
     use pdf_cmap::Type0EncodingCMap;
     use pdf_font::cid_vertical_metrics::CidVerticalMetrics;
     use pdf_font::glyph_widths_map::GlyphWidthsMap;
-    use pdf_font::{CidFontKind, CidSystemInfo, CidToGidMap, PdfFontDescriptor};
+    use pdf_font::{CidFontKind, CidSystemInfo, CidToGidMap, GlyphWidth, PdfFontDescriptor};
     use pdf_object_reader::object_variant::ObjectVariant;
     use pdf_object_reader::{EmptySource, ObjectReader, dictionary::Dictionary};
     use std::sync::Arc;
@@ -306,7 +306,7 @@ mod tests {
             program: None,
             system_info: CidSystemInfo::default(),
             metrics: PdfMetrics {
-                default: 1000.0,
+                default: GlyphWidth::Assumed(1000.0),
                 explicit: GlyphWidthsMap::default(),
             },
             vertical,
@@ -372,7 +372,7 @@ mod tests {
                 selector: GlyphSelector::Unspecified,
                 unicode: UnicodeSequence::default(),
                 advance: Point::default(),
-                explicit_width: false,
+                declared_width: false,
                 vertical_origin: Point::default(),
             };
             style
@@ -415,7 +415,7 @@ mod tests {
             .into(),
         };
         let metrics = PdfMetrics {
-            default: 0.0,
+            default: GlyphWidth::Assumed(0.0),
             explicit: GlyphWidthsMap::default(),
         };
         let decoded =

@@ -244,8 +244,8 @@ mod tests {
     use super::*;
     use pdf_cmap::{Type0EncodingCMap, UnicodeSequence};
     use pdf_font::{
-        CidFontKind, CidFontSpec, CidSystemInfo, CidToGidMap, PdfFontDescriptor, PdfFontSpec,
-        PdfMetrics, Type0FontSpec, cid_vertical_metrics::CidVerticalMetrics,
+        CidFontKind, CidFontSpec, CidSystemInfo, CidToGidMap, GlyphWidth, PdfFontDescriptor,
+        PdfFontSpec, PdfMetrics, Type0FontSpec, cid_vertical_metrics::CidVerticalMetrics,
         glyph_widths_map::GlyphWidthsMap,
     };
     use pdf_graphics::point::Point;
@@ -260,7 +260,7 @@ mod tests {
                 program: None,
                 system_info: CidSystemInfo::default(),
                 metrics: PdfMetrics {
-                    default: 1000.0,
+                    default: GlyphWidth::Assumed(1000.0),
                     explicit: GlyphWidthsMap::default(),
                 },
                 vertical: CidVerticalMetrics::default(),
@@ -277,7 +277,7 @@ mod tests {
             selector: GlyphSelector::Cid(Cid(cid)),
             unicode: character.map(UnicodeSequence::from).unwrap_or_default(),
             advance: Point::default(),
-            explicit_width: false,
+            declared_width: false,
             vertical_origin: Point::default(),
         }
     }
