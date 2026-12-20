@@ -69,8 +69,6 @@ impl Rect<f32> {
         }
     }
 
-    /// Returns this rectangle with each edge moved to the nearest pixel boundary, keeping
-    /// at least one pixel per axis, so thin bars stay solid and the gaps between them
     /// This rectangle shrunk by `amount` on each side.
     #[must_use]
     pub fn inset(&self, amount: f32) -> Self {
@@ -82,6 +80,20 @@ impl Rect<f32> {
         }
     }
 
+    /// Returns the whole pixels this normalized rectangle touches, grown by one pixel on
+    /// each side for anti-aliased edges.
+    #[must_use]
+    pub fn pixel_cover(&self) -> Self {
+        Self {
+            left: self.left.floor() - 1.0,
+            top: self.top.floor() - 1.0,
+            right: self.right.ceil() + 1.0,
+            bottom: self.bottom.ceil() + 1.0,
+        }
+    }
+
+    /// Returns this rectangle with each edge moved to the nearest pixel boundary, keeping
+    /// at least one pixel per axis, so thin bars stay solid and the gaps between them
     /// stay open.
     pub fn snapped_to_pixels(&self) -> Self {
         let snap = |start: f32, end: f32| {

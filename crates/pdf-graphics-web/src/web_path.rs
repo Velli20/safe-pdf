@@ -6,15 +6,9 @@ use pdf_graphics::{pdf_path::PathVerb, rect::Rect, transform::Transform};
 /// Returns the whole backing-store pixels `path` can touch under `device_to_backing`,
 /// grown by one pixel for anti-aliased edges. Empty geometry covers an empty rectangle.
 pub(crate) fn pixel_cover(path: &CanvasPath<'_>, device_to_backing: &Transform) -> WebResult<Rect> {
-    Ok(match path.bounds(device_to_backing)? {
-        Some(bounds) => Rect {
-            left: bounds.left.floor() - 1.0,
-            top: bounds.top.floor() - 1.0,
-            right: bounds.right.ceil() + 1.0,
-            bottom: bounds.bottom.ceil() + 1.0,
-        },
-        None => Rect::default(),
-    })
+    Ok(path
+        .bounds(device_to_backing)?
+        .map_or_else(Rect::default, |bounds| bounds.pixel_cover()))
 }
 
 /// Converts resolved device-coordinate verbs into browser geometry.
