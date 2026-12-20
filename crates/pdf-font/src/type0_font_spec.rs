@@ -7,7 +7,7 @@ use crate::{
     core_font_glyph_order::CoreFontGlyphOrder,
     error::FontError,
     font::{FontSource, GlyphId},
-    pdf::{CidSystemInfo, PdfFontDescriptor, PdfMetrics, ToUnicodeMap},
+    pdf::{CidSystemInfo, GlyphWidth, PdfFontDescriptor, PdfMetrics, ToUnicodeMap},
     pdf_font_program::{CidType0Program, FontDescriptorEntry, TrueTypeProgram},
     standard14::{Standard14Font, from_base_font_name},
 };
@@ -248,14 +248,17 @@ impl FromPdfObject for CidFontSpec {
                 .map(FontDescriptorEntry::into_source),
         }
         .unwrap_or_default();
-        let declared_default = entries
+        let default_width = entries
             .optional::<f32>(b"DW")?
             .unwrap_or(PDF_GLYPH_SPACE_UNITS_PER_EM);
         let system_info = entries
             .optional::<CidSystemInfo>(b"CIDSystemInfo")?
             .unwrap_or_default();
         let cid_to_gid: CidToGidMap = entries.lenient(b"CIDToGIDMap").unwrap_or_default();
-        let metrics = PdfMetrics::new(Some(declared_default), context.reborrow().decode()?);
+        let metrics = PdfMetrics {
+            default: GlyphWidth::Assumed(default_width),
+            explicit: context.reborrow().decode()?,
+        };
         let vertical: CidVerticalMetrics = context.decode()?;
         // A substituted TrueType font without its own glyph map is indexed by CID.
         let indexes_named_font = kind == CidFontKind::Type2

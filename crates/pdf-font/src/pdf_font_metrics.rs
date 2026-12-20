@@ -2,24 +2,52 @@
 
 use crate::{
     glyph_widths_map::GlyphWidthsMap,
-    pdf::{FALLBACK_GLYPH_WIDTH, PdfMetrics, SimpleEncoding},
+    pdf::{FALLBACK_GLYPH_WIDTH, GlyphWidth, PdfMetrics, SimpleEncoding},
     standard14::Standard14Font,
 };
 
+impl GlyphWidth {
+    /// Returns the width in PDF glyph space, declared or assumed.
+    #[inline]
+    #[must_use]
+    pub const fn value(self) -> f32 {
+        match self {
+            Self::Declared(width) | Self::Assumed(width) => width,
+        }
+    }
+
+    /// Reports whether the PDF states this width.
+    #[inline]
+    #[must_use]
+    pub const fn is_declared(self) -> bool {
+        matches!(self, Self::Declared(_))
+    }
+}
+
 impl PdfMetrics {
-    /// Combines a font's explicit widths with the default width its kind declares.
+    /// Combines a simple font's `/Widths` with its descriptor's `/MissingWidth`.
     ///
-    /// The declared default is a simple font's descriptor `/MissingWidth`, zero for a
-    /// Type 3 font, and `/DW` or 1000 for a CID font. Without one, codes outside a
-    /// `/Widths` table advance zero, and a font with no widths at all uses
+    /// `/MissingWidth` is declared for the codes a `/Widths` table omits; without a table it
+    /// is only an assumption. Without `/MissingWidth`, codes outside a `/Widths` table are
+    /// assumed to advance zero, and a font with no widths at all assumes
     /// [`FALLBACK_GLYPH_WIDTH`].
-    pub(crate) fn new(declared_default: Option<f32>, explicit: GlyphWidthsMap) -> Self {
-        let default = declared_default.unwrap_or(if explicit.is_empty() {
-            FALLBACK_GLYPH_WIDTH
-        } else {
-            0.0
-        });
+    pub(crate) fn simple(missing_width: Option<f32>, explicit: GlyphWidthsMap) -> Self {
+        let default = match missing_width {
+            Some(width) if !explicit.is_empty() => GlyphWidth::Declared(width),
+            Some(width) => GlyphWidth::Assumed(width),
+            None if explicit.is_empty() => GlyphWidth::Assumed(FALLBACK_GLYPH_WIDTH),
+            None => GlyphWidth::Assumed(0.0),
+        };
         Self { default, explicit }
+    }
+
+    /// Returns the width of `code`: its explicit entry, or else the font's default.
+    #[inline]
+    #[must_use]
+    pub fn width(&self, code: u32) -> GlyphWidth {
+        self.explicit
+            .get(code)
+            .map_or(self.default, GlyphWidth::Declared)
     }
 
     /// Combines a non-embedded Standard 14 font's explicit widths with its default width,
@@ -29,11 +57,11 @@ impl PdfMetrics {
     /// own table, so codes the AFM widths omit keep [`FALLBACK_GLYPH_WIDTH`].
     pub(crate) fn standard14(
         font: Standard14Font,
-        declared_default: Option<f32>,
+        missing_width: Option<f32>,
         explicit: GlyphWidthsMap,
         encoding: &SimpleEncoding,
     ) -> Self {
-        let Self { default, explicit } = Self::new(declared_default, explicit);
+        let Self { default, explicit } = Self::simple(missing_width, explicit);
         let explicit = if explicit.is_empty() {
             encoding
                 .names
@@ -61,7 +89,7 @@ mod tests {
     fn read_metrics(dictionary: &Dictionary) -> ReadResult<PdfMetrics> {
         pdf_object_reader::ObjectReader::new(EmptySource)
             .read::<GlyphWidthsMap>(&ObjectVariant::Dictionary(dictionary.clone()))
-            .map(|explicit| PdfMetrics::new(None, explicit))
+            .map(|explicit| PdfMetrics::simple(None, explicit))
     }
 
     fn make_dict(entries: Vec<(&[u8], ObjectVariant)>) -> Dictionary {
@@ -110,7 +138,7 @@ mod tests {
         let dict = make_dict(vec![(b"FirstChar", int(0)), (b"LastChar", int(0))]);
         let result = read_metrics(&dict).unwrap();
         assert!(result.explicit.is_empty());
-        assert_eq!(result.default, 500.0);
+        assert_eq!(result.default, GlyphWidth::Assumed(500.0));
     }
 
     #[test]
@@ -119,7 +147,7 @@ mod tests {
         let dict = make_dict(vec![]);
         let result = read_metrics(&dict).unwrap();
         assert!(result.explicit.is_empty());
-        assert_eq!(result.default, 500.0);
+        assert_eq!(result.default, GlyphWidth::Assumed(500.0));
     }
 
     #[test]
@@ -131,7 +159,7 @@ mod tests {
         ]);
         let result = read_metrics(&dict).unwrap();
         assert!(result.explicit.is_empty());
-        assert_eq!(result.default, 500.0);
+        assert_eq!(result.default, GlyphWidth::Assumed(500.0));
     }
 
     #[test]

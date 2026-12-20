@@ -125,7 +125,7 @@ impl FromPdfObject for SimpleFontSpec {
             Some(font) if program.is_none() => {
                 PdfMetrics::standard14(font, descriptor.missing_width, explicit, &encoding)
             }
-            _ => PdfMetrics::new(descriptor.missing_width, explicit),
+            _ => PdfMetrics::simple(descriptor.missing_width, explicit),
         };
         Ok(Self {
             base_font: base_font.unwrap_or_default(),

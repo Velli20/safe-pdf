@@ -38,14 +38,25 @@ pub struct SimpleEncoding {
     pub names: BTreeMap<u8, GlyphName>,
 }
 
+/// A glyph's width in PDF glyph space, and whether the PDF states it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GlyphWidth {
+    /// Stated by the font dictionary: a width-table entry, or the `/MissingWidth` covering
+    /// the codes a `/Widths` table omits. Authoritative whichever face draws the glyph.
+    Declared(f32),
+    /// Assumed for a glyph the font lists no width for. The advance of a substitute face
+    /// takes precedence over it.
+    Assumed(f32),
+}
+
 /// Sparse PDF metrics table with a required default.
 ///
 /// Each font decoder builds it from the font dictionary's width table and the default
 /// width its kind declares.
 #[derive(Debug, Clone)]
 pub struct PdfMetrics {
-    /// Width used when no explicit entry exists, in PDF glyph space.
-    pub default: f32,
+    /// Width used when no explicit entry exists.
+    pub default: GlyphWidth,
     /// Explicit widths indexed by character code or CID.
     pub explicit: GlyphWidthsMap,
 }
