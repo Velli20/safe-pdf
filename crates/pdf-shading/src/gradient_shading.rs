@@ -23,14 +23,11 @@ pub struct GradientShading {
 }
 
 impl GradientShading {
-    /// Returns the color stops with each non-extended end bounded by the background when
-    /// `use_background` is set, or by transparency otherwise.
-    pub fn bounded_stops(&self, use_background: bool) -> ColorStops {
-        let outside = self
-            .background
-            .filter(|_| use_background)
-            .unwrap_or(Color::TRANSPARENT);
-        self.color_stops.bounded(self.extend, outside)
+    /// Returns the color stops with each non-extended end bounded by `background`, or
+    /// by transparency without one.
+    pub fn bounded_stops(&self, background: Option<Color>) -> ColorStops {
+        self.color_stops
+            .bounded(self.extend, background.unwrap_or(Color::TRANSPARENT))
     }
 }
 

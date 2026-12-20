@@ -1,7 +1,7 @@
 //! Backend-facing shading paint descriptions and builders.
 
 use bytes::Bytes;
-use pdf_graphics::{Image, PixelFormat, point::Point, transform::Transform};
+use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, transform::Transform};
 use pdf_image::ImageRasterError;
 
 use crate::{
@@ -198,27 +198,26 @@ impl Shading {
     /// Builds the backend-facing paint of this shading, mapped into device space by
     /// `transform`.
     ///
-    /// Gradients paint `/Background` past each end that does not extend when
-    /// `use_background` is set, and nothing there otherwise. A shading painted with the
-    /// `sh` operator ignores its background, so only pattern fills set it.
+    /// Gradients paint `background` past each end that does not extend, and nothing there
+    /// without one. Pattern fills pass [`Self::background`]; the `sh` operator ignores it.
     pub fn paint(
         &self,
         transform: &Transform,
-        use_background: bool,
+        background: Option<Color>,
     ) -> Result<ShadingPaint, PdfShadingError> {
         let paint = match self {
             Self::Axial { coords, gradient } => ShadingPaint::linear_gradient(
                 *coords,
-                &gradient.bounded_stops(use_background),
+                &gradient.bounded_stops(background),
                 *transform,
             )?,
             Self::Radial { coords, gradient } => ShadingPaint::radial_gradient(
                 *coords,
                 gradient.extend,
-                &gradient.bounded_stops(use_background),
+                &gradient.bounded_stops(background),
                 *transform,
             )?,
-            Self::FunctionBased(shading) => shading.paint(transform, use_background)?,
+            Self::FunctionBased(shading) => shading.paint(transform, background)?,
             Self::TriangleMesh {
                 bbox, triangles, ..
             } => match triangles {

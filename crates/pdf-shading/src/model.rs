@@ -206,6 +206,17 @@ impl Shading {
         }
     }
 
+    /// Returns the color a shading pattern paints where the shading does not cover.
+    ///
+    /// The `/Background` of a mesh shading is not read, so it has none here.
+    pub fn background(&self) -> Option<Color> {
+        match self {
+            Self::FunctionBased(shading) => shading.background,
+            Self::Axial { gradient, .. } | Self::Radial { gradient, .. } => gradient.background,
+            Self::TriangleMesh { .. } | Self::PatchMesh { .. } => None,
+        }
+    }
+
     /// Returns the optional bounding box associated with this shading.
     pub fn bbox(&self) -> Option<&Rect> {
         match self {

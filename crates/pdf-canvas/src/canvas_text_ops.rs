@@ -25,7 +25,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         // Apply any glyph outlines accumulated for clip-mode text rendering (modes 4–7).
         // Per ISO 32000 §9.3.6, the clip path is set at the end of the text object.
         if let Some(clip_path) = self.pending_text_clip.take() {
-            let clip_path = CanvasPath::shared(Arc::new(clip_path), Transform::identity())?;
+            let clip_path = CanvasPath::shared(clip_path, Transform::identity())?;
             self.canvas
                 .set_clip_region(&clip_path, PathFillType::Winding)?;
             self.state.clip_path = Some(clip_path);

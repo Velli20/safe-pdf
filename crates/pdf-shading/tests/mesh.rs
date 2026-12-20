@@ -39,7 +39,7 @@ fn patch_mesh_paints_its_transformed_bounds() {
     };
 
     let paint = shading
-        .paint(&Transform::from_translate(10.0, 20.0), false)
+        .paint(&Transform::from_translate(10.0, 20.0), None)
         .expect("patch mesh should build raster paint");
     let ShadingPaint {
         source: ShadingSource::RasterImage(image),
