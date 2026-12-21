@@ -30,6 +30,11 @@ pub(crate) enum ContentColoring {
 pub(crate) struct CanvasState {
     /// The current transformation matrix, mapping user space to device space.
     pub transform: Transform,
+    /// Set when a `cm` or a form's `/Matrix` would have made the CTM nonfinite.
+    ///
+    /// `transform` then keeps its last finite value, and nothing paints or clips until this
+    /// state is restored.
+    pub nonfinite_transform: bool,
     /// Default user-space mapping of the current content stream, before its `cm` operators.
     pub pattern_parent_transform: Transform,
     /// Selected soft mask and the device transform captured when it was selected.
@@ -53,6 +58,20 @@ pub(crate) struct CanvasState {
 }
 
 impl CanvasState {
+    /// Concatenates `matrix` onto the CTM (`CTM' = CTM × matrix`), as `cm` and a form's
+    /// `/Matrix` do.
+    ///
+    /// A product with a nonfinite component maps no point to a device position, so it
+    /// leaves the CTM unchanged and sets [`Self::nonfinite_transform`] instead.
+    pub(crate) fn concat_transform(&mut self, matrix: &Transform) {
+        let transform = self.transform.post_concatenated(matrix);
+        if transform.validate().is_ok() {
+            self.transform = transform;
+        } else {
+            self.nonfinite_transform = true;
+        }
+    }
+
     /// Returns the transform that maps `pattern` space into logical device space.
     ///
     /// Patterns are anchored to their parent stream's default user space,
@@ -103,6 +122,7 @@ impl Default for CanvasState {
     fn default() -> Self {
         Self {
             transform: Transform::identity(),
+            nonfinite_transform: false,
             pattern_parent_transform: Transform::identity(),
             soft_mask: None,
             transfer: None,

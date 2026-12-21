@@ -32,14 +32,15 @@ impl<'a> CanvasPath<'a> {
         Self::from_verbs(&path.verbs, None)
     }
 
-    /// Borrows geometry with a source-to-device mapping, rejecting nonfinite matrices.
-    /// Coordinates are validated when the verbs are consumed.
-    pub fn transformed(path: &'a PdfPath, transform: Transform) -> Result<Self, TransformError> {
-        transform.validate()?;
-        Ok(Self::from_verbs(&path.verbs, Some(transform)))
+    /// Borrows geometry with a source-to-device mapping.
+    ///
+    /// A nonfinite mapping is rejected when the verbs are consumed, like a coordinate it
+    /// maps out of range.
+    pub fn transformed(path: &'a PdfPath, transform: Transform) -> Self {
+        Self::from_verbs(&path.verbs, Some(transform))
     }
 
-    /// Borrows verbs with an already validated source-to-device mapping.
+    /// Borrows verbs with a source-to-device mapping.
     pub(crate) fn from_verbs(verbs: &'a [PathVerb], transform: Option<Transform>) -> Self {
         Self {
             geometry: Geometry::Borrowed(verbs),
@@ -239,16 +240,14 @@ impl<'a> CanvasPath<'a> {
 
 impl CanvasPath<'static> {
     /// Retains shared geometry with a source-to-device mapping.
-    /// Rejects nonfinite matrices; coordinates are validated when verbs are consumed.
-    pub fn shared(
-        path: impl Into<Arc<PdfPath>>,
-        transform: Transform,
-    ) -> Result<Self, TransformError> {
-        transform.validate()?;
-        Ok(Self {
+    ///
+    /// A nonfinite mapping is rejected when the verbs are consumed, like a coordinate it
+    /// maps out of range.
+    pub fn shared(path: impl Into<Arc<PdfPath>>, transform: Transform) -> Self {
+        Self {
             geometry: Geometry::Shared(path.into()),
             transform: Some(transform),
-        })
+        }
     }
 }
 
@@ -265,8 +264,7 @@ mod tests {
         glyph.curve_to(1.0, 3.0, 4.0, 4.0, 5.0, 2.0);
         glyph.line_to(2.0, 0.5);
         glyph.close();
-        let path =
-            CanvasPath::transformed(&glyph, Transform::from_translate(100.0, 200.0)).unwrap();
+        let path = CanvasPath::transformed(&glyph, Transform::from_translate(100.0, 200.0));
         let to_pixels = Transform::from_scale(2.0, 2.0);
         assert_eq!(
             path.bounds(&to_pixels).unwrap(),

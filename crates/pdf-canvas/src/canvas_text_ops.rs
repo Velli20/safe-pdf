@@ -25,7 +25,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         // Apply any glyph outlines accumulated for clip-mode text rendering (modes 4–7).
         // Per ISO 32000 §9.3.6, the clip path is set at the end of the text object.
         if let Some(clip_path) = self.pending_text_clip.take() {
-            let clip_path = CanvasPath::shared(clip_path, Transform::identity())?;
+            let clip_path = CanvasPath::shared(clip_path, Transform::identity());
             self.canvas
                 .set_clip_region(&clip_path, PathFillType::Winding)?;
             self.state.clip_path = Some(clip_path);
@@ -93,7 +93,9 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Returns an error if preparing the outline paint fails.
     fn prepare_glyph_paint(&mut self, type3: bool) -> Result<GlyphPaint, PdfCanvasError> {
         let rendering_mode = self.state.paint.rendering_mode;
-        if rendering_mode == TextRenderingMode::Invisible {
+        // Unlike hidden optional content, text under a nonfinite CTM adds nothing to the
+        // text clip either: its outlines have no device position.
+        if rendering_mode == TextRenderingMode::Invisible || self.state.nonfinite_transform {
             return Ok(GlyphPaint::Nothing);
         }
         if type3 {
@@ -132,7 +134,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             GlyphPaint::Type3 => self.paint_type3(glyph, transform),
             GlyphPaint::Outline { paint, clips } => {
                 let outline = self.glyph_outline(face, glyph)?;
-                let path = CanvasPath::shared(outline, *transform)?;
+                let path = CanvasPath::shared(outline, *transform);
                 if let Some(paint) = paint {
                     self.paint_prepared(&path, PathFillType::Winding, paint)?;
                 }

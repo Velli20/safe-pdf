@@ -134,7 +134,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             PdfOperatorVariant::RestoreGraphicsState => self.restore(),
             PdfOperatorVariant::ConcatMatrix { matrix } => {
                 // `cm` post-multiplies the CTM: CTM_new = CTM_old × M.
-                self.state.transform.post_concat(matrix);
+                self.state.concat_transform(matrix);
                 Ok(())
             }
             PdfOperatorVariant::BeginMarkedContent { tag } => {
