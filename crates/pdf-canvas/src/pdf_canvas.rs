@@ -212,11 +212,14 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         self
     }
 
-    /// Returns whether an open marked-content sequence hides the content being drawn.
+    /// Returns whether the content being drawn paints nothing: an open marked-content
+    /// sequence hides it, or it lies under a nonfinite CTM.
     pub(crate) fn content_hidden(&self) -> bool {
-        self.optional_content
-            .as_ref()
-            .is_some_and(OptionalContentFilter::is_hidden)
+        self.state.nonfinite_transform
+            || self
+                .optional_content
+                .as_ref()
+                .is_some_and(OptionalContentFilter::is_hidden)
     }
 
     /// Takes the glyph metadata collected by [`Self::with_text_recording`].
@@ -468,7 +471,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         if let Some((mode, fill_type)) = paint
             && !self.content_hidden()
         {
-            let device_path = CanvasPath::transformed(&path, self.state.transform)?;
+            let device_path = CanvasPath::transformed(&path, self.state.transform);
             self.draw_path(&device_path, mode, fill_type)?;
         }
         match pending_clip {
@@ -490,13 +493,18 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the graphics state is invalid.
+    /// Returns an error if the backend cannot apply the clip.
     pub(crate) fn set_clip_path(
         &mut self,
         path: PdfPath,
         mode: PathFillType,
     ) -> Result<(), PdfCanvasError> {
-        let path = CanvasPath::shared(path, self.state.transform)?;
+        // Nothing paints under a nonfinite CTM until the state is restored, and the restore
+        // drops any clip set meanwhile, so that clip is never needed.
+        if self.state.nonfinite_transform {
+            return Ok(());
+        }
+        let path = CanvasPath::shared(path, self.state.transform);
         self.canvas.set_clip_region(&path, mode)?;
         self.state.clip_path = Some(path);
         Ok(())
@@ -586,7 +594,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     ) -> Result<(), PdfCanvasError> {
         if let Some(matrix) = matrix {
             // Invoking a form with its /Matrix concatenates it like `cm`: CTM' = CTM * Matrix.
-            self.state.transform.post_concat(&matrix);
+            self.state.concat_transform(&matrix);
         }
         self.state.pattern_parent_transform = self.state.transform;
         if let Some(bbox) = bbox {

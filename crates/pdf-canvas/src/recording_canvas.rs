@@ -886,8 +886,7 @@ mod tests {
 
         canvas
             .fill_path(
-                &CanvasPath::shared(Arc::clone(&source), Transform::from_translate(5.0, 6.0))
-                    .expect("finite instance transform"),
+                &CanvasPath::shared(Arc::clone(&source), Transform::from_translate(5.0, 6.0)),
                 PathFillType::Winding,
                 Color::from_rgb(0.0, 0.0, 0.0),
                 None,

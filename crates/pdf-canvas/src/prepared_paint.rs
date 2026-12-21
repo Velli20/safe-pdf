@@ -155,7 +155,7 @@ impl PatternShader {
     /// fills pass the shading's `/Background`; the `sh` operator ignores it.
     ///
     /// # Errors
-    /// Returns an error if the shading cannot be prepared or `transform` is invalid.
+    /// Returns an error if the shading cannot be prepared.
     pub(crate) fn shading(
         shading: &Shading,
         transform: &Transform,
@@ -165,8 +165,7 @@ impl PatternShader {
             .attributes()
             .bbox
             .as_ref()
-            .map(|bbox| CanvasPath::shared(PdfPath::from(bbox), *transform))
-            .transpose()?;
+            .map(|bbox| CanvasPath::shared(PdfPath::from(bbox), *transform));
         Ok(Self {
             shader: Shader::Shading(shading.paint(transform, background)?),
             clip,

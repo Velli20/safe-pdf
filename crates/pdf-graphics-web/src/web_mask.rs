@@ -85,7 +85,7 @@ impl<'a> IsolatedMask<'a> {
             mask.recording().height(),
         ));
         let clip = Clip::new(
-            &CanvasPath::transformed(&bounds, *mask.transform())?,
+            &CanvasPath::transformed(&bounds, *mask.transform()),
             web_sys::CanvasWindingRule::Nonzero,
             backend.viewport.device_to_backing(),
         )?;
