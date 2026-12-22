@@ -39,4 +39,8 @@ pub enum WriteError {
     /// A numeric value exceeded the range allowed by the PDF format.
     #[error("numeric value overflow: {0}")]
     ValueOverflow(&'static str),
+
+    /// A source page index was out of bounds or its page dictionary could not be copied.
+    #[error("invalid source page: {0}")]
+    InvalidSourcePage(String),
 }

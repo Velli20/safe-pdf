@@ -5,6 +5,7 @@ pub mod counting_writer;
 pub mod document_writer;
 pub mod error;
 pub mod object_serializer;
+pub mod page_copier;
 pub mod xref_writer;
 
 pub use counting_writer::CountingWriter;
@@ -15,4 +16,5 @@ pub use object_serializer::{
     write_integer, write_literal_string, write_name, write_object, write_real, write_reference,
     write_stream_object, write_string,
 };
+pub use page_copier::{ObjectCopier, copy_page, extract_pages, merge_documents};
 pub use xref_writer::{XrefEntry, XrefMode, write_xref_stream, write_xref_table};

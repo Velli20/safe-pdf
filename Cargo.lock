@@ -2493,6 +2493,7 @@ dependencies = [
  "bytes",
  "pdf-document",
  "pdf-filter",
+ "pdf-object-collection",
  "pdf-object-reader",
  "pdf-parser",
  "pdf-tokenizer",
