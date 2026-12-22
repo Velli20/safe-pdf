@@ -1,15 +1,21 @@
-//! Low-level PDF writing engine for serializing PDF objects, cross-reference sections,
-//! and complete or incremental PDF documents.
+//! PDF writing engine for serializing PDF objects, cross-reference sections,
+//! content streams, images, and complete or incremental PDF documents.
 
+pub mod content_writer;
 pub mod counting_writer;
+pub mod document_builder;
 pub mod document_writer;
 pub mod error;
+pub mod image_encoder;
 pub mod object_serializer;
 pub mod xref_writer;
 
+pub use content_writer::{ContentBuilder, write_operator, write_operators};
 pub use counting_writer::CountingWriter;
+pub use document_builder::{DocumentBuilder, DocumentInfo, FontId, ImageId, PageBuilder, PageSize};
 pub use document_writer::{PdfWriter, WriterOptions};
 pub use error::WriteError;
+pub use image_encoder::{EncodedImage, JpegColorSpace};
 pub use object_serializer::{
     StreamEncodeOptions, write_array, write_dictionary, write_hex_string, write_indirect_object,
     write_integer, write_literal_string, write_name, write_object, write_real, write_reference,
