@@ -32,6 +32,7 @@ pub mod type1;
 pub mod type3;
 pub mod type3_font_spec;
 
+pub use encoding::encode_win_ansi;
 pub use error::FontError;
 pub use fallback::{
     FallbackCandidate, FallbackProvider, GlyphFallbackRequest, WholeFontFallbackRequest,

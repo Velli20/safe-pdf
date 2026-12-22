@@ -2,12 +2,13 @@
 
 use pdf_object_collection::object_collection::ObjectCollection;
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, object_id::ObjectId,
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, dictionary::Dictionary,
+    object_id::ObjectId, version::Version,
 };
 use pdf_optional_content::OptionalContentProperties;
 
 use crate::diagnostic::{PdfReadDiagnostic, PdfReadDiagnosticKind};
-use crate::document::PdfDocument;
+use crate::document::{DocumentMetadata, PdfDocument};
 use crate::interactive_form::InteractiveForm;
 use crate::page_tree::PageTree;
 
@@ -57,6 +58,10 @@ impl Catalog {
     /// usable document.
     pub(crate) fn into_document(
         self,
+        version: Version,
+        root_id: Option<ObjectId>,
+        info_id: Option<ObjectId>,
+        info: Option<Dictionary>,
         objects: ObjectReader<ObjectCollection>,
         diagnostics: &mut Vec<PdfReadDiagnostic>,
     ) -> PdfDocument {
@@ -71,6 +76,13 @@ impl Catalog {
             optional_content,
             interactive_form,
             objects,
+            DocumentMetadata {
+                version,
+                root_id,
+                page_ids: self.pages.page_ids,
+                info_id,
+                info,
+            },
         )
     }
 }

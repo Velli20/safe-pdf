@@ -43,6 +43,18 @@ pub enum LineCap {
     Square = 2,
 }
 
+impl LineCap {
+    /// Returns the PDF integer code for this line cap style (`0`, `1`, or `2`).
+    #[must_use]
+    pub const fn as_pdf_code(self) -> u8 {
+        match self {
+            Self::Butt => 0,
+            Self::Round => 1,
+            Self::Square => 2,
+        }
+    }
+}
+
 /// Specifies the shape to be used at the corners of paths when they are stroked.
 #[derive(Debug, Clone, Copy, PartialEq, FromPrimitive)]
 pub enum LineJoin {
@@ -52,6 +64,18 @@ pub enum LineJoin {
     Round = 1,
     /// Beveled (flattened) join at the corner.
     Bevel = 2,
+}
+
+impl LineJoin {
+    /// Returns the PDF integer code for this line join style (`0`, `1`, or `2`).
+    #[must_use]
+    pub const fn as_pdf_code(self) -> u8 {
+        match self {
+            Self::Miter => 0,
+            Self::Round => 1,
+            Self::Bevel => 2,
+        }
+    }
 }
 
 /// Specifies how a path should be painted in PDF graphics operations.
@@ -128,6 +152,21 @@ impl TextRenderingMode {
             Self::FillAndClip | Self::StrokeAndClip | Self::FillStrokeAndClip | Self::Clip
         )
     }
+
+    /// Returns the PDF integer code for this text rendering mode (`0..=7`).
+    #[must_use]
+    pub const fn as_pdf_code(self) -> u8 {
+        match self {
+            Self::Fill => 0,
+            Self::Stroke => 1,
+            Self::FillAndStroke => 2,
+            Self::Invisible => 3,
+            Self::FillAndClip => 4,
+            Self::StrokeAndClip => 5,
+            Self::FillStrokeAndClip => 6,
+            Self::Clip => 7,
+        }
+    }
 }
 
 /// Represents the pixel format of image data in PDF graphics.
@@ -168,6 +207,56 @@ impl PixelFormat {
             (Self::Alpha8, &[alpha]) => Some([0, 0, 0, alpha]),
             (Self::RGBA8888, &[r, g, b, a]) => Some([r, g, b, a]),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LineCap, LineJoin, TextRenderingMode};
+    use num_traits::FromPrimitive;
+
+    #[test]
+    fn line_cap_pdf_codes_round_trip() {
+        for (variant, expected) in [
+            (LineCap::Butt, 0),
+            (LineCap::Round, 1),
+            (LineCap::Square, 2),
+        ] {
+            assert_eq!(variant.as_pdf_code(), expected);
+            assert_eq!(LineCap::from_u8(variant.as_pdf_code()), Some(variant));
+        }
+    }
+
+    #[test]
+    fn line_join_pdf_codes_round_trip() {
+        for (variant, expected) in [
+            (LineJoin::Miter, 0),
+            (LineJoin::Round, 1),
+            (LineJoin::Bevel, 2),
+        ] {
+            assert_eq!(variant.as_pdf_code(), expected);
+            assert_eq!(LineJoin::from_u8(variant.as_pdf_code()), Some(variant));
+        }
+    }
+
+    #[test]
+    fn text_rendering_mode_pdf_codes_round_trip() {
+        for (variant, expected) in [
+            (TextRenderingMode::Fill, 0),
+            (TextRenderingMode::Stroke, 1),
+            (TextRenderingMode::FillAndStroke, 2),
+            (TextRenderingMode::Invisible, 3),
+            (TextRenderingMode::FillAndClip, 4),
+            (TextRenderingMode::StrokeAndClip, 5),
+            (TextRenderingMode::FillStrokeAndClip, 6),
+            (TextRenderingMode::Clip, 7),
+        ] {
+            assert_eq!(variant.as_pdf_code(), expected);
+            assert_eq!(
+                TextRenderingMode::from_u8(variant.as_pdf_code()),
+                Some(variant)
+            );
         }
     }
 }
