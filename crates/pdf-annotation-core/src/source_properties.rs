@@ -230,6 +230,14 @@ impl WidgetAnnotation {
         self.has_flag(WidgetFieldFlags::RADIOS_IN_UNISON)
     }
 
+    /// Counterclockwise content rotation in degrees from `/MK /R`; zero when absent.
+    pub fn rotation(&self) -> i32 {
+        self.appearance_characteristics
+            .as_ref()
+            .and_then(|characteristics| characteristics.rotation)
+            .unwrap_or(0)
+    }
+
     /// Resolve source choice indices, preferring explicit `/I` over inferred `/V`.
     ///
     /// Inferred values use the first matching export value, then sort and deduplicate

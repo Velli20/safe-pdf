@@ -1,13 +1,13 @@
 //! A widget's bound field and the host control and button state derived from it.
-use crate::entry::{ControlKind, ControlTag, WidgetControl};
+use crate::entry::{ControlContent, WidgetControl};
 use crate::{
     engine::DocumentView,
-    fields::{ChoiceOption, ComboValue, Field, FieldKind, ListSelection, OptionId, TextMode},
+    fields::{Field, FieldKind, OptionId},
     kind::AnnotationKind,
     layer_error::{AnnotationLayerError, AnnotationLayerResult},
     models::Annotation,
+    pdf_data::WidgetAnnotation,
 };
-use num_traits::ToPrimitive;
 
 /// The appearance state a widget selects when it is painted on the page canvas.
 pub(crate) enum PaintedState {
@@ -41,108 +41,53 @@ impl Annotation {
         let AnnotationKind::Widget(widget) = &self.content else {
             return None;
         };
-        let option = widget.binding.option();
         let painted_state = self.painted_state(field);
         let text = self.variable_text(field);
-        let source = self.source_widget();
-        let definition = &field.definition;
-        let mut model = WidgetControl {
-            tag: ControlTag::Input,
-            input_type: None,
-            kind: ControlKind::Text,
+        let text_inset = text.as_ref().map_or(0.0, |text| text.inset);
+        let checked = matches!(painted_state, Some(PaintedState::Checked(true)));
+        Some(WidgetControl {
             field: widget.binding.field(),
-            option,
-            label: definition.label.clone(),
-            required: definition.required,
-            value: String::new(),
-            max_length: None,
-            checked: matches!(painted_state, Some(PaintedState::Checked(true))),
-            caption: String::new(),
-            options: None,
-            multiple: false,
-            list_box: false,
-            selected: Vec::new(),
-            top_index: 0,
-            rotation: source
-                .and_then(|w| w.appearance_characteristics.as_ref())
-                .and_then(|mk| mk.rotation)
-                .unwrap_or(0),
+            label: field.definition.label.clone(),
+            required: field.definition.required,
+            rotation: self.source_widget().map_or(0, WidgetAnnotation::rotation),
             painted: text.is_some() || painted_state.is_some() && self.has_normal_appearance(),
-            text_inset: text.as_ref().map_or(0.0, |text| text.inset),
-            comb: self.comb_cells(field),
-        };
-        match &definition.content {
-            FieldKind::Text(text) => {
-                model.tag = if text.mode == TextMode::Multiline {
-                    ControlTag::TextArea
-                } else {
-                    ControlTag::Input
-                };
-                model.input_type = Some(
-                    if text.mode == TextMode::Password {
-                        "password"
-                    } else {
-                        "text"
-                    }
-                    .into(),
-                );
-                model.value = text.value.clone();
-                model.max_length = text.max_length;
-            }
-            FieldKind::Checkbox(_) => {
-                model.kind = ControlKind::Checkbox;
-                model.input_type = Some("checkbox".into());
-            }
-            FieldKind::CheckboxGroup(_) => {
-                model.kind = ControlKind::CheckboxGroup;
-                model.input_type = Some("checkbox".into());
-            }
-            FieldKind::Radio(_) => {
-                model.kind = ControlKind::Radio;
-                model.input_type = Some("radio".into());
-            }
-            FieldKind::Button(button) => {
-                model.kind = ControlKind::Button;
-                model.tag = ControlTag::Button;
-                model.caption = button.caption.clone();
-            }
-            FieldKind::ListBox(list) => {
-                let ids: Vec<OptionId> = match &list.selection {
-                    ListSelection::Multiple(ids) => ids.clone(),
-                    ListSelection::Single(id) => id.iter().copied().collect(),
-                };
-                model.kind = ControlKind::ListBox;
-                model.tag = ControlTag::Select;
-                model.multiple = matches!(list.selection, ListSelection::Multiple(_));
-                model.list_box = true;
-                model.selected = indices(&list.options, &ids);
-                model.top_index = source.and_then(|w| w.top_index).unwrap_or(0);
-                model.options = Some(list.options.clone());
-            }
-            FieldKind::ComboBox(combo) => {
-                model.kind = ControlKind::ComboBox;
-                model.tag = if combo.editable {
-                    ControlTag::Input
-                } else {
-                    ControlTag::Select
-                };
-                model.input_type = Some("text".into());
-                match &combo.value {
-                    ComboValue::Option(id) => {
-                        model.selected = indices(&combo.options, std::slice::from_ref(id));
-                        model.value = combo
-                            .selected_option()
-                            .map(|option| option.export_value.clone())
-                            .unwrap_or_default();
-                    }
-                    ComboValue::Text(text) => model.value = text.clone(),
-                    ComboValue::Empty => {}
-                }
-                model.options = Some(combo.options.clone());
-            }
-            _ => return None,
-        }
-        Some(model)
+            content: self.control_content(field, widget.binding.option(), checked, text_inset)?,
+        })
+    }
+
+    /// The content of the control for this widget, bound to `field`; `None` for unsupported
+    /// fields. A toggle turns `option` on and is on when `checked`; a text entry lays its
+    /// value out `text_inset` page units inside the widget.
+    fn control_content(
+        &self,
+        field: &Field,
+        option: Option<OptionId>,
+        checked: bool,
+        text_inset: f32,
+    ) -> Option<ControlContent> {
+        Some(match &field.definition.content {
+            FieldKind::Text(text) => ControlContent::Text {
+                field: text.clone(),
+                text_inset,
+                comb: self.comb_cells(field),
+            },
+            FieldKind::Checkbox(_) => ControlContent::Checkbox { checked },
+            FieldKind::CheckboxGroup(_) => ControlContent::CheckboxGroup { option, checked },
+            FieldKind::Radio(_) => ControlContent::Radio { option, checked },
+            FieldKind::ListBox(list) => ControlContent::ListBox {
+                field: list.clone(),
+                top_index: self
+                    .source_widget()
+                    .and_then(|widget| widget.top_index)
+                    .unwrap_or(0),
+            },
+            FieldKind::ComboBox(combo) => ControlContent::ComboBox {
+                field: combo.clone(),
+                text_inset,
+            },
+            FieldKind::Button(button) => ControlContent::Button(button.clone()),
+            FieldKind::Unsupported(_) => return None,
+        })
     }
 
     /// How this widget, bound to `field`, selects its appearance state; `None` for
@@ -177,14 +122,4 @@ impl Annotation {
             _ => return None,
         })
     }
-}
-
-/// Positions of the options whose identities appear in `ids`.
-fn indices(options: &[ChoiceOption], ids: &[OptionId]) -> Vec<u32> {
-    options
-        .iter()
-        .enumerate()
-        .filter(|(_, option)| ids.contains(&option.id))
-        .filter_map(|(index, _)| index.to_u32())
-        .collect()
 }

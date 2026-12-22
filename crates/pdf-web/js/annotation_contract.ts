@@ -459,14 +459,60 @@ value: ComboValue, };
 export type ComboValue = { "kind": "empty" } | { "kind": "option", "value": OptionId } | { "kind": "text", "value": string };
 
 /**
- * Field semantics the host maps back into Core commands.
+ * The field value a control presents, with the data only its kind of control needs.
  */
-export type ControlKind = "text" | "checkbox" | "checkbox_group" | "radio" | "list_box" | "combo_box" | "button";
-
+export type ControlContent = { "kind": "text", "data": {
 /**
- * Host element family presenting a widget's field value.
+ * Text mode, length limit, and current value.
  */
-export type ControlTag = "input" | "text_area" | "select" | "button";
+field: TextField,
+/**
+ * Inset, in page units, of the box a canvas-painted value is laid out in from each
+ * side of the widget: the border width, doubled for a beveled or inset border.
+ * Zero when the canvas does not paint the live value.
+ */
+text_inset: number,
+/**
+ * The number of equally wide cells a comb field spaces its characters into, one
+ * each; `None` for other text fields.
+ */
+comb: number | null, } } | { "kind": "checkbox", "data": {
+/**
+ * Whether the control is on.
+ */
+checked: boolean, } } | { "kind": "checkbox_group", "data": {
+/**
+ * Option this widget toggles within the group.
+ */
+option: OptionId | null,
+/**
+ * Whether the control is on.
+ */
+checked: boolean, } } | { "kind": "radio", "data": {
+/**
+ * Option this widget toggles within the group.
+ */
+option: OptionId | null,
+/**
+ * Whether the control is on.
+ */
+checked: boolean, } } | { "kind": "list_box", "data": {
+/**
+ * Options and current selection.
+ */
+field: ListBoxField,
+/**
+ * Index of the first visible option.
+ */
+top_index: number, } } | { "kind": "combo_box", "data": {
+/**
+ * Options, editability, and current value.
+ */
+field: ComboBoxField,
+/**
+ * Inset of a canvas-painted value, as for [`Self::Text`].
+ */
+text_inset: number, } } | { "kind": "button", "data": ButtonField };
 
 /**
  * Dash pattern used for stroking paths.
@@ -2074,25 +2120,9 @@ display_value: Array<number>, };
  */
 export type WidgetControl = {
 /**
- * Element family to create.
- */
-tag: ControlTag,
-/**
- * Input type for `Input` tags: `text`, `password`, `checkbox`, or `radio`.
- */
-input_type: string | null,
-/**
- * Field semantics for building commands.
- */
-kind: ControlKind,
-/**
  * Shared field this widget edits.
  */
 field: FieldId,
-/**
- * Option this widget toggles within a checkbox or radio group.
- */
-option: OptionId | null,
 /**
  * Accessible label.
  */
@@ -2101,42 +2131,6 @@ label: string,
  * Whether the field requires a value.
  */
 required: boolean,
-/**
- * Current text value for text and editable combo controls.
- */
-value: string,
-/**
- * Maximum text length in Unicode scalar values.
- */
-max_length: number | null,
-/**
- * Whether a checkbox or radio control is on.
- */
-checked: boolean,
-/**
- * Push button caption.
- */
-caption: string,
-/**
- * Choices for list and combo controls.
- */
-options: Array<ChoiceOption> | null,
-/**
- * Whether several list options may be selected.
- */
-multiple: boolean,
-/**
- * Present choices as a visible list instead of a drop-down.
- */
-list_box: boolean,
-/**
- * Indices into `options` that are selected.
- */
-selected: Array<number>,
-/**
- * Index of the first visible list option.
- */
-top_index: number,
 /**
  * Counterclockwise content rotation in degrees from the source appearance.
  */
@@ -2148,16 +2142,9 @@ rotation: number,
  */
 painted: boolean,
 /**
- * Inset, in page units, of the box a canvas-painted text entry's value is laid out in
- * from each side of the widget: the border width, doubled for a beveled or inset
- * border. Zero for other controls.
+ * The value presented and the kind of control presenting it.
  */
-text_inset: number,
-/**
- * The number of equally wide cells a comb text field spaces its characters into, one
- * each; `None` for other controls.
- */
-comb: number | null, };
+content: ControlContent, };
 
 /**
  * Owned WidgetFieldValue data retained from the source PDF.

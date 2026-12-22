@@ -29,6 +29,7 @@ mod web_shader;
 
 pub use error::WebCanvasBackendError;
 pub use web_canvas_backend::{WebCanvasBackend, WebCanvasOptions};
+pub use web_paint::css_rgba;
 
 /// Rasterization of device-space recordings into owned browser image resources.
 pub mod rasterizer;

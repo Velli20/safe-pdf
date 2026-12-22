@@ -2,9 +2,6 @@ import { ControlKind } from './annotation_models.js';
 import { AnnotationComponent, element, LINE_SPACING } from './annotation_dom.js';
 import { EditPhase } from './annotation_sessions.js';
 
-/** @type {Record<import('./annotation_contract').ControlTag, keyof HTMLElementTagNameMap>} */
-const TAGS = { input: 'input', text_area: 'textarea', select: 'select', button: 'button' };
-
 /** DOM events that run a widget's pointer and focus trigger actions.
  * @type {Array<[keyof HTMLElementEventMap, import('./annotation_contract').ActionTrigger]>} */
 const TRIGGER_EVENTS = [
@@ -19,7 +16,8 @@ export class FormControl extends AnnotationComponent {
   constructor(entry, layer) {
     const model = entry.control;
     if (!model) throw new Error('Expected a resolved widget field');
-    super(entry, TAGS[model.tag]);
+    const { tag, type } = FormControl.presentation(model);
+    super(entry, tag);
     this.layer = layer;
     /** @type {import('./annotation_sessions.js').EditState} */
     this.phase = EditPhase.Clean;
@@ -34,14 +32,14 @@ export class FormControl extends AnnotationComponent {
     this.initialScroll = false;
     this.commitAfterComposition = false;
     const node = this.node;
-    if (node instanceof HTMLInputElement && model.input_type) node.type = model.input_type;
+    if (node instanceof HTMLInputElement && type) node.type = type;
     if (node instanceof HTMLButtonElement) node.type = 'button';
     this.bindDraftEvents();
     this.bindPressEvents();
     this.bindEditEvents();
     this.bindTriggerEvents();
     this.listen(node, 'click', event => {
-      if (this.control().kind === ControlKind.Button) { event.preventDefault(); layer.onAction(this.entry, 'activate'); }
+      if (this.control().content.kind === ControlKind.Button) { event.preventDefault(); layer.onAction(this.entry, 'activate'); }
     });
   }
 
@@ -61,9 +59,9 @@ export class FormControl extends AnnotationComponent {
       this.layer.onPress(this.entry, false);
     };
     this.listen(this.node, 'pointerdown', event => {
-      const control = this.control();
+      const control = this.control(), kind = control.content.kind;
       // Text entries and choice lists have no down appearance; only buttons are pressed.
-      if (event.button !== 0 || !control.painted || FormControl.isTextEntry(control) || control.tag === 'select' || !this.entry.editable && control.kind !== ControlKind.Button) return;
+      if (event.button !== 0 || !control.painted || FormControl.isTextEntry(control) || kind === ControlKind.ListBox || kind === ControlKind.ComboBox || !this.entry.editable && kind !== ControlKind.Button) return;
       pressed = true;
       this.layer.onPress(this.entry, true);
     });
@@ -78,10 +76,35 @@ export class FormControl extends AnnotationComponent {
     this.listen(this.node, 'blur', () => { if (edits()) this.layer.onEdit(this.entry, false); });
   }
 
+  /** The element, and for inputs its type, that presents `control`.
+   * @param {import('./annotation_contract').WidgetControl} control
+   * @returns {{ tag: keyof HTMLElementTagNameMap, type?: string }} */
+  static presentation({ content }) {
+    switch (content.kind) {
+      case ControlKind.Text: {
+        const { mode } = content.data.field;
+        return mode === 'multiline' ? { tag: 'textarea' } : { tag: 'input', type: mode === 'password' ? 'password' : 'text' };
+      }
+      case ControlKind.Checkbox:
+      case ControlKind.CheckboxGroup: return { tag: 'input', type: 'checkbox' };
+      case ControlKind.Radio: return { tag: 'input', type: 'radio' };
+      case ControlKind.ListBox: return { tag: 'select' };
+      case ControlKind.ComboBox: return content.data.field.editable ? { tag: 'input', type: 'text' } : { tag: 'select' };
+      case ControlKind.Button: return { tag: 'button' };
+    }
+  }
+
+  /** Identifies the element presenting `control`; a control whose element changes is recreated.
+   * @param {import('./annotation_contract').WidgetControl} control */
+  static componentType(control) {
+    const { tag, type } = FormControl.presentation(control);
+    return `control:${tag}:${type ?? ''}`;
+  }
+
   /** Whether `control` takes typed text: a text field or an editable combo box. A combo box
    * that only picks an option is a select, as a list box is.
    * @param {import('./annotation_contract').WidgetControl} control */
-  static isTextEntry(control) { return control.kind === ControlKind.Text || control.kind === ControlKind.ComboBox && control.tag === 'input'; }
+  static isTextEntry({ content }) { return content.kind === ControlKind.Text || content.kind === ControlKind.ComboBox && content.data.field.editable; }
 
   /** Whether the canvas paints `control`'s value, which the control shows only while edited.
    * @param {import('./annotation_contract').WidgetControl | null | undefined} control */
@@ -128,24 +151,36 @@ export class FormControl extends AnnotationComponent {
 
   /** @returns {import('./annotation_contract').Operation | undefined} */
   command() {
-    const node = this.node, p = this.control(), field = p.field;
-    if (node instanceof HTMLInputElement && (p.input_type === 'checkbox' || p.input_type === 'radio')) {
-      if (p.kind === ControlKind.Checkbox) return { operation: 'set_checkbox', field, checked: node.checked };
-      if (p.option == null) return;
-      return { operation: p.kind === ControlKind.Radio ? 'set_radio_selection' : 'set_checkbox_group_selection', field, selected: node.checked ? p.option : null };
-    }
-    if (node instanceof HTMLSelectElement && p.options) {
-      const options = p.options;
-      const selected = Array.from(node.selectedOptions, option => options[option.index].id);
-      if (p.kind === ControlKind.ComboBox) return { operation: 'set_combo_value', field, value: selected.length ? { kind: 'option', value: selected[0] } : { kind: 'empty' } };
-      return { operation: 'set_list_selection', field, selection: p.multiple ? { mode: 'multiple', selected } : { mode: 'single', selected: selected[0] ?? null } };
-    }
-    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
-      if (p.kind === ControlKind.ComboBox) {
-        const matches = (p.options ?? []).filter(option => option.export_value === node.value);
+    const node = this.node, { field, content } = this.control();
+    switch (content.kind) {
+      case ControlKind.Text:
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) return { operation: 'set_text', field, value: node.value };
+        return;
+      case ControlKind.Checkbox:
+        if (node instanceof HTMLInputElement) return { operation: 'set_checkbox', field, checked: node.checked };
+        return;
+      case ControlKind.CheckboxGroup:
+      case ControlKind.Radio: {
+        const { option } = content.data;
+        if (!(node instanceof HTMLInputElement) || option == null) return;
+        return { operation: content.kind === ControlKind.Radio ? 'set_radio_selection' : 'set_checkbox_group_selection', field, selected: node.checked ? option : null };
+      }
+      case ControlKind.ListBox: {
+        if (!(node instanceof HTMLSelectElement)) return;
+        const { options, selection } = content.data.field;
+        const selected = Array.from(node.selectedOptions, option => options[option.index].id);
+        return { operation: 'set_list_selection', field, selection: selection.mode === 'multiple' ? { mode: 'multiple', selected } : { mode: 'single', selected: selected[0] ?? null } };
+      }
+      case ControlKind.ComboBox: {
+        const { options } = content.data.field;
+        if (node instanceof HTMLSelectElement) {
+          const selected = options[node.selectedIndex];
+          return { operation: 'set_combo_value', field, value: selected ? { kind: 'option', value: selected.id } : { kind: 'empty' } };
+        }
+        if (!(node instanceof HTMLInputElement)) return;
+        const matches = options.filter(option => option.export_value === node.value);
         return { operation: 'set_combo_value', field, value: matches.length === 1 ? { kind: 'option', value: matches[0].id } : { kind: 'text', value: node.value } };
       }
-      return { operation: 'set_text', field, value: node.value };
     }
   }
 
@@ -177,12 +212,25 @@ export class FormControl extends AnnotationComponent {
     const p = this.control();
     this.node.classList.toggle('native-painted', p.painted);
     this.setPending(this.phase === EditPhase.Committing);
-    if (p.options) this.updateChoice(p);
-    else if (p.input_type === 'checkbox' || p.input_type === 'radio' || p.tag === 'button') this.updateButton(p);
-    else this.updateText(p);
+    this.updateContent(p);
     if (this.node instanceof HTMLInputElement || this.node instanceof HTMLTextAreaElement || this.node instanceof HTMLSelectElement) this.node.required = p.required;
     this.updateSpacing(p);
     this.updateRotation(p);
+  }
+
+  /** Shows the control's current value.
+   * @param {import('./annotation_contract').WidgetControl} p */
+  updateContent(p) {
+    const { content } = p;
+    switch (content.kind) {
+      case ControlKind.Text: this.updateText(content.data.field.value, content.data.field.max_length); break;
+      case ControlKind.Checkbox:
+      case ControlKind.CheckboxGroup:
+      case ControlKind.Radio: this.updateToggle(content.data.checked); break;
+      case ControlKind.ListBox: this.updateListBox(content.data); break;
+      case ControlKind.ComboBox: this.updateComboBox(content.data.field); break;
+      case ControlKind.Button: this.updateButton(p, content.data.caption); break;
+    }
   }
 
   /** Spaces a canvas-painted text entry's text as the canvas paints its value, so it stays
@@ -190,15 +238,15 @@ export class FormControl extends AnnotationComponent {
    * line height apart. Other controls keep the default spacing.
    * @param {import('./annotation_contract').WidgetControl} p */
   updateSpacing(p) {
-    const style = this.node.style;
-    if (!FormControl.isPaintedTextEntry(p)) {
+    const style = this.node.style, { data } = p.content;
+    if (!FormControl.isPaintedTextEntry(p) || !('text_inset' in data)) {
       style.lineHeight = String(LINE_SPACING);
       style.padding = '';
       return;
     }
     style.lineHeight = String(this.layer.fieldFont(this.entry)?.lineHeight ?? LINE_SPACING);
-    style.padding = `${p.text_inset}px`;
-    style.fontKerning = p.comb == null ? '' : 'normal';
+    style.padding = `${data.text_inset}px`;
+    style.fontKerning = 'comb' in data && data.comb != null ? 'normal' : '';
     this.updateCombStart(p);
   }
 
@@ -206,14 +254,15 @@ export class FormControl extends AnnotationComponent {
    * first cell, the cell that leaves the remaining cells after the value, or the middle of
    * those, by the field's alignment. The field font spaces the characters one per cell.
    * @param {import('./annotation_contract').WidgetControl} p */
-  updateCombStart(p) {
-    const node = this.node, cells = p.comb;
+  updateCombStart({ content }) {
+    if (content.kind !== ControlKind.Text) return;
+    const node = this.node, { comb: cells, text_inset: inset } = content.data;
     if (cells == null || !(node instanceof HTMLInputElement)) return;
-    const cell = (this.entry.size.width - 2 * p.text_inset) / cells;
+    const cell = (this.entry.size.width - 2 * inset) / cells;
     const free = Math.max(cells - [...node.value].length, 0);
     const start = { left: 0, center: Math.floor(free / 2), right: free }[this.entry.style.alignment];
     node.style.textAlign = 'left';
-    node.style.paddingLeft = `${p.text_inset + start * cell}px`;
+    node.style.paddingLeft = `${inset + start * cell}px`;
   }
 
   /** Rotates the control by its `/MK /R` angle; quarter turns swap its sides so the rotated box still covers the widget rectangle.
@@ -228,56 +277,78 @@ export class FormControl extends AnnotationComponent {
     style.transform = angle ? `${shift}rotate(${-angle}deg)` : '';
   }
 
-  /** @param {import('./annotation_contract').WidgetControl} p */
-  updateText(p) {
+  /** @param {string} value
+   * @param {number | null} maxLength */
+  updateText(value, maxLength) {
     const node = this.node;
     if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
-    if (this.phase === EditPhase.Clean && node.value !== p.value) node.value = p.value;
-    if (p.max_length != null) node.maxLength = p.max_length;
+    if (this.phase === EditPhase.Clean && node.value !== value) node.value = value;
+    if (maxLength != null) node.maxLength = maxLength;
     else node.removeAttribute('maxlength');
   }
 
-  /** @param {import('./annotation_contract').WidgetControl} p */
-  updateButton(p) {
+  /** @param {boolean} checked */
+  updateToggle(checked) {
     const node = this.node;
-    if (node instanceof HTMLInputElement) {
-      node.checked = p.checked;
-      // PDF radios in unison may have several checked members; HTML grouping must not override /AS.
-      node.name = `pdf-${this.entry.page}-${this.entry.id}`;
-    } else if (node instanceof HTMLButtonElement) {
-      node.textContent = p.painted ? '' : p.caption || p.label || 'Button';
-      node.title = p.caption || p.label;
-    }
+    if (!(node instanceof HTMLInputElement)) return;
+    node.checked = checked;
+    // PDF radios in unison may have several checked members; HTML grouping must not override /AS.
+    node.name = `pdf-${this.entry.page}-${this.entry.id}`;
   }
 
-  /** @param {import('./annotation_contract').WidgetControl} p */
-  updateChoice(p) {
-    const node = this.node, options = p.options ?? [];
-    if (!(node instanceof HTMLSelectElement || node instanceof HTMLInputElement)) return;
-    let optionsNode;
-    if (node instanceof HTMLInputElement) {
-      this.updateText(p);
+  /** @param {import('./annotation_contract').WidgetControl} p
+   * @param {string} caption */
+  updateButton(p, caption) {
+    const title = caption || p.label;
+    this.node.textContent = p.painted ? '' : title || 'Button';
+    this.node.title = title;
+  }
+
+  /** @param {Extract<import('./annotation_contract').ControlContent, { kind: 'list_box' }>['data']} list */
+  updateListBox({ field: { options, selection }, top_index }) {
+    const node = this.node;
+    if (!(node instanceof HTMLSelectElement)) return;
+    const rowHeight = this.entry.style.font_size * LINE_SPACING;
+    this.updateOptions(node, options);
+    node.multiple = selection.mode === 'multiple';
+    node.size = Math.max(2, Math.floor(this.entry.size.height / rowHeight));
+    this.updateSelection(node, options, selection.mode === 'multiple' ? selection.selected : [selection.selected]);
+    if (!this.initialScroll) { node.scrollTop = top_index * rowHeight; this.initialScroll = true; }
+  }
+
+  /** Shows a combo box as a select, or an editable one as an input suggesting its options.
+   * @param {import('./annotation_contract').ComboBoxField} combo */
+  updateComboBox({ options, value }) {
+    const node = this.node, selected = value.kind === 'option' ? value.value : null;
+    if (node instanceof HTMLSelectElement) {
+      this.updateOptions(node, options);
+      node.size = 1;
+      this.updateSelection(node, options, [selected]);
+    } else if (node instanceof HTMLInputElement) {
+      this.updateText(value.kind === 'text' ? value.value : options.find(option => option.id === selected)?.export_value ?? '', null);
       if (!this.datalist) {
         this.datalist = element('datalist', { id: `pdf-options-${this.entry.page}-${this.entry.id}` });
         this.container.append(this.datalist); node.setAttribute('list', this.datalist.id);
       }
-      optionsNode = this.datalist;
-    } else optionsNode = node;
-    if (this.optionsRevision !== this.entry.modified_revision) {
-      optionsNode.replaceChildren(...options.map(option => element('option', { value: option.export_value, textContent: option.label })));
-      this.optionsRevision = this.entry.modified_revision;
+      this.updateOptions(this.datalist, options);
     }
-    if (node instanceof HTMLSelectElement) this.updateSelection(node, p);
   }
 
-  /** @param {HTMLSelectElement} node
-   * @param {import('./annotation_contract').WidgetControl} p */
-  updateSelection(node, p) {
-    node.multiple = p.multiple;
-    const rowHeight = this.entry.style.font_size * LINE_SPACING;
-    node.size = p.list_box ? Math.max(2, Math.floor(this.entry.size.height / rowHeight)) : 1;
-    for (const option of node.options) option.selected = p.selected.includes(option.index);
-    if (!p.selected.length) node.selectedIndex = -1;
-    if (!this.initialScroll && p.list_box) { node.scrollTop = p.top_index * rowHeight; this.initialScroll = true; }
+  /** Rebuilds the option nodes when the entry has changed.
+   * @param {HTMLElement} parent
+   * @param {Array<import('./annotation_contract').ChoiceOption>} options */
+  updateOptions(parent, options) {
+    if (this.optionsRevision === this.entry.modified_revision) return;
+    parent.replaceChildren(...options.map(option => element('option', { value: option.export_value, textContent: option.label })));
+    this.optionsRevision = this.entry.modified_revision;
+  }
+
+  /** Selects the options whose identities appear in `selected`.
+   * @param {HTMLSelectElement} node
+   * @param {Array<import('./annotation_contract').ChoiceOption>} options
+   * @param {Array<import('./annotation_contract').OptionId | null>} selected */
+  updateSelection(node, options, selected) {
+    for (const option of node.options) option.selected = selected.includes(options[option.index].id);
+    if (!options.some(option => selected.includes(option.id))) node.selectedIndex = -1;
   }
 }
