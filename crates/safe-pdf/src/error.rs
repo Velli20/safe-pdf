@@ -2,14 +2,18 @@
 
 use pdf_document::error::PdfReaderError;
 use pdf_renderer::PdfRendererError;
+use pdf_writer::WriteError;
 use thiserror::Error;
 
-/// An error from opening, inspecting, or rendering a document.
+/// An error from opening, inspecting, writing, or rendering a document.
 #[derive(Debug, Error)]
 pub enum Error {
     /// The bytes could not be read as a PDF document, or the password was wrong.
     #[error("cannot read document: {0}")]
     Read(#[from] PdfReaderError),
+    /// The document could not be written or serialized.
+    #[error("cannot write document: {0}")]
+    Write(#[from] WriteError),
     /// The page content could not be interpreted or drawn.
     #[error("cannot render page: {0}")]
     Render(#[from] PdfRendererError),

@@ -1,17 +1,8 @@
 //! One page of an opened document.
 
-use crate::{CanvasBackend, Error};
+use crate::{CanvasBackend, Error, PageSize};
 use pdf_document::page::PdfPage;
 use pdf_renderer::{PdfRenderer, RecordedPage};
-
-/// A page's displayed size in PDF points (1/72 inch), after its `/Rotate`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageSize {
-    /// Horizontal extent in points.
-    pub width: f32,
-    /// Vertical extent in points.
-    pub height: f32,
-}
 
 /// A page of a [`Document`](crate::Document).
 #[derive(Clone, Copy)]

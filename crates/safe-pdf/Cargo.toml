@@ -3,7 +3,7 @@ name = "safe-pdf"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Read, render, and extract text from PDF documents in safe Rust"
+description = "Read, write, render, and extract text from PDF documents in safe Rust"
 repository = "https://github.com/Velli20/safe-pdf"
 
 [lints]
@@ -19,7 +19,9 @@ skia = ["dep:pdf-graphics-skia", "dep:skia-safe"]
 [dependencies]
 pdf-canvas = { path = "../pdf-canvas", default-features = false }
 pdf-document = { path = "../pdf-document" }
+pdf-font = { path = "../pdf-font" }
 pdf-renderer = { path = "../pdf-renderer", default-features = false }
+pdf-writer = { path = "../pdf-writer" }
 num-traits = "0.2.19"
 thiserror = "2.0.12"
 
