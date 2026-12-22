@@ -13,8 +13,14 @@ pub(crate) fn color_css(color: Color) -> WebResult<String> {
     {
         return Err(Error::InvalidInput("nonfinite color"));
     }
+    Ok(css_rgba(color))
+}
+
+/// Formats `color` as a CSS `rgba()` value with 8-bit channels and its alpha clamped to
+/// `[0.0, 1.0]`.
+pub fn css_rgba(color: Color) -> String {
     let [r, g, b] = color.to_rgb8();
-    Ok(format!("rgba({r},{g},{b},{})", color.a.clamp(0.0, 1.0)))
+    format!("rgba({r},{g},{b},{})", color.a.clamp(0.0, 1.0))
 }
 
 pub(crate) fn blend(mode: Option<&BlendMode>) -> &'static str {

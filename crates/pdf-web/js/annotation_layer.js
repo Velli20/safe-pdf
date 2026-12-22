@@ -48,7 +48,7 @@ export class NativeAnnotationLayer {
     const retained = new Set();
     for (const entry of entries) {
       const key = entry.id;
-      const type = entry.unsupported != null ? 'unsupported' : entry.control ? `control:${entry.control.tag}:${entry.control.input_type ?? ''}` : entry.content.kind;
+      const type = entry.unsupported != null ? 'unsupported' : entry.control ? FormControl.componentType(entry.control) : entry.content.kind;
       retained.add(key);
       let component = this.nodes.get(key);
       if (component && component.type !== type) { this.remove(component); this.nodes.delete(key); component = undefined; }

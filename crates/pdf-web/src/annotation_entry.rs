@@ -1,7 +1,7 @@
 //! Backend-neutral entries extended with the CSS values a DOM host applies verbatim.
-use num_traits::ToPrimitive;
 use pdf_annotation_core::{AnnotationEntry, kind::AnnotationKind as Kind};
-use pdf_graphics::{color::Color, transform::Transform};
+use pdf_graphics::transform::Transform;
+use pdf_graphics_web::css_rgba;
 use serde::Serialize;
 
 /// Ready-to-assign CSS for one annotation container.
@@ -39,12 +39,12 @@ impl WebAnnotationEntry {
     pub fn new(entry: AnnotationEntry, device_to_css: &Transform) -> Self {
         let css = WebCss {
             transform: css_matrix(&entry, device_to_css),
-            color: css_color(Some(entry.style.color)),
-            background: if painted_on_canvas(&entry) || entry.shapes.is_some() {
-                css_color(None)
-            } else {
-                css_color(entry.style.background)
-            },
+            color: css_rgba(entry.style.color),
+            background: entry
+                .style
+                .background
+                .filter(|_| !painted_on_canvas(&entry) && entry.shapes.is_none())
+                .map_or_else(|| "transparent".into(), css_rgba),
             border: css_border(&entry),
         };
         Self { entry, css }
@@ -84,22 +84,7 @@ fn css_border(entry: &AnnotationEntry) -> String {
     format!(
         "{}px {line} {}",
         style.border_width,
-        css_color(Some(style.border_color.unwrap_or(style.color)))
-    )
-}
-
-/// Formats a color as `rgb(r g b / a)`; `None` is `transparent`.
-pub fn css_color(color: Option<Color>) -> String {
-    let Some(color) = color else {
-        return "transparent".into();
-    };
-    let channel = |v: f32| (v * 255.0).round().to_u8().unwrap_or(0);
-    format!(
-        "rgb({} {} {} / {})",
-        channel(color.r),
-        channel(color.g),
-        channel(color.b),
-        color.a
+        css_rgba(style.border_color.unwrap_or(style.color))
     )
 }
 
@@ -132,6 +117,7 @@ mod tests {
         style::ResolvedStyle,
         subtypes::Link,
     };
+    use pdf_graphics::color::Color;
 
     #[test]
     fn link_has_no_css_border() {

@@ -2,7 +2,7 @@
 use crate::shapes::Shape;
 use crate::{
     actions::ActionTrigger,
-    fields::{ChoiceOption, FieldId, OptionId},
+    fields::{ButtonField, ComboBoxField, FieldId, ListBoxField, OptionId, TextField},
     kind::AnnotationKind,
     models::{AnnotationId, Revision},
     pdf_data::AnnotationAction,
@@ -11,42 +11,59 @@ use crate::{
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use serde::{Deserialize, Serialize};
 
-/// Host element family presenting a widget's field value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The field value a control presents, with the data only its kind of control needs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-#[serde(rename_all = "snake_case")]
-pub enum ControlTag {
-    /// Single-line text, password, checkbox, or radio input.
-    Input,
-    /// Multiline text input.
-    TextArea,
-    /// Option list or drop-down.
-    Select,
-    /// Push button.
-    Button,
-}
-
-/// Field semantics the host maps back into Core commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-#[serde(rename_all = "snake_case")]
-pub enum ControlKind {
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+pub enum ControlContent {
     /// Free text value.
-    Text,
+    Text {
+        /// Text mode, length limit, and current value.
+        field: TextField,
+        /// Inset, in page units, of the box a canvas-painted value is laid out in from each
+        /// side of the widget: the border width, doubled for a beveled or inset border.
+        /// Zero when the canvas does not paint the live value.
+        text_inset: f32,
+        /// The number of equally wide cells a comb field spaces its characters into, one
+        /// each; `None` for other text fields.
+        comb: Option<u32>,
+    },
     /// Independent checkbox.
-    Checkbox,
+    Checkbox {
+        /// Whether the control is on.
+        checked: bool,
+    },
     /// One option of a checkbox group.
-    CheckboxGroup,
+    CheckboxGroup {
+        /// Option this widget toggles within the group.
+        option: Option<OptionId>,
+        /// Whether the control is on.
+        checked: bool,
+    },
     /// One option of a radio group.
-    Radio,
+    Radio {
+        /// Option this widget toggles within the group.
+        option: Option<OptionId>,
+        /// Whether the control is on.
+        checked: bool,
+    },
     /// Scrollable list of options.
-    ListBox,
+    ListBox {
+        /// Options and current selection.
+        field: ListBoxField,
+        /// Index of the first visible option.
+        top_index: u32,
+    },
     /// Drop-down, optionally editable.
-    ComboBox,
+    ComboBox {
+        /// Options, editability, and current value.
+        field: ComboBoxField,
+        /// Inset of a canvas-painted value, as for [`Self::Text`].
+        text_inset: f32,
+    },
     /// Push button.
-    Button,
+    Button(ButtonField),
 }
 
 /// Native control derived from a widget's resolved Core field; hosts never read PDF flags.
@@ -54,51 +71,20 @@ pub enum ControlKind {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct WidgetControl {
-    /// Element family to create.
-    pub tag: ControlTag,
-    /// Input type for `Input` tags: `text`, `password`, `checkbox`, or `radio`.
-    pub input_type: Option<String>,
-    /// Field semantics for building commands.
-    pub kind: ControlKind,
     /// Shared field this widget edits.
     pub field: FieldId,
-    /// Option this widget toggles within a checkbox or radio group.
-    pub option: Option<OptionId>,
     /// Accessible label.
     pub label: String,
     /// Whether the field requires a value.
     pub required: bool,
-    /// Current text value for text and editable combo controls.
-    pub value: String,
-    /// Maximum text length in Unicode scalar values.
-    pub max_length: Option<u32>,
-    /// Whether a checkbox or radio control is on.
-    pub checked: bool,
-    /// Push button caption.
-    pub caption: String,
-    /// Choices for list and combo controls.
-    pub options: Option<Vec<ChoiceOption>>,
-    /// Whether several list options may be selected.
-    pub multiple: bool,
-    /// Present choices as a visible list instead of a drop-down.
-    pub list_box: bool,
-    /// Indices into `options` that are selected.
-    pub selected: Vec<u32>,
-    /// Index of the first visible list option.
-    pub top_index: u32,
     /// Counterclockwise content rotation in degrees from the source appearance.
     pub rotation: i32,
     /// Whether the host paints the source appearance on the page canvas, with a text-entry
     /// widget's live value, leaving the control a transparent hit and input target until a
     /// text entry is focused for editing.
     pub painted: bool,
-    /// Inset, in page units, of the box a canvas-painted text entry's value is laid out in
-    /// from each side of the widget: the border width, doubled for a beveled or inset
-    /// border. Zero for other controls.
-    pub text_inset: f32,
-    /// The number of equally wide cells a comb text field spaces its characters into, one
-    /// each; `None` for other controls.
-    pub comb: Option<u32>,
+    /// The value presented and the kind of control presenting it.
+    pub content: ControlContent,
 }
 
 /// One Core annotation projected into logical device coordinates for a host to present.

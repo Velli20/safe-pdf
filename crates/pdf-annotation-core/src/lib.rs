@@ -86,7 +86,7 @@ mod widget_control;
 
 pub use actions::ActionTrigger;
 pub use appearance_paint::{PaintedAppearance, PresentationState};
-pub use entry::{AnnotationEntry, ControlKind, ControlTag, WidgetControl};
+pub use entry::{AnnotationEntry, ControlContent, WidgetControl};
 pub use layer_error::{AnnotationLayerError, AnnotationLayerResult};
 pub use overlay::{AnnotationOverlay, PreparedAnnotations};
 pub use requests::{ActionReceipt, AnnotationCommandRequest, AnnotationReceipt, AnnotationTarget};
