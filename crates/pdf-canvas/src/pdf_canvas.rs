@@ -20,8 +20,8 @@ use pdf_document::page::PdfPage;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontError, FontFaceId, GlyphGeometry, GlyphId, PdfFontSpec, Standard14Font};
 use pdf_graphics::{
-    DashPattern, PaintMode, PathFillType, color::Color, pdf_path::PdfPath, rect::Rect, size::Size,
-    transform::Transform,
+    AlphaConstant, DashPattern, PaintMode, PathFillType, color::Color, pdf_path::PdfPath,
+    rect::Rect, size::Size, transform::Transform,
 };
 use pdf_optional_content::OptionalContentState;
 
@@ -443,6 +443,28 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
             Some(mask) => self.canvas.with_mask_layer(mask, paint),
             None => paint(self.canvas),
         }
+    }
+
+    /// Paints one object through the currently selected mask, then composites it with the
+    /// constant `alpha` and the current blend mode.
+    ///
+    /// Callers skip hidden content before preparing what `paint` draws.
+    pub(crate) fn with_group_and_soft_mask(
+        &mut self,
+        alpha: AlphaConstant,
+        paint: impl FnOnce(&mut B) -> Result<(), PdfCanvasError>,
+    ) -> Result<(), PdfCanvasError> {
+        let mask = self.state.soft_mask.as_ref();
+        // The group encloses the mask so that its blend mode meets the real backdrop.
+        self.canvas
+            .with_group_layer(
+                alpha.value(),
+                self.state.paint.blend_mode,
+                |backend| match mask {
+                    Some(mask) => backend.with_mask_layer(mask, paint),
+                    None => paint(backend),
+                },
+            )
     }
 
     /// Ends the current path: paints it (if `paint` is given), then intersects the clip with

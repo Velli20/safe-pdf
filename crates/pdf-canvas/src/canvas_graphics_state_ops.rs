@@ -1,7 +1,7 @@
 //! PDF graphics-state selection and save/restore operators.
 use std::sync::Arc;
 
-use pdf_graphics::DashPattern;
+use pdf_graphics::{BlendMode, DashPattern};
 use pdf_object_reader::ObjectHandle;
 use pdf_resources::{
     external_graphics_state::{ExternalGraphicsStateFont, SoftMaskSelection},
@@ -49,7 +49,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             paint.dash_pattern = dash.pattern.clone();
         }
         if let Some(mode) = state.blend_mode {
-            paint.blend_mode = Some(mode);
+            paint.blend_mode = (mode != BlendMode::Normal).then_some(mode);
         }
         if let Some(alpha) = state.stroking_alpha {
             paint.set_stroke_alpha(alpha);

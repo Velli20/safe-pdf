@@ -62,8 +62,7 @@ impl Matte {
         if self.components.len() != space.num_color_components() {
             return None;
         }
-        let [r, g, b, _] = space.apply(&self.components).ok()?.to_rgba8();
-        Some([r, g, b])
+        Some(space.apply(&self.components).ok()?.to_rgb8())
     }
 }
 

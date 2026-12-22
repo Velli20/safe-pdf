@@ -33,7 +33,7 @@ pub struct CanvasPaint {
     ///
     /// Shared so saving the graphics state does not copy the intervals.
     pub dash_pattern: Option<Arc<DashPattern>>,
-    /// Optional compositing blend mode.
+    /// Compositing blend mode. `None` represents [`BlendMode::Normal`].
     pub blend_mode: Option<BlendMode>,
     /// PDF text painting and clipping mode.
     pub rendering_mode: TextRenderingMode,

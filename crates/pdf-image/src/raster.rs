@@ -5,7 +5,7 @@
 //! rendering resources and enforce memory budgets before requesting allocations.
 
 use num_traits::ToPrimitive;
-use pdf_graphics::{Image, PixelFormat};
+use pdf_graphics::{Image, PixelFormat, color::Color};
 
 use crate::ImageRasterError;
 
@@ -104,12 +104,14 @@ pub fn transfer_colors(image: &Image, tables: &[[u8; 256]; 3]) -> Result<Image, 
 /// Paints a stencil mask's coverage in a solid color.
 ///
 /// Each output pixel takes `color` with the mask's coverage as its alpha, so samples
-/// the mask leaves unpainted become transparent.
+/// the mask leaves unpainted become transparent. The alpha of `color` is ignored; it
+/// applies when the resulting image is drawn.
 ///
 /// # Errors
 ///
 /// Returns validation errors or allocation failures.
-pub fn stencil_image(coverage: &Image, [r, g, b]: [u8; 3]) -> Result<Image, ImageRasterError> {
+pub fn stencil_image(coverage: &Image, color: Color) -> Result<Image, ImageRasterError> {
+    let [r, g, b] = color.to_rgb8();
     map_pixels(coverage, |[_, _, _, alpha]| [r, g, b, alpha])
 }
 
