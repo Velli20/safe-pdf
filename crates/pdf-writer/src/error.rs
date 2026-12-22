@@ -43,4 +43,48 @@ pub enum WriteError {
     /// A source page index was out of bounds or its page dictionary could not be copied.
     #[error("invalid source page: {0}")]
     InvalidSourcePage(String),
+
+    /// A content stream operator cannot be serialized directly.
+    #[error("unsupported content stream operator: {0}")]
+    UnsupportedOperator(&'static str),
+
+    /// A content stream operator contained an invalid operand.
+    #[error("invalid operand for operator `{operator}`: {reason}")]
+    InvalidOperatorOperand {
+        /// The PDF operator name.
+        operator: &'static str,
+        /// Description of why the operand is invalid.
+        reason: &'static str,
+    },
+
+    /// An image had zero or otherwise invalid dimensions.
+    #[error("invalid image dimensions: {width}x{height}")]
+    InvalidImageDimensions {
+        /// Image width in pixels.
+        width: u32,
+        /// Image height in pixels.
+        height: u32,
+    },
+
+    /// A raw pixel buffer did not match the byte length required by the image dimensions and format.
+    #[error("invalid image data length: expected {expected} bytes, got {actual}")]
+    InvalidImageDataLength {
+        /// Required byte length.
+        expected: usize,
+        /// Actual buffer byte length.
+        actual: usize,
+    },
+
+    /// Image payload data was invalid (for example, an empty JPEG buffer).
+    #[error("invalid image data: {0}")]
+    InvalidImageData(&'static str),
+
+    /// A resource handle (`FontId` or `ImageId`) was not registered in the document builder.
+    #[error("unknown {kind} resource handle: {index}")]
+    UnknownResource {
+        /// Resource kind (`"font"` or `"image"`).
+        kind: &'static str,
+        /// Handle index.
+        index: usize,
+    },
 }

@@ -2491,8 +2491,12 @@ name = "pdf-writer"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "pdf-content-stream",
+ "pdf-content-stream-operators",
  "pdf-document",
  "pdf-filter",
+ "pdf-font",
+ "pdf-graphics",
  "pdf-object-collection",
  "pdf-object-reader",
  "pdf-parser",
