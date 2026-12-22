@@ -1,18 +1,23 @@
+/// A PDF specification version (`major.minor`, such as `1.7` or `2.0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Version {
     major: u8,
     minor: u8,
 }
 
 impl Version {
-    pub fn new(major: u8, minor: u8) -> Self {
+    /// Creates a PDF version with the given `major` and `minor` numbers.
+    pub const fn new(major: u8, minor: u8) -> Self {
         Self { major, minor }
     }
 
-    pub fn major(&self) -> u8 {
+    /// Returns the major version number.
+    pub const fn major(&self) -> u8 {
         self.major
     }
 
-    pub fn minor(&self) -> u8 {
+    /// Returns the minor version number.
+    pub const fn minor(&self) -> u8 {
         self.minor
     }
 }

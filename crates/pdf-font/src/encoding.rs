@@ -1462,3 +1462,98 @@ const ZAPF_DINGBATS_NAMES: [&[u8]; 256] = [
     b"a201", b"a183", b"a184", b"a197", b"a185", b"a194", b"a198", b"a186", b"a195", b"a187",
     b"a188", b"a189", b"a190", b"a191", b".notdef",
 ];
+
+/// Encodes a Unicode string into PDF `WinAnsiEncoding` (Windows-1252) bytes.
+///
+/// Printable ASCII (`U+0020..=U+007E`), Latin-1 Supplement (`U+00A0..=U+00FF`),
+/// and the 27 Windows-1252 printable characters in `0x80..=0x9F` (such as `€`,
+/// `—`, `‘`, `’`, `“`, `”`, `…`, `™`) are encoded to their WinAnsi byte codes.
+/// Any character not representable in `WinAnsiEncoding` is mapped deterministically
+/// to `b'?'`.
+#[must_use]
+pub fn encode_win_ansi(text: &str) -> Vec<u8> {
+    let mut encoded = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        encoded.push(encode_win_ansi_char(ch));
+    }
+    encoded
+}
+
+/// Maps a single Unicode scalar value to its `WinAnsiEncoding` byte, or `b'?'`
+/// when unrepresentable.
+fn encode_win_ansi_char(ch: char) -> u8 {
+    match ch {
+        '\u{0020}'..='\u{007E}' | '\u{00A0}'..='\u{00FF}' => {
+            u8::try_from(u32::from(ch)).unwrap_or(b'?')
+        }
+        '\u{20AC}' => 0x80, // Euro
+        '\u{201A}' => 0x82, // quotesinglbase
+        '\u{0192}' => 0x83, // florin
+        '\u{201E}' => 0x84, // quotedblbase
+        '\u{2026}' => 0x85, // ellipsis
+        '\u{2020}' => 0x86, // dagger
+        '\u{2021}' => 0x87, // daggerdbl
+        '\u{02C6}' => 0x88, // circumflex
+        '\u{2030}' => 0x89, // perthousand
+        '\u{0160}' => 0x8A, // Scaron
+        '\u{2039}' => 0x8B, // guilsinglleft
+        '\u{0152}' => 0x8C, // OE
+        '\u{017D}' => 0x8E, // Zcaron
+        '\u{2018}' => 0x91, // quoteleft
+        '\u{2019}' => 0x92, // quoteright
+        '\u{201C}' => 0x93, // quotedblleft
+        '\u{201D}' => 0x94, // quotedblright
+        '\u{2022}' => 0x95, // bullet
+        '\u{2013}' => 0x96, // endash
+        '\u{2014}' => 0x97, // emdash
+        '\u{02DC}' => 0x98, // tilde
+        '\u{2122}' => 0x99, // trademark
+        '\u{0161}' => 0x9A, // scaron
+        '\u{203A}' => 0x9B, // guilsinglright
+        '\u{0153}' => 0x9C, // oe
+        '\u{017E}' => 0x9E, // zcaron
+        '\u{0178}' => 0x9F, // Ydieresis
+        _ => b'?',
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WIN_ANSI_NAMES, encode_win_ansi};
+    use crate::glyph_name_to_unicode::glyph_name_to_unicode;
+
+    #[test]
+    fn encode_win_ansi_handles_ascii_specials_and_fallback() {
+        assert_eq!(encode_win_ansi("Hello, PDF!"), b"Hello, PDF!");
+        assert_eq!(encode_win_ansi("€—éñ™"), vec![0x80, 0x97, 0xE9, 0xF1, 0x99]);
+        // Unrepresentable characters map deterministically to '?'.
+        assert_eq!(encode_win_ansi("A\u{4E2D}\u{1F600}\nB"), b"A???B");
+    }
+
+    #[test]
+    fn encode_win_ansi_round_trips_defined_win_ansi_entries() {
+        for (index, &glyph_name) in WIN_ANSI_NAMES.iter().enumerate() {
+            let Ok(byte) = u8::try_from(index) else {
+                continue;
+            };
+            // Skip undefined slots, duplicate bullet placeholders, NBSP (0xA0 -> "space"),
+            // and soft hyphen (0xAD -> "hyphen") whose glyph names map to ASCII codes.
+            if glyph_name == b".notdef"
+                || (glyph_name == b"bullet" && byte != 0x95)
+                || byte == 0xA0
+                || byte == 0xAD
+            {
+                continue;
+            }
+            if let Some(ch) = glyph_name_to_unicode(glyph_name) {
+                let mut text = String::new();
+                text.push(ch);
+                assert_eq!(
+                    encode_win_ansi(&text),
+                    vec![byte],
+                    "mismatch for byte 0x{byte:02X} ({ch:?})"
+                );
+            }
+        }
+    }
+}

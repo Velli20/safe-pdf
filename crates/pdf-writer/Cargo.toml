@@ -1,0 +1,23 @@
+[package]
+name = "pdf-writer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytes = "1.10.1"
+pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
+pdf-document = { path = "../pdf-document" }
+pdf-filter = { path = "../pdf-filter" }
+pdf-font = { path = "../pdf-font" }
+pdf-graphics = { path = "../pdf-graphics" }
+pdf-object-collection = { path = "../pdf-object-collection" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-tokenizer = { path = "../pdf-tokenizer" }
+thiserror = "2.0.12"
+
+[dev-dependencies]
+pdf-content-stream = { path = "../pdf-content-stream" }
+pdf-parser = { path = "../pdf-parser" }
+
+[lints]
+workspace = true

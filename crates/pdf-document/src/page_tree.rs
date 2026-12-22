@@ -2,7 +2,7 @@
 
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError, ReadResult,
-    pdf_array::PdfArray,
+    object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 use std::{any::TypeId, collections::HashMap, sync::Arc};
 
@@ -15,6 +15,8 @@ use pdf_resources::{error::PdfPagesError, resources::Resources};
 pub struct PageTree {
     /// The leaf pages of the tree.
     pub pages: Vec<PdfPage>,
+    /// The indirect object ID of each leaf page, parallel to [`Self::pages`].
+    pub page_ids: Vec<Option<ObjectId>>,
 }
 
 impl PageTree {
@@ -28,12 +30,14 @@ impl FromPdfObject for PageTree {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let root: PageTreeBranch = context.decode()?;
         let mut pages = Vec::new();
+        let mut page_ids = Vec::new();
         root.flatten_into(
             &InheritedAttributes::default(),
             &mut pages,
+            &mut page_ids,
             &mut ResourceMerges::default(),
         );
-        Ok(Self { pages })
+        Ok(Self { pages, page_ids })
     }
 
     /// The root is decoded as the same node its kids are, so a kid naming the root is
@@ -79,8 +83,8 @@ impl FromPdfObject for PageTreeNode {
 struct PageTreeBranch {
     /// The attributes this node defines for its descendants.
     inherited: InheritedAttributes,
-    /// The readable `/Kids` entries, in source order.
-    kids: Vec<PageTreeNode>,
+    /// The readable `/Kids` entries and their indirect object IDs, in source order.
+    kids: Vec<(PageTreeNode, Option<ObjectId>)>,
 }
 
 impl FromPdfObject for PageTreeBranch {
@@ -91,8 +95,15 @@ impl FromPdfObject for PageTreeBranch {
         let inherited = context.reborrow().decode()?;
         let mut kids = Vec::with_capacity(kids_array.len());
         for value in kids_array.iter() {
+            let object_id = match value {
+                ObjectVariant::Reference(id) => Some(*id),
+                ObjectVariant::Dictionary(dict) => {
+                    dict.object_number().map(|number| ObjectId::new(number, 0))
+                }
+                _ => None,
+            };
             match context.read::<PageTreeNode>(value) {
-                Ok(kid) => kids.push(kid),
+                Ok(kid) => kids.push((kid, object_id)),
                 Err(ObjectReadError::CyclicReference { .. }) => continue,
                 Err(error) => return Err(error),
             }
@@ -109,16 +120,20 @@ impl PageTreeBranch {
         self,
         parent: &InheritedAttributes,
         pages: &mut Vec<PdfPage>,
+        page_ids: &mut Vec<Option<ObjectId>>,
         merges: &mut ResourceMerges,
     ) {
         let inherited = self.inherited.under(parent, merges);
-        for kid in self.kids {
+        for (kid, object_id) in self.kids {
             match kid {
                 PageTreeNode::Page(mut page) => {
                     inherited.apply_to(&mut page, merges);
                     pages.push(page);
+                    page_ids.push(object_id);
                 }
-                PageTreeNode::Pages(branch) => branch.flatten_into(&inherited, pages, merges),
+                PageTreeNode::Pages(branch) => {
+                    branch.flatten_into(&inherited, pages, page_ids, merges);
+                }
             }
         }
     }

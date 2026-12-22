@@ -25,6 +25,8 @@
 
 pub(crate) mod ascii85;
 pub(crate) mod asciihex;
+/// Stream filter encoding (`FlateDecode`, `ASCIIHexDecode`).
+pub mod encode;
 pub mod error;
 pub mod filter;
 pub mod image_payload;

@@ -1,9 +1,25 @@
 use pdf_content_stream::ContentStream;
 use pdf_object_collection::object_collection::ObjectCollection;
-use pdf_object_reader::{ObjectReader, ReadResult};
+use pdf_object_reader::{
+    ObjectReader, ReadResult, dictionary::Dictionary, object_id::ObjectId, version::Version,
+};
 use pdf_optional_content::OptionalContentProperties;
 
 use crate::{interactive_form::InteractiveForm, page::PdfPage};
+
+/// Document-level metadata captured from the PDF header, trailer, and page tree.
+pub(crate) struct DocumentMetadata {
+    /// The PDF header version (defaulting to 1.7 when the header omits one).
+    pub(crate) version: Version,
+    /// The indirect object ID of the catalog (`/Root`), if referenced indirectly.
+    pub(crate) root_id: Option<ObjectId>,
+    /// The indirect object ID of each leaf page, parallel to [`PdfDocument::pages`].
+    pub(crate) page_ids: Vec<Option<ObjectId>>,
+    /// The indirect object ID of the trailer `/Info` dictionary, if referenced indirectly.
+    pub(crate) info_id: Option<ObjectId>,
+    /// The decoded trailer `/Info` dictionary, if present and readable.
+    pub(crate) info: Option<Dictionary>,
+}
 
 /// A decoded PDF document with page attributes and resources resolved.
 ///
@@ -21,6 +37,8 @@ pub struct PdfDocument {
     /// and resolves the streams of page contents when they are parsed; dropping it would
     /// expire those handles.
     objects: ObjectReader<ObjectCollection>,
+    /// Header and trailer metadata captured when the document was read.
+    metadata: DocumentMetadata,
 }
 
 impl PdfDocument {
@@ -30,13 +48,47 @@ impl PdfDocument {
         optional_content: Option<OptionalContentProperties>,
         interactive_form: Option<InteractiveForm>,
         objects: ObjectReader<ObjectCollection>,
+        metadata: DocumentMetadata,
     ) -> Self {
         Self {
             pages,
             optional_content,
             interactive_form,
             objects,
+            metadata,
         }
+    }
+
+    /// Returns the PDF version declared in the document header.
+    pub fn version(&self) -> Version {
+        Version::new(self.metadata.version.major(), self.metadata.version.minor())
+    }
+
+    /// Returns the indirect object ID of the document catalog (`/Root`), if it was
+    /// referenced indirectly from the trailer.
+    pub fn root_id(&self) -> Option<ObjectId> {
+        self.metadata.root_id
+    }
+
+    /// Returns the indirect object ID of the page at zero-based `index`, if known.
+    pub fn page_object_id(&self, index: usize) -> Option<ObjectId> {
+        self.metadata.page_ids.get(index).copied().flatten()
+    }
+
+    /// Returns the indirect object IDs of all pages, parallel to [`Self::pages`].
+    pub fn page_object_ids(&self) -> &[Option<ObjectId>] {
+        &self.metadata.page_ids
+    }
+
+    /// Returns the trailer `/Info` dictionary, if present.
+    pub fn info(&self) -> Option<&Dictionary> {
+        self.metadata.info.as_ref()
+    }
+
+    /// Returns the indirect object ID of the trailer `/Info` dictionary, if referenced
+    /// indirectly.
+    pub fn info_id(&self) -> Option<ObjectId> {
+        self.metadata.info_id
     }
 
     /// Returns the number of pages in the document.

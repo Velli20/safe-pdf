@@ -2487,6 +2487,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-writer"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-content-stream",
+ "pdf-content-stream-operators",
+ "pdf-document",
+ "pdf-filter",
+ "pdf-font",
+ "pdf-graphics",
+ "pdf-object-collection",
+ "pdf-object-reader",
+ "pdf-parser",
+ "pdf-tokenizer",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-xref"
 version = "0.1.0"
 dependencies = [
@@ -2874,8 +2892,10 @@ dependencies = [
  "num-traits",
  "pdf-canvas",
  "pdf-document",
+ "pdf-font",
  "pdf-graphics-skia",
  "pdf-renderer",
+ "pdf-writer",
  "skia-safe",
  "thiserror 2.0.12",
 ]
