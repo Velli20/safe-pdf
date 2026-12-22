@@ -27,6 +27,27 @@ enum Storage {
 pub struct ColorComponents(Storage);
 
 impl ColorComponents {
+    /// Creates color components from a slice of component values.
+    ///
+    /// Up to five components are stored inline without a heap allocation.
+    #[must_use]
+    pub fn from_slice(slice: &[f32]) -> Self {
+        let mut values = [0.0; INLINE_CAPACITY];
+        match (u8::try_from(slice.len()), values.get_mut(..slice.len())) {
+            (Ok(len), Some(prefix)) => {
+                prefix.copy_from_slice(slice);
+                Self(Storage::Inline { len, values })
+            }
+            _ => Self(Storage::Heap(Box::from(slice))),
+        }
+    }
+
+    /// Returns the color component values as a slice.
+    #[must_use]
+    pub fn as_slice(&self) -> &[f32] {
+        self
+    }
+
     /// Reads the first `count` operands as color components.
     #[inline]
     fn read(operands: &mut OperandContext<'_, '_>, count: usize) -> ReadResult<Self> {
@@ -43,6 +64,28 @@ impl ColorComponents {
                 .collect::<ReadResult<Box<[f32]>>>()
                 .map(|values| Self(Storage::Heap(values))),
         }
+    }
+}
+
+impl From<&[f32]> for ColorComponents {
+    fn from(slice: &[f32]) -> Self {
+        Self::from_slice(slice)
+    }
+}
+
+impl From<Vec<f32>> for ColorComponents {
+    fn from(values: Vec<f32>) -> Self {
+        if values.len() <= INLINE_CAPACITY {
+            Self::from_slice(&values)
+        } else {
+            Self(Storage::Heap(values.into_boxed_slice()))
+        }
+    }
+}
+
+impl<const N: usize> From<[f32; N]> for ColorComponents {
+    fn from(values: [f32; N]) -> Self {
+        Self::from_slice(&values)
     }
 }
 
@@ -120,5 +163,35 @@ impl ColorOperands {
             components: ColorComponents::read(operands, count)?,
             pattern: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_components_from_slice_and_vec_cover_inline_and_heap() {
+        let empty = ColorComponents::from_slice(&[]);
+        assert_eq!(empty.as_slice(), &[]);
+
+        let rgb = ColorComponents::from_slice(&[0.25, 0.5, 0.75]);
+        assert_eq!(rgb.as_slice(), &[0.25, 0.5, 0.75]);
+
+        let five = ColorComponents::from([1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(five.as_slice(), &[1.0, 2.0, 3.0, 4.0, 5.0]);
+
+        let heap_from_slice = ColorComponents::from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(heap_from_slice.as_slice(), &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+
+        let heap_from_vec = ColorComponents::from(vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
+        assert_eq!(
+            heap_from_vec.as_slice(),
+            &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+        );
+        assert_eq!(
+            ColorComponents::from(vec![0.0, 1.0]),
+            ColorComponents::from_slice(&[0.0, 1.0])
+        );
     }
 }
