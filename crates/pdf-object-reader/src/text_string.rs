@@ -39,6 +39,66 @@ pub fn decode(bytes: &[u8]) -> Result<String, TextStringError> {
     Ok(bytes.iter().copied().map(decode_pdf_doc_byte).collect())
 }
 
+/// Encodes Unicode text into a PDF text string.
+///
+/// Uses PDFDocEncoding when every character is representable and the resulting
+/// bytes would not be mistaken for a UTF-16BE or UTF-8 BOM. Otherwise encodes
+/// the text as UTF-16BE prefixed with the required `[0xFE, 0xFF]` BOM.
+pub fn encode(text: &str) -> Vec<u8> {
+    if let Some(bytes) = encode_pdf_doc(text)
+        && !bytes.starts_with(UTF16_BIG_ENDIAN_BOM)
+        && !bytes.starts_with(UTF8_BOM)
+    {
+        return bytes;
+    }
+
+    encode_utf16_big_endian(text)
+}
+
+fn encode_pdf_doc(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len());
+    for character in text.chars() {
+        bytes.push(encode_pdf_doc_char(character)?);
+    }
+    Some(bytes)
+}
+
+fn encode_pdf_doc_char(character: char) -> Option<u8> {
+    if let Ok(byte) = u8::try_from(u32::from(character)) {
+        return match byte {
+            b'\t' | b'\n' | b'\r' | 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0xFF => Some(byte),
+            _ => None,
+        };
+    }
+    if character == '\u{20AC}' {
+        return Some(0xA0);
+    }
+    if let Some(offset) = PDF_DOC_DIACRITICS.iter().position(|&c| c == character) {
+        return u8::try_from(offset)
+            .ok()
+            .and_then(|offset| 0x18_u8.checked_add(offset));
+    }
+    if let Some(offset) = PDF_DOC_PUNCTUATION.iter().position(|&c| c == character) {
+        return u8::try_from(offset)
+            .ok()
+            .and_then(|offset| 0x80_u8.checked_add(offset));
+    }
+    None
+}
+
+fn encode_utf16_big_endian(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(
+        text.len()
+            .saturating_mul(2)
+            .saturating_add(UTF16_BIG_ENDIAN_BOM.len()),
+    );
+    bytes.extend_from_slice(UTF16_BIG_ENDIAN_BOM);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_be_bytes());
+    }
+    bytes
+}
+
 fn decode_utf16_big_endian(bytes: &[u8]) -> Result<String, TextStringError> {
     let units = Utf16BeUnits::from(bytes);
     if units.trailing_byte().is_some() {
@@ -150,5 +210,62 @@ mod tests {
             decode(b"\t\n\r\x18~\x80\x9E\xA0\xAC\xAE"),
             Ok("\t\n\r\u{02D8}~\u{2022}\u{017E}\u{20AC}\u{AC}\u{AE}".to_owned())
         );
+    }
+
+    #[test]
+    fn encodes_ascii_and_empty_as_pdf_doc_encoding() {
+        assert_eq!(encode(""), b"");
+        assert_eq!(decode(&encode("")), Ok(String::new()));
+
+        let ascii = "Hello, PDF 1.7!\t\n\r";
+        let encoded = encode(ascii);
+        assert_eq!(encoded, ascii.as_bytes());
+        assert_eq!(decode(&encoded), Ok(ascii.to_owned()));
+    }
+
+    #[test]
+    fn encodes_pdf_doc_special_characters_without_bom() {
+        let text =
+            "caf\u{E9} \u{20AC}10 \u{2013} \u{2014} \u{2022} \u{201C}hi\u{201D} \u{02D8}\u{017E}";
+        let encoded = encode(text);
+        assert!(!encoded.starts_with(UTF16_BIG_ENDIAN_BOM));
+        assert_eq!(decode(&encoded), Ok(text.to_owned()));
+    }
+
+    #[test]
+    fn round_trips_every_defined_pdf_doc_byte() {
+        for byte in 0_u8..=u8::MAX {
+            let decoded = decode(&[byte]).expect("single byte should decode");
+            if decoded == "\u{FFFD}" {
+                continue;
+            }
+            let encoded = encode(&decoded);
+            assert_eq!(encoded, vec![byte], "byte 0x{byte:02X} ({decoded:?})");
+            assert_eq!(decode(&encoded), Ok(decoded));
+        }
+    }
+
+    #[test]
+    fn encodes_bom_prefixed_pdf_doc_text_as_utf16be() {
+        for tricky in ["\u{FE}\u{FF}", "\u{FE}\u{FF}abc", "\u{EF}\u{BB}\u{BF}xyz"] {
+            let encoded = encode(tricky);
+            assert!(encoded.starts_with(UTF16_BIG_ENDIAN_BOM));
+            assert_eq!(decode(&encoded), Ok(tricky.to_owned()));
+        }
+    }
+
+    #[test]
+    fn encodes_non_pdf_doc_unicode_as_utf16be_and_round_trips() {
+        for text in [
+            "Привет, мир!",
+            "日本語テスト",
+            "caf\u{E9} \u{1F642}\u{1F680}",
+            "non-breaking\u{00A0}space",
+            "soft\u{00AD}hyphen",
+        ] {
+            let encoded = encode(text);
+            assert!(encoded.starts_with(UTF16_BIG_ENDIAN_BOM));
+            assert_eq!(decode(&encoded), Ok(text.to_owned()));
+        }
     }
 }
