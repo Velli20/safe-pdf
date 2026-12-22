@@ -2487,6 +2487,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-writer"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-document",
+ "pdf-filter",
+ "pdf-object-reader",
+ "pdf-parser",
+ "pdf-tokenizer",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-xref"
 version = "0.1.0"
 dependencies = [
