@@ -103,12 +103,14 @@ impl Color {
     /// Each channel is clamped to `[0.0, 1.0]`, scaled to `[0, 255]`, and
     /// rounded to the nearest integer.
     pub fn to_rgba8(self) -> [u8; 4] {
-        [
-            float_channel_to_u8(self.r),
-            float_channel_to_u8(self.g),
-            float_channel_to_u8(self.b),
-            float_channel_to_u8(self.a),
-        ]
+        let [r, g, b] = self.to_rgb8();
+        [r, g, b, float_channel_to_u8(self.a)]
+    }
+
+    /// Converts the color channels to 8-bit values as [`Self::to_rgba8`] does, leaving
+    /// out alpha.
+    pub fn to_rgb8(self) -> [u8; 3] {
+        [self.r, self.g, self.b].map(float_channel_to_u8)
     }
 
     /// Returns a grayscale color from a single luminance value.

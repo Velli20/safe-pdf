@@ -138,13 +138,7 @@ impl PreparedPaint {
     /// the fill beneath it and composites with the backdrop alone. That differs from
     /// stroking over the fill only when the stroke is translucent or blended.
     fn stroke_knocks_out_fill(&self, stroke: &StrokePaint) -> bool {
-        !stroke.source.color.is_opaque() || self.is_blended()
-    }
-
-    /// Returns whether the paint blends with what lies beneath it instead of covering it.
-    fn is_blended(&self) -> bool {
-        self.blend_mode
-            .is_some_and(|mode| mode != BlendMode::Normal)
+        !stroke.source.color.is_opaque() || self.blend_mode.is_some()
     }
 }
 

@@ -76,7 +76,7 @@ impl SampleFormat {
             Self::Cmyk => {
                 for (pixel, cmyk) in output.zip(samples.as_chunks::<4>().0) {
                     let [c, m, y, k] = cmyk.map(|ink| f32::from(ink) / 255.0);
-                    let [red, green, blue, _] = Color::from_cmyk(c, m, y, k).to_rgba8();
+                    let [red, green, blue] = Color::from_cmyk(c, m, y, k).to_rgb8();
                     *pixel = [red, green, blue, OPAQUE];
                 }
             }

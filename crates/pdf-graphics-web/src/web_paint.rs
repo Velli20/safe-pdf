@@ -13,7 +13,7 @@ pub(crate) fn color_css(color: Color) -> WebResult<String> {
     {
         return Err(Error::InvalidInput("nonfinite color"));
     }
-    let [r, g, b, _] = color.to_rgba8();
+    let [r, g, b] = color.to_rgb8();
     Ok(format!("rgba({r},{g},{b},{})", color.a.clamp(0.0, 1.0)))
 }
 

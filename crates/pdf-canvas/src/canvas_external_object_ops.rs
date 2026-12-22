@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use pdf_graphics::{
-    AlphaConstant, BlendMode, Image, MaskMode, PathFillType, PixelFormat, pdf_path::PdfPath,
-    rect::Rect, transform::Transform,
+    AlphaConstant, Image, MaskMode, PathFillType, PixelFormat, pdf_path::PdfPath, rect::Rect,
+    transform::Transform,
 };
 use pdf_image::{
     InlineImage,
@@ -106,14 +106,13 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     ) -> Result<(), PdfCanvasError> {
         let state = &self.state;
         let alpha = state.paint.fill_alpha();
-        let blend_mode = state
-            .paint
-            .blend_mode
-            .filter(|mode| *mode != BlendMode::Normal);
-        let mask = state.soft_mask.clone();
         // A non-isolated group's contents painted straight onto the backdrop composite
         // the same way.
-        if !isolated && mask.is_none() && alpha == AlphaConstant::OPAQUE && blend_mode.is_none() {
+        if !isolated
+            && state.soft_mask.is_none()
+            && alpha == AlphaConstant::OPAQUE
+            && state.paint.blend_mode.is_none()
+        {
             return self.render_form(form, form.matrix);
         }
         // A nested canvas restarts its optional content, so hidden content stops here.
@@ -130,12 +129,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let group = self.record_nested(size, initial_state, text_glyphs, |canvas| {
             canvas.render_form(form, form.matrix)
         })?;
-        // The layer encloses the mask so that its blend mode meets the real backdrop.
-        self.canvas
-            .with_group_layer(alpha.value(), blend_mode, |backend| match &mask {
-                Some(mask) => backend.with_mask_layer(mask, |backend| group.replay(backend)),
-                None => group.replay(backend),
-            })
+        self.with_group_and_soft_mask(alpha, |backend| group.replay(backend))
     }
 
     /// Decodes inline image samples before applying the current painting state; an inline
@@ -186,31 +180,43 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         result
     }
 
-    /// Paints a decoded image through the current transfer function.
-    ///
-    /// An image mask's coverage is painted in the current non-stroking color, which may
-    /// be a pattern.
+    /// Paints a decoded image, or the current non-stroking color through an image mask.
     fn render_decoded_image(
         &mut self,
         image: &Image,
         inline_image: bool,
     ) -> Result<(), PdfCanvasError> {
         if image.pixel_format == PixelFormat::Alpha8 {
-            // Hidden optional content paints nothing, so skip preparing its paint.
-            if self.content_hidden() {
-                return Ok(());
-            }
-            // A fill pattern that leaves no marks paints nothing.
-            let Some(fill) = self.prepare_source(PaintTarget::Fill)? else {
-                return Ok(());
-            };
-            if fill.pattern.is_some() {
-                return self.paint_image_mask_with_pattern(image, &fill);
-            }
-            let [r, g, b, _] = self.state.paint.fill_color.to_rgba8();
-            let stencil = stencil_image(image, [r, g, b])?;
-            return self.render_decoded_image(&stencil, inline_image);
+            self.paint_image_mask(image, inline_image)
+        } else {
+            self.paint_color_image(image, inline_image)
         }
+    }
+
+    /// Paints the current non-stroking color, which may be a pattern, where the image
+    /// mask's coverage paints.
+    fn paint_image_mask(&mut self, mask: &Image, inline_image: bool) -> Result<(), PdfCanvasError> {
+        // Hidden optional content paints nothing, so skip preparing its paint.
+        if self.content_hidden() {
+            return Ok(());
+        }
+        // A fill pattern that leaves no marks paints nothing.
+        let Some(fill) = self.prepare_source(PaintTarget::Fill)? else {
+            return Ok(());
+        };
+        if fill.pattern.is_some() {
+            return self.paint_image_mask_with_pattern(mask, &fill);
+        }
+        let stencil = stencil_image(mask, fill.color)?;
+        self.paint_color_image(&stencil, inline_image)
+    }
+
+    /// Paints a color image through the current transfer function.
+    fn paint_color_image(
+        &mut self,
+        image: &Image,
+        inline_image: bool,
+    ) -> Result<(), PdfCanvasError> {
         if let Some(tables) = self.state.transfer.as_deref() {
             let transferred = transfer_colors(image, tables)?;
             return self.draw_decoded_image(&transferred, inline_image);
@@ -224,7 +230,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         image: &Image,
         inline_image: bool,
     ) -> Result<(), PdfCanvasError> {
-        let transform = self.image_transform()?;
+        let transform = self.image_transform();
         let paint = &self.state.paint;
         let blend_mode = paint.blend_mode;
         // Images paint with the non-stroking alpha constant (`ca`).
@@ -239,8 +245,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     }
 
     /// Returns the matrix that places the current image's samples in device space.
-    fn image_transform(&self) -> Result<Transform, PdfCanvasError> {
-        Ok(self.state.transform.post_concatenated(&IMAGE_SPACE_Y_FLIP))
+    fn image_transform(&self) -> Transform {
+        self.state.transform.post_concatenated(&IMAGE_SPACE_Y_FLIP)
     }
 
     /// Paints the pattern `fill` where the image mask's coverage paints.
@@ -262,29 +268,15 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let stencil = self.image_mask_layer(image, &bounds)?;
         let area = PdfPath::from(&bounds);
         let area = CanvasPath::device(&area);
-        let blend_mode = self
-            .state
-            .paint
-            .blend_mode
-            .filter(|mode| *mode != BlendMode::Normal);
-        let soft_mask = self.state.soft_mask.as_ref();
         let paint = |backend: &mut B| {
             backend.with_mask_layer(&stencil, |backend| {
                 fill.fill(backend, &area, PathFillType::Winding, None)
             })
         };
-        let paint_masked = |backend: &mut B| match soft_mask {
-            Some(mask) => backend.with_mask_layer(mask, paint),
-            None => paint(backend),
-        };
-        // The group encloses the masks so that its blend mode meets the real backdrop.
-        match blend_mode {
-            Some(_) => self.canvas.with_group_layer(
-                AlphaConstant::OPAQUE.value(),
-                blend_mode,
-                paint_masked,
-            ),
-            None => paint_masked(self.canvas),
+        if self.state.paint.blend_mode.is_some() {
+            self.with_group_and_soft_mask(AlphaConstant::OPAQUE, paint)
+        } else {
+            self.with_soft_mask(paint)
         }
     }
 
@@ -292,7 +284,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// device-space `bounds`.
     fn image_mask_layer(&self, image: &Image, bounds: &Rect) -> Result<MaskLayer, PdfCanvasError> {
         let transform = Transform::from_translate(-bounds.left, -bounds.top)
-            .post_concatenated(&self.image_transform()?);
+            .post_concatenated(&self.image_transform());
         let mut recording = RecordingCanvas::new(bounds.width(), bounds.height());
         // The recording becomes an alpha mask, so the stencil's samples are its only opacity.
         recording.draw_image(image, None, AlphaConstant::OPAQUE.value(), transform)?;
