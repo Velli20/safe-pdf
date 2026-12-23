@@ -6,10 +6,9 @@ use std::sync::Arc;
 
 use crate::{
     kind::AnnotationKind as Kind,
-    models::{Point, Quad},
-    pdf_data::LineEndingStyle,
+    models::{AnnotationContent, Point, Quad},
+    pdf_data::{LineEndingStyle, PathGeometry},
     style::ResolvedStyle,
-    subtypes::{BoxAnnotation, PathAnnotation},
 };
 use pdf_graphics::{
     color::Color, polyline::Polyline, rect::Rect, size::Size, transform::Transform,
@@ -84,22 +83,23 @@ pub enum Shape {
     },
 }
 
-impl Kind {
-    /// The local shapes of this payload placed at page-space `bounds`, or `None` for kinds
+impl AnnotationContent {
+    /// The local shapes of this content placed at page-space `bounds`, or `None` for kinds
     /// with native presentation. Shape-drawn kinds return `Some`, even with nothing to draw.
     pub(crate) fn shapes(&self, bounds: &Rect) -> Option<Vec<Shape>> {
+        let style = &self.style;
         let local = Transform::page_to_local(Point::new(bounds.left, bounds.bottom));
-        Some(match self {
-            Self::Highlight(v) => QuadMark::Highlight.shapes(&v.quads, &v.style, &local),
-            Self::Underline(v) => QuadMark::Underline.shapes(&v.quads, &v.style, &local),
-            Self::Squiggly(v) => QuadMark::Squiggly.shapes(&v.quads, &v.style, &local),
-            Self::StrikeOut(v) => QuadMark::StrikeOut.shapes(&v.quads, &v.style, &local),
-            Self::Ink(v) => {
+        Some(match &self.payload {
+            Kind::Highlight(quads) => QuadMark::Highlight.shapes(quads, style, &local),
+            Kind::Underline(quads) => QuadMark::Underline.shapes(quads, style, &local),
+            Kind::Squiggly(quads) => QuadMark::Squiggly.shapes(quads, style, &local),
+            Kind::StrikeOut(quads) => QuadMark::StrikeOut.shapes(quads, style, &local),
+            Kind::Ink(strokes) => {
                 let paint = ShapePaint {
                     round: true,
-                    ..ShapePaint::outline(&v.style)
+                    ..ShapePaint::outline(style)
                 };
-                v.strokes
+                strokes
                     .iter()
                     .map(|stroke| Shape::Polyline {
                         path: stroke.transformed(&local),
@@ -107,15 +107,15 @@ impl Kind {
                     })
                     .collect()
             }
-            Self::Circle(v) => vec![Shape::Ellipse {
-                bounds: v.local_outline(),
-                paint: v.paint(),
+            Kind::Circle => vec![Shape::Ellipse {
+                bounds: style.box_outline(bounds.size()),
+                paint: ShapePaint::outline(style).filled(style.background),
             }],
-            Self::Square(v) => vec![Shape::Polyline {
-                path: Polyline::from(&v.local_outline()),
-                paint: v.paint(),
+            Kind::Square => vec![Shape::Polyline {
+                path: Polyline::from(&style.box_outline(bounds.size())),
+                paint: ShapePaint::outline(style).filled(style.background),
             }],
-            Self::Line(v) | Self::PolyLine(v) | Self::Polygon(v) => v.shapes(&local),
+            Kind::Line(v) | Kind::PolyLine(v) | Kind::Polygon(v) => v.shapes(style, &local),
             _ => return None,
         })
     }
@@ -179,29 +179,23 @@ impl QuadMark {
     }
 }
 
-impl BoxAnnotation {
-    /// The outline rectangle in local units: the box inset by half the stroke width so
-    /// the stroke stays inside, collapsing rather than inverting when the box is thinner
-    /// than the stroke.
-    fn local_outline(&self) -> Rect {
-        let stroke = self.style.stroke_width();
-        let size = self.bounds.size();
-        Rect::new(size.width.max(stroke), size.height.max(stroke)).inset(stroke / 2.0)
-    }
-
-    /// Outline in the style color, filled with the interior color.
-    fn paint(&self) -> ShapePaint {
-        ShapePaint::outline(&self.style).filled(self.style.background)
+impl ResolvedStyle {
+    /// The outline, in local units, of a box of `size` stroked in this style: inset by half
+    /// the stroke width so the stroke stays inside, collapsing rather than inverting when
+    /// the box is thinner than the stroke.
+    fn box_outline(&self, size: Size) -> Rect {
+        let stroke = self.stroke_width();
+        Rect::new(size.width.max(stroke), size.height.max(stroke)).inset(self.stroke_overhang())
     }
 }
 
-impl PathAnnotation {
-    /// Path outline followed by its endpoint decorations, in local units.
-    fn shapes(&self, local: &Transform) -> Vec<Shape> {
-        let outline = ShapePaint::outline(&self.style);
+impl PathGeometry {
+    /// Path outline in `style` followed by its endpoint decorations, in local units.
+    fn shapes(&self, style: &ResolvedStyle, local: &Transform) -> Vec<Shape> {
+        let outline = ShapePaint::outline(style);
         let path = self.vertices.transformed(local);
         let decorations = self.decorations(path.points(), &outline);
-        let fill = path.is_closed().then_some(self.style.background).flatten();
+        let fill = path.is_closed().then_some(style.background).flatten();
         let mut shapes = Vec::with_capacity(3);
         shapes.push(Shape::Polyline {
             paint: outline.filled(fill),

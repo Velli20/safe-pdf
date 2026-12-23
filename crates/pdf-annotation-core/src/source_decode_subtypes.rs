@@ -2,10 +2,10 @@
 use crate::error::{DecodeResult, SourceDecodeError};
 use crate::models::{Point, Quad};
 use crate::pdf_data::{
-    CaretAnnotation, CaretSymbolStyle, CircleAnnotation, FreeTextAnnotation, HighlightAnnotation,
-    InkAnnotation, InkList, LineAnnotation, LineEndingStyle, LinkAnnotation, LinkHighlightMode,
-    NativeAnnotation, PolyLineAnnotation, PolygonAnnotation, PopupAnnotation, SquareAnnotation,
-    SquigglyAnnotation, StampAnnotation, StrikeOutAnnotation, TextAnnotation, UnderlineAnnotation,
+    CaretAnnotation, CaretSymbolStyle, FreeTextAnnotation, FreeTextDecoration, InkAnnotation,
+    InkList, LineAnnotation, LineEndingStyle, LinkAnnotation, LinkHighlightMode, LinkInteraction,
+    NativeAnnotation, PathGeometry, PolyPathAnnotation, PopupAnnotation, SquareCircleAnnotation,
+    StampAnnotation, TextAnnotation, TextMarkupAnnotation,
 };
 use pdf_graphics::polyline::Polyline;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
@@ -55,45 +55,90 @@ impl FromPdfObject for TextAnnotation {
     }
 }
 
-impl FromPdfObject for LinkAnnotation {
+/// Reads a link's `/QuadPoints`, `/H`, `/Dest` and `/A`.
+impl FromPdfObject for LinkInteraction {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
         Ok(Self {
-            highlight_mode: dictionary.optional(b"H")?,
-            destination: dictionary.optional(b"Dest")?,
-            action: dictionary.optional(b"A")?,
-            quad_points: dictionary
+            quads: dictionary
                 .optional(b"QuadPoints")?
                 .map(quad_points)
                 .transpose()?,
+            highlight_mode: dictionary.optional(b"H")?,
+            destination: dictionary.optional(b"Dest")?,
+            action: dictionary.optional(b"A")?,
+        })
+    }
+}
+
+impl FromPdfObject for LinkAnnotation {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let interaction = context.reborrow().decode()?;
+        let mut dictionary = context.dictionary()?;
+        Ok(Self {
+            interaction,
             border_style: dictionary.optional(b"BS")?,
             border_effect: dictionary.optional(b"BE")?,
         })
     }
 }
 
-impl FromPdfObject for FreeTextAnnotation {
+/// Reads a free text's `/RC`, `/CL` and `/BE`.
+impl FromPdfObject for FreeTextDecoration {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
         Ok(Self {
+            rich_contents: dictionary.optional(b"RC")?,
+            callout: dictionary.optional(b"CL")?.map(callout_line).transpose()?,
+            border_effect: dictionary.optional(b"BE")?,
+        })
+    }
+}
+
+impl FromPdfObject for FreeTextAnnotation {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let decoration = context.reborrow().decode()?;
+        let mut dictionary = context.dictionary()?;
+        Ok(Self {
+            decoration,
             default_appearance: dictionary.optional(b"DA")?,
             quadding: dictionary.optional(b"Q")?,
-            rich_contents: dictionary.optional(b"RC")?,
             default_style: dictionary.optional(b"DS")?,
-            callout_line: dictionary.optional(b"CL")?.map(callout_line).transpose()?,
-            border_effect: dictionary.optional(b"BE")?,
             difference_rect: dictionary.lenient(b"RD"),
             intent: dictionary.optional(b"IT")?,
         })
     }
 }
 
-impl FromPdfObject for LineAnnotation {
+/// Reads a line's `/L` endpoints, or a polygon's or polyline's `/Vertices`, with the `/LE`
+/// endings; only the `Polygon` subtype closes its path.
+impl FromPdfObject for PathGeometry {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
+        let subtype = dictionary.required::<PdfName>(b"Subtype")?;
+        let points = match subtype.as_bytes() {
+            b"Line" => point_list(b"L", dictionary.required::<[f32; 4]>(b"L")?.to_vec())?,
+            _ => point_list(b"Vertices", dictionary.required(b"Vertices")?)?,
+        };
         Ok(Self {
-            line: dictionary.required(b"L")?,
-            line_endings: dictionary.optional(b"LE")?,
+            vertices: Polyline::new(points, subtype.as_bytes() == b"Polygon"),
+            endings: dictionary.optional(b"LE")?,
+        })
+    }
+}
+
+impl FromPdfObject for LineAnnotation {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let path = context.reborrow().decode()?;
+        let mut dictionary = context.dictionary()?;
+        Ok(Self {
+            path,
             border_style: dictionary.optional(b"BS")?,
             interior_color: dictionary.optional(b"IC")?,
             leader_line_length: dictionary.optional(b"LL")?,
@@ -104,7 +149,7 @@ impl FromPdfObject for LineAnnotation {
     }
 }
 
-impl FromPdfObject for SquareAnnotation {
+impl FromPdfObject for SquareCircleAnnotation {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
         Ok(Self {
@@ -116,27 +161,14 @@ impl FromPdfObject for SquareAnnotation {
     }
 }
 
-impl FromPdfObject for CircleAnnotation {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+impl FromPdfObject for PolyPathAnnotation {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let path = context.reborrow().decode()?;
         let mut dictionary = context.dictionary()?;
         Ok(Self {
-            border_style: dictionary.optional(b"BS")?,
-            interior_color: dictionary.optional(b"IC")?,
-            border_effect: dictionary.optional(b"BE")?,
-            difference_rect: dictionary.lenient(b"RD"),
-        })
-    }
-}
-
-impl FromPdfObject for PolygonAnnotation {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let mut dictionary = context.dictionary()?;
-        Ok(Self {
-            vertices: Polyline {
-                points: point_list(b"Vertices", dictionary.required(b"Vertices")?)?,
-                closed: true,
-            },
-            line_endings: dictionary.optional(b"LE")?,
+            path,
             interior_color: dictionary.optional(b"IC")?,
             border_style: dictionary.optional(b"BS")?,
             intent: dictionary.optional(b"IT")?,
@@ -144,42 +176,13 @@ impl FromPdfObject for PolygonAnnotation {
     }
 }
 
-impl FromPdfObject for PolyLineAnnotation {
+impl FromPdfObject for TextMarkupAnnotation {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let mut dictionary = context.dictionary()?;
         Ok(Self {
-            vertices: Polyline {
-                points: point_list(b"Vertices", dictionary.required(b"Vertices")?)?,
-                closed: false,
-            },
-            line_endings: dictionary.optional(b"LE")?,
-            interior_color: dictionary.optional(b"IC")?,
-            border_style: dictionary.optional(b"BS")?,
-            intent: dictionary.optional(b"IT")?,
+            quad_points: quad_points(context.dictionary()?.required(b"QuadPoints")?)?,
         })
     }
 }
-
-macro_rules! text_markup_decoder {
-    ($type:ident) => {
-        impl FromPdfObject for $type {
-            fn from_pdf_object(
-                context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
-            ) -> ReadResult<Self> {
-                let mut dictionary = context.dictionary()?;
-                Ok(Self {
-                    quad_points: quad_points(dictionary.required(b"QuadPoints")?)?,
-                    color: dictionary.optional(b"C")?,
-                })
-            }
-        }
-    };
-}
-
-text_markup_decoder!(HighlightAnnotation);
-text_markup_decoder!(UnderlineAnnotation);
-text_markup_decoder!(SquigglyAnnotation);
-text_markup_decoder!(StrikeOutAnnotation);
 
 impl FromPdfObject for StampAnnotation {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {

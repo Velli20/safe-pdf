@@ -8,8 +8,8 @@ use crate::fields::{Field, FieldId, FieldIssue, FieldIssueKind, FieldKind, NewFi
 use crate::kind::AnnotationKind;
 use crate::metadata::AnnotationFlags;
 use crate::models::{
-    Annotation, AnnotationId, DocumentData, DocumentDescriptor, NewAnnotation, Point, Revision,
-    SCHEMA_VERSION,
+    Annotation, AnnotationContent, AnnotationId, DocumentData, DocumentDescriptor, NewAnnotation,
+    Point, Revision, SCHEMA_VERSION,
 };
 use crate::store::AnnotationStore;
 use crate::validate::Validate;
@@ -348,7 +348,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         self.data
             .annotations
             .iter()
-            .filter(move |annotation| annotation.content.bound_field() == Some(field))
+            .filter(move |annotation| annotation.content.payload.bound_field() == Some(field))
             .map(|annotation| annotation.id)
     }
 
@@ -357,7 +357,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         self.data
             .annotations
             .iter()
-            .any(|annotation| annotation.content.popup_parent() == Some(id))
+            .any(|annotation| annotation.content.payload.popup_parent() == Some(id))
     }
 
     /// Validates a draft and inserts it under a newly allocated identity.
@@ -373,6 +373,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
             id,
             page: annotation.page,
             content: annotation.content,
+            content_edited: false,
         });
         Ok(Change::Created(id))
     }
@@ -385,15 +386,18 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
     ) -> Result<Change, CoreError<S::Error>> {
         let annotation = self.annotation_mut(id)?;
         let editable = annotation.can_edit_free_text();
-        let AnnotationKind::FreeText(value) = &mut annotation.content else {
+        if !matches!(annotation.content.payload, AnnotationKind::FreeText(_)) {
             return Err(CoreError::IncompatibleEdit(id));
-        };
+        }
         if !editable {
             return Err(CoreError::AnnotationNotEditable(id));
         }
         // Replacing /Contents with encoded PDF bytes is obsolete here: live
         // text is Unicode, and PDF serialization belongs to a future exporter.
-        value.text = text;
+        annotation.set_content(AnnotationContent {
+            text,
+            ..annotation.content.clone()
+        });
         Ok(Change::Updated(id))
     }
 
@@ -406,48 +410,51 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         let mut content = annotation.content.clone();
         content.translate(delta);
         content.validate()?;
-        annotation.content = content;
+        annotation.set_content(content);
         Ok(Change::Updated(id))
     }
 
-    /// Replaces an annotation's payload with one of the same kind.
+    /// Replaces an annotation's content with content of the same kind.
     ///
-    /// Widgets may change bounds only; their binding and style are fixed.
+    /// Widgets may change bounds only; their binding, style and text are fixed.
     fn replace_content(
         &mut self,
         id: AnnotationId,
-        content: AnnotationKind,
+        content: AnnotationContent,
     ) -> Result<Change, CoreError<S::Error>> {
         let annotation = self.annotation(id)?;
         let metadata = &annotation.metadata;
-        let is_widget = matches!(annotation.content, AnnotationKind::Widget(_));
+        let is_widget = matches!(annotation.content.payload, AnnotationKind::Widget(_));
         if !(metadata.can_translate() && (is_widget || metadata.can_edit_contents())) {
             return Err(CoreError::AnnotationNotEditable(id));
         }
-        if [&annotation.content, &content]
+        if [&annotation.content.payload, &content.payload]
             .into_iter()
             .any(|kind| matches!(kind, AnnotationKind::FreeText(value) if !value.is_plain()))
         {
             return Err(CoreError::UnsupportedFreeText(id));
         }
-        if std::mem::discriminant(&annotation.content) != std::mem::discriminant(&content) {
+        if std::mem::discriminant(&annotation.content.payload)
+            != std::mem::discriminant(&content.payload)
+        {
             return Err(CoreError::IncompatibleEdit(id));
         }
         if let (AnnotationKind::Widget(old), AnnotationKind::Widget(new)) =
-            (&annotation.content, &content)
+            (&annotation.content.payload, &content.payload)
         {
-            if old.binding != new.binding {
+            if old != new {
                 return Err(CoreError::WidgetRebindingNotAllowed(id));
             }
-            if old.style != new.style {
+            if annotation.content.style != content.style || annotation.content.text != content.text
+            {
                 return Err(CoreError::IncompatibleEdit(id));
             }
         }
         self.data.validate_content(annotation.page, &content)?;
-        if content.popup_parent() == Some(id) {
+        if content.payload.popup_parent() == Some(id) {
             return Err(CoreError::InvalidPopupParent(id));
         }
-        self.annotation_mut(id)?.content = content;
+        self.annotation_mut(id)?.set_content(content);
         Ok(Change::Updated(id))
     }
 

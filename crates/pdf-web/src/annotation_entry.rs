@@ -57,7 +57,7 @@ impl WebAnnotationEntry {
 fn painted_on_canvas(entry: &AnnotationEntry) -> bool {
     entry.unsupported.is_none()
         && match entry.content {
-            Kind::Caret(_) | Kind::Unknown(_) => true,
+            Kind::Caret(_) | Kind::Unknown { .. } => true,
             Kind::Widget(_) => entry.control.is_none(),
             _ => false,
         }
@@ -115,7 +115,6 @@ mod tests {
     use pdf_annotation_core::{
         models::{AnnotationId, Revision},
         style::ResolvedStyle,
-        subtypes::Link,
     };
     use pdf_graphics::color::Color;
 
@@ -126,18 +125,10 @@ mod tests {
             border_width: 112.0,
             ..ResolvedStyle::default()
         };
-        let link = Link {
-            bounds: Default::default(),
-            quads: None,
-            highlight_mode: None,
-            destination: None,
-            action: None,
-            style: style.clone(),
-        };
         let entry = AnnotationEntry {
             id: AnnotationId(1),
             page: 0,
-            content: Kind::Link(Box::new(link)),
+            content: Kind::Link(Default::default()),
             style,
             action: None,
             triggers: Vec::new(),

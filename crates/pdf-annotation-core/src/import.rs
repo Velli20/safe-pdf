@@ -3,7 +3,6 @@ use crate::{
     commands::{AnnotationCommand, Operation},
     engine::AnnotationEngine,
     events::Change,
-    kind::SourceLayout,
     layer_error::{AnnotationLayerError, AnnotationLayerResult},
     models::{AnnotationId, DocumentDescriptor, DocumentId, NewAnnotation, PageIndex},
     pdf_data::{DefaultAppearance, NativeAnnotation as Source, SourceAnnotation, WidgetAnnotation},
@@ -23,27 +22,11 @@ pub(crate) type Engine = AnnotationEngine<SessionStore>;
 /// under its page and source identity.
 type SourceFieldKey = (Option<u32>, u32, usize);
 
-/// Source layout retained beside a Core annotation. Presentation text, style, and
-/// subtype are read from the annotation's retained source instead.
-#[derive(Clone, Debug)]
-pub(crate) struct LayoutHint {
-    /// Position in the page's source traversal, for stable presentation order.
-    pub order: usize,
-    /// Normalized copy of the source `/Rect` and its anchor; dropped once the host replaces
-    /// the content so stale source geometry never positions an edited payload.
-    pub layout: Option<SourceLayout>,
-}
-
-impl LayoutHint {
-    /// Source layout Core can size and position live bounds from, once the rect is retained.
-    pub fn source_layout(&self) -> Option<SourceLayout> {
-        self.layout
-    }
-}
-
 pub(crate) struct ImportedDocument {
     pub engine: Engine,
-    pub hints: BTreeMap<u32, LayoutHint>,
+    /// Position of each adopted annotation in its page's source traversal, by identity, for
+    /// stable presentation order.
+    pub order: BTreeMap<u32, usize>,
     pub diagnostics: Vec<PdfReadDiagnostic>,
 }
 
@@ -66,20 +49,13 @@ impl SourceRecord<'_> {
         PdfReadDiagnostic::new(PdfReadDiagnosticKind::AnnotationImport, None, object, error)
             .on_page(self.page)
     }
-
-    fn hint(&self) -> LayoutHint {
-        LayoutHint {
-            order: self.order,
-            layout: self.source.layout(),
-        }
-    }
 }
 
 /// Adopts one document's sources in three passes: standalone annotations first, then
 /// field groups, then popups, which need their parents' Core identities.
 struct Importer<'a> {
     engine: Engine,
-    hints: BTreeMap<u32, LayoutHint>,
+    order: BTreeMap<u32, usize>,
     diagnostics: Vec<PdfReadDiagnostic>,
     /// Core identity of each adopted source by page and object number, for popup parents.
     objects: BTreeMap<(u32, u32), AnnotationId>,
@@ -91,7 +67,7 @@ impl<'a> Importer<'a> {
     fn new(descriptor: DocumentDescriptor) -> AnnotationLayerResult<Self> {
         Ok(Self {
             engine: Engine::new(descriptor, SessionStore)?,
-            hints: BTreeMap::new(),
+            order: BTreeMap::new(),
             diagnostics: Vec::new(),
             objects: BTreeMap::new(),
             groups: BTreeMap::new(),
@@ -144,7 +120,7 @@ impl<'a> Importer<'a> {
         if let Some(object) = record.source.object_number {
             self.objects.insert((record.page, object), id);
         }
-        self.hints.insert(id.0, record.hint());
+        self.order.insert(id.0, record.order);
     }
 
     /// Creates each queued field group, or rejects all of its members together.
@@ -194,7 +170,7 @@ impl<'a> Importer<'a> {
             .sort_by_key(|diagnostic| (diagnostic.page, diagnostic.object));
         ImportedDocument {
             engine: self.engine,
-            hints: self.hints,
+            order: self.order,
             diagnostics: self.diagnostics,
         }
     }

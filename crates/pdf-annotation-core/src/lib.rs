@@ -19,13 +19,11 @@ pub mod fields;
 pub mod models;
 /// Host-provided storage independent of any filesystem or database.
 pub mod store;
-/// Page-level widget geometry and bindings to document-level fields.
+/// Bindings of page-level widgets to document-level fields.
 pub mod widgets;
 
-/// Styled free-text payloads and native editing constraints.
-pub mod free_text;
-
-/// Annotation payload vocabulary with translation and live bounds.
+mod annotation_content;
+/// Annotation payload vocabulary.
 pub mod kind;
 /// Source snapshots and live annotation capabilities.
 pub mod metadata;
@@ -33,15 +31,13 @@ pub mod metadata;
 pub mod pdf_data;
 /// Canonical native PDF annotation record and subtype vocabulary.
 pub use pdf_data::{
-    CaretAnnotation, CircleAnnotation, FreeTextAnnotation, HighlightAnnotation, InkAnnotation,
-    LineAnnotation, LinkAnnotation, NativeAnnotation, PageAnnotations, PolyLineAnnotation,
-    PolygonAnnotation, PopupAnnotation, SourceAnnotation, SquareAnnotation, SquigglyAnnotation,
-    StampAnnotation, StrikeOutAnnotation, TextAnnotation, UnderlineAnnotation, WidgetAnnotation,
+    CaretAnnotation, FreeTextAnnotation, FreeTextDecoration, InkAnnotation, LineAnnotation,
+    LinkAnnotation, LinkInteraction, NativeAnnotation, PageAnnotations, PathGeometry,
+    PolyPathAnnotation, PopupAnnotation, SourceAnnotation, SquareCircleAnnotation, StampAnnotation,
+    TextAnnotation, TextMarkupAnnotation, WidgetAnnotation,
 };
 /// Device-independent style hosts present.
 pub mod style;
-/// Extended annotation geometry and semantic payloads.
-pub mod subtypes;
 
 mod source_decode;
 mod source_decode_actions;
@@ -72,7 +68,6 @@ mod kind_validation;
 pub mod layer_error;
 /// Document-owned Core editing with per-viewport prepared entries.
 pub mod overlay;
-mod page_popups;
 mod projection;
 /// Command envelopes and committed edit receipts shared by every host.
 pub mod requests;

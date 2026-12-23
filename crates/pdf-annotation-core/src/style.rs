@@ -72,4 +72,9 @@ impl ResolvedStyle {
             DEFAULT_STROKE_WIDTH
         }
     }
+
+    /// How far a stroke extends to each side of the path it is centered on.
+    pub(crate) fn stroke_overhang(&self) -> f32 {
+        self.stroke_width() / 2.0
+    }
 }
