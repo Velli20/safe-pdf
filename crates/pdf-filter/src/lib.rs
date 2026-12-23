@@ -25,6 +25,7 @@
 
 pub(crate) mod ascii85;
 pub(crate) mod asciihex;
+pub mod encode;
 pub mod error;
 pub mod filter;
 pub mod image_payload;

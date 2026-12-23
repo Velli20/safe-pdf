@@ -3,22 +3,21 @@ use bytes::Bytes;
 use crate::catalog::Catalog;
 use crate::diagnostic::PdfReadDiagnostic;
 use crate::document::PdfDocument;
+use crate::document_origin::DocumentOrigin;
 use crate::encrypt_objects::EncryptObjectSource;
 use crate::encryption_context::EncryptionContext;
 use crate::error::PdfReaderError;
 use crate::object_loader::ObjectLoader;
 use crate::report::PdfReadReport;
 use pdf_object_collection::object_collection::ObjectCollection;
-use pdf_object_reader::{
-    ObjectReader, cross_reference_table::CrossReferenceTable, trailer::Trailer,
-};
+use pdf_object_reader::{ObjectReader, cross_reference_table::CrossReferenceTable};
 use pdf_parser::parser::PdfParser;
 use pdf_xref::xref_builder::XrefBuilder;
 
 /// Reads PDF documents from byte buffers.
 ///
 /// Stream bodies that stay encoded share the input buffer instead of copying it, so the
-/// document keeps the buffer alive while it holds such a stream.
+/// document keeps the buffer alive, both for such streams and as its [`DocumentOrigin`].
 #[derive(Default)]
 pub struct PdfReader;
 
@@ -32,19 +31,24 @@ impl PdfReader {
         let input = input.into();
         self.check_version(&mut PdfParser::from(input.as_ref()))?;
 
-        let CrossReferenceTable {
-            entries,
-            mut trailer,
-        } = XrefBuilder::new(&input).build()?;
+        let CrossReferenceTable { entries, trailer } = XrefBuilder::new(&input).build()?;
         let mut diagnostics = Vec::new();
         let encryption = EncryptionContext::from_trailer(
-            &mut trailer,
+            &trailer,
             &EncryptObjectSource::new(&entries, &input),
             password,
             &mut diagnostics,
         )?;
-        let objects = ObjectLoader::new(&entries, &input, encryption, &mut diagnostics).load()?;
-        let document = self.read_document(&trailer, objects, &mut diagnostics)?;
+        let objects =
+            ObjectLoader::new(&entries, &input, encryption.as_ref(), &mut diagnostics).load()?;
+        let highest_object_number = entries.keys().next_back().copied().unwrap_or_default();
+        let origin = DocumentOrigin::new(
+            input,
+            trailer,
+            highest_object_number,
+            encryption.map(EncryptionContext::into_decryptor),
+        );
+        let document = self.read_document(origin, objects, &mut diagnostics)?;
 
         Ok(PdfReadReport::new(document, diagnostics))
     }
@@ -73,12 +77,12 @@ impl PdfReader {
     /// Decodes the catalog referenced by the trailer into a document.
     fn read_document(
         &self,
-        trailer: &Trailer,
+        origin: DocumentOrigin,
         objects: ObjectCollection,
         diagnostics: &mut Vec<PdfReadDiagnostic>,
     ) -> Result<PdfDocument, PdfReaderError> {
         let reader = ObjectReader::new(objects);
-        let catalog = reader.required::<Catalog>(&trailer.dictionary, b"Root")?;
-        Ok(catalog.into_document(reader, diagnostics))
+        let catalog = reader.required::<Catalog>(&origin.trailer().dictionary, b"Root")?;
+        Ok(catalog.into_document(reader, origin, diagnostics))
     }
 }

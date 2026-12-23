@@ -8,6 +8,7 @@ use pdf_optional_content::OptionalContentProperties;
 
 use crate::diagnostic::{PdfReadDiagnostic, PdfReadDiagnosticKind};
 use crate::document::PdfDocument;
+use crate::document_origin::DocumentOrigin;
 use crate::interactive_form::InteractiveForm;
 use crate::page_tree::PageTree;
 
@@ -58,6 +59,7 @@ impl Catalog {
     pub(crate) fn into_document(
         self,
         objects: ObjectReader<ObjectCollection>,
+        origin: DocumentOrigin,
         diagnostics: &mut Vec<PdfReadDiagnostic>,
     ) -> PdfDocument {
         let optional_content = self
@@ -71,6 +73,7 @@ impl Catalog {
             optional_content,
             interactive_form,
             objects,
+            origin,
         )
     }
 }

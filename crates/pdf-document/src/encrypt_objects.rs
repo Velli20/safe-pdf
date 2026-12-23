@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use bytes::Bytes;
 
 use crate::diagnostic::{PdfReadDiagnostic, PdfReadDiagnosticKind};
-use crate::encryption::EncryptDictionary;
 use crate::error::PdfReaderError;
+use pdf_encryption::EncryptDictionary;
 use pdf_object_reader::{
     EmptySource, ObjectReader, ObjectSource, cross_reference_table::CrossReferenceEntryType,
     object_id::ObjectId, object_variant::ObjectVariant, pdf_object::PdfObject,

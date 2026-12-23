@@ -267,7 +267,7 @@ pub(super) struct ObjectLoader<'loader> {
     /// The source PDF bytes, shared with the stream bodies sliced out of them.
     input: &'loader Bytes,
     /// Decryption state, absent when the document's objects are stored unencrypted.
-    encryption: Option<EncryptionContext>,
+    encryption: Option<&'loader EncryptionContext>,
     /// Objects available for resolving references during subsequent parses.
     objects: ObjectCollection,
     /// Reads direct values, such as most streams' `/Length`, without loading objects.
@@ -283,7 +283,7 @@ impl<'loader> ObjectLoader<'loader> {
     pub(super) fn new(
         entries: &BTreeMap<u32, CrossReferenceEntryType>,
         input: &'loader Bytes,
-        encryption: Option<EncryptionContext>,
+        encryption: Option<&'loader EncryptionContext>,
         diagnostics: &'loader mut Vec<PdfReadDiagnostic>,
     ) -> Self {
         let plan = LoadPlan::from_entries(entries);
@@ -446,7 +446,7 @@ impl<'loader> ObjectLoader<'loader> {
         identifier: ObjectId,
         object: ObjectVariant,
     ) -> Option<ObjectVariant> {
-        let Some(encryption) = &self.encryption else {
+        let Some(encryption) = self.encryption else {
             return Some(object);
         };
         encryption

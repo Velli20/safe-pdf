@@ -697,6 +697,7 @@ mod tests {
     /// Creates a minimal page fixture for graphics-state tests.
     fn page() -> PdfPage {
         PdfPage {
+            object_id: None,
             contents: None,
             annotations: None,
             media_box: None,
@@ -947,6 +948,7 @@ mod tests {
             )])))
             .expect("page resources should read");
         let page = PdfPage {
+            object_id: None,
             resources: Some(Arc::new(page_resources)),
             ..page()
         };

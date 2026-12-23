@@ -32,7 +32,7 @@ use crate::{
     sha2_key_derivation::Sha2KeyDerivation,
 };
 use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    ObjectReadError, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
 
@@ -43,12 +43,30 @@ pub enum DecryptionError {
     IncorrectPassword,
     #[error("unsupported encryption algorithm: V={version} ")]
     UnsupportedAlgorithm { version: EncryptionVersion },
+    /// The encryption dictionary's `/V` is not a known algorithm version.
+    #[error("unsupported encryption version: {version}")]
+    UnsupportedVersion {
+        /// The `/V` entry found.
+        version: i32,
+    },
+    /// The encryption dictionary's entries contradict each other or name unknown methods.
+    #[error("{0}")]
+    InvalidDictionary(String),
     #[error("unsupported security handler: {0}")]
     UnsupportedSecurityHandler(String),
     #[error("AES decryption failed: {0}")]
     AesDecryptionFailed(String),
     #[error("invalid encrypted data: {0}")]
     InvalidData(String),
+}
+
+impl From<DecryptionError> for ObjectReadError {
+    fn from(source: DecryptionError) -> Self {
+        Self::Decode {
+            target: "encryption dictionary",
+            source: Box::new(source),
+        }
+    }
 }
 
 /// A decryptor for PDF documents.
@@ -58,16 +76,16 @@ pub enum DecryptionError {
 #[derive(Debug, Clone)]
 pub struct DocumentDecryptor {
     /// The file encryption key derived from the password.
-    file_key: Vec<u8>,
+    pub(crate) file_key: Vec<u8>,
     /// The key length in bytes (used for validation, may be useful for future extensions).
     #[allow(dead_code)]
     key_length_bytes: usize,
     /// Whether metadata streams should be encrypted.
-    encrypt_metadata: bool,
+    pub(crate) encrypt_metadata: bool,
     /// Default crypt filter used for streams.
-    stream_method: CryptFilterMethod,
+    pub(crate) stream_method: CryptFilterMethod,
     /// Default crypt filter used for strings.
-    string_method: CryptFilterMethod,
+    pub(crate) string_method: CryptFilterMethod,
 }
 
 impl DocumentDecryptor {
@@ -87,7 +105,7 @@ impl DocumentDecryptor {
     ///
     /// A `DocumentDecryptor` on success, or a `DecryptionError` if the password
     /// is incorrect or the encryption is unsupported.
-    pub(crate) fn new(
+    pub fn new(
         encrypt: &EncryptDictionary,
         document_id: &[u8],
         password: &[u8],
@@ -263,7 +281,7 @@ impl DocumentDecryptor {
     ///
     /// PDF encryption derives one key per indirect object, so nested strings use the object
     /// number and generation of the indirect object that contains them.
-    pub(crate) fn decrypt_object(
+    pub fn decrypt_object(
         &self,
         identifier: ObjectId,
         object: ObjectVariant,

@@ -78,12 +78,18 @@ Two design points matter most if you are evaluating the repo:
   cross-reference data and headers.
 - `pdf-object-reader`: PDF object parsing, scoped decoding, and reader-owned typed resources.
 - `pdf-object-collection`: object storage collections.
-- `pdf-document`: document loading, encryption (RC4/AES), object streams, page tree, interactive
+- `pdf-encryption`: password authentication, key derivation and decryption (RC4/AES).
+- `pdf-document`: document loading, object streams, page tree, interactive
   forms.
 - `pdf-resources`: page resource dictionaries (fonts, XObjects, patterns, graphics states).
 - `pdf-optional-content`: optional content groups and their visibility state.
 - `pdf-annotation-core`: annotation decoding, semantic editing and sidecar persistence, and the
   backend-neutral annotation layer.
+
+**Writing**
+
+- `pdf-writer`: creation and editing of documents. An architectural skeleton; most operations are
+  not implemented yet.
 
 **Content and rendering**
 

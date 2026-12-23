@@ -1,0 +1,12 @@
+//! Actions of links, buttons and bookmarks.
+
+use pdf_annotation_core::pdf_data::AnnotationAction;
+use pdf_object_reader::object_variant::ObjectVariant;
+
+use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
+
+impl ToPdfObject for AnnotationAction {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        todo!("write the action dictionary")
+    }
+}

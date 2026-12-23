@@ -59,6 +59,7 @@ mod tests {
     /// Verifies that `sh` with a shading name missing from the resources paints nothing.
     fn missing_shading_is_skipped() {
         let page = PdfPage {
+            object_id: None,
             contents: None,
             annotations: None,
             media_box: None,
