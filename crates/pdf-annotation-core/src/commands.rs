@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fields::{ComboValue, FieldId, ListSelection, NewField, OptionId};
 
-use crate::kind::AnnotationKind;
-use crate::models::{AnnotationId, NewAnnotation, Point, Revision};
+use crate::models::{AnnotationContent, AnnotationId, NewAnnotation, Point, Revision};
 
 /// One optimistic, atomic edit against the engine's current document revision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,8 +53,8 @@ pub enum Operation {
     ReplaceContent {
         /// Existing annotation to edit.
         id: AnnotationId,
-        /// Replacement payload, which must have the same variant as before.
-        content: AnnotationKind,
+        /// Replacement content, whose payload must have the same variant as before.
+        content: AnnotationContent,
     },
     /// Remove an existing annotation without recycling its identity.
     /// Removing a widget leaves the referenced shared field intact.

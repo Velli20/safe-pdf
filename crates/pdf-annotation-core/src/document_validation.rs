@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::error::{CoreError, ValidationError};
 use crate::kind::AnnotationKind;
-use crate::models::{DocumentData, PageIndex};
+use crate::models::{AnnotationContent, DocumentData, PageIndex};
 use crate::validate::Validate;
 
 impl DocumentData {
@@ -19,7 +19,7 @@ impl DocumentData {
     pub(crate) fn validate_content<E: std::error::Error + 'static>(
         &self,
         page: PageIndex,
-        content: &AnnotationKind,
+        content: &AnnotationContent,
     ) -> Result<(), CoreError<E>> {
         if page.0 >= self.document.page_count {
             return Err(ValidationError::InvalidPage {
@@ -29,18 +29,19 @@ impl DocumentData {
             .into());
         }
         content.validate()?;
-        if let Some(parent) = content.popup_parent() {
+        if let Some(parent) = content.payload.popup_parent() {
             let parent = self
                 .annotation(parent)
                 .ok_or(CoreError::InvalidPopupParent(parent))?;
-            if parent.page != page || matches!(parent.content, AnnotationKind::Popup(_)) {
+            if parent.page != page || matches!(parent.content.payload, AnnotationKind::Popup { .. })
+            {
                 return Err(CoreError::InvalidPopupParent(parent.id));
             }
         }
-        if let AnnotationKind::Widget(widget) = content {
-            let id = widget.binding.field();
+        if let AnnotationKind::Widget(binding) = &content.payload {
+            let id = binding.field();
             let field = self.field(id).ok_or(CoreError::MissingField(id))?;
-            widget.binding.check_target(field)?;
+            binding.check_target(field)?;
         }
         Ok(())
     }

@@ -131,12 +131,11 @@ impl PaintedAppearance {
         optional_content: &OptionalContentState,
     ) -> Option<Self> {
         let source = annotation.source()?;
-        let rect = match &annotation.content {
-            Kind::Stamp(stamp) => stamp.bounds,
+        let content = &annotation.content;
+        let rect = match &content.payload {
+            Kind::Stamp(_) => content.bounds?,
             Kind::TextNote(_) => source.drawn_rect()?,
-            Kind::FreeText(free_text) if source.contents().ok()? == free_text.text => {
-                free_text.bounds
-            }
+            Kind::FreeText(_) if source.contents().ok()? == content.text => content.bounds?,
             _ => return None,
         };
         if !annotation.is_displayed(optional_content) {
@@ -250,7 +249,7 @@ mod tests {
         fields::{ComboValue, OptionId},
         pdf_data::{
             AppearanceDictionary, AppearanceStreams, NativeAnnotation, SourceAnnotation,
-            SquareAnnotation, TextAnnotation,
+            SquareCircleAnnotation, TextAnnotation,
         },
     };
     use pdf_content_stream::ContentStream;
@@ -634,7 +633,7 @@ mod tests {
             color: None,
             struct_parent: None,
             optional_content: None,
-            kind: NativeAnnotation::Square(Box::new(SquareAnnotation {
+            kind: NativeAnnotation::Square(Box::new(SquareCircleAnnotation {
                 border_style: None,
                 interior_color: None,
                 border_effect: None,

@@ -1,4 +1,4 @@
-//! Semantic rules for annotation payloads: positive bounds, path vertex counts,
+//! Semantic rules for annotation content: positive bounds, path vertex counts,
 //! convex regions, and style ranges.
 //!
 //! Every range below excludes NaN and infinities, so no separate finiteness pass is
@@ -6,90 +6,65 @@
 use std::ops::RangeBounds;
 
 use crate::error::ValidationError;
-use crate::free_text::FreeText;
 use crate::kind::AnnotationKind;
-use crate::models::{Highlight, Ink, Quad, TextNote};
+use crate::models::{AnnotationContent, Quad};
+use crate::pdf_data::{FreeTextDecoration, LinkInteraction, PathGeometry};
 use crate::style::ResolvedStyle;
-use crate::subtypes::{
-    BoxAnnotation, Caret, Link, Markup, PathAnnotation, Popup, Stamp, UnknownAnnotation,
-};
 use crate::validate::Validate;
-use crate::widgets::Widget;
 use pdf_graphics::color::Color;
+
+/// A valid payload and style, and bounds that are stored or follow from the payload.
+impl Validate for AnnotationContent {
+    type Error = ValidationError;
+
+    fn validate(&self) -> Result<(), ValidationError> {
+        self.payload.validate()?;
+        self.style.validate()?;
+        self.bounds().map(drop)
+    }
+}
 
 impl Validate for AnnotationKind {
     type Error = ValidationError;
 
     fn validate(&self) -> Result<(), ValidationError> {
         match self {
-            Self::Highlight(v) => v.validate(),
-            Self::TextNote(v) => v.validate(),
-            Self::Ink(v) => v.validate(),
-            Self::Widget(v) => v.validate(),
+            Self::Highlight(v) | Self::Underline(v) | Self::Squiggly(v) | Self::StrikeOut(v) => {
+                v.validate()
+            }
+            Self::Ink(strokes) => strokes.iter().try_for_each(|stroke| {
+                if stroke.closed || stroke.points.len() < 2 {
+                    return Err(ValidationError::InvalidInk);
+                }
+                stroke.validate()
+            }),
             Self::FreeText(v) => v.validate(),
+            Self::Link(v) => v.validate(),
             Self::Line(v) => v.check_path(false, 2..=2),
             Self::Polygon(v) => v.check_path(true, 3..),
             Self::PolyLine(v) => v.check_path(false, 2..),
-            Self::Square(v) | Self::Circle(v) => v.validate(),
-            Self::Underline(v) | Self::Squiggly(v) | Self::StrikeOut(v) => v.validate(),
-            Self::Link(v) => v.validate(),
-            Self::Stamp(v) => v.validate(),
-            Self::Caret(v) => v.validate(),
-            Self::Popup(v) => v.validate(),
-            Self::Unknown(v) => v.validate(),
+            Self::Unknown { subtype } if subtype.is_empty() => {
+                Err(ValidationError::InvalidMetadata {
+                    field: "unknown subtype name",
+                })
+            }
+            Self::TextNote(_)
+            | Self::Widget(_)
+            | Self::Square
+            | Self::Circle
+            | Self::Stamp(_)
+            | Self::Caret(_)
+            | Self::Popup { .. }
+            | Self::Unknown { .. } => Ok(()),
         }
     }
 }
 
-/// Payloads whose rules are exactly their listed parts' rules, checked in order.
-macro_rules! validate_parts {
-    ($($ty:ty { $($part:ident),+ })*) => {$(
-        impl Validate for $ty {
-            type Error = ValidationError;
-
-            fn validate(&self) -> Result<(), ValidationError> {
-                $(self.$part.validate()?;)+
-                Ok(())
-            }
-        }
-    )*};
-}
-
-validate_parts! {
-    Highlight { quads, style }
-    Markup { quads, style }
-    TextNote { anchor, style }
-    Widget { bounds, style }
-    BoxAnnotation { bounds, style }
-    Stamp { bounds, style }
-    Caret { bounds }
-    Popup { bounds }
-}
-
-/// Strokes are open with at least two points; a source ink without strokes is
-/// drawn from its appearance instead.
-impl Validate for Ink {
+/// A callout is open with two or three points.
+impl Validate for FreeTextDecoration {
     type Error = ValidationError;
 
     fn validate(&self) -> Result<(), ValidationError> {
-        self.style.validate()?;
-        for stroke in &self.strokes {
-            if stroke.closed || stroke.points.len() < 2 {
-                return Err(ValidationError::InvalidInk);
-            }
-            stroke.validate()?;
-        }
-        Ok(())
-    }
-}
-
-/// Positive bounds, a valid style, and an open two- or three-point callout.
-impl Validate for FreeText {
-    type Error = ValidationError;
-
-    fn validate(&self) -> Result<(), ValidationError> {
-        self.bounds.validate()?;
-        self.style.validate()?;
         if self
             .callout
             .as_ref()
@@ -104,33 +79,19 @@ impl Validate for FreeText {
 }
 
 /// Link regions are optional, but present ones must be convex.
-impl Validate for Link {
+impl Validate for LinkInteraction {
     type Error = ValidationError;
 
     fn validate(&self) -> Result<(), ValidationError> {
-        self.bounds.validate()?;
-        if !self.quads.iter().flatten().all(Quad::is_convex) {
-            return Err(ValidationError::InvalidQuads);
+        if self.quads.iter().flatten().all(Quad::is_convex) {
+            Ok(())
+        } else {
+            Err(ValidationError::InvalidQuads)
         }
-        self.style.validate()
     }
 }
 
-/// Unknown subtypes keep their name, and their bounds when present.
-impl Validate for UnknownAnnotation {
-    type Error = ValidationError;
-
-    fn validate(&self) -> Result<(), ValidationError> {
-        if self.subtype.is_empty() {
-            return Err(ValidationError::InvalidMetadata {
-                field: "unknown subtype name",
-            });
-        }
-        self.bounds.validate()
-    }
-}
-
-impl PathAnnotation {
+impl PathGeometry {
     /// Vertices must have the given closure and a count within `count`.
     fn check_path(
         &self,
@@ -140,9 +101,7 @@ impl PathAnnotation {
         if self.vertices.closed != closed || !count.contains(&self.vertices.points.len()) {
             return Err(ValidationError::InvalidPath { field: "vertices" });
         }
-        self.vertices.validate()?;
-        self.bounds.validate()?;
-        self.style.validate()
+        self.vertices.validate()
     }
 }
 

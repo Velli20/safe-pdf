@@ -2,6 +2,7 @@
 use crate::error::SourceAdoptionError;
 use crate::pdf_data::{
     AnnotationBorder, BorderStyle, DefaultAppearance, NativeAnnotation, SourceAnnotation,
+    WidgetAnnotation,
 };
 use crate::source_default_appearance::FontSizeRequest;
 use crate::style::{Alignment, ResolvedStyle};
@@ -10,6 +11,17 @@ use pdf_graphics::{DashPattern, color::Color};
 
 /// Border width of a widget with neither `/BS` nor `/Border`: the default `/Border [0 0 1]`.
 const WIDGET_DEFAULT_BORDER_WIDTH: f32 = 1.0;
+
+/// Color of a highlight with neither `/DA` nor `/C`: yellow.
+const HIGHLIGHT_DEFAULT_COLOR: Color = Color::from_rgb(1.0, 1.0, 0.0);
+
+/// The colors of the box a source record presents; `None` where it selects none.
+struct BoxColors {
+    /// Interior fill.
+    background: Option<Color>,
+    /// Border outline.
+    border: Option<Color>,
+}
 
 /// The width and dash of the border a source record strokes.
 struct SourceBorder {
@@ -55,11 +67,59 @@ impl SourceAnnotation {
         SourceBorder { width, dash: None }
     }
 
-    /// The font size that fits a widget's text inside its `/Rect` less `border_width` on
-    /// each side; `None` for other records and when nothing fits.
-    fn auto_font_size(&self, border_width: f32) -> Option<f32> {
-        self.widget()?
-            .auto_font_size(&self.bounds().ok()?, border_width)
+    /// The text or stroke color: the one `appearance` selects, else `/C`, else the
+    /// subtype's default.
+    fn text_color(&self, appearance: Option<&DefaultAppearance>) -> Option<Color> {
+        let selected = appearance.and_then(|appearance| appearance.color);
+        selected
+            .or(self.color)
+            .or_else(|| self.kind.default_color())
+    }
+
+    /// The background and border colors: a widget's `/MK`, else `/IC` and `/C`.
+    fn box_colors(&self) -> BoxColors {
+        let characteristics = self
+            .widget()
+            .and_then(|widget| widget.appearance_characteristics.as_ref());
+        match characteristics {
+            Some(characteristics) => BoxColors {
+                background: characteristics.background_color,
+                border: characteristics.border_color,
+            },
+            None => BoxColors {
+                background: self.kind.interior_color(),
+                border: self.color,
+            },
+        }
+    }
+
+    /// The font size `appearance` selects. An automatic size fits a widget's text inside its
+    /// `/Rect` less `border_width` on each side; `None` when absent or nothing fits.
+    fn font_size(&self, appearance: &DefaultAppearance, border_width: f32) -> Option<f32> {
+        match appearance.size_request()? {
+            FontSizeRequest::Fixed(size) => Some(size),
+            FontSizeRequest::Auto => self
+                .widget()?
+                .auto_font_size(&self.bounds().ok()?, border_width),
+        }
+    }
+
+    /// The `/Q` text alignment; push buttons center their captions regardless.
+    fn alignment(&self) -> Alignment {
+        if self.widget().is_some_and(WidgetAnnotation::is_push_button) {
+            return Alignment::Center;
+        }
+        self.kind.quadding().unwrap_or_default()
+    }
+}
+
+impl NativeAnnotation {
+    /// The color of a subtype that has its own when neither `/DA` nor `/C` selects one.
+    const fn default_color(&self) -> Option<Color> {
+        match self {
+            Self::Highlight(_) => Some(HIGHLIGHT_DEFAULT_COLOR),
+            _ => None,
+        }
     }
 }
 
@@ -78,43 +138,22 @@ impl ResolvedStyle {
     /// Returns `Validation` when the resolved style is unusable. Does not panic.
     pub fn from_source(annotation: &SourceAnnotation) -> Result<Self, SourceAdoptionError> {
         let defaults = Self::default();
-        let kind = &annotation.kind;
-        let widget = annotation.widget();
-        let characteristics = widget.and_then(|widget| widget.appearance_characteristics.as_ref());
-        let appearance = kind.default_appearance();
+        let appearance = annotation.kind.default_appearance();
+        let colors = annotation.box_colors();
         let border = annotation.stroked_border();
-        let highlight = matches!(kind, NativeAnnotation::Highlight(_));
         let style = Self {
-            color: appearance
-                .and_then(|appearance| appearance.color)
-                .or(annotation.color)
-                .or_else(|| highlight.then(|| Color::from_rgb(1.0, 1.0, 0.0)))
-                .unwrap_or(defaults.color),
-            background: match characteristics {
-                Some(mk) => mk.background_color,
-                None => kind.interior_color(),
-            },
-            border_color: match characteristics {
-                Some(mk) => mk.border_color,
-                None => annotation.color,
-            },
+            color: annotation.text_color(appearance).unwrap_or(defaults.color),
+            background: colors.background,
+            border_color: colors.border,
             border_width: border.width,
             opacity: annotation.opacity.value(),
-            font_size: match appearance.and_then(DefaultAppearance::size_request) {
-                Some(FontSizeRequest::Fixed(size)) => Some(size),
-                Some(FontSizeRequest::Auto) => annotation.auto_font_size(border.width),
-                None => None,
-            }
-            .unwrap_or(defaults.font_size),
+            font_size: appearance
+                .and_then(|appearance| annotation.font_size(appearance, border.width))
+                .unwrap_or(defaults.font_size),
             font_family: appearance
                 .map(|appearance| appearance.generic_font_family().into())
                 .unwrap_or(defaults.font_family),
-            alignment: if widget.is_some_and(|widget| widget.is_button() && widget.is_push_button())
-            {
-                Alignment::Center
-            } else {
-                kind.quadding().unwrap_or_default()
-            },
+            alignment: annotation.alignment(),
             dash: border.dash.map(|pattern| pattern.intervals),
         };
         style.validate()?;

@@ -541,21 +541,6 @@ pub struct CaretAnnotation {
     pub style: Option<CaretSymbolStyle>,
 }
 
-/// Owned CircleAnnotation data retained from the source PDF.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct CircleAnnotation {
-    /// The border style.
-    pub border_style: Option<BorderStyle>,
-    /// The interior color.
-    pub interior_color: Option<Color>,
-    /// The border effect.
-    pub border_effect: Option<BorderEffect>,
-    /// The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
-    pub difference_rect: Option<Rect>,
-}
-
 /// The font and color a `/DA` default appearance string selects.
 ///
 /// The string is read as content stream syntax. Only `Tf` and the device fill-color
@@ -572,6 +557,20 @@ pub struct DefaultAppearance {
     pub color: Option<Color>,
 }
 
+/// Free-text content beyond plain text, which the plain-text editor cannot preserve.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct FreeTextDecoration {
+    /// Rich text retained without claiming a rich-text editor or renderer.
+    pub rich_contents: Option<Arc<[u8]>>,
+    /// The open two- or three-point callout, from its starting point to its attachment
+    /// point.
+    pub callout: Option<Polyline>,
+    /// Retained border effect.
+    pub border_effect: Option<BorderEffect>,
+}
+
 /// Owned FreeTextAnnotation data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -581,29 +580,23 @@ pub struct FreeTextAnnotation {
     pub default_appearance: Option<DefaultAppearance>,
     /// The text alignment `/Q` selects.
     pub quadding: Option<Alignment>,
-    /// Rich text contents.
-    pub rich_contents: Option<Arc<[u8]>>,
+    /// The content beyond plain text.
+    pub decoration: FreeTextDecoration,
     /// The default style string.
     pub default_style: Option<Arc<[u8]>>,
-    /// The open callout line, from its starting point to its attachment point.
-    pub callout_line: Option<Polyline>,
-    /// The border effect.
-    pub border_effect: Option<BorderEffect>,
     /// The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
     pub difference_rect: Option<Rect>,
     /// The intent.
     pub intent: Option<Arc<[u8]>>,
 }
 
-/// Owned HighlightAnnotation data retained from the source PDF.
+/// Owned highlight, underline, squiggly, or strikeout data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct HighlightAnnotation {
+pub struct TextMarkupAnnotation {
     /// The quadrilaterals in perimeter order.
     pub quad_points: Vec<Quad>,
-    /// The annotation color.
-    pub color: Option<Color>,
 }
 
 /// Owned InkAnnotation data retained from the source PDF.
@@ -619,15 +612,24 @@ pub struct InkAnnotation {
     pub interior_color: Option<Color>,
 }
 
+/// The vertices and endpoint decorations of a line, polyline, or polygon.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct PathGeometry {
+    /// Ordered vertices; `closed` is true only for polygons and never duplicates a vertex.
+    pub vertices: Polyline,
+    /// Optional endpoint decorations, preserving unknown names.
+    pub endings: Option<[LineEndingStyle; 2]>,
+}
+
 /// Owned LineAnnotation data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct LineAnnotation {
-    /// The required line endpoints.
-    pub line: [f32; 4],
-    /// The line ending styles.
-    pub line_endings: Option<[LineEndingStyle; 2]>,
+    /// The open path between the two required endpoints.
+    pub path: PathGeometry,
     /// The border style.
     pub border_style: Option<BorderStyle>,
     /// The interior color.
@@ -642,51 +644,41 @@ pub struct LineAnnotation {
     pub intent: Option<Arc<[u8]>>,
 }
 
+/// Where a link responds to the pointer, how it shows that, and what it opens.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct LinkInteraction {
+    /// Optional quadrilateral interaction regions in perimeter order.
+    pub quads: Option<Vec<Quad>>,
+    /// Pointer highlight feedback metadata.
+    pub highlight_mode: Option<LinkHighlightMode>,
+    /// Destination used when no action is present.
+    pub destination: Option<AnnotationDestination>,
+    /// Action metadata taking precedence over the destination.
+    pub action: Option<AnnotationAction>,
+}
+
 /// Owned LinkAnnotation data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct LinkAnnotation {
-    /// The link highlight mode.
-    pub highlight_mode: Option<LinkHighlightMode>,
-    /// The annotation destination.
-    pub destination: Option<AnnotationDestination>,
-    /// The annotation action.
-    pub action: Option<AnnotationAction>,
-    /// The quadrilaterals in perimeter order.
-    pub quad_points: Option<Vec<Quad>>,
+    /// Where the link responds and what it opens.
+    pub interaction: LinkInteraction,
     /// The border style.
     pub border_style: Option<BorderStyle>,
     /// The border effect.
     pub border_effect: Option<BorderEffect>,
 }
 
-/// Owned PolygonAnnotation data retained from the source PDF.
+/// Owned polygon or polyline data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct PolygonAnnotation {
-    /// The required polygon vertices.
-    pub vertices: Polyline,
-    /// The line ending styles.
-    pub line_endings: Option<[LineEndingStyle; 2]>,
-    /// The interior color.
-    pub interior_color: Option<Color>,
-    /// The border style.
-    pub border_style: Option<BorderStyle>,
-    /// The intent.
-    pub intent: Option<Arc<[u8]>>,
-}
-
-/// Owned PolyLineAnnotation data retained from the source PDF.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct PolyLineAnnotation {
-    /// The required polyline vertices.
-    pub vertices: Polyline,
-    /// The line ending styles.
-    pub line_endings: Option<[LineEndingStyle; 2]>,
+pub struct PolyPathAnnotation {
+    /// The required path; closed for a polygon, open for a polyline.
+    pub path: PathGeometry,
     /// The interior color.
     pub interior_color: Option<Color>,
     /// The border style.
@@ -706,11 +698,11 @@ pub struct PopupAnnotation {
     pub open: Option<bool>,
 }
 
-/// Owned SquareAnnotation data retained from the source PDF.
+/// Owned square or circle data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct SquareAnnotation {
+pub struct SquareCircleAnnotation {
     /// The border style.
     pub border_style: Option<BorderStyle>,
     /// The interior color.
@@ -721,17 +713,6 @@ pub struct SquareAnnotation {
     pub difference_rect: Option<Rect>,
 }
 
-/// Owned SquigglyAnnotation data retained from the source PDF.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct SquigglyAnnotation {
-    /// The quadrilaterals in perimeter order.
-    pub quad_points: Vec<Quad>,
-    /// The annotation color.
-    pub color: Option<Color>,
-}
-
 /// Owned StampAnnotation data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -739,17 +720,6 @@ pub struct SquigglyAnnotation {
 pub struct StampAnnotation {
     /// The stamp name.
     pub name: Option<Arc<[u8]>>,
-}
-
-/// Owned StrikeOutAnnotation data retained from the source PDF.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct StrikeOutAnnotation {
-    /// The quadrilaterals in perimeter order.
-    pub quad_points: Vec<Quad>,
-    /// The annotation color.
-    pub color: Option<Color>,
 }
 
 /// Owned TextAnnotation data retained from the source PDF.
@@ -767,17 +737,6 @@ pub struct TextAnnotation {
     pub state_model: Option<Arc<[u8]>>,
     /// The intent name.
     pub intent: Option<Arc<[u8]>>,
-}
-
-/// Owned UnderlineAnnotation data retained from the source PDF.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct UnderlineAnnotation {
-    /// The quadrilaterals in perimeter order.
-    pub quad_points: Vec<Quad>,
-    /// The annotation color.
-    pub color: Option<Color>,
 }
 
 /// Owned WidgetChoiceOption data retained from the source PDF.
@@ -875,21 +834,21 @@ pub enum NativeAnnotation {
     /// A line annotation.
     Line(Box<LineAnnotation>),
     /// A square annotation.
-    Square(Box<SquareAnnotation>),
+    Square(Box<SquareCircleAnnotation>),
     /// A circle annotation.
-    Circle(Box<CircleAnnotation>),
+    Circle(Box<SquareCircleAnnotation>),
     /// A polygon annotation.
-    Polygon(Box<PolygonAnnotation>),
+    Polygon(Box<PolyPathAnnotation>),
     /// A polyline annotation.
-    PolyLine(Box<PolyLineAnnotation>),
+    PolyLine(Box<PolyPathAnnotation>),
     /// A highlight annotation.
-    Highlight(Box<HighlightAnnotation>),
+    Highlight(Box<TextMarkupAnnotation>),
     /// An underline annotation.
-    Underline(Box<UnderlineAnnotation>),
+    Underline(Box<TextMarkupAnnotation>),
     /// A squiggly annotation.
-    Squiggly(Box<SquigglyAnnotation>),
+    Squiggly(Box<TextMarkupAnnotation>),
     /// A strikeout annotation.
-    StrikeOut(Box<StrikeOutAnnotation>),
+    StrikeOut(Box<TextMarkupAnnotation>),
     /// A stamp annotation.
     Stamp(Box<StampAnnotation>),
     /// A caret annotation.

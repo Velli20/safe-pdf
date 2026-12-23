@@ -28,6 +28,7 @@ impl Annotation {
         view: &DocumentView<'a>,
     ) -> AnnotationLayerResult<Option<&'a Field>> {
         self.content
+            .payload
             .bound_field()
             .map(|id| {
                 view.field(id)
@@ -38,7 +39,7 @@ impl Annotation {
 
     /// Builds the control for a widget bound to `field`, or `None` for unsupported fields.
     pub(crate) fn widget_control(&self, field: &Field) -> Option<WidgetControl> {
-        let AnnotationKind::Widget(widget) = &self.content else {
+        let AnnotationKind::Widget(binding) = &self.content.payload else {
             return None;
         };
         let painted_state = self.painted_state(field);
@@ -46,12 +47,12 @@ impl Annotation {
         let text_inset = text.as_ref().map_or(0.0, |text| text.inset);
         let checked = matches!(painted_state, Some(PaintedState::Checked(true)));
         Some(WidgetControl {
-            field: widget.binding.field(),
+            field: binding.field(),
             label: field.definition.label.clone(),
             required: field.definition.required,
             rotation: self.source_widget().map_or(0, WidgetAnnotation::rotation),
             painted: text.is_some() || painted_state.is_some() && self.has_normal_appearance(),
-            content: self.control_content(field, widget.binding.option(), checked, text_inset)?,
+            content: self.control_content(field, binding.option(), checked, text_inset)?,
         })
     }
 
@@ -95,10 +96,10 @@ impl Annotation {
     /// fields and combo boxes, and changed list box selections. Signature and unknown-type
     /// fields have no control, so their source appearance stays current.
     pub(crate) fn painted_state(&self, field: &Field) -> Option<PaintedState> {
-        let AnnotationKind::Widget(widget) = &self.content else {
+        let AnnotationKind::Widget(binding) = &self.content.payload else {
             return None;
         };
-        let option = widget.binding.option();
+        let option = binding.option();
         let selects = |selected: Option<OptionId>| option.is_some() && selected == option;
         Some(match &field.definition.content {
             FieldKind::Button(_) | FieldKind::Unsupported(_) => PaintedState::Source,

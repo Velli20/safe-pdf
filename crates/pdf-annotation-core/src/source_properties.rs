@@ -1,7 +1,6 @@
 //! Interpretation of retained source metadata, without mutation or parser access.
 use crate::error::SourceAdoptionError;
 use crate::fields::TextMode;
-use crate::kind::SourceLayout;
 use crate::pdf_data::*;
 use crate::style::Alignment;
 use num_traits::ToPrimitive;
@@ -86,28 +85,29 @@ impl SourceAnnotation {
     /// Borrow the retained action of a link or widget; other subtypes carry none.
     pub fn action(&self) -> Option<&AnnotationAction> {
         match &self.kind {
-            NativeAnnotation::Link(v) => v.action.as_ref(),
+            NativeAnnotation::Link(v) => v.interaction.action.as_ref(),
             NativeAnnotation::Widget(v) => v.action.as_ref(),
             _ => None,
         }
     }
 
-    /// Normalized `/Rect` with the page point it was measured against: the first
-    /// ink point, else the rectangle's origin. `None` when [`Self::bounds`] fails.
-    pub fn layout(&self) -> Option<SourceLayout> {
-        let rect = self.bounds().ok()?;
-        let first_ink_point = match &self.kind {
-            NativeAnnotation::Ink(v) => v
-                .ink_list
-                .strokes
-                .iter()
-                .flat_map(|stroke| &stroke.points)
-                .next()
-                .copied(),
-            _ => None,
-        };
-        let anchor = first_ink_point.unwrap_or_else(|| rect.origin());
-        Some(SourceLayout { rect, anchor })
+    /// The rectangle that places the live annotation, or `None` when its own geometry does:
+    /// always for text markup, and for ink whose rectangle is unusable. Unknown subtypes
+    /// may lack a rectangle.
+    ///
+    /// # Errors
+    /// Propagates [`Self::bounds`] errors for every other record, including ink without
+    /// strokes and unknown subtypes with an unusable rectangle.
+    pub(crate) fn placement(&self) -> Result<Option<Rect>, SourceAdoptionError> {
+        match &self.kind {
+            NativeAnnotation::Highlight(_)
+            | NativeAnnotation::Underline(_)
+            | NativeAnnotation::Squiggly(_)
+            | NativeAnnotation::StrikeOut(_) => Ok(None),
+            NativeAnnotation::Ink(v) if !v.ink_list.strokes.is_empty() => Ok(self.bounds().ok()),
+            NativeAnnotation::Unknown { .. } if self.rect.is_none() => Ok(None),
+            _ => self.bounds().map(Some),
+        }
     }
 
     /// Resolve the source button's on-state without changing the live shared field.
@@ -137,6 +137,25 @@ impl SourceAnnotation {
             return Ok(b"Yes");
         }
         Err(SourceAdoptionError::MissingButtonOnState)
+    }
+}
+
+impl FreeTextDecoration {
+    /// Whether there is none, so a plain-text edit preserves the annotation's semantics.
+    /// Annotation flags are checked separately.
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl LinkInteraction {
+    /// The action, or the destination as a go-to action when no action is present.
+    pub fn resolved_action(&self) -> Option<AnnotationAction> {
+        self.action.clone().or_else(|| {
+            self.destination
+                .clone()
+                .map(|destination| AnnotationAction::GoTo { destination })
+        })
     }
 }
 
@@ -190,9 +209,9 @@ impl WidgetAnnotation {
         self.has_flag(WidgetFieldFlags::RADIO_BUTTON)
     }
 
-    /// Whether the push button flag is set.
+    /// Whether retained `/FT` and flags describe a push button.
     pub fn is_push_button(&self) -> bool {
-        self.has_flag(WidgetFieldFlags::PUSH_BUTTON)
+        self.is_button() && self.has_flag(WidgetFieldFlags::PUSH_BUTTON)
     }
 
     /// Whether the combo flag is set.
@@ -314,11 +333,9 @@ impl NativeAnnotation {
     /// widget. A link's `/BS` is retained in its record but does not style it.
     pub(crate) fn border_style(&self) -> Option<&BorderStyle> {
         match self {
-            Self::Square(v) => v.border_style.as_ref(),
-            Self::Circle(v) => v.border_style.as_ref(),
+            Self::Square(v) | Self::Circle(v) => v.border_style.as_ref(),
             Self::Line(v) => v.border_style.as_ref(),
-            Self::Polygon(v) => v.border_style.as_ref(),
-            Self::PolyLine(v) => v.border_style.as_ref(),
+            Self::Polygon(v) | Self::PolyLine(v) => v.border_style.as_ref(),
             Self::Ink(v) => v.border_style.as_ref(),
             Self::Widget(v) => v.border_style.as_ref(),
             _ => None,
@@ -328,11 +345,9 @@ impl NativeAnnotation {
     /// The `/IC` interior color of a shape, line, polygon, polyline, or ink.
     pub(crate) fn interior_color(&self) -> Option<Color> {
         match self {
-            Self::Square(v) => v.interior_color,
-            Self::Circle(v) => v.interior_color,
+            Self::Square(v) | Self::Circle(v) => v.interior_color,
             Self::Line(v) => v.interior_color,
-            Self::Polygon(v) => v.interior_color,
-            Self::PolyLine(v) => v.interior_color,
+            Self::Polygon(v) | Self::PolyLine(v) => v.interior_color,
             Self::Ink(v) => v.interior_color,
             _ => None,
         }

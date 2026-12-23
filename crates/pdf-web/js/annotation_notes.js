@@ -10,7 +10,7 @@ export class NoteComponent extends AnnotationComponent {
     if (content.kind !== AnnotationKind.Note && content.kind !== AnnotationKind.Popup) throw new Error('Expected note or popup');
     super(entry, content.kind === AnnotationKind.Note ? 'button' : 'div');
     this.layer = layer;
-    this.open = content.kind === AnnotationKind.Popup ? content.data.open : content.data.properties?.open ?? false;
+    this.open = content.data.open ?? false;
     /** Whether a popup has propagated its initial open state to its parent note. */
     this.parentInitialized = false;
     /** @type {HTMLDivElement | undefined} */

@@ -164,6 +164,28 @@ expected_revision: Revision,
 operation: Operation, };
 
 /**
+ * Placement, style, text and payload of one annotation.
+ */
+export type AnnotationContent = {
+/**
+ * Page-space rectangle of the annotation; `None` for payloads whose own geometry
+ * places them. Translations move it together with that geometry.
+ */
+bounds: Rect | null,
+/**
+ * Live presentation style; its opacity is the annotation opacity.
+ */
+style: ResolvedStyle,
+/**
+ * Live Unicode text; may be empty.
+ */
+text: string,
+/**
+ * What distinguishes this kind of annotation from the others.
+ */
+payload: AnnotationKind, };
+
+/**
  * Owned AnnotationDestination data retained from the source PDF.
  */
 export type AnnotationDestination = { "Named": {
@@ -180,7 +202,19 @@ export type AnnotationId = number;
 /**
  * Core-owned annotation vocabulary; future variants can extend the boundary.
  */
-export type AnnotationKind = { "kind": "highlight", "data": Highlight } | { "kind": "text_note", "data": TextNote } | { "kind": "ink", "data": Ink } | { "kind": "widget", "data": Widget } | { "kind": "free_text", "data": FreeText } | { "kind": "link", "data": Link } | { "kind": "line", "data": PathAnnotation } | { "kind": "square", "data": BoxAnnotation } | { "kind": "circle", "data": BoxAnnotation } | { "kind": "polygon", "data": PathAnnotation } | { "kind": "poly_line", "data": PathAnnotation } | { "kind": "underline", "data": Markup } | { "kind": "squiggly", "data": Markup } | { "kind": "strike_out", "data": Markup } | { "kind": "stamp", "data": Stamp } | { "kind": "caret", "data": Caret } | { "kind": "popup", "data": Popup } | { "kind": "unknown", "data": UnknownAnnotation };
+export type AnnotationKind = { "kind": "highlight", "data": Array<Quad> } | { "kind": "text_note", "data": TextAnnotation } | { "kind": "ink", "data": Array<Polyline> } | { "kind": "widget", "data": WidgetBinding } | { "kind": "free_text", "data": FreeTextDecoration } | { "kind": "link", "data": LinkInteraction } | { "kind": "line", "data": PathGeometry } | { "kind": "square" } | { "kind": "circle" } | { "kind": "polygon", "data": PathGeometry } | { "kind": "poly_line", "data": PathGeometry } | { "kind": "underline", "data": Array<Quad> } | { "kind": "squiggly", "data": Array<Quad> } | { "kind": "strike_out", "data": Array<Quad> } | { "kind": "stamp", "data": Array<number> } | { "kind": "caret", "data": CaretAnnotation } | { "kind": "popup", "data": {
+/**
+ * Live parent identity, distinct from retained PDF object references.
+ */
+parent: AnnotationId | null,
+/**
+ * Initial visibility requested from the host.
+ */
+open: boolean, } } | { "kind": "unknown", "data": {
+/**
+ * Original subtype name bytes.
+ */
+subtype: Array<number>, } };
 
 /**
  * Common live capabilities plus an optional immutable source snapshot.
@@ -301,19 +335,6 @@ dash_pattern: DashPattern | null, };
 export type BorderStyleName = "Solid" | "Dashed" | "Beveled" | "Inset" | "Underline" | { "Unknown": Array<number> };
 
 /**
- * Rectangular or elliptical shape.
- */
-export type BoxAnnotation = {
-/**
- * Page-space rectangle enclosing the shape.
- */
-bounds: Rect,
-/**
- * Current stroke/fill style.
- */
-style: ResolvedStyle, };
-
-/**
  * Push button that triggers a host-owned action and never holds a value.
  */
 export type ButtonField = {
@@ -321,19 +342,6 @@ export type ButtonField = {
  * Unicode caption shown on the button.
  */
 caption: string, };
-
-/**
- * Caret annotation retained without claiming native rendering support.
- */
-export type Caret = {
-/**
- * Placement rectangle.
- */
-bounds: Rect,
-/**
- * Legacy caret properties.
- */
-properties: CaretAnnotation, };
 
 /**
  * Owned CaretAnnotation data retained from the source PDF.
@@ -409,27 +417,6 @@ label: string,
  * Value for a future form exporter; Core selection uses the identity.
  */
 export_value: string, };
-
-/**
- * Owned CircleAnnotation data retained from the source PDF.
- */
-export type CircleAnnotation = {
-/**
- * The border style.
- */
-border_style: BorderStyle | null,
-/**
- * The interior color.
- */
-interior_color: Color | null,
-/**
- * The border effect.
- */
-border_effect: BorderEffect | null,
-/**
- * The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
- */
-difference_rect: Rect | null, };
 
 /**
  * Unpremultiplied color with RGBA channel
@@ -718,35 +705,6 @@ unix_file_name: Array<number> | null,
 volatile: boolean | null, };
 
 /**
- * Styled page text, distinct from an anchored comment.
- */
-export type FreeText = {
-/**
- * Page-space placement.
- */
-bounds: Rect,
-/**
- * Current Unicode text.
- */
-text: string,
-/**
- * Current text and border style.
- */
-style: ResolvedStyle,
-/**
- * Rich text retained without claiming a rich-text editor or renderer.
- */
-rich_contents: Array<number> | null,
-/**
- * Optional open two- or three-point callout, translated with the annotation.
- */
-callout: Polyline | null,
-/**
- * Retained border effect, unsupported by the plain-text editor.
- */
-border_effect: BorderEffect | null, };
-
-/**
  * Owned FreeTextAnnotation data retained from the source PDF.
  */
 export type FreeTextAnnotation = {
@@ -759,21 +717,13 @@ default_appearance: DefaultAppearance | null,
  */
 quadding: Alignment | null,
 /**
- * Rich text contents.
+ * The content beyond plain text.
  */
-rich_contents: Array<number> | null,
+decoration: FreeTextDecoration,
 /**
  * The default style string.
  */
 default_style: Array<number> | null,
-/**
- * The open callout line, from its starting point to its attachment point.
- */
-callout_line: Polyline | null,
-/**
- * The border effect.
- */
-border_effect: BorderEffect | null,
 /**
  * The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
  */
@@ -784,6 +734,24 @@ difference_rect: Rect | null,
 intent: Array<number> | null, };
 
 /**
+ * Free-text content beyond plain text, which the plain-text editor cannot preserve.
+ */
+export type FreeTextDecoration = {
+/**
+ * Rich text retained without claiming a rich-text editor or renderer.
+ */
+rich_contents: Array<number> | null,
+/**
+ * The open two- or three-point callout, from its starting point to its attachment
+ * point.
+ */
+callout: Polyline | null,
+/**
+ * Retained border effect.
+ */
+border_effect: BorderEffect | null, };
+
+/**
  * One `/T` entry of a hide action.
  */
 export type HideTarget = { "FieldName": Array<number> } | { "Object": {
@@ -791,46 +759,6 @@ export type HideTarget = { "FieldName": Array<number> } | { "Object": {
  * The object number.
  */
 number: number, } } | "Unresolved";
-
-/**
- * Selected regions supplied by the host's text-selection system.
- */
-export type Highlight = {
-/**
- * Live style; its color fills the regions and its opacity is the annotation opacity.
- */
-style: ResolvedStyle,
-/**
- * Nonempty collection of nondegenerate selection quadrilaterals.
- */
-quads: Array<Quad>, };
-
-/**
- * Owned HighlightAnnotation data retained from the source PDF.
- */
-export type HighlightAnnotation = {
-/**
- * The quadrilaterals in perimeter order.
- */
-quad_points: Array<Quad>,
-/**
- * The annotation color.
- */
-color: Color | null, };
-
-/**
- * Completed freehand strokes; collecting pointer samples belongs to the GUI.
- */
-export type Ink = {
-/**
- * Live style; strokes use its color and [`ResolvedStyle::stroke_width`].
- */
-style: ResolvedStyle,
-/**
- * Open strokes, each containing at least two points; empty only for source ink drawn
- * from its appearance.
- */
-strokes: Array<Polyline>, };
 
 /**
  * Owned InkAnnotation data retained from the source PDF.
@@ -863,13 +791,9 @@ strokes: Array<Polyline>, };
  */
 export type LineAnnotation = {
 /**
- * The required line endpoints.
+ * The open path between the two required endpoints.
  */
-line: [number, number, number, number],
-/**
- * The line ending styles.
- */
-line_endings: [LineEndingStyle, LineEndingStyle] | null,
+path: PathGeometry,
 /**
  * The border style.
  */
@@ -901,13 +825,31 @@ intent: Array<number> | null, };
 export type LineEndingStyle = "Butt" | "Circle" | "Diamond" | "OpenArrow" | "ClosedArrow" | "None" | "Square" | "Slash" | { "Unknown": Array<number> };
 
 /**
- * Link bounds and host-owned navigation metadata; Core executes no actions.
+ * Owned LinkAnnotation data retained from the source PDF.
  */
-export type Link = {
+export type LinkAnnotation = {
 /**
- * Fallback interaction bounds.
+ * Where the link responds and what it opens.
  */
-bounds: Rect,
+interaction: LinkInteraction,
+/**
+ * The border style.
+ */
+border_style: BorderStyle | null,
+/**
+ * The border effect.
+ */
+border_effect: BorderEffect | null, };
+
+/**
+ * Owned LinkHighlightMode data retained from the source PDF.
+ */
+export type LinkHighlightMode = "Invert" | "Outline" | "Push" | "None" | "Toggle" | { "Unknown": Array<number> };
+
+/**
+ * Where a link responds to the pointer, how it shows that, and what it opens.
+ */
+export type LinkInteraction = {
 /**
  * Optional quadrilateral interaction regions in perimeter order.
  */
@@ -923,45 +865,7 @@ destination: AnnotationDestination | null,
 /**
  * Action metadata taking precedence over the destination.
  */
-action: AnnotationAction | null,
-/**
- * Current border style.
- */
-style: ResolvedStyle, };
-
-/**
- * Owned LinkAnnotation data retained from the source PDF.
- */
-export type LinkAnnotation = {
-/**
- * The link highlight mode.
- */
-highlight_mode: LinkHighlightMode | null,
-/**
- * The annotation destination.
- */
-destination: AnnotationDestination | null,
-/**
- * The annotation action.
- */
-action: AnnotationAction | null,
-/**
- * The quadrilaterals in perimeter order.
- */
-quad_points: Array<Quad> | null,
-/**
- * The border style.
- */
-border_style: BorderStyle | null,
-/**
- * The border effect.
- */
-border_effect: BorderEffect | null, };
-
-/**
- * Owned LinkHighlightMode data retained from the source PDF.
- */
-export type LinkHighlightMode = "Invert" | "Outline" | "Push" | "None" | "Toggle" | { "Unknown": Array<number> };
+action: AnnotationAction | null, };
 
 /**
  * A visible choice list with fixed options and selection cardinality.
@@ -982,22 +886,9 @@ selection: ListSelection, };
 export type ListSelection = { "mode": "single", "selected": OptionId | null } | { "mode": "multiple", "selected": Array<OptionId> };
 
 /**
- * Underline, squiggly, or strikeout regions, in Core perimeter order.
- */
-export type Markup = {
-/**
- * Nonempty convex regions, retaining individual quad boundaries.
- */
-quads: Array<Quad>,
-/**
- * Current stroke/fill style.
- */
-style: ResolvedStyle, };
-
-/**
  * Native PDF annotation subtype data.
  */
-export type NativeAnnotation = { "Text": TextAnnotation } | { "Link": LinkAnnotation } | { "FreeText": FreeTextAnnotation } | { "Line": LineAnnotation } | { "Square": SquareAnnotation } | { "Circle": CircleAnnotation } | { "Polygon": PolygonAnnotation } | { "PolyLine": PolyLineAnnotation } | { "Highlight": HighlightAnnotation } | { "Underline": UnderlineAnnotation } | { "Squiggly": SquigglyAnnotation } | { "StrikeOut": StrikeOutAnnotation } | { "Stamp": StampAnnotation } | { "Caret": CaretAnnotation } | { "Ink": InkAnnotation } | { "Popup": PopupAnnotation } | { "Widget": WidgetAnnotation } | { "Unknown": {
+export type NativeAnnotation = { "Text": TextAnnotation } | { "Link": LinkAnnotation } | { "FreeText": FreeTextAnnotation } | { "Line": LineAnnotation } | { "Square": SquareCircleAnnotation } | { "Circle": SquareCircleAnnotation } | { "Polygon": PolyPathAnnotation } | { "PolyLine": PolyPathAnnotation } | { "Highlight": TextMarkupAnnotation } | { "Underline": TextMarkupAnnotation } | { "Squiggly": TextMarkupAnnotation } | { "StrikeOut": TextMarkupAnnotation } | { "Stamp": StampAnnotation } | { "Caret": CaretAnnotation } | { "Ink": InkAnnotation } | { "Popup": PopupAnnotation } | { "Widget": WidgetAnnotation } | { "Unknown": {
 /**
  * Unrecognized PDF subtype bytes.
  */
@@ -1018,7 +909,7 @@ page: PageIndex,
 /**
  * Geometry, content, and styling to validate before insertion.
  */
-content: AnnotationKind, };
+content: AnnotationContent, };
 
 /**
  * Field creation data without the identity that Core will allocate.
@@ -1133,9 +1024,9 @@ delta: Point, } | { "operation": "replace_content",
  */
 id: AnnotationId,
 /**
- * Replacement payload, which must have the same variant as before.
+ * Replacement content, whose payload must have the same variant as before.
  */
-content: AnnotationKind, } | { "operation": "delete",
+content: AnnotationContent, } | { "operation": "delete",
 /**
  * Existing annotation to remove.
  */
@@ -1259,13 +1150,9 @@ export type OptionalContentPolicy = "AnyOn" | "AllOn" | "AnyOff" | "AllOff";
 export type PageIndex = number;
 
 /**
- * Straight line, open polyline, or closed polygon geometry.
+ * The vertices and endpoint decorations of a line, polyline, or polygon.
  */
-export type PathAnnotation = {
-/**
- * Annotation rectangle; translations move it together with all vertices.
- */
-bounds: Rect,
+export type PathGeometry = {
 /**
  * Ordered vertices; `closed` is true only for polygons and never duplicates a vertex.
  */
@@ -1273,11 +1160,7 @@ vertices: Polyline,
 /**
  * Optional endpoint decorations, preserving unknown names.
  */
-endings: [LineEndingStyle, LineEndingStyle] | null,
-/**
- * Current stroke/fill style.
- */
-style: ResolvedStyle, };
+endings: [LineEndingStyle, LineEndingStyle] | null, };
 
 /**
  * A 2D point.
@@ -1293,42 +1176,13 @@ x: number,
 y: number, };
 
 /**
- * Owned PolyLineAnnotation data retained from the source PDF.
+ * Owned polygon or polyline data retained from the source PDF.
  */
-export type PolyLineAnnotation = {
+export type PolyPathAnnotation = {
 /**
- * The required polyline vertices.
+ * The required path; closed for a polygon, open for a polyline.
  */
-vertices: Polyline,
-/**
- * The line ending styles.
- */
-line_endings: [LineEndingStyle, LineEndingStyle] | null,
-/**
- * The interior color.
- */
-interior_color: Color | null,
-/**
- * The border style.
- */
-border_style: BorderStyle | null,
-/**
- * The intent.
- */
-intent: Array<number> | null, };
-
-/**
- * Owned PolygonAnnotation data retained from the source PDF.
- */
-export type PolygonAnnotation = {
-/**
- * The required polygon vertices.
- */
-vertices: Polyline,
-/**
- * The line ending styles.
- */
-line_endings: [LineEndingStyle, LineEndingStyle] | null,
+path: PathGeometry,
 /**
  * The interior color.
  */
@@ -1356,27 +1210,6 @@ points: Array<Point>,
  * Whether the last vertex connects to the first.
  */
 closed: boolean, };
-
-/**
- * Popup attached to an optional Core annotation on the same page.
- */
-export type Popup = {
-/**
- * Popup placement.
- */
-bounds: Rect,
-/**
- * Live parent identity, distinct from retained PDF object references.
- */
-parent: AnnotationId | null,
-/**
- * Initial visibility requested from the host.
- */
-open: boolean,
-/**
- * Popup text.
- */
-text: string, };
 
 /**
  * Owned PopupAnnotation data retained from the source PDF.
@@ -1611,9 +1444,9 @@ optional_content?: OptionalContentMembership,
 kind: NativeAnnotation, };
 
 /**
- * Owned SquareAnnotation data retained from the source PDF.
+ * Owned square or circle data retained from the source PDF.
  */
-export type SquareAnnotation = {
+export type SquareCircleAnnotation = {
 /**
  * The border style.
  */
@@ -1632,36 +1465,6 @@ border_effect: BorderEffect | null,
 difference_rect: Rect | null, };
 
 /**
- * Owned SquigglyAnnotation data retained from the source PDF.
- */
-export type SquigglyAnnotation = {
-/**
- * The quadrilaterals in perimeter order.
- */
-quad_points: Array<Quad>,
-/**
- * The annotation color.
- */
-color: Color | null, };
-
-/**
- * Stamp identity. Custom names remain data without claiming artwork support.
- */
-export type Stamp = {
-/**
- * Page-space stamp rectangle.
- */
-bounds: Rect,
-/**
- * Original stamp name bytes.
- */
-name: Array<number>,
-/**
- * Current style.
- */
-style: ResolvedStyle, };
-
-/**
  * Owned StampAnnotation data retained from the source PDF.
  */
 export type StampAnnotation = {
@@ -1669,19 +1472,6 @@ export type StampAnnotation = {
  * The stamp name.
  */
 name: Array<number> | null, };
-
-/**
- * Owned StrikeOutAnnotation data retained from the source PDF.
- */
-export type StrikeOutAnnotation = {
-/**
- * The quadrilaterals in perimeter order.
- */
-quad_points: Array<Quad>,
-/**
- * The annotation color.
- */
-color: Color | null, };
 
 /**
  * Owned TextAnnotation data retained from the source PDF.
@@ -1726,62 +1516,23 @@ max_length: number | null,
 value: string, };
 
 /**
+ * Owned highlight, underline, squiggly, or strikeout data retained from the source PDF.
+ */
+export type TextMarkupAnnotation = {
+/**
+ * The quadrilaterals in perimeter order.
+ */
+quad_points: Array<Quad>, };
+
+/**
  * Native text control behavior; password masking does not encrypt stored text.
  */
 export type TextMode = "single_line" | "multiline" | "password";
 
 /**
- * Text attached to an anchor; the host chooses the note widget and appearance.
- */
-export type TextNote = {
-/**
- * Live note icon, open/state/intent, and extension metadata, when supplied.
- */
-properties: TextAnnotation | null,
-/**
- * Live style; its color suggests the note marker color and its opacity is the
- * annotation opacity.
- */
-style: ResolvedStyle,
-/**
- * Position of the note anchor on its page.
- */
-anchor: Point,
-/**
- * Unicode note content; empty notes are allowed.
- */
-text: string, };
-
-/**
  * An affine transformation matrix.
  */
 export type Transform = { sx: number, kx: number, ky: number, sy: number, tx: number, ty: number, };
-
-/**
- * Owned UnderlineAnnotation data retained from the source PDF.
- */
-export type UnderlineAnnotation = {
-/**
- * The quadrilaterals in perimeter order.
- */
-quad_points: Array<Quad>,
-/**
- * The annotation color.
- */
-color: Color | null, };
-
-/**
- * Unknown subtype retained explicitly rather than approximated by another kind.
- */
-export type UnknownAnnotation = {
-/**
- * Original subtype name bytes.
- */
-subtype: Array<number>,
-/**
- * Optional usable page-space bounds.
- */
-bounds: Rect | null, };
 
 /**
  * A field whose value can be retained but has no supported Core value editor.
@@ -1942,24 +1693,6 @@ background: string,
  * Border shorthand for kinds without vector shapes; empty for none.
  */
 border: string, };
-
-/**
- * Annotation geometry and reference to shared field data, without a local value.
- */
-export type Widget = {
-/**
- * Optional precise current control style, independent of historical PDF metadata.
- */
-style: ResolvedStyle | null,
-/**
- * Placement on the containing annotation's page.
- * Bounds, including their maximum corner, must remain finite after edits.
- */
-bounds: Rect,
-/**
- * Immutable binding; delete and create an annotation to change its field/option.
- */
-binding: WidgetBinding, };
 
 /**
  * Actions a widget's `/AA` dictionary runs on pointer and focus triggers.

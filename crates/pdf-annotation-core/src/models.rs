@@ -2,14 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::SourceAnnotation;
+use crate::fields::Field;
 use crate::kind::AnnotationKind;
 use crate::style::ResolvedStyle;
-use crate::{AnnotationLayerResult, fields::Field};
-use pdf_graphics::polyline::Polyline;
+use pdf_graphics::rect::Rect;
 
-/// Current sidecar schema; version nine stores source `/DA` and `/Q` decoded.
-pub const SCHEMA_VERSION: u32 = 9;
+/// Current sidecar schema; version ten stores bounds, style and text once per
+/// annotation, beside its payload, and records whether an edit changed them.
+pub const SCHEMA_VERSION: u32 = 10;
 
 /// Host-supplied identity associating a sidecar with one PDF document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,7 +18,7 @@ pub const SCHEMA_VERSION: u32 = 9;
 pub struct DocumentId(pub String);
 
 /// Engine-allocated identity, unique within a document and never reused there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct AnnotationId(pub u32);
@@ -41,45 +41,22 @@ pub type Point = pdf_graphics::point::Point<f32>;
 /// Convex highlight region with four distinct corners in perimeter order.
 pub type Quad = pdf_graphics::quad::Quad<f32>;
 
-/// Selected regions supplied by the host's text-selection system.
+/// Placement, style, text and payload of one annotation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct Highlight {
-    /// Live style; its color fills the regions and its opacity is the annotation opacity.
+pub struct AnnotationContent {
+    /// Page-space rectangle of the annotation; `None` for payloads whose own geometry
+    /// places them. Translations move it together with that geometry.
+    pub bounds: Option<Rect>,
+    /// Live presentation style; its opacity is the annotation opacity.
     pub style: ResolvedStyle,
-    /// Nonempty collection of nondegenerate selection quadrilaterals.
-    pub quads: Vec<Quad>,
-}
-
-/// Text attached to an anchor; the host chooses the note widget and appearance.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct TextNote {
-    /// Live note icon, open/state/intent, and extension metadata, when supplied.
-    #[serde(default)]
-    pub properties: Option<Box<crate::pdf_data::TextAnnotation>>,
-    /// Live style; its color suggests the note marker color and its opacity is the
-    /// annotation opacity.
-    pub style: ResolvedStyle,
-    /// Position of the note anchor on its page.
-    pub anchor: Point,
-    /// Unicode note content; empty notes are allowed.
+    /// Live Unicode text; may be empty.
     pub text: String,
+    /// What distinguishes this kind of annotation from the others.
+    pub payload: AnnotationKind,
 }
 
-/// Completed freehand strokes; collecting pointer samples belongs to the GUI.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
-pub struct Ink {
-    /// Live style; strokes use its color and [`ResolvedStyle::stroke_width`].
-    pub style: ResolvedStyle,
-    /// Open strokes, each containing at least two points; empty only for source ink drawn
-    /// from its appearance.
-    pub strokes: Vec<Polyline>,
-}
 /// Creation input without an identity, which only Core allocates.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -91,7 +68,7 @@ pub struct NewAnnotation {
     /// Page receiving the annotation.
     pub page: PageIndex,
     /// Geometry, content, and styling to validate before insertion.
-    pub content: AnnotationKind,
+    pub content: AnnotationContent,
 }
 
 /// Owned annotation record used in snapshots and borrowed GUI views.
@@ -106,8 +83,10 @@ pub struct Annotation {
     pub id: AnnotationId,
     /// Page containing all of this annotation's geometry.
     pub page: PageIndex,
-    /// Typed annotation payload.
-    pub content: AnnotationKind,
+    /// Placement, style, text and typed payload.
+    pub content: AnnotationContent,
+    /// Whether an edit has changed `content` since the annotation was created.
+    pub content_edited: bool,
 }
 
 /// Host knowledge used to validate sidecar association and page references.
@@ -143,6 +122,12 @@ pub struct DocumentData {
 }
 
 impl Annotation {
+    /// Replaces the content, recording whether that changes it.
+    pub(crate) fn set_content(&mut self, content: AnnotationContent) {
+        self.content_edited |= self.content != content;
+        self.content = content;
+    }
+
     /// Retained PDF record this annotation was adopted from; absent for host-created ones.
     pub fn source(&self) -> Option<&crate::pdf_data::SourceAnnotation> {
         self.metadata.source.as_deref()
@@ -151,7 +136,7 @@ impl Annotation {
     /// Whether this widget may edit `field`'s value: the field is not read-only and
     /// live flags permit content edits. False for non-widget payloads.
     pub fn can_edit_field(&self, field: &Field) -> bool {
-        matches!(self.content, AnnotationKind::Widget(_))
+        matches!(self.content.payload, AnnotationKind::Widget(_))
             && !field.definition.read_only
             && self.metadata.can_edit_contents()
     }
@@ -159,7 +144,7 @@ impl Annotation {
     /// Current host-owned action: a link's own navigation, else the metadata action.
     /// Returning it never executes it.
     pub fn action(&self) -> Option<crate::pdf_data::AnnotationAction> {
-        match &self.content {
+        match &self.content.payload {
             AnnotationKind::Link(link) => link.resolved_action(),
             _ => self.metadata.action.as_deref().cloned(),
         }
@@ -169,59 +154,27 @@ impl Annotation {
     /// Core's existing highlight translation capability is preserved. Form widgets stay
     /// fixed while filling, as in other viewers; Core can still move them programmatically.
     pub fn can_translate(&self) -> bool {
-        self.metadata.can_translate()
-            && !matches!(
-                self.content,
-                AnnotationKind::Link(_)
-                    | AnnotationKind::Widget(_)
-                    | AnnotationKind::Popup(_)
-                    | AnnotationKind::Caret(_)
-                    | AnnotationKind::Unknown(_)
-                    | AnnotationKind::Underline(_)
-                    | AnnotationKind::Squiggly(_)
-                    | AnnotationKind::StrikeOut(_)
-            )
-            && !self.is_drawn_from_appearance()
+        if !self.metadata.can_translate() || self.is_drawn_from_appearance() {
+            return false;
+        }
+        self.content.payload.is_draggable()
     }
 
     /// Whether plain FreeText content can be edited without changing style or geometry.
     /// Checks live visibility/read-only/locked-contents flags.
     pub fn can_edit_free_text(&self) -> bool {
-        self.metadata.can_edit_contents()
-            && matches!(&self.content, AnnotationKind::FreeText(value) if value.is_plain())
-    }
-
-    /// Live payload text, else the retained source contents.
-    pub(crate) fn text(&self) -> AnnotationLayerResult<String> {
-        match self.content.text() {
-            Some(text) => Ok(text.to_owned()),
-            None => self.source_text(),
-        }
-    }
-
-    /// Decoded source `/Contents` for kinds whose Core payload carries no text.
-    pub(crate) fn source_text(&self) -> AnnotationLayerResult<String> {
-        self.source_or_default(SourceAnnotation::contents)
+        let AnnotationKind::FreeText(decoration) = &self.content.payload else {
+            return false;
+        };
+        decoration.is_plain() && self.metadata.can_edit_contents()
     }
 
     /// Whether the host may edit the content: plain free text, or a widget's field value.
     pub(crate) fn editable(&self, field: Option<&Field>) -> bool {
-        match (&self.content, field) {
+        match (&self.content.payload, field) {
             (AnnotationKind::FreeText(_), _) => self.can_edit_free_text(),
             (AnnotationKind::Widget(_), Some(field)) => self.can_edit_field(field),
             _ => false,
         }
-    }
-
-    /// Style resolved from the retained source; default for host-created annotations.
-    fn source_style(&self) -> AnnotationLayerResult<ResolvedStyle> {
-        self.source_or_default(ResolvedStyle::from_source)
-    }
-
-    /// Live payload style, else the style resolved from the retained source.
-    pub(crate) fn style(&self) -> AnnotationLayerResult<ResolvedStyle> {
-        self.content
-            .live_style()
-            .map_or_else(|| self.source_style(), Ok)
     }
 }

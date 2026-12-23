@@ -89,7 +89,7 @@ impl Annotation {
             .as_ref()?
             .font
             .clone()?;
-        let style = self.style().ok()?;
+        let style = &self.content.style;
         Some(VariableText {
             value,
             font,

@@ -6,11 +6,10 @@ use crate::{
     engine::DocumentView,
     entry::AnnotationEntry,
     events::{Change, Event},
-    import::{self, ImportedDocument, LayoutHint},
+    import::{self, ImportedDocument},
     layer_error::{AnnotationLayerError, AnnotationLayerResult},
     metadata::AnnotationFlags,
     models::{Annotation, AnnotationId, Point, Revision},
-    page_popups::PagePopups,
     pdf_data::{AnnotationAction, HideTarget, SourceAnnotation},
     projection,
     requests::{ActionReceipt, AnnotationCommandRequest, AnnotationReceipt, AnnotationTarget},
@@ -19,7 +18,7 @@ use pdf_graphics::{rect::Rect, viewport::PageViewport};
 use pdf_object_reader::diagnostic::PdfReadDiagnostic;
 use pdf_optional_content::{OcgState, OptionalContentProperties, OptionalContentState};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 
@@ -223,12 +222,8 @@ impl AnnotationOverlay {
             }
         }
         let deleted_page = self.page_of_deleted(&command.command.operation);
-        let replaced = replaced_annotation(&command.command.operation);
         let event = self.document.engine.dispatch(command.command)?;
         let pages = self.record_change(&event, deleted_page);
-        if let Some(id) = replaced {
-            self.forget_source_rect(id);
-        }
         self.invalidate(&pages, event.revision);
         Ok(AnnotationReceipt {
             event,
@@ -397,10 +392,16 @@ impl AnnotationOverlay {
     ) -> AnnotationLayerResult<PreparedAnnotations> {
         let view = self.page_view(page)?;
         let annotations = self.page_annotations(&view, page);
-        let popups = PagePopups::new(&annotations)?;
+        let popup_parents: HashSet<AnnotationId> = annotations
+            .iter()
+            .filter_map(|annotation| annotation.content.payload.popup_parent())
+            .collect();
         let entries = annotations
             .iter()
-            .map(|annotation| self.project_entry(&view, annotation, viewport, &popups))
+            .map(|annotation| {
+                let has_popup = popup_parents.contains(&annotation.id);
+                self.project_entry(&view, annotation, viewport, has_popup)
+            })
             .collect::<AnnotationLayerResult<Arc<[_]>>>()?;
         Ok(PreparedAnnotations {
             page,
@@ -421,30 +422,30 @@ impl AnnotationOverlay {
         annotations.sort_by_key(|annotation| {
             let order = self
                 .document
-                .hints
+                .order
                 .get(&annotation.id.0)
-                .map_or(usize::MAX, |hint| hint.order);
+                .copied()
+                .unwrap_or(usize::MAX);
             (order, annotation.id.0)
         });
         annotations
     }
 
-    /// Projects one annotation with its layout hint and edit revision.
+    /// Projects one annotation with its edit revision.
     fn project_entry(
         &self,
         view: &DocumentView<'_>,
         annotation: &Annotation,
         viewport: &PageViewport,
-        popups: &PagePopups,
+        has_popup: bool,
     ) -> AnnotationLayerResult<AnnotationEntry> {
         projection::project(
             annotation,
             view,
             &self.optional_content,
-            self.document.hints.get(&annotation.id.0),
             viewport,
             self.modified_revision(annotation.id),
-            popups,
+            has_popup,
         )
     }
 
@@ -484,13 +485,9 @@ impl AnnotationOverlay {
         page_bounds: Option<Rect>,
     ) -> AnnotationLayerResult<Point> {
         let page = page_bounds.ok_or(AnnotationLayerError::InvalidInput("drag page bounds"))?;
-        let layout = self
-            .document
-            .hints
-            .get(&annotation.id.0)
-            .and_then(LayoutHint::source_layout);
-        let bounds = annotation.content.bounds(layout.as_ref())?;
-        bounds
+        annotation
+            .content
+            .bounds()?
             .clamp_translation(delta, &page)
             .ok_or(AnnotationLayerError::InvalidInput("drag translation"))
     }
@@ -531,7 +528,7 @@ impl AnnotationOverlay {
             }
             Change::Deleted(id) => {
                 pages.extend(deleted_page);
-                self.document.hints.remove(&id.0);
+                self.document.order.remove(&id.0);
                 self.modified.remove(&id.0);
             }
             Change::FieldUpdated { widgets: ids, .. }
@@ -544,13 +541,6 @@ impl AnnotationOverlay {
             _ => {}
         }
         pages
-    }
-
-    /// Replaced payloads carry their own geometry; the source rectangle no longer applies.
-    fn forget_source_rect(&mut self, id: AnnotationId) {
-        if let Some(hint) = self.document.hints.get_mut(&id.0) {
-            hint.layout = None;
-        }
     }
 
     /// Drops the touched snapshots and marks the rest valid at `revision`.
@@ -571,7 +561,7 @@ impl AnnotationOverlay {
 /// `TargetMismatch` when the operation names another annotation or field, or the
 /// annotation's flags and kind prohibit that edit.
 fn authorize(annotation: &Annotation, operation: &Operation) -> AnnotationLayerResult<()> {
-    let bound_field = annotation.content.bound_field();
+    let bound_field = annotation.content.payload.bound_field();
     let permitted = match operation {
         Operation::Translate { id, .. } => *id == annotation.id && annotation.can_translate(),
         Operation::SetFreeTextText { id, .. } => {
@@ -591,12 +581,4 @@ fn authorize(annotation: &Annotation, operation: &Operation) -> AnnotationLayerR
     permitted
         .then_some(())
         .ok_or(AnnotationLayerError::TargetMismatch)
-}
-
-/// Annotation whose payload `operation` replaces wholesale.
-fn replaced_annotation(operation: &Operation) -> Option<AnnotationId> {
-    match operation {
-        Operation::ReplaceContent { id, .. } => Some(*id),
-        _ => None,
-    }
 }
