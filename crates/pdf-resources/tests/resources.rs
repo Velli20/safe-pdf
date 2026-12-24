@@ -13,7 +13,7 @@ use pdf_resources::{
     resource::Resource,
     resources::Resources,
 };
-use pdf_shading::model::Shading;
+use pdf_shading::{gradient_geometry::GradientGeometry, model::Shading};
 
 fn object_id(number: u32) -> ObjectId {
     ObjectId {
@@ -467,7 +467,10 @@ fn inline_shading_resource_without_object_number_parses() {
     assert!(
         matches!(
             resources.shading("Inline").as_deref(),
-            Some(Shading::Axial { .. })
+            Some(Shading::Gradient {
+                geometry: GradientGeometry::Axial { .. },
+                ..
+            })
         ),
         "expected the inline shading dictionary to parse as an axial shading"
     );

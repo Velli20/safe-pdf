@@ -5,7 +5,8 @@ use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 use crate::{
     color_stops::MeshColorRamp, error::PdfShadingError, function_shading::FunctionShading,
-    gradient_shading::GradientShading, shading_attributes::ShadingAttributes,
+    gradient_geometry::GradientGeometry, gradient_shading::GradientShading,
+    shading_attributes::ShadingAttributes,
 };
 
 /// The `/ShadingType` discriminator used by PDF shading dictionaries.
@@ -64,18 +65,11 @@ impl FromPdfObject for ShadingType {
 pub enum Shading {
     /// Type 1 function-based shading.
     FunctionBased(FunctionShading),
-    /// Type 2 axial shading.
-    Axial {
-        /// Gradient axis coordinates `[x0, y0, x1, y1]`.
-        coords: [f32; 4],
-        /// The color ramp along the axis.
-        gradient: GradientShading,
-    },
-    /// Type 3 radial shading.
-    Radial {
-        /// Gradient circle coordinates `[x0, y0, r0, x1, y1, r1]`.
-        coords: [f32; 6],
-        /// The color ramp between the circles.
+    /// Type 2 axial or Type 3 radial shading.
+    Gradient {
+        /// The line or circles the gradient runs along.
+        geometry: GradientGeometry,
+        /// The color ramp along the geometry.
         gradient: GradientShading,
     },
     /// Type 4 free-form or Type 5 lattice-form Gouraud-shaded triangle mesh.
@@ -167,11 +161,7 @@ impl Shading {
     pub fn attributes(&self) -> &ShadingAttributes {
         match self {
             Self::FunctionBased(FunctionShading { attributes, .. })
-            | Self::Axial {
-                gradient: GradientShading { attributes, .. },
-                ..
-            }
-            | Self::Radial {
+            | Self::Gradient {
                 gradient: GradientShading { attributes, .. },
                 ..
             }

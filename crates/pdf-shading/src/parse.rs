@@ -6,10 +6,12 @@
 //! they share are read in `shading_attributes`. This module only dispatches by shading
 //! type.
 
+use pdf_graphics::point::Point;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 use crate::{
     free_form_mesh::FreeFormTriangles,
+    gradient_geometry::GradientGeometry,
     lattice_mesh::LatticeTriangles,
     mesh_config::MeshConfig,
     model::{Shading, ShadingType},
@@ -23,16 +25,25 @@ impl FromPdfObject for Shading {
         let shading = match context.entries()?.required::<ShadingType>(b"ShadingType")? {
             ShadingType::FunctionBased => Shading::FunctionBased(context.decode()?),
             ShadingType::Axial => {
-                let coords = context.entries()?.required(b"Coords")?;
-                Shading::Axial {
-                    coords,
+                let [x0, y0, x1, y1] = context.entries()?.required(b"Coords")?;
+                Shading::Gradient {
+                    geometry: GradientGeometry::Axial {
+                        start: Point::new(x0, y0),
+                        end: Point::new(x1, y1),
+                    },
                     gradient: context.decode()?,
                 }
             }
             ShadingType::Radial => {
-                let coords = context.entries()?.required(b"Coords")?;
-                Shading::Radial {
-                    coords,
+                let [x0, y0, start_radius, x1, y1, end_radius] =
+                    context.entries()?.required(b"Coords")?;
+                Shading::Gradient {
+                    geometry: GradientGeometry::Radial {
+                        start: Point::new(x0, y0),
+                        start_radius,
+                        end: Point::new(x1, y1),
+                        end_radius,
+                    },
                     gradient: context.decode()?,
                 }
             }

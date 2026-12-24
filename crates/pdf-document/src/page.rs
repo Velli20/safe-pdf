@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use pdf_annotation_core::{PageAnnotations, SourceAnnotation};
 use pdf_graphics::{
+    QuarterTurn,
     rect::Rect,
     size::Size,
     viewport::{PageViewport, ViewportError},
@@ -32,8 +33,8 @@ pub struct PdfPage {
     pub media_box: Option<Rect>,
     /// Inherited visible page bounds.
     pub crop_box: Option<Rect>,
-    /// Inherited clockwise page rotation in degrees.
-    pub rotation: Option<i32>,
+    /// Inherited page rotation.
+    pub rotation: Option<QuarterTurn>,
     /// `/Resources` attribute which defines the resources used by the page.
     pub resources: Option<Arc<Resources>>,
 }
@@ -42,7 +43,7 @@ impl PdfPage {
     pub const KEY: &'static [u8] = b"Page";
 
     /// US Letter bounds in points, used when a page has no usable box.
-    const LETTER: Rect = Rect::new(612.0, 792.0);
+    const LETTER: Rect = Rect::new(Size::LETTER.width, Size::LETTER.height);
 
     /// Returns the page's displayed width and height in PDF points.
     ///
@@ -71,7 +72,7 @@ impl PdfPage {
         PageViewport::new(bounds, rotation, device_size)
     }
 
-    /// Resolves the page box and normalized `/Rotate` shared by rendering and layout.
+    /// Resolves the page box and `/Rotate` shared by rendering and layout.
     ///
     /// The box is chosen in priority order: `bounds_override`, then the page box
     /// resolved by [`Self::page_box`], and finally US Letter.
@@ -83,10 +84,9 @@ impl PdfPage {
     ///
     /// # Returns
     ///
-    /// The selected bounds and the page rotation in degrees, normalized into
-    /// `0..360` (an absent `/Rotate` is `0`). Returns `None` if `bounds_override`
+    /// The selected bounds and the page rotation, upright without a `/Rotate`. Returns `None` if `bounds_override`
     /// does not have finite edges and positive dimensions.
-    pub fn page_bounds(&self, bounds_override: Option<&Rect>) -> Option<(Rect, i32)> {
+    pub fn page_bounds(&self, bounds_override: Option<&Rect>) -> Option<(Rect, QuarterTurn)> {
         let bounds = bounds_override
             .copied()
             .or_else(|| self.page_box())
@@ -94,7 +94,7 @@ impl PdfPage {
         if !bounds.is_valid() {
             return None;
         }
-        Some((bounds, self.rotation.unwrap_or_default().rem_euclid(360)))
+        Some((bounds, self.rotation.unwrap_or_default()))
     }
 
     /// Resolves the page's own visible box with normalized edges.
@@ -119,7 +119,7 @@ impl FromPdfObject for PdfPage {
         let contents = context.optional::<PageContents>(b"Contents")?;
         let media_box = context.lenient(b"MediaBox");
         let crop_box = context.lenient(b"CropBox");
-        let rotation = context.optional::<i32>(b"Rotate")?;
+        let rotation = context.optional(b"Rotate")?;
         let resources = context
             .optional::<ObjectHandle<Resources>>(b"Resources")?
             .map(|handle| handle.get())
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(inverted.page_size(), letter);
         assert_eq!(
             inverted.page_bounds(None),
-            Some((Rect::new(612.0, 792.0), 0))
+            Some((Rect::new(612.0, 792.0), QuarterTurn::None))
         );
 
         let empty = page(Some([0.0; 4]), Some([0.0; 4]));

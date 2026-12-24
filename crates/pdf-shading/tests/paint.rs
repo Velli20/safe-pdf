@@ -141,7 +141,8 @@ fn fully_degenerate_free_form_mesh_builds_transparent_paint() {
 #[test]
 fn gradient_preparation_normalizes_colors() {
     let paint = ShadingPaint::linear_gradient(
-        [0.0, 0.0, 10.0, 0.0],
+        Point::new(0.0, 0.0),
+        Point::new(10.0, 0.0),
         &ColorStops {
             positions: [0.0, 1.0].into(),
             colors: [
@@ -166,7 +167,8 @@ fn gradient_preparation_normalizes_colors() {
 #[test]
 fn gradient_preparation_rejects_singular_transform() {
     let result = ShadingPaint::linear_gradient(
-        [0.0, 0.0, 10.0, 0.0],
+        Point::new(0.0, 0.0),
+        Point::new(10.0, 0.0),
         &ColorStops {
             positions: [0.0, 1.0].into(),
             colors: [

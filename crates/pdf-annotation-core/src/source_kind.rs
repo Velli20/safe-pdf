@@ -104,7 +104,9 @@ mod tests {
         AnnotationOverlay,
         pdf_data::{InkAnnotation, InkList, NativeAnnotation, SourceAnnotation},
     };
-    use pdf_graphics::{AlphaConstant, rect::Rect, size::Size, viewport::PageViewport};
+    use pdf_graphics::{
+        AlphaConstant, QuarterTurn, rect::Rect, size::Size, viewport::PageViewport,
+    };
 
     #[test]
     fn ink_without_strokes_or_rect_is_not_adopted() {
@@ -137,7 +139,7 @@ mod tests {
             right: 612.0,
             bottom: 792.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(612.0, 792.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 792.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         assert!(prepared.entries().is_empty());
     }

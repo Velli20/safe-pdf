@@ -324,7 +324,10 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
         matrix: Transform::default(),
         resources: None,
         content_stream: content_stream(b"q Q"),
-        group: Some(TransparencyGroup { isolated: false }),
+        group: Some(TransparencyGroup {
+            isolated: false,
+            knockout: false,
+        }),
     };
     let graphics_state = ObjectHandle::from(ExternalGraphicsState {
         soft_mask: Some(SoftMaskSelection::Mask(ObjectHandle::from(SoftMask {

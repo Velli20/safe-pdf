@@ -77,7 +77,7 @@ mod tests {
     use crate::{
         AnnotationOverlay, PresentationState, kind::AnnotationKind, pdf_data::SourceAnnotation,
     };
-    use pdf_graphics::{rect::Rect, size::Size, viewport::PageViewport};
+    use pdf_graphics::{QuarterTurn, rect::Rect, size::Size, viewport::PageViewport};
     use pdf_object_reader::{
         Dictionary, EmptySource, ObjectReader, StreamObject, object_id::ObjectId,
         object_variant::ObjectVariant, pdf_array::PdfArray, pdf_string::PdfString,
@@ -157,7 +157,7 @@ mod tests {
             right: 595.0,
             bottom: 842.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(595.0, 842.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(595.0, 842.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         let popups = prepared
             .entries()

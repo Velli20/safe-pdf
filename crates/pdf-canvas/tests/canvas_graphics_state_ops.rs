@@ -130,7 +130,10 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
         matrix: Transform::default(),
         resources: None,
         content_stream: content_stream(b"0 0 10 10 re f"),
-        group: Some(TransparencyGroup { isolated: false }),
+        group: Some(TransparencyGroup {
+            isolated: false,
+            knockout: false,
+        }),
     };
     let group = FormXObject {
         bbox: None,
@@ -142,7 +145,10 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
             }),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f 5 5 5 5 re f"),
-        group: Some(TransparencyGroup { isolated: false }),
+        group: Some(TransparencyGroup {
+            isolated: false,
+            knockout: false,
+        }),
     };
     let mut resources = graphics_state_resource(ExternalGraphicsState {
         soft_mask: Some(SoftMaskSelection::Mask(
@@ -182,7 +188,10 @@ fn luminosity_soft_mask_backdrop_covers_the_area_outside_the_group() {
         matrix: Transform::default(),
         resources: None,
         content_stream: content_stream(b"0 g 0 0 10 10 re f"),
-        group: Some(TransparencyGroup { isolated: false }),
+        group: Some(TransparencyGroup {
+            isolated: false,
+            knockout: false,
+        }),
     };
     let resources = Arc::new(graphics_state_resource(ExternalGraphicsState {
         soft_mask: Some(SoftMaskSelection::Mask(
@@ -224,7 +233,10 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
             }),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
-        group: Some(TransparencyGroup { isolated: false }),
+        group: Some(TransparencyGroup {
+            isolated: false,
+            knockout: false,
+        }),
     };
     let mut resources = graphics_state_resource(ExternalGraphicsState {
         non_stroking_alpha: Some(AlphaConstant::new(0.5)),
@@ -259,7 +271,10 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
             }),
         )),
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
-        group: Some(TransparencyGroup { isolated: true }),
+        group: Some(TransparencyGroup {
+            isolated: true,
+            knockout: false,
+        }),
     };
     let mut resources = graphics_state_resource(ExternalGraphicsState::default());
     resources.xobjects = HashMap::from([(

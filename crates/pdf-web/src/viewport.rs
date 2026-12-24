@@ -5,7 +5,7 @@ use num_traits::ToPrimitive;
 use pdf_canvas::{CanvasViewport, PageViewport, ViewportError};
 use pdf_document::page::PdfPage;
 use pdf_graphics::{
-    invertible_transform::InvertibleTransform, point::Point, rect::Rect, size::Size,
+    QuarterTurn, invertible_transform::InvertibleTransform, point::Point, rect::Rect, size::Size,
     transform::Transform,
 };
 
@@ -59,9 +59,10 @@ impl WebViewport {
         }
         let size = page.page_size().ok_or(ViewportError::Bounds)?;
         let rotation = i32::try_from(display_rotation % 360)
-            .map_err(|_| Error::InvalidInput("display rotation"))?;
-        let turn = Transform::from_quarter_turn(rotation, size.quarter_turned(rotation))
+            .ok()
+            .and_then(QuarterTurn::from_degrees)
             .ok_or(Error::InvalidInput("display rotation"))?;
+        let turn = Transform::from_quarter_turn(rotation, size.quarter_turned(rotation));
         let device_to_css = Transform::from_scale(zoom, zoom).post_concatenated(&turn);
         let backing_size = Size::new(size.width * zoom * dpr, size.height * zoom * dpr)
             .to_pixels()
@@ -90,7 +91,7 @@ impl WebViewport {
             .to_pixels()
             .ok_or(Error::InvalidInput("artwork bounds"))?;
         Self::new(
-            PageViewport::new(rect, 0, local)?,
+            PageViewport::new(rect, QuarterTurn::None, local)?,
             backing_size,
             Transform::identity(),
             self.revision,

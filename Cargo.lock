@@ -2502,6 +2502,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "pdf-annotation-core",
+ "pdf-cmap",
  "pdf-content-stream-operators",
  "pdf-document",
  "pdf-encryption",
@@ -2509,6 +2510,8 @@ dependencies = [
  "pdf-font",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-resources",
+ "pdf-shading",
  "thiserror 2.0.12",
 ]
 

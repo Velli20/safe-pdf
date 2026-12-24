@@ -2,6 +2,7 @@
 
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_resources::form::TransparencyGroup;
 
 use crate::{
     content_builder::ContentBuilder,
@@ -11,28 +12,14 @@ use crate::{
     resource_builder::{Resource, ResourceBuilder, ResourceCategory},
 };
 
-/// Whether a form is composited as a unit.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FormGroup {
-    /// The form's objects are painted one by one, as if drawn in place.
-    #[default]
-    None,
-    /// The form is composited first and then painted as one object.
-    Transparency {
-        /// Whether it is composited without seeing the backdrop.
-        isolated: bool,
-        /// Whether each object replaces earlier ones rather than blending with them.
-        knockout: bool,
-    },
-}
-
 /// Content drawn once and used any number of times, also as an annotation appearance.
 #[derive(Debug)]
 pub struct FormXObject {
     /// The bounds the content is clipped to.
     pub(crate) bounds: Rect,
-    /// How the form is composited.
-    pub(crate) group: FormGroup,
+    /// The group the form is composited as, or `None` to paint its objects one by one, as
+    /// if drawn in place.
+    pub(crate) group: Option<TransparencyGroup>,
     /// What the form draws.
     pub(crate) content: ContentBuilder,
     /// What the content uses.
