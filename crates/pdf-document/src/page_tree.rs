@@ -1,8 +1,8 @@
 //! Decodes a `/Pages` node and its descendants into an ordered list of pages.
 
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError, ReadResult,
-    pdf_array::PdfArray,
+    ArrayContext, FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError,
+    ReadResult, pdf_array::PdfArray,
 };
 use std::{any::TypeId, collections::HashMap, sync::Arc};
 
@@ -89,9 +89,14 @@ impl FromPdfObject for PageTreeBranch {
     ) -> ReadResult<Self> {
         let kids_array = context.entries()?.required::<PdfArray>(b"Kids")?;
         let inherited = context.reborrow().decode()?;
+        let mut elements = ArrayContext::new(&kids_array, context.access());
         let mut kids = Vec::with_capacity(kids_array.len());
-        for value in kids_array.iter() {
-            match context.read::<PageTreeNode>(value) {
+        for (index, value) in kids_array.iter().enumerate() {
+            match elements.read::<PageTreeNode>(value) {
+                Ok(PageTreeNode::Page(mut page)) => {
+                    page.object_id = elements.reference_at(index);
+                    kids.push(PageTreeNode::Page(page));
+                }
                 Ok(kid) => kids.push(kid),
                 Err(ObjectReadError::CyclicReference { .. }) => continue,
                 Err(error) => return Err(error),
@@ -245,6 +250,7 @@ mod tests {
         let parent = Arc::new(resources_with_color_space("CS1"));
 
         let mut page = PdfPage {
+            object_id: None,
             resources: None,
             contents: None,
             annotations: None,
@@ -289,6 +295,7 @@ mod tests {
 
         let child_res = Arc::new(child_res);
         let mut page = PdfPage {
+            object_id: None,
             resources: Some(Arc::clone(&child_res)),
             contents: None,
             annotations: None,
@@ -344,6 +351,7 @@ mod tests {
         );
 
         let mut page = PdfPage {
+            object_id: None,
             resources: Some(Arc::new(child_res)),
             contents: None,
             annotations: None,
@@ -386,6 +394,7 @@ mod tests {
         };
 
         let mut page = PdfPage {
+            object_id: None,
             resources: None,
             contents: None,
             annotations: None,
@@ -424,6 +433,7 @@ mod tests {
         };
 
         let mut page = PdfPage {
+            object_id: None,
             resources: None,
             contents: None,
             annotations: None,

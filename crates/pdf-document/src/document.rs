@@ -3,7 +3,7 @@ use pdf_object_collection::object_collection::ObjectCollection;
 use pdf_object_reader::{ObjectReader, ReadResult};
 use pdf_optional_content::OptionalContentProperties;
 
-use crate::{interactive_form::InteractiveForm, page::PdfPage};
+use crate::{document_origin::DocumentOrigin, interactive_form::InteractiveForm, page::PdfPage};
 
 /// A decoded PDF document with page attributes and resources resolved.
 ///
@@ -21,6 +21,8 @@ pub struct PdfDocument {
     /// and resolves the streams of page contents when they are parsed; dropping it would
     /// expire those handles.
     objects: ObjectReader<ObjectCollection>,
+    /// The file the document was read from.
+    origin: DocumentOrigin,
 }
 
 impl PdfDocument {
@@ -30,12 +32,14 @@ impl PdfDocument {
         optional_content: Option<OptionalContentProperties>,
         interactive_form: Option<InteractiveForm>,
         objects: ObjectReader<ObjectCollection>,
+        origin: DocumentOrigin,
     ) -> Self {
         Self {
             pages,
             optional_content,
             interactive_form,
             objects,
+            origin,
         }
     }
 
@@ -64,5 +68,10 @@ impl PdfDocument {
     /// Returns the reader over the parsed indirect objects the document was read from.
     pub fn objects(&self) -> &ObjectReader<ObjectCollection> {
         &self.objects
+    }
+
+    /// Returns the file the document was read from, for writing an updated revision of it.
+    pub fn origin(&self) -> &DocumentOrigin {
+        &self.origin
     }
 }

@@ -46,6 +46,22 @@ impl ColorComponents {
     }
 }
 
+impl From<&[f32]> for ColorComponents {
+    fn from(components: &[f32]) -> Self {
+        let mut values = [0.0; INLINE_CAPACITY];
+        match (
+            u8::try_from(components.len()),
+            values.get_mut(..components.len()),
+        ) {
+            (Ok(len), Some(prefix)) => {
+                prefix.copy_from_slice(components);
+                Self(Storage::Inline { len, values })
+            }
+            _ => Self(Storage::Heap(components.into())),
+        }
+    }
+}
+
 impl Deref for ColorComponents {
     type Target = [f32];
 

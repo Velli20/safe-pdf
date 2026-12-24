@@ -4,12 +4,12 @@
 //! supplies the identifier mixed into password-derived file keys. Both are read before
 //! any other object, because every later object may need decrypting.
 
+use pdf_encryption::{DecryptionError, DocumentDecryptor};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, object_id::ObjectId,
     object_variant::ObjectVariant, pdf_string::PdfString, trailer::Trailer,
 };
 
-use crate::decryption::{DecryptionError, DocumentDecryptor};
 use crate::diagnostic::PdfReadDiagnostic;
 use crate::encrypt_objects::EncryptObjectSource;
 use crate::error::PdfReaderError;
@@ -28,12 +28,12 @@ impl EncryptionContext {
     /// Returns `None` when the document stores its streams and strings unencrypted,
     /// including when a malformed encryption dictionary was reported and ignored.
     pub(crate) fn from_trailer(
-        trailer: &mut Trailer,
+        trailer: &Trailer,
         source: &EncryptObjectSource,
         password: Option<&[u8]>,
         diagnostics: &mut Vec<PdfReadDiagnostic>,
     ) -> Result<Option<Self>, PdfReaderError> {
-        let Some(encrypt) = trailer.dictionary.take(b"Encrypt") else {
+        let Some(encrypt) = trailer.dictionary.get(b"Encrypt").cloned() else {
             return Ok(None);
         };
         let dictionary = match &encrypt {
@@ -74,6 +74,11 @@ impl EncryptionContext {
             return Ok(object);
         }
         self.decryptor.decrypt_object(identifier, object)
+    }
+
+    /// Takes the authenticated decryptor once every object has been loaded.
+    pub(crate) fn into_decryptor(self) -> DocumentDecryptor {
+        self.decryptor
     }
 }
 

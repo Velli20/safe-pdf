@@ -2146,14 +2146,12 @@ dependencies = [
 name = "pdf-document"
 version = "0.1.0"
 dependencies = [
- "aes",
  "bytes",
- "cbc",
  "criterion",
- "md-5",
  "pdf-annotation-core",
  "pdf-color-space",
  "pdf-content-stream",
+ "pdf-encryption",
  "pdf-graphics",
  "pdf-object-collection",
  "pdf-object-reader",
@@ -2162,8 +2160,20 @@ dependencies = [
  "pdf-resources",
  "pdf-utils",
  "pdf-xref",
- "rc4",
  "serde",
+ "thiserror 2.0.12",
+]
+
+[[package]]
+name = "pdf-encryption"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "bitflags 2.9.1",
+ "cbc",
+ "md-5",
+ "pdf-object-reader",
+ "rc4",
  "sha2",
  "stringprep",
  "thiserror 2.0.12",
@@ -2484,6 +2494,22 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-annotation-core",
+ "pdf-content-stream-operators",
+ "pdf-document",
+ "pdf-encryption",
+ "pdf-filter",
+ "pdf-font",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "thiserror 2.0.12",
 ]
 
 [[package]]

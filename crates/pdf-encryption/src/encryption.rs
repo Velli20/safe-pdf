@@ -18,11 +18,10 @@ use pdf_object_reader::{
 };
 
 use crate::decryption::DecryptionError;
-use crate::error::PdfReaderError;
 
 /// Encryption method selected by a document-default crypt filter.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum CryptFilterMethod {
+pub enum CryptFilterMethod {
     /// The data is not encrypted.
     Identity,
     /// RC4 encryption used by V=1 and V=2.
@@ -44,14 +43,14 @@ impl FromPdfObject for CryptFilterMethod {
             b"AESV3" => {
                 let key_length = dictionary.optional::<i32>(b"Length")?;
                 if key_length.is_some_and(|length| length != 32) {
-                    return Err(PdfReaderError::DecryptionSetup(
+                    return Err(DecryptionError::InvalidDictionary(
                         "AESV3 crypt filter /Length must be 32 bytes".to_string(),
                     )
                     .into());
                 }
                 Ok(CryptFilterMethod::Aes256)
             }
-            method => Err(PdfReaderError::DecryptionSetup(format!(
+            method => Err(DecryptionError::InvalidDictionary(format!(
                 "unsupported crypt filter method: {}",
                 String::from_utf8_lossy(method)
             ))
@@ -104,7 +103,7 @@ impl FromPdfObject for EncryptionVersion {
             3 => Ok(EncryptionVersion::V3),
             4 => Ok(EncryptionVersion::V4),
             5 => Ok(EncryptionVersion::V5),
-            version => Err(PdfReaderError::UnsupportedEncryptionVersion { version }.into()),
+            version => Err(DecryptionError::UnsupportedVersion { version }.into()),
         }
     }
 }
@@ -131,14 +130,14 @@ impl EncryptionVersion {
     fn accept_crypt_filter(self, method: CryptFilterMethod) -> ReadResult<CryptFilterMethod> {
         match (self, method) {
             (EncryptionVersion::V4, CryptFilterMethod::Aes256) => {
-                Err(PdfReaderError::DecryptionSetup(
+                Err(DecryptionError::InvalidDictionary(
                     "AESV3 crypt filters require V=5 encryption".to_string(),
                 )
                 .into())
             }
             (EncryptionVersion::V5, method @ CryptFilterMethod::Aes256)
             | (EncryptionVersion::V4, method) => Ok(method),
-            (_, method) => Err(PdfReaderError::DecryptionSetup(format!(
+            (_, method) => Err(DecryptionError::InvalidDictionary(format!(
                 "unsupported V=5 crypt filter method: {method:?}"
             ))
             .into()),
@@ -201,7 +200,7 @@ impl FromPdfObject for DefaultCryptFilters {
 /// - `P`: Permission flags (a 32-bit integer).
 /// - `Length`: (Optional) The length of the encryption key in bits.
 #[derive(Debug, Clone)]
-pub(crate) struct EncryptDictionary {
+pub struct EncryptDictionary {
     /// The encryption algorithm version (V entry).
     pub version: EncryptionVersion,
     /// The revision of the standard security handler (R entry).
@@ -251,10 +250,8 @@ impl FromPdfObject for EncryptDictionary {
         // below and need keys this reader cannot obtain.
         let filter: Arc<[u8]> = dictionary.required(b"Filter")?;
         if filter.as_ref() != b"Standard" {
-            return Err(PdfReaderError::from_decryption_setup(
-                DecryptionError::UnsupportedSecurityHandler(
-                    String::from_utf8_lossy(&filter).into_owned(),
-                ),
+            return Err(DecryptionError::UnsupportedSecurityHandler(
+                String::from_utf8_lossy(&filter).into_owned(),
             )
             .into());
         }
@@ -288,7 +285,7 @@ impl EncryptDictionary {
     /// - For V=2 and V=3, returns the Length entry or 40 if not specified.
     /// - For V=4, the key length is determined by crypt filters.
     /// - For V=5, always returns 256 (AES-256).
-    pub(crate) fn effective_key_length(&self) -> i32 {
+    pub fn effective_key_length(&self) -> i32 {
         match self.version {
             EncryptionVersion::V1 => 40,
             EncryptionVersion::V2 | EncryptionVersion::V3 => self.key_length.unwrap_or(40),
@@ -301,7 +298,7 @@ impl EncryptDictionary {
     ///
     /// Such documents store every stream and string unencrypted, so reading them needs no
     /// password even when other crypt filters (for example `/EFF` for embedded files) do.
-    pub(crate) fn leaves_streams_and_strings_unencrypted(&self) -> bool {
+    pub fn leaves_streams_and_strings_unencrypted(&self) -> bool {
         self.stream_method == CryptFilterMethod::Identity
             && self.string_method == CryptFilterMethod::Identity
     }

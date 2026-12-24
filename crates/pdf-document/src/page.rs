@@ -1,4 +1,6 @@
-use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult};
+use pdf_object_reader::{
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ReadResult, object_id::ObjectId,
+};
 use std::sync::Arc;
 
 use pdf_annotation_core::{PageAnnotations, SourceAnnotation};
@@ -18,6 +20,9 @@ use crate::page_contents::PageContents;
 /// its resources, and other attributes according to PDF 1.7 specification.
 #[derive(Default)]
 pub struct PdfPage {
+    /// The indirect object holding the page, set by the page tree that lists it; absent when
+    /// the tree stores the page directly.
+    pub object_id: Option<ObjectId>,
     /// The unparsed contents of the page, which can be a single stream object or
     /// an array of streams. Read the operators with [`crate::document::PdfDocument::content_stream`].
     pub contents: Option<PageContents>,
@@ -125,6 +130,7 @@ impl FromPdfObject for PdfPage {
             .lenient::<PageAnnotations>(b"Annots")
             .map(|PageAnnotations(annotations)| annotations);
         Ok(Self {
+            object_id: None,
             contents,
             media_box,
             crop_box,

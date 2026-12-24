@@ -1,0 +1,20 @@
+[package]
+name = "pdf-writer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pdf-annotation-core = { path = "../pdf-annotation-core" }
+pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
+pdf-document = { path = "../pdf-document" }
+pdf-encryption = { path = "../pdf-encryption" }
+pdf-filter = { path = "../pdf-filter" }
+pdf-font = { path = "../pdf-font" }
+pdf-graphics = { path = "../pdf-graphics" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+bytes = "1.10.1"
+thiserror = "2.0.12"

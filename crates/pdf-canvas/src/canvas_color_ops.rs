@@ -109,6 +109,7 @@ mod tests {
     /// Verifies that selecting a color space missing from the resources keeps the current one.
     fn missing_color_space_keeps_current_space() {
         let page = PdfPage {
+            object_id: None,
             contents: None,
             annotations: None,
             media_box: None,

@@ -1,11 +1,10 @@
+use pdf_encryption::DecryptionError;
 use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
 use pdf_parser::{error::ParserError, header::HeaderError};
 use pdf_resources::error::PdfPagesError;
 use pdf_utils::{ErrorTrace, TracedError};
 use pdf_xref::error::XrefError;
 use thiserror::Error;
-
-use crate::decryption::DecryptionError;
 
 /// Errors that can occur while reading a PDF document.
 #[derive(Debug, Error)]
@@ -58,20 +57,27 @@ impl PdfReaderError {
     pub(crate) fn from_decryption_setup(error: DecryptionError) -> Self {
         match error {
             DecryptionError::IncorrectPassword => Self::IncorrectPassword,
+            DecryptionError::UnsupportedVersion { version } => {
+                Self::UnsupportedEncryptionVersion { version }
+            }
             error => Self::DecryptionSetup(error.to_string()),
         }
     }
 }
 
 impl From<pdf_object_reader::ObjectReadError> for PdfReaderError {
-    /// Unwraps reader errors raised by this crate's own decoders, so they keep their variant.
+    /// Unwraps errors raised by this crate's own decoders and by the encryption dictionary's,
+    /// so they keep their variant.
     #[track_caller]
     fn from(error: pdf_object_reader::ObjectReadError) -> Self {
         let error = match error {
             ObjectReadError::Decode { target, source } => {
                 match source.downcast::<PdfReaderError>() {
                     Ok(error) => return *error,
-                    Err(source) => ObjectReadError::Decode { target, source },
+                    Err(source) => match source.downcast::<DecryptionError>() {
+                        Ok(error) => return Self::from_decryption_setup(*error),
+                        Err(source) => ObjectReadError::Decode { target, source },
+                    },
                 }
             }
             error => error,
