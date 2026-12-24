@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use pdf_ccitt::CcittDecodeError;
 
-/// Errors that can occur during PDF stream filter decoding.
+/// Errors that can occur while applying or removing PDF stream filters.
 ///
 /// Each variant captures a specific failure mode so callers can decide how
 /// to handle partial or corrupted data.
@@ -15,6 +15,10 @@ pub enum FilterError {
     /// JPEG 2000 (JPXDecode), ASCII85Decode, and ASCIIHexDecode decoders.
     #[error("decompression failed: {0}")]
     Decompression(String),
+
+    /// The stream data could not be compressed.
+    #[error("compression failed: {0}")]
+    Compression(String),
 
     /// The stream uses a filter that this implementation does not support.
     #[error("unsupported stream filter: {0}")]
@@ -78,7 +82,9 @@ impl From<FilterError> for pdf_object_reader::ObjectReadError {
 impl From<FilterError> for pdf_object_reader::object_error::ObjectError {
     fn from(err: FilterError) -> Self {
         match err {
-            FilterError::Decompression(msg) => Self::DecompressionError(msg),
+            FilterError::Decompression(msg) | FilterError::Compression(msg) => {
+                Self::DecompressionError(msg)
+            }
             FilterError::UnsupportedFilter(name) => Self::UnsupportedFilter(name),
             FilterError::Truncated(msg) => Self::DecompressionError(msg.to_string()),
             FilterError::Overflow(msg) => Self::DecompressionError(msg.to_string()),

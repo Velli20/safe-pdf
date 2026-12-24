@@ -1,7 +1,8 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is an architectural skeleton.** The types and their relations are in place,
-//! but most operations are `todo!()` and panic when called.
+//! but most operations are `todo!()` and panic when called. Steps 1 and 2 of the
+//! [order of implementation](#order-of-implementation) are done.
 //!
 //! # Structure
 //!
@@ -91,8 +92,8 @@
 //!
 //! Each step can be checked by reading its output back with `pdf-document`:
 //!
-//! 1. [`object_store`] and [`object_serializer`]
-//! 2. [`file_writer`] with cross-references and object streams
+//! 1. [`object_store`] and [`object_serializer`] (done)
+//! 2. [`file_writer`] with cross-references and object streams (done, except signing)
 //! 3. [`operator_encoding`], [`resource_builder`] and [`content_canvas`]
 //! 4. [`image`], then [`font`] with subsetting
 //! 5. [`document_editor`] with incremental updates
@@ -124,6 +125,7 @@ pub mod document_builder;
 pub mod document_editor;
 pub mod encode;
 pub mod error;
+mod file_body;
 pub mod file_writer;
 pub mod font;
 pub mod font_subset;

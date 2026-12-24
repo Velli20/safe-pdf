@@ -1,11 +1,14 @@
 //! PDF syntax for objects.
 
+use std::{fmt, io::Write};
+
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_string::PdfString, stream::StreamObject,
+    pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
+use pdf_tokenizer::character_class::is_pdf_regular_character;
 
-use crate::error::WriteResult;
+use crate::error::{WriteError, WriteResult};
 
 /// Writes objects in PDF syntax: the inverse of the parser.
 pub struct ObjectSerializer<'a> {
@@ -28,7 +31,10 @@ impl<'a> ObjectSerializer<'a> {
         id: ObjectId,
         object: &ObjectVariant,
     ) -> WriteResult<()> {
-        todo!("write the object header, the value and endobj")
+        writeln!(self.output, "{} {} obj", id.number, id.generation)?;
+        self.write_object(object)?;
+        self.output.extend_from_slice(b"\nendobj\n");
+        Ok(())
     }
 
     /// Writes a direct object, separated from the preceding token where syntax needs it.
@@ -37,17 +43,131 @@ impl<'a> ObjectSerializer<'a> {
     /// Fails for a non-finite number, and for the trailer, cross-reference and end-of-file
     /// variants, which are file structure rather than objects.
     pub fn write_object(&mut self, object: &ObjectVariant) -> WriteResult<()> {
-        todo!("dispatch on the variant")
+        match object {
+            ObjectVariant::Null => self.write_token(format_args!("null")),
+            ObjectVariant::Boolean(value) => self.write_token(format_args!("{value}")),
+            ObjectVariant::Integer(value) => self.write_token(format_args!("{value}")),
+            ObjectVariant::Real(value) => self.write_real(*value),
+            ObjectVariant::Reference(id) => {
+                self.write_token(format_args!("{} {} R", id.number, id.generation))
+            }
+            ObjectVariant::String(string) => self.write_string(string),
+            ObjectVariant::Array(array) => {
+                self.output.push(b'[');
+                for value in array {
+                    self.write_object(value)?;
+                }
+                self.output.push(b']');
+                Ok(())
+            }
+            ObjectVariant::Dictionary(dictionary) => self.write_dictionary(dictionary),
+            ObjectVariant::Stream(stream) => self.write_stream(stream),
+            ObjectVariant::Trailer(_)
+            | ObjectVariant::CrossReferenceTable(_)
+            | ObjectVariant::EndOfFile => Err(WriteError::NotAnObject(object.kind())),
+        }
+    }
+
+    /// Writes a number, keyword or reference, which needs a space after another one.
+    fn write_token(&mut self, token: fmt::Arguments<'_>) -> WriteResult<()> {
+        if self
+            .output
+            .last()
+            .is_some_and(|byte| is_pdf_regular_character(*byte))
+        {
+            self.output.push(b' ');
+        }
+        self.output.write_fmt(token)?;
+        Ok(())
+    }
+
+    /// Writes a real number in its shortest decimal form; PDF has no exponents.
+    fn write_real(&mut self, value: f64) -> WriteResult<()> {
+        if !value.is_finite() {
+            return Err(WriteError::NonFiniteNumber);
+        }
+        // Negative zero equals zero, and is written without its sign.
+        if value == 0.0 {
+            return self.write_token(format_args!("0"));
+        }
+        self.write_token(format_args!("{value}"))
     }
 
     /// Writes a dictionary.
-    fn write_dictionary(&mut self, dictionary: &Dictionary) -> WriteResult<()> {
-        todo!("write << /Key value ... >>")
+    ///
+    /// # Errors
+    /// Fails when one of its values cannot be written.
+    pub fn write_dictionary(&mut self, dictionary: &Dictionary) -> WriteResult<()> {
+        self.write_entries(dictionary.iter())
+    }
+
+    /// Writes a dictionary of `entries`.
+    fn write_entries<'object>(
+        &mut self,
+        entries: impl Iterator<Item = (&'object [u8], &'object ObjectVariant)>,
+    ) -> WriteResult<()> {
+        self.output.extend_from_slice(b"<<");
+        for (key, value) in entries {
+            self.write_name(key)?;
+            self.write_object(value)?;
+        }
+        self.output.extend_from_slice(b">>");
+        Ok(())
     }
 
     /// Writes a name, literal string or hexadecimal string with the escapes it needs.
-    fn write_string(&mut self, string: &PdfString) {
-        todo!("escape by string kind")
+    fn write_string(&mut self, string: &PdfString) -> WriteResult<()> {
+        match string.kind() {
+            StringKind::Name => self.write_name(string.as_bytes()),
+            StringKind::Literal => {
+                self.write_literal_string(string.as_bytes());
+                Ok(())
+            }
+            StringKind::Hexadecimal => self.write_hexadecimal_string(string.as_bytes()),
+        }
+    }
+
+    /// Writes a name, with `#xx` for each byte that cannot stand for itself.
+    fn write_name(&mut self, name: &[u8]) -> WriteResult<()> {
+        self.output.push(b'/');
+        for &byte in name {
+            if byte.is_ascii_graphic() && byte != b'#' && is_pdf_regular_character(byte) {
+                self.output.push(byte);
+            } else {
+                write!(self.output, "#{byte:02X}")?;
+            }
+        }
+        // A bare slash would absorb a number or keyword written after it.
+        if name.is_empty() {
+            self.output.push(b' ');
+        }
+        Ok(())
+    }
+
+    /// Writes a string between parentheses.
+    ///
+    /// Line endings are escaped because a reader turns each unescaped one into a line feed.
+    fn write_literal_string(&mut self, bytes: &[u8]) {
+        self.output.push(b'(');
+        for &byte in bytes {
+            match byte {
+                b'\\' | b'(' | b')' => self.output.extend_from_slice(&[b'\\', byte]),
+                b'\r' => self.output.extend_from_slice(b"\\r"),
+                b'\n' => self.output.extend_from_slice(b"\\n"),
+                _ => self.output.push(byte),
+            }
+        }
+        self.output.push(b')');
+    }
+
+    /// Writes a string as hexadecimal digits between angle brackets.
+    fn write_hexadecimal_string(&mut self, bytes: &[u8]) -> WriteResult<()> {
+        self.output.push(b'<');
+        for byte in bytes {
+            write!(self.output, "{byte:02X}")?;
+        }
+        self.output.push(b'>');
+        Ok(())
     }
 
     /// Writes a stream.
@@ -56,6 +176,22 @@ impl<'a> ObjectSerializer<'a> {
     /// the filters that were removed. When `filters_applied` is set, `/Filter` and
     /// `/DecodeParms` must be dropped, and `/Length` always follows the data written.
     fn write_stream(&mut self, stream: &StreamObject) -> WriteResult<()> {
-        todo!("write the corrected dictionary, stream, the data and endstream")
+        let length =
+            i64::try_from(stream.raw_data().len()).map_err(|_| WriteError::FileTooLarge)?;
+        let length = ObjectVariant::Integer(length);
+        let entries = stream
+            .dictionary
+            .iter()
+            .filter(|(key, _)| match *key {
+                b"Length" => false,
+                b"Filter" | b"DecodeParms" => !stream.filters_applied(),
+                _ => true,
+            })
+            .chain([(b"Length".as_slice(), &length)]);
+        self.write_entries(entries)?;
+        self.output.extend_from_slice(b"\nstream\n");
+        self.output.extend_from_slice(stream.raw_data());
+        self.output.extend_from_slice(b"\nendstream");
+        Ok(())
     }
 }

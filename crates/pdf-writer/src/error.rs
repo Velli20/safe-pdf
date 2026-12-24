@@ -5,8 +5,10 @@ use std::io;
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
-use pdf_graphics::ImageError;
-use pdf_object_reader::{BoxedError, ObjectReadError, object_id::ObjectId};
+use pdf_graphics::{BlendMode, ImageError};
+use pdf_object_reader::{
+    BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
+};
 use thiserror::Error;
 
 use crate::conformance::ConformanceIssue;
@@ -70,6 +72,18 @@ pub enum WriteError {
     /// PDF has no syntax for infinities and NaN.
     #[error("a number is not finite")]
     NonFiniteNumber,
+    /// A value of the parser that describes file structure was used as an object.
+    #[error("{0:?} is file structure, not an object")]
+    NotAnObject(ObjectKind),
+    /// The blend mode exists only inside the renderer.
+    #[error("PDF has no blend mode {0:?}")]
+    UnsupportedBlendMode(BlendMode),
+    /// A cross-reference table cannot locate objects packed into object streams.
+    #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
+    PackedObjectInTable(u32),
+    /// A length or offset does not fit in the file format.
+    #[error("the file is too large")]
+    FileTooLarge,
     /// The edited file's cross-reference data was recovered, so an incremental update has
     /// no section to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]

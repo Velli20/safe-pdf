@@ -1,7 +1,9 @@
 //! Encoding of stream data, the inverse of [`crate::filter::decode`].
-#![expect(unused_variables, reason = "the operations are stubs")]
+
+use std::io::Write;
 
 use bytes::Bytes;
+use flate2::{Compression, write::ZlibEncoder};
 
 use crate::{error::FilterError, filter::Filter};
 
@@ -17,6 +19,16 @@ pub enum CompressionLevel {
     Smallest,
 }
 
+impl From<CompressionLevel> for Compression {
+    fn from(level: CompressionLevel) -> Self {
+        match level {
+            CompressionLevel::Fast => Self::fast(),
+            CompressionLevel::Balanced => Self::default(),
+            CompressionLevel::Smallest => Self::best(),
+        }
+    }
+}
+
 impl Filter {
     /// Encodes `data` so that decoding it with this filter restores it.
     ///
@@ -26,6 +38,14 @@ impl Filter {
     /// # Errors
     /// Fails for a filter without an encoder, or when the codec does.
     pub fn encode(&self, data: &[u8], level: CompressionLevel) -> Result<Bytes, FilterError> {
-        todo!("compress with flate2")
+        if *self != Self::FlateDecode {
+            return Err(FilterError::UnsupportedFilter(self.to_string()));
+        }
+        let mut encoder = ZlibEncoder::new(Vec::new(), level.into());
+        encoder
+            .write_all(data)
+            .and_then(|()| encoder.finish())
+            .map(Bytes::from)
+            .map_err(|error| FilterError::Compression(error.to_string()))
     }
 }

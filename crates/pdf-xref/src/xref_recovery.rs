@@ -75,6 +75,8 @@ pub(crate) struct XrefRecovery<'input> {
     /// Whether a section was found only by searching near a declared offset that named
     /// none, so the index may describe another revision than the file's newest.
     relocated: bool,
+    /// Whether a section did not parse strictly at its declared offset.
+    recovered: bool,
 }
 
 impl<'input> XrefRecovery<'input> {
@@ -85,6 +87,7 @@ impl<'input> XrefRecovery<'input> {
             objects,
             document_start: 0,
             relocated: false,
+            recovered: false,
         }
     }
 
@@ -95,6 +98,7 @@ impl<'input> XrefRecovery<'input> {
             objects: self.objects,
             document_start: self.document_start,
             relocated: self.relocated,
+            recovered: self.recovered,
         })
     }
 
@@ -114,12 +118,19 @@ impl<'input> XrefRecovery<'input> {
         }
     }
 
+    /// Returns `declared_offset` as a file position other readers can follow too: `None`
+    /// when any section needed recovery or offsets count from an embedded document's header.
+    pub(crate) fn confirmed_offset(&self, declared_offset: usize) -> Option<usize> {
+        (!self.recovered && self.document_start == 0).then_some(declared_offset)
+    }
+
     /// Reconstructs an object index when no numeric `startxref` is available.
+    ///
+    /// The index describes no section of the file, so its trailer has no offset.
     pub(crate) fn rebuild_without_xref(&self) -> Result<CrossReferenceTable, XrefError> {
-        self.validate(
-            LinearObjectScanner::new(&self.parser, self.objects).scan()?,
-            0,
-        )
+        let mut table = LinearObjectScanner::new(&self.parser, self.objects).scan()?;
+        table.trailer.offset = None;
+        self.validate(table, 0)
     }
 
     /// Strictly parses a cross-reference section at exactly `offset`.
@@ -198,6 +209,7 @@ impl<'input> XrefRecovery<'input> {
         match self.parse_section_at(declared_offset) {
             Ok(section) => Ok(self.repair_section(section, 0)),
             Err(original_error) => {
+                self.recovered = true;
                 if let Ok(section) = self.parse_stream_section_recovering_length(declared_offset) {
                     return Ok(self.repair_section(section, 0));
                 }

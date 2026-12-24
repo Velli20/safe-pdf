@@ -1,9 +1,16 @@
 //! Conversion of values into PDF objects.
 
 use pdf_graphics::{BlendMode, rect::Rect, transform::Transform};
-use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_reader::{
+    object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
+    string_kind::StringKind, text_string,
+};
 
-use crate::{error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore};
+use crate::{
+    error::{WriteError, WriteResult},
+    object_ref::ObjectRef,
+    object_store::ObjectStore,
+};
 
 /// A value that can be written as a PDF object: the counterpart of
 /// [`FromPdfObject`](pdf_object_reader::FromPdfObject).
@@ -24,7 +31,10 @@ pub struct TextString<'a>(pub &'a str);
 
 impl ToPdfObject for TextString<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("encode as PDFDocEncoding or UTF-16BE with a byte-order mark")
+        Ok(PdfString::from(
+            text_string::encode(self.0),
+            StringKind::Literal,
+        ))
     }
 }
 
@@ -42,7 +52,14 @@ impl ToPdfObject for i64 {
 
 impl ToPdfObject for f32 {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("reject non-finite numbers and avoid widening artifacts such as 0.10000000149")
+        if !self.is_finite() {
+            return Err(WriteError::NonFiniteNumber);
+        }
+        // Widening directly would keep the binary error, turning 0.1 into 0.10000000149.
+        self.to_string()
+            .parse()
+            .map(ObjectVariant::Real)
+            .map_err(|_| WriteError::NonFiniteNumber)
     }
 }
 
@@ -69,7 +86,13 @@ impl<T: ToPdfObject> ToPdfObject for [T] {
 
 impl ToPdfObject for Rect {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write [llx lly urx ury]")
+        let Self {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.normalized();
+        [left, top, right, bottom].as_slice().to_pdf_object(objects)
     }
 }
 
@@ -81,6 +104,8 @@ impl ToPdfObject for Transform {
 
 impl ToPdfObject for BlendMode {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write the blend mode's name")
+        self.pdf_name()
+            .map(|name| ObjectVariant::name_from_bytes(name.as_bytes()))
+            .ok_or(WriteError::UnsupportedBlendMode(*self))
     }
 }

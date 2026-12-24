@@ -4,7 +4,11 @@ use std::collections::BTreeMap;
 
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef};
+use crate::{
+    encode::ToPdfObject,
+    error::{WriteError, WriteResult},
+    object_ref::ObjectRef,
+};
 
 /// Allocates object numbers and holds the objects one save writes.
 ///
@@ -34,7 +38,14 @@ impl ObjectStore {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn reserve<T>(&mut self) -> WriteResult<ObjectRef<T>> {
-        todo!("allocate the next object number at generation 0")
+        let number = self
+            .highest_number
+            .checked_add(1)
+            .ok_or(WriteError::TooManyObjects)?;
+        self.highest_number = number;
+        let id = ObjectId::new(number, 0);
+        self.objects.insert(id, None);
+        Ok(ObjectRef::from_id(id))
     }
 
     /// Gives the reserved object `target` its value.
@@ -42,7 +53,10 @@ impl ObjectStore {
     /// # Errors
     /// Propagates the failure to encode `value`.
     pub fn fill<T: ToPdfObject>(&mut self, target: ObjectRef<T>, value: &T) -> WriteResult<()> {
-        todo!("encode the value and store it with the target's identity")
+        let mut object = value.to_pdf_object(self)?;
+        object.assign_identity(target.id());
+        self.replace(target.id(), object);
+        Ok(())
     }
 
     /// Adds `value` as a new indirect object.
@@ -57,7 +71,14 @@ impl ObjectStore {
 
     /// Replaces an object of the edited document.
     pub fn replace(&mut self, id: ObjectId, object: ObjectVariant) {
+        self.highest_number = self.highest_number.max(id.number);
         self.objects.insert(id, Some(object));
+    }
+
+    /// The highest object number in use, by this store or the document being edited.
+    #[must_use]
+    pub fn highest_number(&self) -> u32 {
+        self.highest_number
     }
 
     /// The objects to write, in object-number order.
@@ -65,6 +86,9 @@ impl ObjectStore {
     /// # Errors
     /// Fails when a reserved object was never filled.
     pub fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
-        todo!("reject reserved objects that have no value")
+        self.objects
+            .into_iter()
+            .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))
+            .collect()
     }
 }

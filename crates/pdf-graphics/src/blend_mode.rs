@@ -24,6 +24,32 @@ pub enum BlendMode {
     Unknown,
 }
 
+impl BlendMode {
+    /// The mode's PDF name, or `None` for a mode PDF does not define.
+    #[must_use]
+    pub const fn pdf_name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Normal => "Normal",
+            Self::Multiply => "Multiply",
+            Self::Screen => "Screen",
+            Self::Overlay => "Overlay",
+            Self::Darken => "Darken",
+            Self::Lighten => "Lighten",
+            Self::ColorDodge => "ColorDodge",
+            Self::ColorBurn => "ColorBurn",
+            Self::HardLight => "HardLight",
+            Self::SoftLight => "SoftLight",
+            Self::Difference => "Difference",
+            Self::Exclusion => "Exclusion",
+            Self::Hue => "Hue",
+            Self::Saturation => "Saturation",
+            Self::Color => "Color",
+            Self::Luminosity => "Luminosity",
+            Self::DestinationIn | Self::Unknown => return None,
+        })
+    }
+}
+
 impl From<&[u8]> for BlendMode {
     fn from(value: &[u8]) -> Self {
         match value {
