@@ -5,7 +5,8 @@ use pdf_graphics::{Image, PixelFormat, color::Color, point::Point, transform::Tr
 use pdf_image::ImageRasterError;
 
 use crate::{
-    color_stops::ColorStops, error::PdfShadingError, gradient_shading::Extend, model::Shading,
+    color_stops::ColorStops, error::PdfShadingError, gradient_geometry::GradientGeometry,
+    gradient_shading::Extend, model::Shading,
 };
 
 /// A backend-ready representation of a parsed PDF shading.
@@ -61,33 +62,37 @@ pub enum ShadingSource {
 }
 
 impl ShadingPaint {
-    /// Builds a validated linear-gradient paint with clamped colors from
-    /// `[x0, y0, x1, y1]`.
+    /// Builds a validated linear-gradient paint with clamped colors along the line
+    /// from `start` to `end`.
     pub fn linear_gradient(
-        [x0, y0, x1, y1]: [f32; 4],
+        start: Point,
+        end: Point,
         stops: &ColorStops,
         transform: Transform,
     ) -> Result<Self, ImageRasterError> {
         let source = ShadingSource::LinearGradient {
-            start: Point::new(x0, y0),
-            end: Point::new(x1, y1),
+            start,
+            end,
             stops: stops.clamped(),
         };
         source.into_paint(transform)
     }
 
-    /// Builds a validated radial-gradient paint with clamped colors from
-    /// `[x0, y0, r0, x1, y1, r1]`, painting past each end that `extend` marks.
+    /// Builds a validated radial-gradient paint with clamped colors between two
+    /// circles, painting past each end that `extend` marks.
     pub fn radial_gradient(
-        [x0, y0, start_radius, x1, y1, end_radius]: [f32; 6],
+        start: Point,
+        start_radius: f32,
+        end: Point,
+        end_radius: f32,
         extend: Extend,
         stops: &ColorStops,
         transform: Transform,
     ) -> Result<Self, ImageRasterError> {
         let source = ShadingSource::RadialGradient {
-            start: Point::new(x0, y0),
+            start,
             start_radius,
-            end: Point::new(x1, y1),
+            end,
             end_radius,
             extend,
             stops: stops.clamped(),
@@ -217,15 +222,25 @@ impl Shading {
         background: Option<Color>,
     ) -> Result<ShadingPaint, PdfShadingError> {
         let paint = match self {
-            Self::Axial { coords, gradient } => {
-                ShadingPaint::linear_gradient(*coords, &gradient.color_stops, *transform)?
-            }
-            Self::Radial { coords, gradient } => ShadingPaint::radial_gradient(
-                *coords,
-                gradient.extend,
-                &gradient.color_stops,
-                *transform,
-            )?,
+            Self::Gradient { geometry, gradient } => match *geometry {
+                GradientGeometry::Axial { start, end } => {
+                    ShadingPaint::linear_gradient(start, end, &gradient.color_stops, *transform)?
+                }
+                GradientGeometry::Radial {
+                    start,
+                    start_radius,
+                    end,
+                    end_radius,
+                } => ShadingPaint::radial_gradient(
+                    start,
+                    start_radius,
+                    end,
+                    end_radius,
+                    gradient.extend,
+                    &gradient.color_stops,
+                    *transform,
+                )?,
+            },
             Self::FunctionBased(shading) => shading.paint(transform)?,
             Self::TriangleMesh {
                 attributes,

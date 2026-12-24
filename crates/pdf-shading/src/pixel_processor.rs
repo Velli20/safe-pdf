@@ -199,7 +199,13 @@ mod tests {
     }
 
     fn linear(transform: Transform) -> ShadingPaint {
-        ShadingPaint::linear_gradient([0.0, 0.0, 1.0, 0.0], &stops(), transform).unwrap()
+        ShadingPaint::linear_gradient(
+            Point::new(0.0, 0.0),
+            Point::new(1.0, 0.0),
+            &stops(),
+            transform,
+        )
+        .unwrap()
     }
 
     fn radial(start_r: f32, end_x: f32, end_r: f32) -> ShadingPaint {
@@ -364,8 +370,13 @@ mod tests {
         }
         for x1 in [0.0, f32::NAN] {
             assert!(
-                ShadingPaint::linear_gradient([0.0, 0.0, x1, 0.0], &stops(), Transform::identity())
-                    .is_err()
+                ShadingPaint::linear_gradient(
+                    Point::new(0.0, 0.0),
+                    Point::new(x1, 0.0),
+                    &stops(),
+                    Transform::identity()
+                )
+                .is_err()
             );
         }
         for paint in [

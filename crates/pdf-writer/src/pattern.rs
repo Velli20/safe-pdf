@@ -1,8 +1,8 @@
 //! Gradients and tiling patterns.
 
-use pdf_graphics::{Size, point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
-use pdf_shading::gradient_shading::Extend;
+use pdf_shading::{gradient_geometry::GradientGeometry, gradient_shading::Extend};
 
 use crate::{
     color::ColorSpec,
@@ -12,29 +12,6 @@ use crate::{
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceBuilder, ResourceCategory},
 };
-
-/// The line or circles a gradient runs along.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GradientGeometry {
-    /// Along the line between two points.
-    Axial {
-        /// Where the gradient starts.
-        start: Point,
-        /// Where the gradient ends.
-        end: Point,
-    },
-    /// Between two circles.
-    Radial {
-        /// The center of the starting circle.
-        start: Point,
-        /// The radius of the starting circle.
-        start_radius: f32,
-        /// The center of the ending circle.
-        end: Point,
-        /// The radius of the ending circle.
-        end_radius: f32,
-    },
-}
 
 /// The color at one position of a gradient.
 #[derive(Debug, Clone, PartialEq)]
