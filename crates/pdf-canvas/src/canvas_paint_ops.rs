@@ -76,15 +76,15 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             return Ok(None);
         };
         let scale = self.state.transform.area_scale();
-        let dash_pattern = match self.state.paint.dash_pattern.clone() {
+        let dash_pattern = match self.state.paint.line.dash.clone() {
             Some(dash) => Some(self.scaled_dash(dash, scale)?),
             None => None,
         };
         let state = &self.state;
         Ok(Some(StrokePaint {
             source,
-            line_width: state.paint.line_width * scale,
-            style: StrokeStyle::new(&state.paint, &state.transform, dash_pattern),
+            line_width: state.paint.line.width * scale,
+            style: StrokeStyle::new(&state.paint.line, &state.transform, dash_pattern),
         }))
     }
 

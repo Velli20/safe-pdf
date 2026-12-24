@@ -722,7 +722,8 @@ mod tests {
         let dash_pattern = canvas
             .state
             .paint
-            .dash_pattern
+            .line
+            .dash
             .as_ref()
             .expect("dash pattern should be stored");
         assert_eq!(dash_pattern.intervals, vec![4.0, 2.0]);
@@ -744,7 +745,7 @@ mod tests {
             .set_dash_pattern(&[], 3.0)
             .expect("empty dash pattern should be valid");
 
-        assert!(canvas.state.paint.dash_pattern.is_none());
+        assert!(canvas.state.paint.line.dash.is_none());
     }
 
     #[test]
@@ -764,7 +765,8 @@ mod tests {
         let dash_pattern = canvas
             .state
             .paint
-            .dash_pattern
+            .line
+            .dash
             .as_ref()
             .expect("previous dash pattern should remain");
         assert_eq!(dash_pattern.intervals, vec![4.0, 2.0]);

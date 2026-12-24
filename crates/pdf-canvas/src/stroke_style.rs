@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pdf_graphics::{
-    CanvasPaint, DashPattern, LineCap, LineJoin,
+    DashPattern, LineCap, LineJoin, LineStyle,
     transform::{Transform, TransformError},
 };
 
@@ -28,28 +28,17 @@ pub struct StrokeStyle {
 
 impl Default for StrokeStyle {
     fn default() -> Self {
-        let paint = CanvasPaint::default();
-        Self {
-            dash_pattern: None,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            miter_limit: paint.miter_limit,
-            transform: Transform::identity(),
-        }
+        Self::new(&LineStyle::default(), &Transform::identity(), None)
     }
 }
 
 impl StrokeStyle {
-    /// Converts paint metadata to the stroke space of `ctm`.
+    /// Converts line parameters to the stroke space of `ctm`.
     ///
-    /// `dash_pattern` is the paint's dash already scaled by [`Transform::area_scale`], so
+    /// `dash_pattern` is the line's dash already scaled by [`Transform::area_scale`], so
     /// strokes sharing a dash and scale share one pattern. The remaining linear part of `ctm`
     /// becomes [`StrokeStyle::transform`]. A singular `ctm` keeps an identity transform.
-    pub fn new(
-        paint: &CanvasPaint,
-        ctm: &Transform,
-        dash_pattern: Option<Arc<DashPattern>>,
-    ) -> Self {
+    pub fn new(line: &LineStyle, ctm: &Transform, dash_pattern: Option<Arc<DashPattern>>) -> Self {
         let scale = ctm.area_scale();
         let transform = if scale > 0.0 && scale.is_finite() {
             let mut linear = ctm.linear();
@@ -60,9 +49,9 @@ impl StrokeStyle {
         };
         Self {
             dash_pattern,
-            line_cap: paint.line_cap,
-            line_join: paint.line_join,
-            miter_limit: paint.miter_limit,
+            line_cap: line.cap,
+            line_join: line.join,
+            miter_limit: line.miter_limit,
             transform,
         }
     }

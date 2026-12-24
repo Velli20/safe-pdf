@@ -1,6 +1,6 @@
 //! How paths are filled and stroked.
 
-use pdf_graphics::{DashPattern, LineCap, LineJoin, PathFillType};
+use pdf_graphics::{LineStyle, PathFillType};
 
 use crate::color::ColorSpec;
 
@@ -27,14 +27,6 @@ pub struct PathFill {
 pub struct PathStroke {
     /// The stroke color.
     pub color: ColorSpec,
-    /// The line width in user space units.
-    pub width: f32,
-    /// The shape of open ends.
-    pub cap: LineCap,
-    /// The shape of corners.
-    pub join: LineJoin,
-    /// The ratio of miter length to line width above which corners are beveled.
-    pub miter_limit: f32,
-    /// The dashes, or `None` for a solid line.
-    pub dash: Option<DashPattern>,
+    /// The line parameters.
+    pub line: LineStyle,
 }

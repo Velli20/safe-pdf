@@ -109,19 +109,19 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             | PdfOperatorVariant::SetStrokingColor(_)
             | PdfOperatorVariant::SetNonStrokingColor(_) => self.apply_color_operator(op),
             PdfOperatorVariant::SetLineWidth { width } => {
-                self.state.paint.line_width = *width;
+                self.state.paint.line.width = *width;
                 Ok(())
             }
             PdfOperatorVariant::SetLineCapStyle { style } => {
-                self.state.paint.line_cap = *style;
+                self.state.paint.line.cap = *style;
                 Ok(())
             }
             PdfOperatorVariant::SetLineJoinStyle { style } => {
-                self.state.paint.line_join = *style;
+                self.state.paint.line.join = *style;
                 Ok(())
             }
             PdfOperatorVariant::SetMiterLimit { limit } => {
-                self.state.paint.miter_limit = *limit;
+                self.state.paint.line.miter_limit = *limit;
                 Ok(())
             }
             PdfOperatorVariant::SetDashPattern { array, phase } => {

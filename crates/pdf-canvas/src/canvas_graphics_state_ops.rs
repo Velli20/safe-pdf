@@ -17,7 +17,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         dash_array: &[f32],
         dash_phase: f32,
     ) -> Result<(), PdfCanvasError> {
-        self.state.paint.dash_pattern =
+        self.state.paint.line.dash =
             DashPattern::new(dash_array.to_vec(), dash_phase)?.map(Arc::new);
         Ok(())
     }
@@ -34,19 +34,19 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
 
         let paint = &mut self.state.paint;
         if let Some(width) = state.line_width {
-            paint.line_width = width;
+            paint.line.width = width;
         }
         if let Some(cap) = state.line_cap {
-            paint.line_cap = cap;
+            paint.line.cap = cap;
         }
         if let Some(join) = state.line_join {
-            paint.line_join = join;
+            paint.line.join = join;
         }
         if let Some(miter) = state.miter_limit {
-            paint.miter_limit = miter;
+            paint.line.miter_limit = miter;
         }
         if let Some(dash) = &state.dash_pattern {
-            paint.dash_pattern = dash.pattern.clone();
+            paint.line.dash = dash.pattern.clone();
         }
         if let Some(mode) = state.blend_mode {
             paint.blend_mode = (mode != BlendMode::Normal).then_some(mode);
