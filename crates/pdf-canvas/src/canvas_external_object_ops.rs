@@ -75,7 +75,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             Resource::Form(form) => {
                 let form = form.get()?;
                 match form.group {
-                    Some(TransparencyGroup { isolated }) => {
+                    Some(TransparencyGroup { isolated, .. }) => {
                         self.render_transparency_group(&form, isolated)?;
                     }
                     None => self.render_form(&form, form.matrix)?,

@@ -10,6 +10,7 @@ use pdf_annotation_core::{
 use pdf_encryption::EntropySource;
 use pdf_font::FontSource;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
+use pdf_resources::form::TransparencyGroup;
 
 use crate::{
     annotation_encoding::AnnotationObject,
@@ -21,7 +22,7 @@ use crate::{
     error::WriteResult,
     file_writer::{FileRevision, FileWriter},
     font::EmbeddedFont,
-    form_xobject::{FormGroup, FormXObject},
+    form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
     layer::Layer,
     metadata::DocumentMetadata,
@@ -102,14 +103,15 @@ impl DocumentBuilder {
         todo!("reserve the page, draw into a new canvas and keep the page")
     }
 
-    /// Creates reusable content with the bounds `bounds`.
+    /// Creates reusable content with the bounds `bounds`, composited as `group` if there is
+    /// one.
     ///
     /// # Errors
     /// Propagates the failure of `draw`.
     pub fn draw_form(
         &mut self,
         bounds: Rect,
-        group: FormGroup,
+        group: Option<TransparencyGroup>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<FormXObject>> {
         todo!("draw into a new canvas and add the form")

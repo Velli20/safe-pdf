@@ -37,6 +37,9 @@ pub struct TransparencyGroup {
     /// Whether `/I` makes the group isolated, so its contents composite against a
     /// transparent backdrop instead of the group's backdrop.
     pub isolated: bool,
+    /// Whether `/K` makes it a knockout group, whose objects replace earlier ones instead
+    /// of blending with them. The renderer does not apply it.
+    pub knockout: bool,
 }
 
 /// Rejects a group whose `/S` is not `/Transparency`.
@@ -57,6 +60,8 @@ impl FromPdfObject for TransparencyGroup {
         Ok(Self {
             // A malformed /I leaves the group non-isolated.
             isolated: dictionary.lenient::<bool>(b"I").unwrap_or(false),
+            // Likewise, a malformed /K leaves it a non-knockout group.
+            knockout: dictionary.lenient::<bool>(b"K").unwrap_or(false),
         })
     }
 }

@@ -16,6 +16,7 @@ pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-resources = { path = "../pdf-resources" }
 pdf-shading = { path = "../pdf-shading" }
 bytes = "1.10.1"
 thiserror = "2.0.12"
