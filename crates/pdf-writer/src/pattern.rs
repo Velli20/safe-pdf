@@ -2,6 +2,7 @@
 
 use pdf_graphics::{Size, point::Point, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_shading::gradient_shading::Extend;
 
 use crate::{
     color::ColorSpec,
@@ -51,10 +52,8 @@ pub struct Gradient {
     pub geometry: GradientGeometry,
     /// The colors, in increasing offset order.
     pub stops: Vec<GradientStop>,
-    /// Whether the first color continues before the start.
-    pub extend_start: bool,
-    /// Whether the last color continues past the end.
-    pub extend_end: bool,
+    /// Whether the first and last colors continue past the ends.
+    pub extend: Extend,
 }
 
 /// Content repeated at regular intervals.

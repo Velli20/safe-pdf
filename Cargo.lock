@@ -2509,6 +2509,7 @@ dependencies = [
  "pdf-font",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-shading",
  "thiserror 2.0.12",
 ]
 
