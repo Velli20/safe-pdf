@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
+use pdf_cmap::UnicodeSequence;
 use pdf_font::{FontFace, FontSource, GlyphId};
 use pdf_graphics::point::Point;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
@@ -31,7 +32,7 @@ pub struct EmbeddedFont {
 #[derive(Debug, Clone, Default)]
 pub struct GlyphUsage {
     /// The text of each used glyph.
-    pub glyphs: BTreeMap<GlyphId, String>,
+    pub glyphs: BTreeMap<GlyphId, UnicodeSequence>,
 }
 
 /// One positioned glyph of shaped text.

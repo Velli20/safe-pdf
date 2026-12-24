@@ -35,6 +35,11 @@ impl<T> Size<T> {
 }
 
 impl Size<f32> {
+    /// An ISO A4 page, in points.
+    pub const A4: Self = Self::new(595.276, 841.89);
+    /// A US Letter page, in points.
+    pub const LETTER: Self = Self::new(612.0, 792.0);
+
     /// Returns `true` when the width and height are finite and strictly positive.
     pub fn validate(&self) -> bool {
         self.width.is_finite() && self.height.is_finite() && self.width > 0.0 && self.height > 0.0

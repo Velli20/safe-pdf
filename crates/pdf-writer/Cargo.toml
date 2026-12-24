@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
+pdf-cmap = { path = "../pdf-cmap" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
 pdf-encryption = { path = "../pdf-encryption" }

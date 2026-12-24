@@ -39,11 +39,6 @@ pub struct PageSetup {
 }
 
 impl PageSetup {
-    /// ISO A4.
-    pub const A4: Size = Size::new(595.276, 841.89);
-    /// US Letter.
-    pub const LETTER: Size = Size::new(612.0, 792.0);
-
     /// An upright page of `size` points.
     #[must_use]
     pub fn new(size: Size) -> Self {

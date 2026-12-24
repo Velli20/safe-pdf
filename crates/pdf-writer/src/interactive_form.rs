@@ -18,7 +18,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct InteractiveFormBuilder {
     /// The fields by identity. Each is written once its widgets are known.
-    fields: BTreeMap<u32, FieldObject>,
+    fields: BTreeMap<FieldId, FieldObject>,
     /// The signature, for which the form declares that it may only be appended to.
     signature: Option<ObjectRef<SignatureValue>>,
 }
@@ -26,7 +26,7 @@ pub struct InteractiveFormBuilder {
 impl InteractiveFormBuilder {
     /// The field with the identity `id`, for attaching widgets.
     pub fn field_mut(&mut self, id: FieldId) -> Option<&mut FieldObject> {
-        self.fields.get_mut(&id.0)
+        self.fields.get_mut(&id)
     }
 
     /// Adds a signature field and its value, with the signature itself still missing.

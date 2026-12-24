@@ -30,7 +30,7 @@
 //!     Block, ColorSpec, Conformance, DocumentBuilder, DocumentMetadata, Flow, Margins, PageSetup,
 //!     Paragraph, SaveOptions, StructureElement, StructureRole, TextStyle, WriteResult,
 //! };
-//! use pdf_graphics::point::Point;
+//! use pdf_graphics::{Size, point::Point};
 //!
 //! fn create(font: FontSource, entropy: &mut dyn EntropySource) -> WriteResult<Vec<u8>> {
 //!     let mut document = DocumentBuilder::new(DocumentMetadata {
@@ -41,7 +41,7 @@
 //!     let font = document.embed_font(font)?;
 //!
 //!     // Placed by hand.
-//!     document.draw_page(PageSetup::new(PageSetup::A4), |canvas| {
+//!     document.draw_page(PageSetup::new(Size::A4), |canvas| {
 //!         let heading = StructureElement::new(StructureRole::Heading(1));
 //!         let heading = canvas.assets().structure.add(None, heading);
 //!         let text = canvas.assets().fonts.shape(font, 24.0, "Report")?;
@@ -54,7 +54,7 @@
 //!     let body = TextStyle { font, size: 11.0, color: ColorSpec::Gray(0.0) };
 //!     let mut flow = Flow::default();
 //!     flow.push(Block::Paragraph(Paragraph::new("Findings.", body)));
-//!     flow.draw(&mut document, &PageSetup::new(PageSetup::A4), &Margins::uniform(72.0))?;
+//!     flow.draw(&mut document, &PageSetup::new(Size::A4), &Margins::uniform(72.0))?;
 //!
 //!     let options = SaveOptions {
 //!         conformance: vec![Conformance::PdfUa2],

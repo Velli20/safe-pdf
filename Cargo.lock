@@ -2502,6 +2502,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "pdf-annotation-core",
+ "pdf-cmap",
  "pdf-content-stream-operators",
  "pdf-document",
  "pdf-encryption",
