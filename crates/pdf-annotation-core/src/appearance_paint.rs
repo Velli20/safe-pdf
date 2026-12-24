@@ -255,7 +255,7 @@ mod tests {
     use pdf_content_stream::ContentStream;
     use pdf_graphics::transform::Transform;
     use pdf_graphics::{
-        AlphaConstant, point::Point, rect::Rect, size::Size, viewport::PageViewport,
+        AlphaConstant, QuarterTurn, point::Point, rect::Rect, size::Size, viewport::PageViewport,
     };
     use pdf_object_reader::{
         Dictionary, EmptySource, LazyHandle, ObjectReader, StreamObject,
@@ -331,7 +331,8 @@ mod tests {
                     right: 612.0,
                     bottom: 842.0,
                 };
-                let viewport = PageViewport::new(page, 0, Size::new(612.0, 842.0)).unwrap();
+                let viewport =
+                    PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 842.0)).unwrap();
                 let prepared = overlay.prepare(0, &viewport, 0).unwrap();
                 let field = prepared
                     .entries()
@@ -408,7 +409,8 @@ mod tests {
                 right: 612.0,
                 bottom: 792.0,
             };
-            let viewport = PageViewport::new(page, 0, Size::new(612.0, 792.0)).unwrap();
+            let viewport =
+                PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 792.0)).unwrap();
             let prepared = overlay.prepare(0, &viewport, 0).unwrap();
             let control = prepared.entries().first().unwrap().control.clone().unwrap();
             assert!(control.painted);
@@ -493,7 +495,7 @@ mod tests {
             right: 612.0,
             bottom: 792.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(612.0, 792.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 792.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         assert!(prepared.entries().first().unwrap().painted);
         let appearances = overlay
@@ -551,7 +553,7 @@ mod tests {
             right: 612.0,
             bottom: 792.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(612.0, 792.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 792.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         assert!(prepared.entries().first().unwrap().painted);
         let appearances = overlay
@@ -594,7 +596,7 @@ mod tests {
             right: 612.0,
             bottom: 792.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(612.0, 792.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 792.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         let entry = prepared.entries().first().unwrap();
         assert_eq!(entry.unsupported, None);
@@ -648,7 +650,7 @@ mod tests {
             right: 612.0,
             bottom: 792.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(612.0, 792.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(612.0, 792.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         let entry = prepared.entries().first().unwrap();
         assert!(entry.painted && entry.draggable);
@@ -719,7 +721,7 @@ mod tests {
             right: 450.0,
             bottom: 250.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(450.0, 250.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(450.0, 250.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         let entry = prepared.entries().first().unwrap();
         assert!(entry.artwork);
@@ -766,7 +768,7 @@ mod tests {
             right: 595.0,
             bottom: 842.0,
         };
-        let viewport = PageViewport::new(page, 0, Size::new(595.0, 842.0)).unwrap();
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(595.0, 842.0)).unwrap();
         let prepared = overlay.prepare(0, &viewport, 0).unwrap();
         let entry = prepared.entries().first().unwrap();
         assert!(entry.artwork);

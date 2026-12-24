@@ -1,5 +1,7 @@
 use num_traits::ToPrimitive;
 
+use crate::QuarterTurn;
+
 /// A generic two-dimensional size value with a `f32` default coordinate type.
 ///
 /// The type stores the width and height as a width/height pair and is intended
@@ -24,12 +26,13 @@ impl<T> Size<T> {
         Self { width, height }
     }
 
-    /// Swaps the width and height when `degrees` is a sideways quarter turn (90 or 270
-    /// after normalizing into `0..360`).
-    pub fn quarter_turned(self, degrees: i32) -> Self {
-        match degrees.rem_euclid(360) {
-            90 | 270 => Self::new(self.height, self.width),
-            _ => self,
+    /// Returns the size after `turn`, which swaps the width and height when it is sideways.
+    pub fn quarter_turned(self, turn: QuarterTurn) -> Self {
+        match turn {
+            QuarterTurn::Clockwise90 | QuarterTurn::Clockwise270 => {
+                Self::new(self.height, self.width)
+            }
+            QuarterTurn::None | QuarterTurn::Half => self,
         }
     }
 }

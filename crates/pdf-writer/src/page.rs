@@ -1,6 +1,6 @@
 //! Pages.
 
-use pdf_graphics::{Size, rect::Rect};
+use pdf_graphics::{QuarterTurn, Size, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
@@ -8,20 +8,6 @@ use crate::{
     error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore, page_tree::PageTree,
     resource_builder::ResourceBuilder,
 };
-
-/// The clockwise rotation a page is displayed with.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PageRotation {
-    /// Upright.
-    #[default]
-    None,
-    /// A quarter turn.
-    Clockwise90,
-    /// Upside down.
-    Half,
-    /// Three quarter turns.
-    Clockwise270,
-}
 
 /// The dimensions of a page, in points.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +21,7 @@ pub struct PageSetup {
     /// The part printed beyond the trim to allow for cutting inaccuracy.
     pub bleed_box: Option<Rect>,
     /// The displayed rotation.
-    pub rotation: PageRotation,
+    pub rotation: QuarterTurn,
 }
 
 impl PageSetup {
@@ -47,7 +33,7 @@ impl PageSetup {
             crop_box: None,
             trim_box: None,
             bleed_box: None,
-            rotation: PageRotation::None,
+            rotation: QuarterTurn::None,
         }
     }
 }

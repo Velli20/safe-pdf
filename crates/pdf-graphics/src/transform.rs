@@ -1,4 +1,4 @@
-use crate::{rect::Rect, size::Size};
+use crate::{QuarterTurn, rect::Rect, size::Size};
 
 /// Failure while validating or inverting an affine transform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -165,18 +165,15 @@ impl Transform {
         Transform::from_row(sx, 0.0, 0.0, sy, 0.0, 0.0)
     }
 
-    /// Rotates y-down coordinates clockwise by `degrees` and translates the result into a
+    /// Rotates y-down coordinates by `turn` and translates the result into a
     /// box of the rotated `size`, so the rotated content stays at the origin.
-    ///
-    /// Returns `None` unless `degrees` is a multiple of 90.
-    pub fn from_quarter_turn(degrees: i32, size: Size) -> Option<Self> {
+    pub fn from_quarter_turn(turn: QuarterTurn, size: Size) -> Self {
         let Size { width, height } = size;
-        match degrees.rem_euclid(360) {
-            0 => Some(Transform::identity()),
-            90 => Some(Transform::from_row(0.0, 1.0, -1.0, 0.0, width, 0.0)),
-            180 => Some(Transform::from_row(-1.0, 0.0, 0.0, -1.0, width, height)),
-            270 => Some(Transform::from_row(0.0, -1.0, 1.0, 0.0, 0.0, height)),
-            _ => None,
+        match turn {
+            QuarterTurn::None => Transform::identity(),
+            QuarterTurn::Clockwise90 => Transform::from_row(0.0, 1.0, -1.0, 0.0, width, 0.0),
+            QuarterTurn::Half => Transform::from_row(-1.0, 0.0, 0.0, -1.0, width, height),
+            QuarterTurn::Clockwise270 => Transform::from_row(0.0, -1.0, 1.0, 0.0, 0.0, height),
         }
     }
 

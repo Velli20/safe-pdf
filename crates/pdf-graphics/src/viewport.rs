@@ -1,6 +1,7 @@
 //! Validated page geometry and logical-device to bitmap mappings.
 
 use crate::{
+    QuarterTurn,
     geometry::Bounds,
     invertible_transform::InvertibleTransform,
     point::Point,
@@ -40,12 +41,16 @@ pub struct PageViewport {
 }
 
 impl PageViewport {
-    /// Fits page `bounds` into `device_size` independently along each axis, applying a
-    /// clockwise `rotation` in degrees.
+    /// Fits page `bounds` into `device_size` independently along each axis, after
+    /// rotating them by `rotation`.
     ///
-    /// Rejects invalid device dimensions, invalid bounds, rotations that are not a
-    /// multiple of 90 degrees, and mappings that cannot be inverted.
-    pub fn new(bounds: Rect, rotation: i32, device_size: Size) -> Result<Self, ViewportError> {
+    /// Rejects invalid device dimensions, invalid bounds, and mappings that cannot
+    /// be inverted.
+    pub fn new(
+        bounds: Rect,
+        rotation: QuarterTurn,
+        device_size: Size,
+    ) -> Result<Self, ViewportError> {
         if !device_size.validate() {
             return Err(ViewportError::Dimensions);
         }
@@ -63,8 +68,7 @@ impl PageViewport {
         let base = bounds
             .transform_onto(&flipped_device)
             .ok_or(ViewportError::Bounds)?;
-        let turn =
-            Transform::from_quarter_turn(rotation, device_size).ok_or(ViewportError::Bounds)?;
+        let turn = Transform::from_quarter_turn(rotation, device_size);
         let page_to_device = InvertibleTransform::new(turn.post_concatenated(&base))?;
         Ok(Self {
             bounds,

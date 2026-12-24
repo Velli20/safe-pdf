@@ -1,7 +1,9 @@
 //! Extensible typed decoding with one object-bound context per invocation.
 
 use num_traits::FromPrimitive;
-use pdf_graphics::{AlphaConstant, DashPattern, LineCap, LineJoin, MaskMode, TextRenderingMode};
+use pdf_graphics::{
+    AlphaConstant, DashPattern, LineCap, LineJoin, MaskMode, QuarterTurn, TextRenderingMode,
+};
 use std::any::TypeId;
 
 use crate::context::ObjectContext;
@@ -291,6 +293,15 @@ impl FromPdfObject for Rect {
         Ok(Self::from(finite(
             context.array()?.read_array::<f32, 4>()?,
         )?))
+    }
+}
+
+/// Reads a clockwise rotation in degrees, such as a page's `/Rotate`.
+///
+/// An angle that is not a multiple of 90 is rounded toward zero to one that is.
+impl FromPdfObject for QuarterTurn {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        Ok(Self::from_count(context.decode::<i32>()? / 90))
     }
 }
 

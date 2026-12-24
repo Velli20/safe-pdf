@@ -8,7 +8,7 @@ use std::{any::TypeId, collections::HashMap, sync::Arc};
 
 use crate::page::PdfPage;
 
-use pdf_graphics::rect::Rect;
+use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_resources::{error::PdfPagesError, resources::Resources};
 
 /// The pages below a `/Pages` node, in source order, with inherited attributes applied.
@@ -135,7 +135,7 @@ struct InheritedAttributes {
     resources: Option<Arc<Resources>>,
     media_box: Option<Rect>,
     crop_box: Option<Rect>,
-    rotation: Option<i32>,
+    rotation: Option<QuarterTurn>,
 }
 
 /// Reads the inheritable attributes of a `/Pages` node.
@@ -149,7 +149,7 @@ impl FromPdfObject for InheritedAttributes {
                 .transpose()?,
             media_box: context.lenient(b"MediaBox"),
             crop_box: context.lenient(b"CropBox"),
-            rotation: context.optional::<i32>(b"Rotate")?,
+            rotation: context.optional(b"Rotate")?,
         })
     }
 }
