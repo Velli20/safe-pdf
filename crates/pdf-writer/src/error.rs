@@ -1,12 +1,14 @@
 //! Errors raised while building or saving a document.
 
-use std::io;
+use std::{io, num::TryFromIntError};
 
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
-use pdf_graphics::ImageError;
-use pdf_object_reader::{BoxedError, ObjectReadError, object_id::ObjectId};
+use pdf_graphics::{BlendMode, ImageError};
+use pdf_object_reader::{
+    BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
+};
 use thiserror::Error;
 
 use crate::conformance::ConformanceIssue;
@@ -70,8 +72,27 @@ pub enum WriteError {
     /// PDF has no syntax for infinities and NaN.
     #[error("a number is not finite")]
     NonFiniteNumber,
-    /// The edited file's cross-reference data was recovered, so an incremental update has
-    /// no section to follow. The document can still be rewritten.
+    /// A value of the parser that describes file structure was used as an object.
+    #[error("{0:?} is file structure, not an object")]
+    NotAnObject(ObjectKind),
+    /// The blend mode exists only inside the renderer.
+    #[error("PDF has no blend mode {0:?}")]
+    UnsupportedBlendMode(BlendMode),
+    /// A cross-reference table cannot locate objects packed into object streams.
+    #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
+    PackedObjectInTable(u32),
+    /// A length or offset does not fit in the file format.
+    #[error("the file is too large")]
+    FileTooLarge,
+    /// A cross-reference section of the edited file was not usable where the file declares
+    /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
+}
+
+/// Lengths and offsets are the only integers converted while writing.
+impl From<TryFromIntError> for WriteError {
+    fn from(_: TryFromIntError) -> Self {
+        Self::FileTooLarge
+    }
 }

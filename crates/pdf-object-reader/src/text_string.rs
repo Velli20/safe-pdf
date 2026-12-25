@@ -39,6 +39,36 @@ pub fn decode(bytes: &[u8]) -> Result<String, TextStringError> {
     Ok(bytes.iter().copied().map(decode_pdf_doc_byte).collect())
 }
 
+/// Encodes Unicode text as a PDF text string, the inverse of [`decode`].
+///
+/// The text is written in PDFDocEncoding when every character has a code there, and in
+/// UTF-16BE with a byte-order mark otherwise. Text whose PDFDocEncoding bytes would read
+/// as a byte-order mark is written in UTF-16BE too.
+#[must_use]
+pub fn encode(text: &str) -> Vec<u8> {
+    let encoded: Option<Vec<u8>> = text.chars().map(encode_pdf_doc_char).collect();
+    if let Some(bytes) = encoded
+        && !bytes.starts_with(UTF16_BIG_ENDIAN_BOM)
+        && !bytes.starts_with(UTF8_BOM)
+    {
+        return bytes;
+    }
+    UTF16_BIG_ENDIAN_BOM
+        .iter()
+        .copied()
+        .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+        .collect()
+}
+
+/// Returns the PDFDocEncoding code of `character`, if it has one.
+fn encode_pdf_doc_char(character: char) -> Option<u8> {
+    // Undefined bytes decode to the replacement character, which has no code itself.
+    if character == char::REPLACEMENT_CHARACTER {
+        return None;
+    }
+    (0..=u8::MAX).find(|byte| decode_pdf_doc_byte(*byte) == character)
+}
+
 fn decode_utf16_big_endian(bytes: &[u8]) -> Result<String, TextStringError> {
     let units = Utf16BeUnits::from(bytes);
     if units.trailing_byte().is_some() {

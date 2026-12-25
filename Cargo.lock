@@ -2512,6 +2512,7 @@ dependencies = [
  "pdf-object-reader",
  "pdf-resources",
  "pdf-shading",
+ "pdf-tokenizer",
  "thiserror 2.0.12",
 ]
 

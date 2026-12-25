@@ -15,6 +15,17 @@ pub enum PdfVersion {
     V2_0,
 }
 
+impl PdfVersion {
+    /// The first lines of a file of this version. The comment's bytes mark the file as binary
+    /// for programs that transfer it.
+    pub(crate) fn header(self) -> &'static [u8] {
+        match self {
+            Self::V1_7 => b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n",
+            Self::V2_0 => b"%PDF-2.0\n%\xE2\xE3\xCF\xD3\n",
+        }
+    }
+}
+
 /// How objects and cross-references are laid out in the file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FileLayout {

@@ -65,6 +65,18 @@ impl OffsetRepairPolicy {
     }
 }
 
+/// How a cross-reference section was found, from the least recovery to the most.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SectionRecovery {
+    /// It parsed strictly at its declared offset.
+    None,
+    /// It did not parse strictly at its declared offset.
+    InPlace,
+    /// It was found only by searching near a declared offset that named none, so the index
+    /// may describe another revision than the file's newest.
+    Relocated,
+}
+
 /// Owns an independent cursor used exclusively for xref recovery probes.
 pub(crate) struct XrefRecovery<'input> {
     parser: PdfParser<'input>,
@@ -72,9 +84,8 @@ pub(crate) struct XrefRecovery<'input> {
     objects: &'input XrefObjects<'input>,
     /// File position that declared section and object offsets count from.
     document_start: usize,
-    /// Whether a section was found only by searching near a declared offset that named
-    /// none, so the index may describe another revision than the file's newest.
-    relocated: bool,
+    /// The most recovery any section has needed.
+    section_recovery: SectionRecovery,
 }
 
 impl<'input> XrefRecovery<'input> {
@@ -84,7 +95,7 @@ impl<'input> XrefRecovery<'input> {
             parser: PdfParser::from(parser.input()),
             objects,
             document_start: 0,
-            relocated: false,
+            section_recovery: SectionRecovery::None,
         }
     }
 
@@ -94,7 +105,7 @@ impl<'input> XrefRecovery<'input> {
             parser: self.parser.at_offset(offset)?,
             objects: self.objects,
             document_start: self.document_start,
-            relocated: self.relocated,
+            section_recovery: self.section_recovery,
         })
     }
 
@@ -114,12 +125,20 @@ impl<'input> XrefRecovery<'input> {
         }
     }
 
+    /// Returns `declared_offset` as a file position other readers can follow too: `None`
+    /// when any section needed recovery or offsets count from an embedded document's header.
+    pub(crate) fn confirmed_offset(&self, declared_offset: usize) -> Option<usize> {
+        (self.section_recovery == SectionRecovery::None && self.document_start == 0)
+            .then_some(declared_offset)
+    }
+
     /// Reconstructs an object index when no numeric `startxref` is available.
+    ///
+    /// The index describes no section of the file, so its trailer has no offset.
     pub(crate) fn rebuild_without_xref(&self) -> Result<CrossReferenceTable, XrefError> {
-        self.validate(
-            LinearObjectScanner::new(&self.parser, self.objects).scan()?,
-            0,
-        )
+        let mut table = LinearObjectScanner::new(&self.parser, self.objects).scan()?;
+        table.trailer.offset = None;
+        self.validate(table, 0)
     }
 
     /// Strictly parses a cross-reference section at exactly `offset`.
@@ -198,12 +217,13 @@ impl<'input> XrefRecovery<'input> {
         match self.parse_section_at(declared_offset) {
             Ok(section) => Ok(self.repair_section(section, 0)),
             Err(original_error) => {
+                self.section_recovery = self.section_recovery.max(SectionRecovery::InPlace);
                 if let Ok(section) = self.parse_stream_section_recovering_length(declared_offset) {
                     return Ok(self.repair_section(section, 0));
                 }
                 if let Some(recovered_offset) = self.recover_section_offset(declared_offset) {
                     let section = self.parse_section_at(recovered_offset)?;
-                    self.relocated = true;
+                    self.section_recovery = SectionRecovery::Relocated;
                     return Ok(
                         self.repair_section(section, declared_offset.abs_diff(recovered_offset))
                     );
@@ -658,7 +678,7 @@ impl<'input> XrefRecovery<'input> {
         &self,
         mut table: CrossReferenceTable,
     ) -> CrossReferenceTable {
-        if !self.relocated {
+        if self.section_recovery != SectionRecovery::Relocated {
             return table;
         }
         let Ok(scanned) = LinearObjectScanner::new(&self.parser, self.objects).index() else {

@@ -4,7 +4,12 @@ use std::collections::BTreeMap;
 
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef};
+use crate::{
+    encode::ToPdfObject,
+    error::{WriteError, WriteResult},
+    object_numbers::ObjectNumbers,
+    object_ref::ObjectRef,
+};
 
 /// Allocates object numbers and holds the objects one save writes.
 ///
@@ -14,8 +19,8 @@ use crate::{encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef};
 pub struct ObjectStore {
     /// The objects to write; `None` marks one reserved but not filled yet.
     objects: BTreeMap<ObjectId, Option<ObjectVariant>>,
-    /// The highest object number allocated so far.
-    highest_number: u32,
+    /// The object numbers in use.
+    numbers: ObjectNumbers,
 }
 
 impl ObjectStore {
@@ -25,7 +30,7 @@ impl ObjectStore {
     pub fn numbered_above(highest_number: u32) -> Self {
         Self {
             objects: BTreeMap::new(),
-            highest_number,
+            numbers: ObjectNumbers::above(highest_number),
         }
     }
 
@@ -34,7 +39,9 @@ impl ObjectStore {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn reserve<T>(&mut self) -> WriteResult<ObjectRef<T>> {
-        todo!("allocate the next object number at generation 0")
+        let id = self.numbers.allocate()?;
+        self.objects.insert(id, None);
+        Ok(ObjectRef::from_id(id))
     }
 
     /// Gives the reserved object `target` its value.
@@ -42,7 +49,10 @@ impl ObjectStore {
     /// # Errors
     /// Propagates the failure to encode `value`.
     pub fn fill<T: ToPdfObject>(&mut self, target: ObjectRef<T>, value: &T) -> WriteResult<()> {
-        todo!("encode the value and store it with the target's identity")
+        let mut object = value.to_pdf_object(self)?;
+        object.assign_identity(target.id());
+        self.replace(target.id(), object);
+        Ok(())
     }
 
     /// Adds `value` as a new indirect object.
@@ -57,7 +67,13 @@ impl ObjectStore {
 
     /// Replaces an object of the edited document.
     pub fn replace(&mut self, id: ObjectId, object: ObjectVariant) {
+        self.numbers.include(id.number);
         self.objects.insert(id, Some(object));
+    }
+
+    /// The object numbers in use, by this store or the document being edited.
+    pub(crate) fn numbers(&self) -> ObjectNumbers {
+        self.numbers
     }
 
     /// The objects to write, in object-number order.
@@ -65,6 +81,9 @@ impl ObjectStore {
     /// # Errors
     /// Fails when a reserved object was never filled.
     pub fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
-        todo!("reject reserved objects that have no value")
+        self.objects
+            .into_iter()
+            .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))
+            .collect()
     }
 }

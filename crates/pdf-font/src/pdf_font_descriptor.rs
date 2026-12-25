@@ -27,7 +27,7 @@ impl FromPdfObject for PdfFontDescriptor {
         } else {
             descent
         };
-        let line = (ascent != 0.0 || descent != 0.0).then(|| LineMetrics {
+        let line = (ascent != 0.0 || descent != 0.0).then_some(LineMetrics {
             ascent: ascent / PDF_GLYPH_SPACE_UNITS_PER_EM,
             descent: descent / PDF_GLYPH_SPACE_UNITS_PER_EM,
         });

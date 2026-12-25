@@ -183,6 +183,9 @@ impl<'input> XrefBuilder<'input> {
     /// All offsets followed here are as declared. When they count from the marker's own
     /// document header, the recovery context translates them to file positions.
     ///
+    /// The merged trailer's offset is the marker's, or `None` when a section was not usable
+    /// where it was declared.
+    ///
     /// The merged table must validate against the source bytes. When a section was
     /// found only by searching near a wrong offset, the objects it omits are then added
     /// from a linear scan.
@@ -225,7 +228,8 @@ impl<'input> XrefBuilder<'input> {
             current_offset = previous_offset;
         }
 
-        let trailer = trailer.ok_or(XrefError::MissingStartXref)?;
+        let mut trailer = trailer.ok_or(XrefError::MissingStartXref)?;
+        trailer.offset = recovery.confirmed_offset(marker.offset);
         recovery
             .validate(CrossReferenceTable::new(entries, trailer), marker.offset)
             .map(|table| recovery.fill_relocated_gaps(table))
