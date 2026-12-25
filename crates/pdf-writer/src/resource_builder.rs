@@ -8,7 +8,8 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// A subdictionary of a resource dictionary.

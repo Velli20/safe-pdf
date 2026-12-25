@@ -6,11 +6,9 @@ use crate::{
     attachment::Attachment,
     destination::NamedDestination,
     dictionary_encoder::DictionaryEncoder,
-    encode::{TextString, ToPdfObject},
     error::WriteResult,
     interactive_form::InteractiveFormBuilder,
     layer::OptionalContent,
-    metadata::XmpPacket,
     name_tree::NameTree,
     object_ref::ObjectRef,
     object_store::ObjectStore,
@@ -18,6 +16,8 @@ use crate::{
     output_intent::OutputIntent,
     page_tree::PageTree,
     structure_tree::StructureTree,
+    to_pdf_object::{TextString, ToPdfObject},
+    xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.

@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// Objects by name, in the byte order a name tree requires.

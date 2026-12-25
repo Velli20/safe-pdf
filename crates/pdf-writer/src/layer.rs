@@ -4,11 +4,11 @@ use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    encode::{TextString, ToPdfObject},
     error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
+    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// A layer the reader can show or hide.

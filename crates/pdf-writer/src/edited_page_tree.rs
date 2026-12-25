@@ -1,6 +1,6 @@
 //! Changes to the page tree of an existing document.
 
-use std::{collections::BTreeSet, iter};
+use std::iter;
 
 use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
@@ -8,19 +8,20 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    catalog_edit::EditedCatalog,
+    edited_catalog::EditedCatalog,
     edited_objects::EditedObjects,
+    edited_page_tree_loader::EditedPageTreeLoader,
     error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     page::Page,
     page_tree::PageTree,
-    page_tree_source::{SourceKid, SourceNode},
+    source_page_tree::{SourceKid, SourceNode},
 };
 
 /// Identifies an intermediate node of an [`EditedPageTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NodeIndex(usize);
+pub(crate) struct NodeIndex(pub(crate) usize);
 
 /// The root is loaded first.
 const ROOT: NodeIndex = NodeIndex(0);
@@ -36,7 +37,7 @@ pub(crate) struct KidPosition {
 
 /// A page or node below another node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kid {
+pub(crate) enum Kid {
     /// A page, by the object holding it.
     Page(ObjectId),
     /// An intermediate node.
@@ -44,26 +45,26 @@ enum Kid {
 }
 
 /// An intermediate node.
-struct TreeNode {
+pub(crate) struct TreeNode {
     /// The object holding the node.
-    object: ObjectId,
+    pub(crate) object: ObjectId,
     /// The entries as read. `/Kids` and `/Count` are brought up to date on writing.
-    dictionary: Dictionary,
+    pub(crate) dictionary: Dictionary,
     /// The node above; `None` for the root.
-    parent: Option<NodeIndex>,
+    pub(crate) parent: Option<NodeIndex>,
     /// The kids, in page order.
-    kids: Vec<Kid>,
+    pub(crate) kids: Vec<Kid>,
     /// The number of pages below, at any depth.
-    page_count: usize,
+    pub(crate) page_count: usize,
     /// Whether the node differs from the one in the source document.
-    changed: bool,
+    pub(crate) changed: bool,
 }
 
 /// The page tree of a document, kept in its original shape so that a change to one page
 /// rewrites only the nodes above it.
 pub(crate) struct EditedPageTree {
     /// The intermediate nodes. Removed ones stay, unlinked.
-    nodes: Vec<TreeNode>,
+    pub(crate) nodes: Vec<TreeNode>,
 }
 
 impl EditedPageTree {
@@ -84,14 +85,7 @@ impl EditedPageTree {
             _ => None,
         };
 
-        let mut loader = TreeLoader {
-            tree: Self { nodes: Vec::new() },
-            loaded: BTreeSet::new(),
-            objects,
-        };
-        let kid = SourceKid { object, node: root };
-        loader.add_branch(kid, None)?;
-        let tree = loader.tree;
+        let tree = EditedPageTreeLoader::new(objects).load(SourceKid { object, node: root })?;
         if object.is_none()
             && let Some(root) = tree.node(ROOT)
         {
@@ -227,7 +221,7 @@ impl EditedPageTree {
     }
 
     /// The node `index` identifies.
-    fn node(&self, index: NodeIndex) -> Option<&TreeNode> {
+    pub(crate) fn node(&self, index: NodeIndex) -> Option<&TreeNode> {
         self.nodes.get(index.0)
     }
 
@@ -254,103 +248,6 @@ impl EditedPageTree {
                 parent.kids.retain(|kid| *kid != Kid::Branch(index));
             }
             index = parent;
-        }
-    }
-}
-
-/// Builds an [`EditedPageTree`] from the nodes read.
-struct TreeLoader<'a> {
-    /// The tree so far.
-    tree: EditedPageTree,
-    /// The numbers of the objects that hold its nodes.
-    loaded: BTreeSet<u32>,
-    /// Receives the nodes that have to become new objects.
-    objects: &'a mut ObjectStore,
-}
-
-impl TreeLoader<'_> {
-    /// Adds an intermediate node with everything below it.
-    fn add_branch(
-        &mut self,
-        branch: SourceKid,
-        parent: Option<NodeIndex>,
-    ) -> WriteResult<NodeIndex> {
-        let SourceKid { object, node } = branch;
-        let kept = object.filter(|object| self.loaded.insert(object.number));
-        let object = match kept {
-            Some(object) => object,
-            None => self.objects.allocate()?,
-        };
-        let mut dictionary = node.dictionary;
-        if let Some(parent) = parent.and_then(|parent| self.tree.node(parent)) {
-            dictionary.insert(b"Parent", ObjectVariant::Reference(parent.object));
-        }
-        let index = NodeIndex(self.tree.nodes.len());
-        self.tree.nodes.push(TreeNode {
-            object,
-            dictionary,
-            parent,
-            kids: Vec::new(),
-            page_count: 0,
-            changed: kept.is_none(),
-        });
-        for kid in node.kids.unwrap_or_default() {
-            if kid.node.kids.is_some() {
-                self.add_branch_kid(kid, index, kept.is_none())?;
-            } else {
-                self.add_page(kid, index, kept.is_none())?;
-            }
-        }
-        Ok(index)
-    }
-
-    /// Adds the intermediate node `kid` below `parent`. If `moved`, the parent is a new
-    /// object, which the kid has to refer to.
-    fn add_branch_kid(
-        &mut self,
-        kid: SourceKid,
-        parent: NodeIndex,
-        moved: bool,
-    ) -> WriteResult<()> {
-        let source = kid.object;
-        let index = self.add_branch(kid, Some(parent))?;
-        let Some(branch) = self.tree.nodes.get_mut(index.0) else {
-            return Ok(());
-        };
-        branch.changed |= moved;
-        let page_count = branch.page_count;
-        let renamed = source != Some(branch.object);
-        self.link(parent, Kid::Branch(index), page_count, renamed);
-        Ok(())
-    }
-
-    /// Adds the page `kid` below `parent`, writing it anew if it is no object yet or the
-    /// parent has `moved`.
-    fn add_page(&mut self, kid: SourceKid, parent: NodeIndex, moved: bool) -> WriteResult<()> {
-        let object = match kid.object {
-            Some(object) => object,
-            None => self.objects.allocate()?,
-        };
-        let renamed = kid.object.is_none();
-        if (renamed || moved)
-            && let Some(parent) = self.tree.node(parent)
-        {
-            let mut dictionary = kid.node.dictionary;
-            dictionary.insert(b"Parent", ObjectVariant::Reference(parent.object));
-            self.objects
-                .replace(object, ObjectVariant::Dictionary(dictionary));
-        }
-        self.link(parent, Kid::Page(object), 1, renamed);
-        Ok(())
-    }
-
-    /// Appends `kid`, which has `page_count` pages, to the kids of `parent`. If `renamed`,
-    /// the parent refers to it by another object than before.
-    fn link(&mut self, parent: NodeIndex, kid: Kid, page_count: usize, renamed: bool) {
-        if let Some(parent) = self.tree.nodes.get_mut(parent.0) {
-            parent.kids.push(kid);
-            parent.page_count = parent.page_count.saturating_add(page_count);
-            parent.changed |= renamed;
         }
     }
 }

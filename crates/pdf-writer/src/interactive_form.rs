@@ -6,12 +6,12 @@ use pdf_annotation_core::fields::FieldId;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    encode::ToPdfObject,
     error::WriteResult,
-    form_field_encoding::FieldObject,
+    field_object::FieldObject,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     signature::{SignatureRequest, SignatureValue},
+    to_pdf_object::ToPdfObject,
 };
 
 /// The interactive form of a document. A form without fields is not written.

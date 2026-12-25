@@ -3,7 +3,7 @@
 use pdf_object_reader::{BoxedError, object_variant::ObjectVariant};
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, metadata::PdfDate, object_store::ObjectStore,
+    error::WriteResult, object_store::ObjectStore, pdf_date::PdfDate, to_pdf_object::ToPdfObject,
 };
 
 /// Signs with a key this crate never sees, such as one in a hardware token.

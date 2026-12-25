@@ -4,7 +4,7 @@ use bytes::Bytes;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, metadata::PdfDate, object_store::ObjectStore,
+    error::WriteResult, object_store::ObjectStore, pdf_date::PdfDate, to_pdf_object::ToPdfObject,
 };
 
 /// How an embedded file relates to the document, which PDF/A-3 and e-invoices declare.

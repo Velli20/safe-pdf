@@ -97,7 +97,7 @@
 //!
 //! 1. `object_store` and `object_serializer` (done)
 //! 2. `file_writer` with cross-references and object streams (done, except signing)
-//! 3. `operator_encoding`, `resource_builder` and `content_canvas`, with the pages and
+//! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
 //!    resources they draw (done, except tagging)
 //! 4. `image`, then `font` with subsetting (done)
 //! 5. `document_editor` with incremental updates and rewriting (done; updates to encrypted
@@ -111,10 +111,9 @@
 
 mod action;
 mod annotation_appearance;
-mod annotation_encoding;
+mod annotation_object;
 mod attachment;
 mod catalog;
-mod catalog_edit;
 mod cff_dict;
 mod cff_writer;
 mod charstring_calls;
@@ -122,7 +121,6 @@ mod color;
 mod conformance;
 mod content_builder;
 mod content_canvas;
-mod content_isolation;
 mod cross_reference_writer;
 mod destination;
 mod dictionary_encoder;
@@ -130,9 +128,13 @@ mod document_assets;
 mod document_builder;
 mod document_editor;
 mod drawn_content;
+mod edited_catalog;
 mod edited_objects;
-mod encode;
+mod edited_page_tree;
+mod edited_page_tree_loader;
 mod error;
+mod existing_content;
+mod field_object;
 mod file_body;
 mod file_writer;
 mod font;
@@ -142,7 +144,6 @@ mod font_subset;
 mod font_subset_cff;
 mod font_subset_error;
 mod font_subset_glyf;
-mod form_field_encoding;
 mod form_xobject;
 mod glyph_usage;
 mod graphics_state;
@@ -164,37 +165,40 @@ mod object_ref;
 mod object_serializer;
 mod object_store;
 mod object_stream_writer;
-mod operator_encoding;
+mod operator_encoder;
 mod outline;
 mod output_intent;
 mod page;
 mod page_editor;
 mod page_tree;
-mod page_tree_edit;
-mod page_tree_source;
 mod path_paint;
 mod pattern;
+mod pdf_date;
 mod resource_builder;
 mod save_options;
 mod shaped_text;
 mod signature;
 mod signature_placeholder;
+mod source_page_tree;
 mod structure_role;
 mod structure_tree;
 mod text_operators;
+mod to_pdf_object;
 mod to_unicode_writer;
+mod xmp_packet;
 
 // Documents.
 pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
-pub use encode::{TextString, ToPdfObject};
 pub use error::{WriteError, WriteResult};
 pub use font_subset_error::FontSubsetError;
-pub use metadata::{DocumentMetadata, PdfDate};
+pub use metadata::DocumentMetadata;
 pub use object_ref::ObjectRef;
 pub use object_store::ObjectStore;
 pub use page::{Page, PageSetup};
+pub use pdf_date::PdfDate;
+pub use to_pdf_object::{TextString, ToPdfObject};
 
 // Drawing.
 pub use color::ColorSpec;
@@ -229,7 +233,7 @@ pub use structure_role::StructureRole;
 pub use structure_tree::{StructureContent, StructureElement, StructureElementId, StructureTree};
 
 // Annotations and signatures.
-pub use annotation_encoding::AnnotationObject;
+pub use annotation_object::AnnotationObject;
 pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signer};
 
 // Saving.

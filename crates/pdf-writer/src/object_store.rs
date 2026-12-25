@@ -9,10 +9,10 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     object_numbers::ObjectNumbers,
     object_ref::ObjectRef,
+    to_pdf_object::ToPdfObject,
 };
 
 /// Allocates object numbers and holds the objects one save writes.

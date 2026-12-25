@@ -7,7 +7,7 @@ use pdf_graphics::{
     point::Point,
 };
 
-use crate::{error::WriteResult, operator_encoding::OperatorEncoder};
+use crate::{error::WriteResult, operator_encoder::OperatorEncoder};
 
 /// The operators of a content stream under construction.
 #[derive(Debug, Default)]

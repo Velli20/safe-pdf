@@ -8,13 +8,13 @@ use write_fonts::FontBuilder;
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    encode::ToPdfObject,
     error::WriteResult,
     font_program::{FontOutlines, FontProgram},
     font_subset_cff::CffSubsetter,
     font_subset_error::FontSubsetError,
     font_subset_glyf::GlyfSubsetter,
     object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// How an embedded program is stored.

@@ -8,11 +8,11 @@ use crate::{
     color::ColorSpec,
     dictionary_encoder::DictionaryEncoder,
     drawn_content::DrawnContent,
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     linear_function::LinearFunction,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
+    to_pdf_object::ToPdfObject,
 };
 
 /// The color at one position of a gradient.

@@ -2,7 +2,7 @@
 
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
+use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
 
 /// What a structure element is.
 #[derive(Debug, Clone, PartialEq, Eq)]

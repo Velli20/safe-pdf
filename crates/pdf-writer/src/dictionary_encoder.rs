@@ -5,7 +5,7 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
 };
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
+use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
 
 /// Collects the entries of a dictionary, encoding their values.
 pub(crate) struct DictionaryEncoder<'a> {

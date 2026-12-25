@@ -9,8 +9,8 @@ use pdf_annotation_core::pdf_data::{
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
-    page::Page,
+    error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore, page::Page,
+    to_pdf_object::ToPdfObject,
 };
 
 /// A destination that links refer to by name, so they need not know its page yet.

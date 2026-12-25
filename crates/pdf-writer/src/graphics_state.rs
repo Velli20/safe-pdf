@@ -5,12 +5,12 @@ use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     form_xobject::FormXObject,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
+    to_pdf_object::ToPdfObject,
 };
 
 /// Transparency parameters, written as an `ExtGState` dictionary.

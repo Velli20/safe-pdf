@@ -3,7 +3,7 @@
 use pdf_annotation_core::pdf_data::AnnotationAction;
 use pdf_object_reader::object_variant::ObjectVariant;
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
+use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
 
 impl ToPdfObject for AnnotationAction {
     #[expect(unused_variables, reason = "not implemented yet")]

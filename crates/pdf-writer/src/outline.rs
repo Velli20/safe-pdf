@@ -3,7 +3,7 @@
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_object_reader::object_variant::ObjectVariant;
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
+use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
 
 /// The bookmarks of a document.
 #[derive(Debug, Clone, Default, PartialEq)]

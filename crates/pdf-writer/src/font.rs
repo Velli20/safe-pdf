@@ -11,7 +11,6 @@ use pdf_object_reader::{
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     font_descriptor::FontDescriptor,
     font_program::FontProgram,
@@ -21,6 +20,7 @@ use crate::{
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
     shaped_text::ShapedText,
+    to_pdf_object::ToPdfObject,
     to_unicode_writer::ToUnicodeWriter,
 };
 

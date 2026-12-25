@@ -4,8 +4,8 @@ use pdf_annotation_core::fields::NewField;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    annotation_encoding::AnnotationObject, encode::ToPdfObject, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore,
+    annotation_object::AnnotationObject, error::WriteResult, object_ref::ObjectRef,
+    object_store::ObjectStore, to_pdf_object::ToPdfObject,
 };
 
 /// A form field with the widgets that display it.

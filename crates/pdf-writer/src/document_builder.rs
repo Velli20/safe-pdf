@@ -13,7 +13,7 @@ use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
-    annotation_encoding::AnnotationObject,
+    annotation_object::AnnotationObject,
     attachment::Attachment,
     catalog::Catalog,
     conformance::ConformanceSubject,
@@ -27,7 +27,7 @@ use crate::{
     form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
     layer::{Layer, OptionalContent},
-    metadata::{DocumentMetadata, XmpPacket},
+    metadata::DocumentMetadata,
     name_tree::NameTree,
     object_ref::ObjectRef,
     outline::Outline,
@@ -37,6 +37,7 @@ use crate::{
     pattern::TilingPattern,
     save_options::SaveOptions,
     signature::SignatureRequest,
+    xmp_packet::XmpPacket,
 };
 
 /// Builds a new document.

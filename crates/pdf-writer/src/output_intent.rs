@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    color::IccProfile, encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef,
-    object_store::ObjectStore,
+    color::IccProfile, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// An output condition. PDF/A needs one to give device colors a meaning.

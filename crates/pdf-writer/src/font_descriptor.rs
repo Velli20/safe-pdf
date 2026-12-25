@@ -7,12 +7,12 @@ use read_fonts::TableProvider;
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     font_program::FontProgram,
     font_subset::{FontSubset, SubsetFormat},
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// The weight class of a regular font.

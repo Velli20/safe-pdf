@@ -9,13 +9,13 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     linear_function::LinearFunction,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     pattern::TilingPattern,
     resource_builder::{Resource, ResourceBuilder, ResourceCategory},
+    to_pdf_object::ToPdfObject,
 };
 
 /// A color to fill or stroke with. Opacity is part of the graphics state instead.

@@ -3,8 +3,9 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    annotation_encoding::AnnotationObject, encode::ToPdfObject, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore, page::Page, structure_role::StructureRole,
+    annotation_object::AnnotationObject, error::WriteResult, object_ref::ObjectRef,
+    object_store::ObjectStore, page::Page, structure_role::StructureRole,
+    to_pdf_object::ToPdfObject,
 };
 
 /// Identifies an element of a [`StructureTree`].

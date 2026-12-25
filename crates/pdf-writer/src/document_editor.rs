@@ -8,23 +8,24 @@ use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    catalog_edit::EditedCatalog,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
+    edited_catalog::EditedCatalog,
     edited_objects::EditedObjects,
-    encode::{TextString, ToPdfObject},
+    edited_page_tree::EditedPageTree,
     error::WriteResult,
     file_writer::{DocumentRoots, FileRevision, FileWriter},
     information_dictionary::InformationDictionary,
-    metadata::{DocumentMetadata, XmpPacket},
+    metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
     object_ref::ObjectRef,
     object_store::ObjectStore,
     page::{Page, PageSetup},
     page_editor::PageEditor,
-    page_tree_edit::EditedPageTree,
     save_options::SaveOptions,
     signature::SignatureRequest,
+    to_pdf_object::{TextString, ToPdfObject},
+    xmp_packet::XmpPacket,
 };
 
 /// Changes an existing document.
