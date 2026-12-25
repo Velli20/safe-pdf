@@ -1,8 +1,11 @@
 //! Font programs prepared for shaping, measuring and embedding.
 
+use std::collections::BTreeMap;
+
 use bytes::Bytes;
 use num_traits::ToPrimitive;
 use pdf_font::{FontProgramFormat, FontSource, GlyphId};
+use pdf_font_subset::{FontOutlines, FontSubset, FontSubsetError, SubsetSource};
 use pdf_graphics::point::Point;
 use read_fonts::{
     FontRef, ReadError, TableProvider,
@@ -32,14 +35,6 @@ const FS_TYPE_NO_SUBSETTING: u16 = 0x0100;
 const FS_TYPE_BITMAPS_ONLY: u16 = 0x0200;
 /// The name of a font whose program has none.
 const UNNAMED: &str = "Unnamed";
-
-/// The outlines of a font program.
-pub(crate) enum FontOutlines<'a> {
-    /// TrueType outlines.
-    Glyf,
-    /// Compact Font Format outlines.
-    Cff(CffFontRef<'a>),
-}
 
 /// Parsed views of a font program.
 pub(crate) struct FontProgramRef<'a> {
@@ -164,14 +159,25 @@ impl FontProgram {
         self.cell.borrow_dependent()
     }
 
-    /// The PostScript name.
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Whether the license allows leaving glyphs out.
-    pub(crate) fn allows_subsetting(&self) -> bool {
-        self.parsed().embedding_restrictions() & FS_TYPE_NO_SUBSETTING == 0
+    /// The program to embed when the glyphs in `codes` are used: only those, or all when the
+    /// license forbids leaving glyphs out.
+    ///
+    /// # Errors
+    /// Fails when the program is malformed.
+    pub(crate) fn subset(
+        &self,
+        codes: &BTreeMap<read_fonts::types::GlyphId, u16>,
+    ) -> Result<FontSubset, FontSubsetError> {
+        let program = self.parsed();
+        let source = SubsetSource {
+            tables: &program.tables,
+            outlines: &program.outlines,
+            name: &self.name,
+        };
+        if program.embedding_restrictions() & FS_TYPE_NO_SUBSETTING != 0 {
+            return Ok(source.whole());
+        }
+        source.subset(codes)
     }
 
     /// Converts design units to thousandths of an em.

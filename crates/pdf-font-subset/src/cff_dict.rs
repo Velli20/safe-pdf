@@ -1,6 +1,6 @@
 //! Dictionaries of CFF programs.
 
-use crate::font_subset_error::FontSubsetError;
+use crate::error::FontSubsetError;
 
 /// The operator byte that announces a second one.
 const ESCAPE: u8 = 12;

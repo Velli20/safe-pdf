@@ -2,7 +2,7 @@
 
 use crate::{
     cff_dict::{CffDictWriter, CffEntry, CffOperator},
-    font_subset_error::FontSubsetError,
+    error::FontSubsetError,
 };
 
 /// The program header: version 1.0, a header of four bytes and offsets of four bytes.

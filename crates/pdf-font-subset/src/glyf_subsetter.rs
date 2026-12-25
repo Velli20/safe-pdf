@@ -19,7 +19,7 @@ use write_fonts::{
     },
 };
 
-use crate::font_subset_error::FontSubsetError;
+use crate::error::FontSubsetError;
 
 /// Tag of the table that holds the outlines.
 const GLYF: Tag = Tag::new(b"glyf");

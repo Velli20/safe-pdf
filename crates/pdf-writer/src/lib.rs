@@ -99,7 +99,7 @@
 //! 2. `file_writer` with cross-references and object streams (done, except signing)
 //! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
 //!    resources they draw (done, except tagging)
-//! 4. `image`, then `font` with subsetting (done)
+//! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
 //! 5. `document_editor` with incremental updates and rewriting (done; updates to encrypted
 //!    documents need step 7)
 //! 6. annotations and forms
@@ -114,9 +114,6 @@ mod annotation_appearance;
 mod annotation_object;
 mod attachment;
 mod catalog;
-mod cff_dict;
-mod cff_writer;
-mod charstring_calls;
 mod color;
 mod conformance;
 mod content_builder;
@@ -141,9 +138,6 @@ mod font;
 mod font_descriptor;
 mod font_program;
 mod font_subset;
-mod font_subset_cff;
-mod font_subset_error;
-mod font_subset_glyf;
 mod form_xobject;
 mod glyph_usage;
 mod graphics_state;
@@ -192,7 +186,6 @@ pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
 pub use error::{WriteError, WriteResult};
-pub use font_subset_error::FontSubsetError;
 pub use metadata::DocumentMetadata;
 pub use object_ref::ObjectRef;
 pub use object_store::ObjectStore;

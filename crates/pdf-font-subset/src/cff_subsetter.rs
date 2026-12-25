@@ -2,17 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use pdf_font::GlyphId;
 use read_fonts::{
     FontData, FontRead,
     ps::cff::{CffFontRef, index::Index, v1::Cff},
+    types::GlyphId,
 };
 
 use crate::{
     cff_dict::{CffDict, CffDictWriter, CffEntry, CffOperator},
     cff_writer::{CffFontDict, CffGlyph, CffPrivate, CffProgram, CffStrings},
     charstring_calls::{CalledSubrs, CharstringCalls},
-    font_subset_error::FontSubsetError,
+    error::FontSubsetError,
 };
 
 /// The character collection of the new program, whose CIDs mean nothing outside it.
@@ -72,8 +72,8 @@ impl<'a> CffSubsetter<'a> {
         let mut font_dicts = BTreeMap::new();
         let mut glyphs = BTreeMap::new();
         let used = codes.iter().map(|(glyph, cid)| (*glyph, *cid));
-        for (glyph, cid) in used.chain([(GlyphId(0), NOTDEF_CID)]) {
-            let index = self.font.subfont_index(glyph.0.into()).unwrap_or_default();
+        for (glyph, cid) in used.chain([(GlyphId::NOTDEF, NOTDEF_CID)]) {
+            let index = self.font.subfont_index(glyph).unwrap_or_default();
             if !font_dicts.contains_key(&index) {
                 let position = u8::try_from(font_dicts.len())?;
                 font_dicts.insert(index, self.font_dict(index, position)?);
@@ -81,7 +81,10 @@ impl<'a> CffSubsetter<'a> {
             let Some(font_dict) = font_dicts.get(&index) else {
                 continue;
             };
-            let outline = self.font.charstrings().get(usize::try_from(glyph.0)?)?;
+            let outline = self
+                .font
+                .charstrings()
+                .get(usize::try_from(glyph.to_u32())?)?;
             if !CharstringCalls::new(&global_subrs, &font_dict.subrs).record(outline) {
                 return Ok(None);
             }

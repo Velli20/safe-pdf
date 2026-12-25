@@ -4,13 +4,14 @@ use std::{io, num::TryFromIntError};
 
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
+use pdf_font_subset::FontSubsetError;
 use pdf_graphics::{BlendMode, ImageError};
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
 };
 use thiserror::Error;
 
-use crate::{conformance::ConformanceIssue, font_subset_error::FontSubsetError};
+use crate::conformance::ConformanceIssue;
 
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
