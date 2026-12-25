@@ -8,13 +8,16 @@ use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
+    annotation_baseline::AnnotationBaseline,
+    annotation_editor::AnnotationEditor,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
     edited_catalog::EditedCatalog,
     edited_objects::EditedObjects,
     edited_page_tree::EditedPageTree,
-    error::WriteResult,
+    error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter},
+    font::EmbeddedFont,
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
@@ -44,6 +47,8 @@ pub struct DocumentEditor {
     page_tree: Option<EditedPageTree>,
     /// The information dictionary, if the document has one.
     information: Option<ObjectRef<InformationDictionary>>,
+    /// Whether edited annotations have been written.
+    has_applied_annotations: bool,
 }
 
 impl DocumentEditor {
@@ -60,6 +65,7 @@ impl DocumentEditor {
             assets: DocumentAssets::new(objects),
             page_tree: None,
             information,
+            has_applied_annotations: false,
         }
     }
 
@@ -110,16 +116,35 @@ impl DocumentEditor {
         self.pages()?.remove(index)
     }
 
-    /// Writes the annotations and field values of an annotation engine's snapshot.
+    /// Writes the annotations and field values of `snapshot`, the edited state of the
+    /// annotations read from this document. Its pages are those the document was read with.
     ///
-    /// Annotations whose content was not edited keep their original objects, including
-    /// entries the annotation model does not represent.
+    /// What was not edited keeps its original objects. What was keeps the entries the
+    /// annotation model does not represent, and its appearance as long as that still fits.
+    /// `font` draws the text of new appearances. The value of a password field is left out.
     ///
     /// # Errors
-    /// Fails when an annotation's page does not exist or its appearance cannot be drawn.
-    #[expect(unused_variables, reason = "not implemented yet")]
-    pub fn apply_annotations<State>(&mut self, snapshot: &Snapshot<State>) -> WriteResult<()> {
-        todo!("diff the snapshot against the source annotations and replace what changed")
+    /// Fails before changing anything when `snapshot` is of another document or annotations
+    /// were applied before. Fails halfway, after which the editor should be dropped, when an
+    /// annotation cannot be written, a new field has the name of another one, or text has to
+    /// be drawn and there is no `font`.
+    pub fn apply_annotations<State>(
+        &mut self,
+        snapshot: &Snapshot<State>,
+        font: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<()> {
+        if self.has_applied_annotations {
+            return Err(WriteError::AnnotationsAlreadyApplied);
+        }
+        let baseline = AnnotationBaseline::read(&self.document)?;
+        baseline.check_origin(snapshot.data())?;
+        self.has_applied_annotations = true;
+        let PageEditor {
+            document,
+            assets,
+            tree,
+        } = self.pages()?;
+        AnnotationEditor::new(document, assets, tree, font, &baseline, snapshot.data())?.apply()
     }
 
     /// Replaces the document's metadata. Without a language in `metadata`, the document keeps

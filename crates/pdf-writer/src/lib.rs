@@ -1,12 +1,12 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is incomplete.** The types and their relations are in place, but the
-//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 6a of the
+//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 6 of the
 //! [order of implementation](#order-of-implementation) are done, except tagging and signing:
 //! documents of paths, text, images, forms, patterns, gradients and layers can be created and
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
-//! Existing documents can be drawn over, given other pages and metadata, and saved
-//! as an update or a new file.
+//! Existing documents can be drawn over, given other pages and metadata, have their
+//! annotations and form fields edited, and be saved as an update or a new file.
 //!
 //! # Structure
 //!
@@ -77,15 +77,18 @@
 //! use pdf_annotation_core::engine::{Snapshot, Unsaved};
 //! use pdf_document::document::PdfDocument;
 //! use pdf_encryption::EntropySource;
+//! use pdf_font::FontSource;
 //! use pdf_writer::{DocumentEditor, WriteResult};
 //!
 //! fn save_annotations(
 //!     document: PdfDocument,
 //!     annotations: &Snapshot<Unsaved>,
+//!     font: FontSource,
 //!     entropy: &mut dyn EntropySource,
 //! ) -> WriteResult<Vec<u8>> {
 //!     let mut editor = DocumentEditor::new(document);
-//!     editor.apply_annotations(annotations)?;
+//!     let font = editor.assets().embed_font(font)?;
+//!     editor.apply_annotations(annotations, Some(font))?;
 //!     let mut file = Vec::new();
 //!     editor.save_incremental(entropy, &mut file)?;
 //!     Ok(file)
@@ -103,9 +106,8 @@
 //! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
 //! 5. `document_editor` with incremental updates and rewriting (done; updates to encrypted
 //!    documents need step 7)
-//! 6. annotations and forms:
-//!    - 6a. in new documents, with bookmarks, named destinations and attachments (done)
-//!    - 6b. in existing documents, by `DocumentEditor::apply_annotations`
+//! 6. annotations and forms, with bookmarks, named destinations and attachments in new
+//!    documents (done)
 //! 7. encryption
 //! 8. `structure_tree` and `conformance`
 //! 9. `signature`
@@ -114,7 +116,9 @@
 
 mod action;
 mod annotation_appearance;
+mod annotation_baseline;
 mod annotation_builder;
+mod annotation_editor;
 mod annotation_entries;
 mod annotation_object;
 mod annotation_style;
@@ -136,10 +140,15 @@ mod document_assets;
 mod document_builder;
 mod document_editor;
 mod drawn_content;
+mod edited_annotation;
+mod edited_annotation_list;
 mod edited_catalog;
+mod edited_field;
+mod edited_form;
 mod edited_objects;
 mod edited_page_tree;
 mod edited_page_tree_loader;
+mod entry_changes;
 mod error;
 mod existing_content;
 mod field_object;

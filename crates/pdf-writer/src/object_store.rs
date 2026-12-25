@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
 
 use crate::{
+    edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
     object_numbers::ObjectNumbers,
     object_ref::ObjectRef,
@@ -86,6 +88,24 @@ impl ObjectStore {
         object.assign_identity(id);
         self.numbers.include(id.number);
         self.objects.insert(id, Some(object));
+    }
+
+    /// Changes the entries of a dictionary of `document`, or of one added to it.
+    ///
+    /// # Errors
+    /// Fails when `id` is not a dictionary.
+    pub(crate) fn edit_dictionary(
+        &mut self,
+        document: &PdfDocument,
+        id: ObjectId,
+        edit: impl FnOnce(&mut Dictionary),
+    ) -> WriteResult<()> {
+        let mut dictionary = EditedObjects::new(document, self)
+            .reader()
+            .read_indirect(id)?;
+        edit(&mut dictionary);
+        self.replace(id, ObjectVariant::Dictionary(dictionary));
+        Ok(())
     }
 
     /// Allocates an object number for a value passed to [`Self::replace`] later.

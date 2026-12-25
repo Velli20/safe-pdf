@@ -25,7 +25,10 @@ impl<'a> EditedPageTreeLoader<'a> {
     /// Starts with an empty tree.
     pub(crate) fn new(objects: &'a mut ObjectStore) -> Self {
         Self {
-            tree: EditedPageTree { nodes: Vec::new() },
+            tree: EditedPageTree {
+                nodes: Vec::new(),
+                source_pages: Vec::new(),
+            },
             loaded: BTreeSet::new(),
             objects,
         }
@@ -111,6 +114,7 @@ impl<'a> EditedPageTreeLoader<'a> {
             self.objects
                 .replace(object, ObjectVariant::Dictionary(dictionary));
         }
+        self.tree.source_pages.push(object);
         self.link(parent, Kid::Page(object), 1, renamed);
         Ok(())
     }

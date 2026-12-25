@@ -83,6 +83,23 @@ impl ButtonStates {
         }
     }
 
+    /// Names the state in which `option` is selected as an existing document does.
+    pub(crate) fn rename(&mut self, option: Option<OptionId>, name: PdfName) {
+        // The document already states what its own names stand for.
+        self.export_values = None;
+        let state = self.states.iter_mut().find(|state| state.option == option);
+        if let Some(state) = state {
+            state.name = name;
+        }
+    }
+
+    /// Whether `option` is selected.
+    pub(crate) fn is_selected(&self, option: Option<OptionId>) -> bool {
+        self.states
+            .iter()
+            .any(|state| state.option == option && state.selected)
+    }
+
     /// The state in which the widget bound by `binding` is on; `None` when the field has no
     /// states.
     pub(crate) fn of(&self, binding: WidgetBinding) -> Option<&ButtonState> {

@@ -4,7 +4,9 @@ use pdf_annotation_core::{
     fields::{ChoiceOption, ComboValue, Field, FieldKind, ListSelection, OptionId, TextMode},
     pdf_data::{WidgetFieldFlags, WidgetFieldValue},
 };
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_object_reader::{
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+};
 
 use crate::{
     annotation_object::AnnotationObject,
@@ -44,6 +46,16 @@ pub(crate) struct DisplayingWidget {
 }
 
 impl FieldObject {
+    /// Creates `field`, displayed by no widget yet, to be written as `reference`.
+    pub(crate) fn new(field: Field, reference: ObjectRef<Self>) -> Self {
+        Self {
+            reference,
+            states: ButtonStates::new(&field.definition.content),
+            field,
+            widgets: Vec::new(),
+        }
+    }
+
     /// The caption widgets displaying the field have: that of a push button, or the character
     /// that is the mark of a checkbox or radio button in the font of marks.
     pub(crate) fn caption(&self) -> Option<&str> {
@@ -95,6 +107,16 @@ impl FieldObject {
             let mut before = self.widgets.iter().take(index);
             before.any(|other| other.option == widget.option)
         })
+    }
+
+    /// The entries for the type of the field, its value and what the value is chosen from.
+    ///
+    /// # Errors
+    /// Fails when the value cannot be written.
+    pub(crate) fn value_entries(&self, objects: &mut ObjectStore) -> WriteResult<Dictionary> {
+        let mut dictionary = DictionaryEncoder::new(objects);
+        self.describe_value(&mut dictionary)?;
+        Ok(dictionary.into_dictionary())
     }
 
     /// Adds the type of the field, its value and what the value is chosen from.

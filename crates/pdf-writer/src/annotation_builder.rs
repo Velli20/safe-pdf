@@ -11,15 +11,13 @@ use pdf_annotation_core::{
 use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
-    annotation_appearance::AnnotationAppearance,
-    annotation_object::{AnnotationObject, DisplayedField},
+    annotation_object::AnnotationObject,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
     interactive_form::InteractiveFormBuilder,
     object_ref::ObjectRef,
     page::Page,
-    widget_appearance::WidgetAppearance,
 };
 
 /// Adds one annotation to a page.
@@ -50,20 +48,12 @@ impl AnnotationBuilder<'_> {
                 parent: Some(parent),
                 ..
             } => self.add_popup(annotation, parent),
-            _ => self.add_drawn(annotation),
+            _ => {
+                let object =
+                    AnnotationObject::drawn(annotation, self.page, self.font, self.assets)?;
+                self.insert(object)
+            }
         }
-    }
-
-    /// Adds an annotation that stands on its own.
-    fn add_drawn(
-        &mut self,
-        annotation: &NewAnnotation,
-    ) -> WriteResult<ObjectRef<AnnotationObject>> {
-        let content = &annotation.content;
-        let appearance = AnnotationAppearance::new(content, self.font)?;
-        let mut object = AnnotationObject::new(annotation, self.page, appearance.rect());
-        object.appearance = appearance.draw(self.assets)?;
-        self.insert(object)
     }
 
     /// Adds a widget and lists it with the field it displays.
@@ -72,26 +62,19 @@ impl AnnotationBuilder<'_> {
         annotation: &NewAnnotation,
         binding: WidgetBinding,
     ) -> WriteResult<ObjectRef<AnnotationObject>> {
-        let content = &annotation.content;
         let id = binding.field();
         let field = self.form.field(id)?;
-        binding.check_target(&field.field)?;
-        let kind = &field.field.definition.content;
-        let bounds = content.bounds()?;
-        let appearance = WidgetAppearance {
-            kind,
-            state: field.states.of(binding),
-            style: &content.style,
-            bounds,
-            font: self.font,
-        };
-        let mut object = AnnotationObject::new(annotation, self.page, bounds);
-        object.appearance = Some(appearance.draw(self.assets)?);
-        object.field = Some(DisplayedField::new(field, &content.style));
-
+        let object = AnnotationObject::widget(
+            annotation,
+            binding,
+            field,
+            self.page,
+            self.font,
+            self.assets,
+        )?;
         let reference = self.insert(object)?;
-        self.form
-            .display(id, reference, binding.option(), &content.style)?;
+        let style = &annotation.content.style;
+        self.form.display(id, reference, binding.option(), style)?;
         Ok(reference)
     }
 
@@ -110,8 +93,8 @@ impl AnnotationBuilder<'_> {
         if !accepts_popup {
             return Err(WriteError::InvalidPopupParent(parent));
         }
-        let bounds = annotation.content.bounds()?;
-        let reference = self.insert(AnnotationObject::new(annotation, self.page, bounds))?;
+        let popup = AnnotationObject::popup(annotation, self.page, Some(parent_object))?;
+        let reference = self.insert(popup)?;
         if let Some(parent) = self.annotations.get_mut(&parent_object) {
             parent.popup = Some(reference);
         }

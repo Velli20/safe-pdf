@@ -25,7 +25,7 @@ impl AnnotationContent {
 
     /// Moves the bounds and every geometry point by `delta`; the caller validates the
     /// result. Page clamping belongs to the host: Core has no page dimensions.
-    pub(crate) fn translate(&mut self, delta: Point) {
+    pub fn translate(&mut self, delta: Point) {
         self.bounds.translate(delta);
         self.payload.translate(delta);
     }
