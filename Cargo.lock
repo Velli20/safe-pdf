@@ -2510,6 +2510,7 @@ dependencies = [
  "pdf-filter",
  "pdf-font",
  "pdf-graphics",
+ "pdf-jpeg2000",
  "pdf-object-reader",
  "pdf-resources",
  "pdf-shading",

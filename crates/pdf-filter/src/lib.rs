@@ -29,7 +29,7 @@ pub mod encode;
 pub mod error;
 pub mod filter;
 pub mod image_payload;
-pub(crate) mod jpeg_frame;
+pub mod jpeg_frame;
 pub(crate) mod lzw;
 pub(crate) mod predictor;
 pub(crate) mod runlength;
