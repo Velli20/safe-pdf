@@ -116,6 +116,7 @@ impl DocumentEditor {
     ///
     /// # Errors
     /// Fails when an annotation's page does not exist or its appearance cannot be drawn.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn apply_annotations<State>(&mut self, snapshot: &Snapshot<State>) -> WriteResult<()> {
         todo!("diff the snapshot against the source annotations and replace what changed")
     }
@@ -175,6 +176,7 @@ impl DocumentEditor {
     ///
     /// # Errors
     /// Fails as [`Self::save_incremental`] does, or when the signer does.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn save_incremental_signed(
         self,
         request: &SignatureRequest<'_>,

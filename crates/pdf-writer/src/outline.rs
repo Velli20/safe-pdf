@@ -26,6 +26,7 @@ pub struct OutlineItem {
 }
 
 impl ToPdfObject for Outline {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the items as linked lists of indirect objects")
     }

@@ -81,6 +81,7 @@ impl fmt::Display for ConformanceViolation {
 }
 
 /// The parts of a document that decide whether it meets a standard.
+#[expect(dead_code, reason = "not implemented yet")]
 pub struct ConformanceSubject<'a> {
     /// The objects, fonts and structure.
     pub assets: &'a DocumentAssets,

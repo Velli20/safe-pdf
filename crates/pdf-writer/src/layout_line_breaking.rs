@@ -28,6 +28,7 @@ pub struct Line {
 }
 
 /// Divides paragraphs into lines.
+#[expect(dead_code, reason = "not implemented yet")]
 pub struct LineBreaker<'a> {
     /// The fonts text is shaped with.
     fonts: &'a FontSet,
@@ -46,6 +47,7 @@ impl<'a> LineBreaker<'a> {
     ///
     /// # Errors
     /// Fails when a font is unknown or cannot be evaluated.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn break_lines(&self, paragraph: &Paragraph) -> WriteResult<Vec<Line>> {
         todo!("resolve bidirectional runs, find Unicode break opportunities, shape and align")
     }

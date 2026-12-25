@@ -4,7 +4,6 @@ use std::{io, num::TryFromIntError};
 
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
-use pdf_font::FontError;
 use pdf_graphics::{BlendMode, ImageError};
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
@@ -25,9 +24,6 @@ pub enum WriteError {
     /// An object of the document being edited could not be read.
     #[error(transparent)]
     ObjectRead(#[from] ObjectReadError),
-    /// A font could not be read.
-    #[error(transparent)]
-    Font(#[from] FontError),
     /// A font program could not be loaded or measured.
     #[error("malformed font: {0}")]
     MalformedFont(String),

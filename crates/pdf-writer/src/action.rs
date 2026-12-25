@@ -6,6 +6,7 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
 
 impl ToPdfObject for AnnotationAction {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the action dictionary")
     }

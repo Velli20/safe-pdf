@@ -161,6 +161,7 @@ impl DocumentBuilder {
     ///
     /// # Errors
     /// Fails when its page has not been drawn yet, or the appearance cannot be.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn add_annotation(
         &mut self,
         annotation: &NewAnnotation,
@@ -169,6 +170,7 @@ impl DocumentBuilder {
     }
 
     /// Adds a form field. Widget annotations bound to the returned identity display it.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn add_field(&mut self, field: NewField) -> FieldId {
         todo!("register the field with the form")
     }

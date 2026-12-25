@@ -32,6 +32,7 @@ impl<T> NameTree<T> {
 }
 
 impl<T> ToPdfObject for NameTree<T> {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write leaves with /Limits below intermediate nodes")
     }

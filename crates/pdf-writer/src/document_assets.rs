@@ -32,7 +32,7 @@ pub struct DocumentAssets {
 impl DocumentAssets {
     /// Creates empty assets that store their objects in `objects`.
     #[must_use]
-    pub fn new(objects: ObjectStore) -> Self {
+    pub(crate) fn new(objects: ObjectStore) -> Self {
         Self {
             objects,
             fonts: FontSet::default(),

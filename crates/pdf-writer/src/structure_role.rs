@@ -57,6 +57,7 @@ pub enum StructureRole {
 }
 
 impl ToPdfObject for StructureRole {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the structure type name")
     }

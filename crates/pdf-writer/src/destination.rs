@@ -28,12 +28,14 @@ impl From<ObjectRef<Page>> for DestinationTarget {
 }
 
 impl ToPdfObject for ExplicitDestination {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the destination array")
     }
 }
 
 impl ToPdfObject for AnnotationDestination {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the name string or the explicit array")
     }

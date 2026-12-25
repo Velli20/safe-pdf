@@ -129,7 +129,7 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when the text's font is not in this set.
-    pub fn record_usage(&mut self, text: &ShapedText) -> WriteResult<()> {
+    pub(crate) fn record_usage(&mut self, text: &ShapedText) -> WriteResult<()> {
         let Entry::Occupied(mut font) = self.fonts.entry(text.font.id()) else {
             return Err(WriteError::UnknownFont(text.font.id()));
         };
@@ -149,7 +149,7 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when a program cannot be subset.
-    pub fn finish(self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub(crate) fn finish(self, objects: &mut ObjectStore) -> WriteResult<()> {
         for (id, font) in &self.fonts {
             objects.fill(ObjectRef::from_id(*id), font)?;
         }

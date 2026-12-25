@@ -31,6 +31,7 @@ impl InteractiveFormBuilder {
     }
 
     /// The field with the identity `id`, for attaching widgets.
+    #[expect(dead_code, reason = "not implemented yet")]
     pub fn field_mut(&mut self, id: FieldId) -> Option<&mut FieldObject> {
         self.fields.get_mut(&id)
     }
@@ -39,6 +40,7 @@ impl InteractiveFormBuilder {
     ///
     /// # Errors
     /// Fails when the document has no object numbers left.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn add_signature(
         &mut self,
         request: &SignatureRequest<'_>,
@@ -49,6 +51,7 @@ impl InteractiveFormBuilder {
 }
 
 impl ToPdfObject for InteractiveFormBuilder {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write /Fields, /SigFlags and /DR")
     }

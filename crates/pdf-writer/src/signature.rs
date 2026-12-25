@@ -78,6 +78,7 @@ pub struct SignatureValue {
 }
 
 impl ToPdfObject for SignatureValue {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the dictionary with fixed-width /ByteRange and /Contents placeholders")
     }

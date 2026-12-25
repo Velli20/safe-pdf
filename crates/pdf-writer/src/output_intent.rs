@@ -17,6 +17,7 @@ pub struct OutputIntent {
 }
 
 impl ToPdfObject for OutputIntent {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write a /GTS_PDFA1 output intent")
     }

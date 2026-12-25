@@ -31,7 +31,7 @@ impl ObjectStore {
     /// Creates a store that numbers new objects above `highest_number`, the highest number
     /// of the document being edited.
     #[must_use]
-    pub fn numbered_above(highest_number: u32) -> Self {
+    pub(crate) fn numbered_above(highest_number: u32) -> Self {
         Self {
             objects: BTreeMap::new(),
             numbers: ObjectNumbers::above(highest_number),
@@ -112,7 +112,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when a reserved object was never filled.
-    pub fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
+    pub(crate) fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
         self.objects
             .into_iter()
             .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))

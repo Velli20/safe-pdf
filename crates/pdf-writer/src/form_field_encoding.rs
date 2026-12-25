@@ -18,6 +18,7 @@ pub struct FieldObject {
 }
 
 impl ToPdfObject for FieldObject {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write /FT, /Ff, /T, /V, /Opt and /Kids")
     }

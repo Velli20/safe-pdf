@@ -143,7 +143,7 @@ impl FromPdfObject for ResourceBuilder {
 }
 
 impl ToPdfObject for ResourceBuilder {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let mut dictionary = self.other.clone();
         for (category, named) in &self.categories {
             dictionary.insert(category.key(), ObjectVariant::Dictionary(named.clone()));

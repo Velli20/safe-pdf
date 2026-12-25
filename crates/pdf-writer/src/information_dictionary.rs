@@ -57,7 +57,7 @@ impl FromPdfObject for InformationDictionary {
 }
 
 impl ToPdfObject for InformationDictionary {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Dictionary(self.entries.clone()))
     }
 }

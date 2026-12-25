@@ -27,6 +27,7 @@ pub struct AnnotationObject {
 }
 
 impl ToPdfObject for AnnotationObject {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the common entries and those of the annotation's kind over the source")
     }

@@ -15,6 +15,7 @@ pub struct ContentBuilder {
     /// The operators, in drawing order.
     operators: Vec<PdfOperatorVariant>,
     /// The next unused marked-content identifier of the stream.
+    #[expect(dead_code, reason = "not implemented yet")]
     next_marked_content: u32,
 }
 
@@ -80,6 +81,7 @@ impl ContentBuilder {
     }
 
     /// Allocates a marked-content identifier, unique within the stream.
+    #[expect(dead_code, reason = "not implemented yet")]
     pub fn allocate_marked_content(&mut self) -> WriteResult<u32> {
         todo!("return the next identifier")
     }

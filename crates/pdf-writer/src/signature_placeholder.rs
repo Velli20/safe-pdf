@@ -6,6 +6,7 @@ use crate::{error::WriteResult, signature::Signer};
 
 /// Where an assembled file has room for its signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(dead_code, reason = "not implemented yet")]
 pub struct SignaturePlaceholder {
     /// The digits of the `/ByteRange` array.
     pub byte_range: Range<usize>,
@@ -19,6 +20,8 @@ impl SignaturePlaceholder {
     ///
     /// # Errors
     /// Fails when the signer does, or returns more than it reserved.
+    #[expect(dead_code, reason = "not implemented yet")]
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn fill(&self, file: &mut [u8], signer: &dyn Signer) -> WriteResult<()> {
         todo!("write /ByteRange first, since it is signed, then sign and write /Contents")
     }

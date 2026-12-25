@@ -41,6 +41,7 @@ pub struct Attachment {
 }
 
 impl ToPdfObject for Attachment {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the file specification and its embedded file stream")
     }

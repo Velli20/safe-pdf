@@ -47,7 +47,7 @@ pub struct ContentCanvas<'a> {
 
 impl<'a> ContentCanvas<'a> {
     /// Creates a canvas appending to `content` and naming what it uses in `resources`.
-    pub fn new(
+    pub(crate) fn new(
         assets: &'a mut DocumentAssets,
         content: &'a mut ContentBuilder,
         resources: &'a mut ResourceBuilder,
@@ -206,6 +206,7 @@ impl<'a> ContentCanvas<'a> {
     ///
     /// # Errors
     /// Propagates the failure of `draw`.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn tagged(
         &mut self,
         element: StructureElementId,

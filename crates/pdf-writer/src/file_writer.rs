@@ -111,6 +111,7 @@ impl<'a> FileWriter<'a> {
     ///
     /// # Errors
     /// Fails as [`Self::write`] does, or when the signer does.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn write_signed(
         self,
         objects: ObjectStore,
