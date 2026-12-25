@@ -1,10 +1,8 @@
 //! Division of paragraphs into lines.
 
 use crate::{
-    color::ColorSpec,
-    error::WriteResult,
-    font::{FontSet, ShapedText},
-    layout_paragraph::Paragraph,
+    color::ColorSpec, error::WriteResult, font::FontSet, layout_paragraph::Paragraph,
+    shaped_text::ShapedText,
 };
 
 /// Part of a line in one style.

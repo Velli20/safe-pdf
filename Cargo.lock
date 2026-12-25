@@ -2510,11 +2510,16 @@ dependencies = [
  "pdf-filter",
  "pdf-font",
  "pdf-graphics",
+ "pdf-jpeg2000",
  "pdf-object-reader",
  "pdf-resources",
  "pdf-shading",
  "pdf-tokenizer",
+ "read-fonts",
+ "rustybuzz",
+ "self_cell",
  "thiserror 2.0.12",
+ "write-fonts",
 ]
 
 [[package]]

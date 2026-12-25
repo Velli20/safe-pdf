@@ -1,5 +1,6 @@
 //! Construction of dictionaries from typed values.
 
+use bytes::Bytes;
 use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
 };
@@ -62,7 +63,13 @@ impl<'a> DictionaryEncoder<'a> {
     }
 
     /// A stream of `data` described by the dictionary.
-    pub(crate) fn finish_stream(self, data: Vec<u8>) -> ObjectVariant {
+    pub(crate) fn finish_stream(self, data: impl Into<Bytes>) -> ObjectVariant {
         ObjectVariant::Stream(StreamObject::new(0, 0, self.dictionary, data))
+    }
+
+    /// A stream of `data` that is already encoded for `filter`.
+    pub(crate) fn finish_encoded_stream(mut self, filter: &[u8], data: Bytes) -> ObjectVariant {
+        self.name(b"Filter", filter);
+        ObjectVariant::Stream(StreamObject::new_encoded(0, 0, self.dictionary, data))
     }
 }

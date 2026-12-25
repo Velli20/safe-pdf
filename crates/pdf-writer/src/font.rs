@@ -1,71 +1,75 @@
-//! Embedded fonts and the text shaped with them.
+//! Embedded fonts.
 
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use pdf_cmap::UnicodeSequence;
-use pdf_font::{FontFace, FontSource, GlyphId};
-use pdf_graphics::point::Point;
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_font::FontSource;
+use pdf_object_reader::{
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
+};
 
 use crate::{
+    dictionary_encoder::DictionaryEncoder,
     encode::ToPdfObject,
-    error::WriteResult,
+    error::{WriteError, WriteResult},
+    font_descriptor::FontDescriptor,
+    font_program::FontProgram,
+    font_subset::{FontSubset, SubsetFormat},
+    glyph_usage::GlyphUsage,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
+    shaped_text::ShapedText,
+    to_unicode_writer::ToUnicodeWriter,
 };
 
-/// A font embedded in the document as a Type 0 font with glyph-index codes, which can show
-/// every glyph of the program.
+/// A font embedded in the document as a Type 0 font, which can show every glyph of the
+/// program.
 pub struct EmbeddedFont {
     /// The font program.
-    source: FontSource,
-    /// The loaded program, for metrics and glyph lookup.
-    face: Arc<dyn FontFace>,
+    program: FontProgram,
     /// The glyphs drawn so far.
     usage: GlyphUsage,
 }
 
-/// The glyphs of a font the document draws, each with the text it stands for.
-///
-/// Subsetting keeps these glyphs, and the text becomes the `/ToUnicode` map.
-#[derive(Debug, Clone, Default)]
-pub struct GlyphUsage {
-    /// The text of each used glyph.
-    pub glyphs: BTreeMap<GlyphId, UnicodeSequence>,
+/// A drawn glyph as content streams and font dictionaries refer to it.
+pub(crate) struct UsedCode<'a> {
+    /// The code that shows the glyph.
+    pub(crate) code: u16,
+    /// The advance in thousandths of an em.
+    width: f32,
+    /// The text the glyph stands for.
+    pub(crate) text: &'a UnicodeSequence,
 }
 
-/// One positioned glyph of shaped text.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ShapedGlyph {
-    /// The glyph.
-    pub glyph: GlyphId,
-    /// The bytes of the source text the glyph stands for.
-    pub cluster: Range<usize>,
-    /// The distance to the next glyph, in user space units.
-    pub advance: f32,
-    /// The displacement from the glyph's normal position, in user space units.
-    pub offset: Point,
-}
+impl EmbeddedFont {
+    /// The font program.
+    pub(crate) fn program(&self) -> &FontProgram {
+        &self.program
+    }
 
-/// Text turned into positioned glyphs of one font and size.
-#[derive(Debug, Clone)]
-pub struct ShapedText {
-    /// The font.
-    pub font: ObjectRef<EmbeddedFont>,
-    /// The font size in user space units.
-    pub size: f32,
-    /// The source text.
-    pub text: String,
-    /// The glyphs in drawing order.
-    pub glyphs: Vec<ShapedGlyph>,
-}
+    /// The glyphs drawn so far.
+    pub(crate) fn usage(&self) -> &GlyphUsage {
+        &self.usage
+    }
 
-impl ShapedText {
-    /// The distance from the start of the text to its end.
-    #[must_use]
-    pub fn width(&self) -> f32 {
-        self.glyphs.iter().map(|glyph| glyph.advance).sum()
+    /// The codes of the glyphs drawn so far, in ascending order.
+    fn used_codes(&self) -> WriteResult<Vec<UsedCode<'_>>> {
+        let mut codes = self
+            .usage
+            .glyphs
+            .iter()
+            .map(|(glyph, text)| {
+                Ok(UsedCode {
+                    code: self.program.code(*glyph)?,
+                    width: self.program.advance(*glyph),
+                    text,
+                })
+            })
+            .collect::<WriteResult<Vec<_>>>()?;
+        codes.sort_unstable_by_key(|used| used.code);
+        Ok(codes)
     }
 }
 
@@ -77,7 +81,8 @@ pub struct FontSet {
 }
 
 impl FontSet {
-    /// Loads a font program to embed.
+    /// Loads a font program to embed: an OpenType file with TrueType or CFF outlines. A
+    /// variable font is embedded as its default instance.
     ///
     /// # Errors
     /// Fails when the program cannot be loaded, or its license bits forbid embedding.
@@ -86,20 +91,35 @@ impl FontSet {
         source: FontSource,
         objects: &mut ObjectStore,
     ) -> WriteResult<ObjectRef<EmbeddedFont>> {
-        todo!("load the face through pdf-font's registry and reserve its object")
+        let program = FontProgram::load(source)?;
+        let reference = objects.reserve()?;
+        self.fonts.insert(
+            reference.id(),
+            EmbeddedFont {
+                program,
+                usage: GlyphUsage::default(),
+            },
+        );
+        Ok(reference)
     }
 
-    /// Shapes `text`, applying the font's kerning, ligatures and script rules.
+    /// Shapes `text`, applying the font's kerning, ligatures and script rules. All of it
+    /// must run in one direction, which its script decides.
     ///
     /// # Errors
-    /// Fails when `font` is not in this set or its program cannot be evaluated.
+    /// Fails when `font` is not in this set or the text is too long.
     pub fn shape(
         &self,
         font: ObjectRef<EmbeddedFont>,
         size: f32,
         text: &str,
     ) -> WriteResult<ShapedText> {
-        todo!("shape the text")
+        Ok(ShapedText {
+            font,
+            size,
+            text: text.to_owned(),
+            glyphs: self.get(font)?.program.shape(size, text)?,
+        })
     }
 
     /// Marks the glyphs of `text` as used.
@@ -107,7 +127,19 @@ impl FontSet {
     /// # Errors
     /// Fails when the text's font is not in this set.
     pub fn record_usage(&mut self, text: &ShapedText) -> WriteResult<()> {
-        todo!("add each glyph with the text of its cluster")
+        let Entry::Occupied(mut font) = self.fonts.entry(text.font.id()) else {
+            return Err(WriteError::UnknownFont(text.font.id()));
+        };
+        let EmbeddedFont { program, usage } = font.get_mut();
+        usage.record(text, program);
+        Ok(())
+    }
+
+    /// The font `reference` refers to.
+    pub(crate) fn get(&self, reference: ObjectRef<EmbeddedFont>) -> WriteResult<&EmbeddedFont> {
+        self.fonts
+            .get(&reference.id())
+            .ok_or(WriteError::UnknownFont(reference.id()))
     }
 
     /// Writes every font, subset to the glyphs used.
@@ -128,6 +160,93 @@ impl Resource for EmbeddedFont {
 
 impl ToPdfObject for EmbeddedFont {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write the Type 0 font, its CIDFont, descriptor, subset program and /ToUnicode")
+        let codes = self.used_codes()?;
+        let subset = FontSubset::new(&self.program, &self.usage)?;
+        let name = subset.font_name(self.program.name());
+        let program = objects.add(&subset)?;
+        let descriptor = objects.add(&FontDescriptor {
+            name: &name,
+            program: &self.program,
+            format: subset.format,
+            file: program,
+        })?;
+        let descendant = objects.add(&CidFont {
+            name: &name,
+            format: subset.format,
+            descriptor,
+            codes: &codes,
+        })?;
+        let to_unicode = ToUnicodeWriter::new(&codes).write()?;
+        let to_unicode =
+            objects.add(&StreamObject::new(0, 0, Dictionary::default(), to_unicode))?;
+
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Font");
+        dictionary.name(b"Subtype", b"Type0");
+        dictionary.name(b"BaseFont", name.as_bytes());
+        dictionary.name(b"Encoding", b"Identity-H");
+        dictionary.entry(b"DescendantFonts", [descendant].as_slice())?;
+        dictionary.entry(b"ToUnicode", &to_unicode)?;
+        Ok(dictionary.finish())
+    }
+}
+
+/// The descendant that holds the glyphs of a Type 0 font.
+struct CidFont<'a> {
+    /// The PostScript name with the subset tag.
+    name: &'a str,
+    /// The format of the embedded program.
+    format: SubsetFormat,
+    /// The descriptor.
+    descriptor: ObjectRef<FontDescriptor<'a>>,
+    /// The codes to give widths for, in ascending order.
+    codes: &'a [UsedCode<'a>],
+}
+
+impl ToPdfObject for CidFont<'_> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        let text = |text: &str| PdfString::from(text, StringKind::Literal);
+        let system_info = Dictionary::from_entries([
+            (b"Registry", text("Adobe")),
+            (b"Ordering", text("Identity")),
+            (b"Supplement", ObjectVariant::Integer(0)),
+        ]);
+
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Font");
+        match self.format {
+            SubsetFormat::TrueType => {
+                dictionary.name(b"Subtype", b"CIDFontType2");
+                dictionary.name(b"CIDToGIDMap", b"Identity");
+            }
+            SubsetFormat::Cff => dictionary.name(b"Subtype", b"CIDFontType0"),
+        }
+        dictionary.name(b"BaseFont", self.name.as_bytes());
+        dictionary.object(b"CIDSystemInfo", ObjectVariant::Dictionary(system_info));
+        dictionary.entry(b"FontDescriptor", &self.descriptor)?;
+        dictionary.entry(b"W", &CidWidths(self.codes))?;
+        Ok(dictionary.finish())
+    }
+}
+
+/// The widths of a CID font: the first code of each run of consecutive ones, followed by the
+/// widths of the run.
+struct CidWidths<'a>(&'a [UsedCode<'a>]);
+
+impl ToPdfObject for CidWidths<'_> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        let mut entries = Vec::new();
+        for run in self
+            .0
+            .chunk_by(|used, next| used.code.checked_add(1) == Some(next.code))
+        {
+            let Some(first) = run.first() else {
+                continue;
+            };
+            let widths: Vec<f32> = run.iter().map(|used| used.width).collect();
+            entries.push(ObjectVariant::Integer(i64::from(first.code)));
+            entries.push(widths.as_slice().to_pdf_object(objects)?);
+        }
+        Ok(ObjectVariant::Array(entries.into()))
     }
 }
