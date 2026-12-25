@@ -60,7 +60,7 @@ impl<'a> FileBody<'a> {
         })
     }
 
-    /// Starts an unencrypted update to the file of `origin`, laid out as that file is.
+    /// Starts an update to the file of `origin`, laid out and encrypted as that file is.
     pub(crate) fn update(
         origin: &DocumentOrigin,
         numbers: ObjectNumbers,
@@ -70,7 +70,7 @@ impl<'a> FileBody<'a> {
             output: FileOutput::following(origin.bytes()),
             cross_references: CrossReferenceWriter::default(),
             numbers,
-            encryptor: None,
+            encryptor: origin.decryptor().map(DocumentEncryptor::continuing),
             entropy,
             layout: origin.trailer().into(),
             compression: CompressionLevel::default(),
@@ -78,13 +78,20 @@ impl<'a> FileBody<'a> {
     }
 
     /// Writes `objects`, packing those that can be when the layout is compact.
+    ///
+    /// The object `catalog` of an encrypted file is not packed, because object streams are
+    /// encrypted and some viewers look for the catalog before they have the key.
     pub(crate) fn write_objects(
         &mut self,
         objects: impl IntoIterator<Item = (ObjectId, ObjectVariant)>,
+        catalog: ObjectId,
     ) -> WriteResult<()> {
         let mut open_stream: Option<ObjectStreamWriter> = None;
         for (id, object) in objects {
-            if self.layout == FileLayout::Classic || !ObjectStreamWriter::accepts(id, &object) {
+            let stands_alone = self.layout == FileLayout::Classic
+                || (self.encryptor.is_some() && id == catalog)
+                || !ObjectStreamWriter::accepts(id, &object);
+            if stands_alone {
                 self.write_object(id, object)?;
                 continue;
             }

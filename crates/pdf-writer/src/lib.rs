@@ -1,12 +1,13 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is incomplete.** The types and their relations are in place, but the
-//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 6 of the
+//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 7 of the
 //! [order of implementation](#order-of-implementation) are done, except tagging and signing:
 //! documents of paths, text, images, forms, patterns, gradients and layers can be created and
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
 //! Existing documents can be drawn over, given other pages and metadata, have their
-//! annotations and form fields edited, and be saved as an update or a new file.
+//! annotations and form fields edited, and be saved as an update or a new file. Files can be
+//! encrypted.
 //!
 //! # Structure
 //!
@@ -104,11 +105,10 @@
 //! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
 //!    resources they draw (done, except tagging)
 //! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
-//! 5. `document_editor` with incremental updates and rewriting (done; updates to encrypted
-//!    documents need step 7)
+//! 5. `document_editor` with incremental updates and rewriting (done)
 //! 6. annotations and forms, with bookmarks, named destinations and attachments in new
 //!    documents (done)
-//! 7. encryption
+//! 7. encryption by `pdf-encryption` (done)
 //! 8. `structure_tree` and `conformance`
 //! 9. `signature`
 //! 10. `layout_*`

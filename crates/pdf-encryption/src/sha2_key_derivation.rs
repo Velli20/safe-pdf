@@ -166,7 +166,7 @@ fn leading_v5_entry<'a>(
 }
 
 /// Applies the Unicode password preparation required by revisions 5 and 6.
-fn prepare_v5_password(password: &[u8]) -> Result<Vec<u8>, DecryptionError> {
+pub(crate) fn prepare_v5_password(password: &[u8]) -> Result<Vec<u8>, DecryptionError> {
     let password = std::str::from_utf8(password).map_err(|error| {
         DecryptionError::InvalidData(format!("V=5 password is not valid UTF-8: {error}"))
     })?;
@@ -207,7 +207,7 @@ fn derive_v5_password_key(
 }
 
 /// Computes the revision-specific V=5 password hash.
-fn compute_v5_hash(
+pub(crate) fn compute_v5_hash(
     password: &[u8],
     salt: &[u8],
     user_hash: Option<&[u8]>,
