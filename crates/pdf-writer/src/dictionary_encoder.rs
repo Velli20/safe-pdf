@@ -5,7 +5,11 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
 };
 
-use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
+use crate::{
+    error::WriteResult,
+    object_store::ObjectStore,
+    to_pdf_object::{ByteString, ToPdfObject},
+};
 
 /// Collects the entries of a dictionary, encoding their values.
 pub(crate) struct DictionaryEncoder<'a> {
@@ -29,6 +33,18 @@ impl<'a> DictionaryEncoder<'a> {
         self.object(key, ObjectVariant::name_from_bytes(name));
     }
 
+    /// Adds a name, if there is one.
+    pub(crate) fn optional_name(&mut self, key: &[u8], name: Option<&[u8]>) {
+        if let Some(name) = name {
+            self.name(key, name);
+        }
+    }
+
+    /// Adds a string of bytes in no particular encoding, if there is one.
+    pub(crate) fn optional_bytes(&mut self, key: &[u8], bytes: Option<&[u8]>) -> WriteResult<()> {
+        self.optional(key, bytes.map(ByteString).as_ref())
+    }
+
     /// Adds an object.
     pub(crate) fn object(&mut self, key: &[u8], object: ObjectVariant) {
         self.dictionary.insert(key, object);
@@ -43,6 +59,12 @@ impl<'a> DictionaryEncoder<'a> {
         let object = value.to_pdf_object(self.objects)?;
         self.object(key, object);
         Ok(())
+    }
+
+    /// Adds `value` as an object of its own and refers to it.
+    pub(crate) fn indirect<T: ToPdfObject>(&mut self, key: &[u8], value: &T) -> WriteResult<()> {
+        let reference = self.objects.add(value)?;
+        self.entry(key, &reference)
     }
 
     /// Encodes and adds `value`, if there is one.

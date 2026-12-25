@@ -109,6 +109,17 @@ pub enum ListSelection {
     Multiple(Vec<OptionId>),
 }
 
+impl ListSelection {
+    /// The selected options in option-list order.
+    #[must_use]
+    pub fn selected(&self) -> &[OptionId] {
+        match self {
+            Self::Single(selected) => selected.as_slice(),
+            Self::Multiple(selected) => selected,
+        }
+    }
+}
+
 /// A visible choice list with fixed options and selection cardinality.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

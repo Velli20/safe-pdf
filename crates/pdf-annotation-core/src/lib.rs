@@ -87,4 +87,5 @@ pub use overlay::{AnnotationOverlay, PreparedAnnotations};
 pub use requests::{ActionReceipt, AnnotationCommandRequest, AnnotationReceipt, AnnotationTarget};
 pub use session_store::{SessionStorageError, SessionStore};
 pub use shapes::{Shape, ShapePaint};
+pub use validate::Validate;
 pub use variable_text::VariableText;

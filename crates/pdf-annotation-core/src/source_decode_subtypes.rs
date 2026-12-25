@@ -276,7 +276,7 @@ impl FromPdfObject for LineEndingStyle {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let name = context.decode::<PdfName>()?;
         Ok(match &*name {
-            b"S" => Self::Slash,
+            b"S" | b"Slash" => Self::Slash,
             b"B" | b"Square" => Self::Square,
             b"C" | b"Circle" => Self::Circle,
             b"D" | b"Diamond" => Self::Diamond,

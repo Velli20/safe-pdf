@@ -38,6 +38,16 @@ impl ToPdfObject for TextString<'_> {
     }
 }
 
+/// Bytes in no particular encoding, such as a URI or the name of a destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ByteString<'a>(pub(crate) &'a [u8]);
+
+impl ToPdfObject for ByteString<'_> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        Ok(PdfString::from(self.0, StringKind::Literal))
+    }
+}
+
 impl ToPdfObject for bool {
     fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Boolean(*self))
@@ -47,6 +57,25 @@ impl ToPdfObject for bool {
 impl ToPdfObject for i64 {
     fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Integer(*self))
+    }
+}
+
+impl ToPdfObject for f64 {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        if !self.is_finite() {
+            return Err(WriteError::NonFiniteNumber);
+        }
+        Ok(ObjectVariant::Real(*self))
+    }
+}
+
+/// An absent value is null, which keeps the place of the ones after it in an array.
+impl<T: ToPdfObject> ToPdfObject for Option<T> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        match self {
+            Some(value) => value.to_pdf_object(objects),
+            None => Ok(ObjectVariant::Null),
+        }
     }
 }
 

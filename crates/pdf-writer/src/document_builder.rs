@@ -1,7 +1,8 @@
 //! Creation of new documents.
 
-use std::{io, mem};
+use std::{collections::BTreeMap, io, mem};
 
+use num_traits::ToPrimitive;
 use pdf_annotation_core::{
     fields::{FieldId, NewField},
     models::NewAnnotation,
@@ -10,9 +11,11 @@ use pdf_annotation_core::{
 use pdf_encryption::EntropySource;
 use pdf_font::FontSource;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
+use pdf_object_reader::{object_id::ObjectId, text_string};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
+    annotation_builder::AnnotationBuilder,
     annotation_object::AnnotationObject,
     attachment::Attachment,
     catalog::Catalog,
@@ -53,6 +56,9 @@ pub struct DocumentBuilder {
     metadata: DocumentMetadata,
     /// The bookmarks.
     outline: Outline,
+    /// The annotations of all pages, by the object each will be written as. A popup still
+    /// changes the annotation it belongs to.
+    annotations: BTreeMap<ObjectId, AnnotationObject>,
     /// The form.
     form: InteractiveFormBuilder,
     /// The destinations links can name.
@@ -160,20 +166,46 @@ impl DocumentBuilder {
 
     /// Adds an annotation, such as a link, on top of its page, with a generated appearance.
     ///
+    /// Its flags are written as they are: without
+    /// [`PRINT`](pdf_annotation_core::metadata::AnnotationFlags::PRINT), it is not printed.
+    /// `font` draws the text of free text, stamps and form fields; other annotations need
+    /// none. A popup names its parent by the reference this returned for it, converted into
+    /// an [`AnnotationId`](pdf_annotation_core::models::AnnotationId).
+    ///
     /// # Errors
-    /// Fails when its page has not been drawn yet, or the appearance cannot be.
-    #[expect(unused_variables, reason = "not implemented yet")]
+    /// Fails when the annotation is invalid, its page has not been drawn yet, its field or
+    /// parent does not exist, or it shows text and there is no `font`.
     pub fn add_annotation(
         &mut self,
         annotation: &NewAnnotation,
+        font: Option<ObjectRef<EmbeddedFont>>,
     ) -> WriteResult<ObjectRef<AnnotationObject>> {
-        todo!("generate the appearance and attach the annotation to the page")
+        let index = annotation.page.0.to_usize().unwrap_or(usize::MAX);
+        let built = self
+            .pages
+            .get_mut(index)
+            .ok_or(WriteError::PageOutOfRange(index))?;
+        let reference = AnnotationBuilder {
+            page: built.reference,
+            font,
+            form: &mut self.form,
+            annotations: &mut self.annotations,
+            assets: &mut self.assets,
+        }
+        .add(annotation)?;
+        built.page.annotations.push(reference);
+        Ok(reference)
     }
 
     /// Adds a form field. Widget annotations bound to the returned identity display it.
-    #[expect(unused_variables, reason = "not implemented yet")]
-    pub fn add_field(&mut self, field: NewField) -> FieldId {
-        todo!("register the field with the form")
+    ///
+    /// Periods in its name divide it into groups, such as `address.city`. The value of a
+    /// password field is left out of the file.
+    ///
+    /// # Errors
+    /// Fails when the field is invalid, or its name is, or belongs to another field.
+    pub fn add_field(&mut self, field: NewField) -> WriteResult<FieldId> {
+        self.form.add(field, &mut self.assets.objects)
     }
 
     /// Gives a place in the document a name that links can use.
@@ -197,7 +229,7 @@ impl DocumentBuilder {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn attach(&mut self, attachment: &Attachment) -> WriteResult<()> {
-        let name = attachment.file_name.as_bytes().to_vec();
+        let name = text_string::encode(&attachment.file_name);
         let attachment = self.assets.objects.add(attachment)?;
         self.attachments.entries.insert(name, attachment);
         Ok(())
@@ -266,6 +298,9 @@ impl DocumentBuilder {
 
         let pages = self.reserve_page_tree()?;
         let objects = &mut self.assets.objects;
+        for (reference, annotation) in &self.annotations {
+            objects.fill(ObjectRef::from_id(*reference), annotation)?;
+        }
         for built in &self.pages {
             objects.fill(built.reference, &built.page)?;
         }
@@ -281,13 +316,13 @@ impl DocumentBuilder {
             .then(|| objects.add(&XmpPacket::new(&self.metadata, &options.conformance)))
             .transpose()?;
         let outline = (!self.outline.items.is_empty())
-            .then(|| objects.add(&self.outline))
+            .then(|| self.outline.write(objects))
             .transpose()?;
         let structure = (!self.assets.structure.is_empty())
             .then(|| objects.add(&self.assets.structure))
             .transpose()?;
         let form = (!self.form.is_empty())
-            .then(|| objects.add(&self.form))
+            .then(|| self.form.write(objects))
             .transpose()?;
         let catalog = objects.add(&Catalog {
             pages,

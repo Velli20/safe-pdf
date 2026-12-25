@@ -71,6 +71,10 @@ impl ToPdfObject for Catalog {
         if !self.destinations.is_empty() || !self.attachments.is_empty() {
             dictionary.object(b"Names", names);
         }
+        if !self.attachments.is_empty() {
+            let files: Vec<_> = self.attachments.entries.values().copied().collect();
+            dictionary.entry(b"AF", files.as_slice())?;
+        }
         if !self.layers.is_empty() {
             dictionary.entry(b"OCProperties", &self.layers)?;
         }
