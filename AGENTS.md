@@ -66,9 +66,10 @@ Key architectural traits:
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Raster`)
 over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`).
 
-`pdf-writer` goes the other way, from new or edited documents to PDF bytes. It is a skeleton:
-its types are in place but most operations are `todo!()`, so nothing may depend on it yet. Its
-crate documentation describes the structure and the order of implementation.
+`pdf-writer` goes the other way, from new or edited documents to PDF bytes. It is
+incomplete: documents can be created, edited and saved, but annotations, forms, encryption,
+tagging, signing and layout are still `todo!()`, so nothing may depend on it yet. Its crate
+documentation describes the structure and the order of implementation.
 
 Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`

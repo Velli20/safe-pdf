@@ -39,7 +39,7 @@ impl ObjectStore {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn reserve<T>(&mut self) -> WriteResult<ObjectRef<T>> {
-        let id = self.numbers.allocate()?;
+        let id = self.allocate()?;
         self.objects.insert(id, None);
         Ok(ObjectRef::from_id(id))
     }
@@ -49,8 +49,7 @@ impl ObjectStore {
     /// # Errors
     /// Propagates the failure to encode `value`.
     pub fn fill<T: ToPdfObject>(&mut self, target: ObjectRef<T>, value: &T) -> WriteResult<()> {
-        let mut object = value.to_pdf_object(self)?;
-        object.assign_identity(target.id());
+        let object = value.to_pdf_object(self)?;
         self.replace(target.id(), object);
         Ok(())
     }
@@ -60,15 +59,33 @@ impl ObjectStore {
     /// # Errors
     /// Fails when no object numbers are left or `value` cannot be encoded.
     pub fn add<T: ToPdfObject>(&mut self, value: &T) -> WriteResult<ObjectRef<T>> {
-        let target = self.reserve()?;
-        self.fill(target, value)?;
-        Ok(target)
+        // Encoded first: after a failure nothing would fill the object.
+        let object = value.to_pdf_object(self)?;
+        let id = self.allocate()?;
+        self.replace(id, object);
+        Ok(ObjectRef::from_id(id))
     }
 
     /// Replaces an object of the edited document.
-    pub fn replace(&mut self, id: ObjectId, object: ObjectVariant) {
+    pub fn replace(&mut self, id: ObjectId, mut object: ObjectVariant) {
+        object.assign_identity(id);
         self.numbers.include(id.number);
         self.objects.insert(id, Some(object));
+    }
+
+    /// Allocates an object number for a value passed to [`Self::replace`] later.
+    ///
+    /// # Errors
+    /// Fails when the document has no object numbers left.
+    pub(crate) fn allocate(&mut self) -> WriteResult<ObjectId> {
+        self.numbers.allocate()
+    }
+
+    /// The object `number`, if this store holds it.
+    pub(crate) fn get(&self, number: u32) -> Option<&ObjectVariant> {
+        let generations = ObjectId::new(number, 0)..=ObjectId::new(number, u16::MAX);
+        let (_, object) = self.objects.range(generations).next_back()?;
+        object.as_ref()
     }
 
     /// The object numbers in use, by this store or the document being edited.

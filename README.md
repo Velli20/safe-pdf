@@ -88,8 +88,8 @@ Two design points matter most if you are evaluating the repo:
 
 **Writing**
 
-- `pdf-writer`: creation and editing of documents. An architectural skeleton; most operations are
-  not implemented yet.
+- `pdf-writer`: creation and editing of documents. Incomplete; annotations, forms, encryption,
+  tagging, signing and layout are not implemented yet.
 
 **Content and rendering**
 

@@ -22,7 +22,7 @@ use crate::{
     document_assets::DocumentAssets,
     drawn_content::DrawnContent,
     error::{WriteError, WriteResult},
-    file_writer::{FileRevision, FileWriter},
+    file_writer::{DocumentRoots, FileRevision, FileWriter},
     font::EmbeddedFont,
     form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
@@ -237,10 +237,10 @@ impl DocumentBuilder {
         entropy: &mut dyn EntropySource,
         output: impl io::Write,
     ) -> WriteResult<()> {
-        let catalog = self.finish(options)?;
+        let roots = self.finish(options)?;
         FileWriter::new(FileRevision::Complete(options), entropy).write(
             self.assets.objects,
-            catalog,
+            roots,
             output,
         )
     }
@@ -257,10 +257,10 @@ impl DocumentBuilder {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let signature = self.form.add_signature(request, &mut self.assets.objects)?;
-        let catalog = self.finish(options)?;
+        let roots = self.finish(options)?;
         FileWriter::new(FileRevision::Complete(options), entropy).write_signed(
             self.assets.objects,
-            catalog,
+            roots,
             signature.id(),
             request,
             output,
@@ -269,7 +269,7 @@ impl DocumentBuilder {
 
     /// Checks the requested standards, then writes the pages, fonts, structure and document
     /// level objects into the object store.
-    fn finish(&mut self, options: &SaveOptions) -> WriteResult<ObjectRef<Catalog>> {
+    fn finish(&mut self, options: &SaveOptions) -> WriteResult<DocumentRoots> {
         self.check_conformance(options)?;
 
         let pages = self.reserve_page_tree()?;
@@ -297,7 +297,7 @@ impl DocumentBuilder {
         let form = (!self.form.is_empty())
             .then(|| objects.add(&self.form))
             .transpose()?;
-        objects.add(&Catalog {
+        let catalog = objects.add(&Catalog {
             pages,
             metadata,
             language: self.metadata.language.clone(),
@@ -308,6 +308,10 @@ impl DocumentBuilder {
             attachments: mem::take(&mut self.attachments),
             layers: mem::take(&mut self.layers),
             output_intents: mem::take(&mut self.output_intents),
+        })?;
+        Ok(DocumentRoots {
+            catalog,
+            information: None,
         })
     }
 

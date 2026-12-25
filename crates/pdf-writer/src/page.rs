@@ -66,9 +66,8 @@ impl ToPdfObject for Page {
         dictionary.optional(b"CropBox", setup.crop_box.as_ref())?;
         dictionary.optional(b"TrimBox", setup.trim_box.as_ref())?;
         dictionary.optional(b"BleedBox", setup.bleed_box.as_ref())?;
-        if setup.rotation != QuarterTurn::None {
-            dictionary.entry(b"Rotate", &i64::from(setup.rotation.degrees()))?;
-        }
+        // Written even when upright, since the page would inherit another rotation.
+        dictionary.entry(b"Rotate", &i64::from(setup.rotation.degrees()))?;
         dictionary.entry(b"Resources", &self.content.resources)?;
         dictionary.entry(b"Contents", &contents)?;
         if !self.annotations.is_empty() {

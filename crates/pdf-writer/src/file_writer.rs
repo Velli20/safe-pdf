@@ -15,6 +15,7 @@ use crate::{
     cross_reference_writer::CrossReferenceWriter,
     error::{WriteError, WriteResult},
     file_body::FileBody,
+    information_dictionary::InformationDictionary,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     save_options::{FileLayout, SaveOptions},
@@ -43,6 +44,26 @@ pub enum FileRevision<'a> {
     Update(&'a DocumentOrigin),
 }
 
+/// The objects a trailer refers to.
+#[derive(Clone, Copy)]
+pub struct DocumentRoots {
+    /// The catalog.
+    pub catalog: ObjectRef<Catalog>,
+    /// The information dictionary, if the document has one. New documents describe
+    /// themselves in their metadata stream only.
+    pub information: Option<ObjectRef<InformationDictionary>>,
+}
+
+impl DocumentRoots {
+    /// Adds the references to `trailer`.
+    fn insert_into(self, trailer: &mut Dictionary) {
+        trailer.insert(b"Root", ObjectVariant::Reference(self.catalog.id()));
+        if let Some(information) = self.information {
+            trailer.insert(b"Info", ObjectVariant::Reference(information.id()));
+        }
+    }
+}
+
 /// Assembles files: header, body, cross-references and trailer.
 pub struct FileWriter<'a> {
     /// The kind of file to write.
@@ -65,16 +86,16 @@ impl<'a> FileWriter<'a> {
     pub fn write(
         mut self,
         objects: ObjectStore,
-        catalog: ObjectRef<Catalog>,
+        roots: DocumentRoots,
         mut output: impl io::Write,
     ) -> WriteResult<()> {
         match self.revision {
             FileRevision::Complete(options) => {
-                let file = self.assemble_complete(options, objects, catalog)?;
+                let file = self.assemble_complete(options, objects, roots)?;
                 output.write_all(&file)?;
             }
             FileRevision::Update(origin) => {
-                let update = self.assemble_update(origin, objects, catalog)?;
+                let update = self.assemble_update(origin, objects, roots)?;
                 output.write_all(origin.bytes())?;
                 output.write_all(&update)?;
             }
@@ -93,7 +114,7 @@ impl<'a> FileWriter<'a> {
     pub fn write_signed(
         self,
         objects: ObjectStore,
-        catalog: ObjectRef<Catalog>,
+        roots: DocumentRoots,
         signature: ObjectId,
         request: &SignatureRequest<'_>,
         output: impl io::Write,
@@ -106,7 +127,7 @@ impl<'a> FileWriter<'a> {
         &mut self,
         options: &SaveOptions,
         objects: ObjectStore,
-        catalog: ObjectRef<Catalog>,
+        roots: DocumentRoots,
     ) -> WriteResult<Vec<u8>> {
         let mut trailer = Dictionary::default();
         self.refresh_identifier(&mut trailer)?;
@@ -133,7 +154,7 @@ impl<'a> FileWriter<'a> {
             let id = body.write_unencrypted(&ObjectVariant::Dictionary(dictionary))?;
             trailer.insert(b"Encrypt", ObjectVariant::Reference(id));
         }
-        trailer.insert(b"Root", ObjectVariant::Reference(catalog.id()));
+        roots.insert_into(&mut trailer);
         body.finish(trailer)
     }
 
@@ -142,7 +163,7 @@ impl<'a> FileWriter<'a> {
         &mut self,
         origin: &DocumentOrigin,
         objects: ObjectStore,
-        catalog: ObjectRef<Catalog>,
+        roots: DocumentRoots,
     ) -> WriteResult<Vec<u8>> {
         let mut numbers = objects.numbers();
         numbers.include(origin.highest_object_number());
@@ -165,7 +186,7 @@ impl<'a> FileWriter<'a> {
         }
         self.refresh_identifier(&mut trailer)?;
         trailer.insert(b"Prev", ObjectVariant::Integer(previous.try_into()?));
-        trailer.insert(b"Root", ObjectVariant::Reference(catalog.id()));
+        roots.insert_into(&mut trailer);
 
         let ends_line = matches!(origin.bytes().last(), Some(b'\n' | b'\r'));
         let mut body = FileBody {
