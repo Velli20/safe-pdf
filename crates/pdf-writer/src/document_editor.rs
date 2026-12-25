@@ -156,8 +156,8 @@ impl DocumentEditor {
     /// valid. Removed content stays recoverable from the file.
     ///
     /// # Errors
-    /// Fails when the original file's cross-reference data was damaged, an object cannot be
-    /// written, or `output` fails.
+    /// Fails when the original file is encrypted or its cross-reference data was damaged, an
+    /// object cannot be written, or `output` fails.
     pub fn save_incremental(
         mut self,
         entropy: &mut dyn EntropySource,

@@ -2,7 +2,7 @@
 
 use crate::{
     cff_dict::{CffDictWriter, CffEntry, CffOperator},
-    error::{WriteError, WriteResult},
+    font_subset_error::FontSubsetError,
 };
 
 /// The program header: version 1.0, a header of four bytes and offsets of four bytes.
@@ -18,7 +18,7 @@ pub(crate) struct CffStrings(Vec<Vec<u8>>);
 
 impl CffStrings {
     /// Adds `string` and returns its number.
-    pub(crate) fn add(&mut self, string: &[u8]) -> WriteResult<i32> {
+    pub(crate) fn add(&mut self, string: &[u8]) -> Result<i32, FontSubsetError> {
         let number = STANDARD_STRINGS.saturating_add(self.0.len());
         self.0.push(string.to_vec());
         Ok(i32::try_from(number)?)
@@ -86,7 +86,7 @@ struct TopOffsets {
 
 impl CffProgram<'_> {
     /// Writes the program.
-    pub(crate) fn write(&self) -> WriteResult<Vec<u8>> {
+    pub(crate) fn write(&self) -> Result<Vec<u8>, FontSubsetError> {
         let mut leading = HEADER.to_vec();
         write_index(&mut leading, &[self.name])?;
         let mut shared = Vec::new();
@@ -107,7 +107,7 @@ impl CffProgram<'_> {
     }
 
     /// Appends the parts the top dictionary refers to.
-    fn write_body(&self, output: &mut Vec<u8>) -> WriteResult<TopOffsets> {
+    fn write_body(&self, output: &mut Vec<u8>) -> Result<TopOffsets, FontSubsetError> {
         let charset = i32::try_from(output.len())?;
         output.push(0);
         // The first glyph is always `.notdef`, so it is not listed.
@@ -133,7 +133,7 @@ impl CffProgram<'_> {
                 dict.integers(CffOperator::PRIVATE, &[size, offset]);
                 Ok([font_dict.entries.as_slice(), &dict.finish()].concat())
             })
-            .collect::<WriteResult<Vec<_>>>()?;
+            .collect::<Result<Vec<_>, FontSubsetError>>()?;
         let fd_array = i32::try_from(output.len())?;
         write_index(output, &font_dicts)?;
         Ok(TopOffsets {
@@ -158,7 +158,7 @@ impl CffProgram<'_> {
 impl CffPrivate<'_> {
     /// Appends the dictionary and, right after it, its subroutines. Returns the size of the
     /// dictionary.
-    fn write(&self, output: &mut Vec<u8>) -> WriteResult<i32> {
+    fn write(&self, output: &mut Vec<u8>) -> Result<i32, FontSubsetError> {
         let encode = |subrs_offset: Option<i32>| {
             let mut dict = CffDictWriter::default();
             for entry in &self.entries {
@@ -182,21 +182,19 @@ impl CffPrivate<'_> {
 }
 
 /// Appends an index of `items`.
-fn write_index(output: &mut Vec<u8>, items: &[impl AsRef<[u8]>]) -> WriteResult<()> {
-    let count = u16::try_from(items.len())
-        .map_err(|_| WriteError::MalformedFont("a CFF index is too long".to_owned()))?;
+fn write_index(output: &mut Vec<u8>, items: &[impl AsRef<[u8]>]) -> Result<(), FontSubsetError> {
+    let count = u16::try_from(items.len())?;
     output.extend_from_slice(&count.to_be_bytes());
     if items.is_empty() {
         return Ok(());
     }
     output.push(OFFSET_SIZE);
-    let mut offset = 1_u32;
-    output.extend_from_slice(&offset.to_be_bytes());
+    // Offsets count from the byte before the items.
+    let mut offset = 1_usize;
+    output.extend_from_slice(&u32::try_from(offset)?.to_be_bytes());
     for item in items {
-        offset = u32::try_from(item.as_ref().len())?
-            .checked_add(offset)
-            .ok_or(WriteError::FileTooLarge)?;
-        output.extend_from_slice(&offset.to_be_bytes());
+        offset = offset.saturating_add(item.as_ref().len());
+        output.extend_from_slice(&u32::try_from(offset)?.to_be_bytes());
     }
     for item in items {
         output.extend_from_slice(item.as_ref());

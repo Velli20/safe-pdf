@@ -1,5 +1,8 @@
 //! Reduction of font programs to the glyphs a document uses.
 
+use std::collections::BTreeMap;
+
+use pdf_font::GlyphId;
 use pdf_object_reader::object_variant::ObjectVariant;
 use write_fonts::FontBuilder;
 
@@ -9,8 +12,8 @@ use crate::{
     error::WriteResult,
     font_program::{FontOutlines, FontProgram},
     font_subset_cff::CffSubsetter,
+    font_subset_error::FontSubsetError,
     font_subset_glyf::GlyfSubsetter,
-    glyph_usage::GlyphUsage,
     object_store::ObjectStore,
 };
 
@@ -37,26 +40,29 @@ pub struct FontSubset {
 }
 
 impl FontSubset {
-    /// Reduces `program` to the glyphs in `usage`, the glyphs those are composed of, and
+    /// Reduces `program` to the glyphs in `codes`, the glyphs those are composed of, and
     /// `.notdef`. A program is kept whole when its license forbids subsetting, or when a glyph
     /// refers to others by name.
     ///
     /// # Errors
     /// Fails when the program is malformed.
-    pub fn new(program: &FontProgram, usage: &GlyphUsage) -> WriteResult<Self> {
+    pub fn new(
+        program: &FontProgram,
+        codes: &BTreeMap<GlyphId, u16>,
+    ) -> Result<Self, FontSubsetError> {
         let format = match program.parsed().outlines {
             FontOutlines::Glyf => SubsetFormat::TrueType,
             FontOutlines::Cff(_) => SubsetFormat::Cff,
         };
         let subset = match program.allows_subsetting() {
-            true => program.reduced(usage)?,
+            true => program.reduced(codes)?,
             false => None,
         };
         Ok(match subset {
             Some(data) => Self {
                 data,
                 format,
-                tag: Some(subset_tag(program.name(), usage)),
+                tag: Some(subset_tag(program.name(), codes.keys().copied())),
             },
             None => Self {
                 data: program.whole(),
@@ -89,14 +95,18 @@ impl ToPdfObject for FontSubset {
 }
 
 impl FontProgram {
-    /// The program with only the glyphs in `usage` and those they are composed of, or `None`
+    /// The program with only the glyphs in `codes` and those they are composed of, or `None`
     /// when it has to stay whole.
-    fn reduced(&self, usage: &GlyphUsage) -> WriteResult<Option<Vec<u8>>> {
+    fn reduced(&self, codes: &BTreeMap<GlyphId, u16>) -> Result<Option<Vec<u8>>, FontSubsetError> {
         match &self.parsed().outlines {
             FontOutlines::Glyf => GlyfSubsetter::new(&self.parsed().tables)?
-                .subset(usage)
+                .subset(
+                    codes
+                        .keys()
+                        .map(|glyph| read_fonts::types::GlyphId::new(glyph.0)),
+                )
                 .map(Some),
-            FontOutlines::Cff(font) => CffSubsetter::new(self, font)?.subset(usage),
+            FontOutlines::Cff(font) => CffSubsetter::new(self.name(), font)?.subset(codes),
         }
     }
 
@@ -112,11 +122,11 @@ impl FontProgram {
 }
 
 /// Six letters that differ between subsets of the font `name` with different glyphs.
-fn subset_tag(name: &str, usage: &GlyphUsage) -> String {
+fn subset_tag(name: &str, glyphs: impl Iterator<Item = GlyphId>) -> String {
     /// The start value and multiplier of the 64-bit FNV-1a hash.
     const OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
     const PRIME: u64 = 0x0100_0000_01B3;
-    let glyphs = usage.glyphs.keys().flat_map(|glyph| glyph.0.to_be_bytes());
+    let glyphs = glyphs.flat_map(|glyph| glyph.0.to_be_bytes());
     let mut hash = name.bytes().chain(glyphs).fold(OFFSET_BASIS, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(PRIME)
     });

@@ -119,13 +119,14 @@ pub struct SpotColor {
 }
 
 impl IccProfile {
-    /// The number of components of the profile's colors, from the color space signature in
-    /// its header.
-    fn component_count(&self) -> WriteResult<i64> {
+    /// The least and greatest value of each component of the profile's colors, from the color
+    /// space signature in its header.
+    fn component_ranges(&self) -> WriteResult<&'static [[i64; 2]]> {
         match self.data.get(16..20) {
-            Some(b"GRAY") => Ok(1),
-            Some(b"RGB " | b"Lab ") => Ok(3),
-            Some(b"CMYK") => Ok(4),
+            Some(b"GRAY") => Ok(&[[0, 1]]),
+            Some(b"RGB ") => Ok(&[[0, 1]; 3]),
+            Some(b"CMYK") => Ok(&[[0, 1]; 4]),
+            Some(b"Lab ") => Ok(&[[0, 100], [-128, 127], [-128, 127]]),
             _ => Err(WriteError::MalformedProfile),
         }
     }
@@ -141,8 +142,13 @@ impl Resource for SpotColor {
 
 impl ToPdfObject for IccProfile {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let components = ObjectVariant::Integer(self.component_count()?);
-        let dictionary = Dictionary::from_entries([(b"N", components)]);
+        let ranges = self.component_ranges()?;
+        let components = ObjectVariant::Integer(i64::try_from(ranges.len())?);
+        let mut dictionary = Dictionary::from_entries([(b"N", components)]);
+        // Components range from 0 to 1 unless stated otherwise.
+        if ranges.iter().any(|range| *range != [0, 1]) {
+            dictionary.insert(b"Range", ranges.as_flattened().to_pdf_object(objects)?);
+        }
         let profile = objects.add(&StreamObject::new(0, 0, dictionary, self.data.clone()))?;
         Ok(ObjectVariant::Array(
             vec![

@@ -39,8 +39,8 @@ pub enum FileRevision<'a> {
     Complete(&'a SaveOptions),
     /// The source file unchanged, followed by the new and changed objects.
     ///
-    /// Signatures over earlier revisions stay valid. The update is encrypted with the
-    /// source file's own key and methods, and uses its kind of cross-reference section.
+    /// Signatures over earlier revisions stay valid. The update uses the source file's kind of
+    /// cross-reference section. Encrypted files cannot be updated yet.
     Update(&'a DocumentOrigin),
 }
 
@@ -171,6 +171,9 @@ impl<'a> FileWriter<'a> {
         if objects.is_empty() {
             return Ok(Vec::new());
         }
+        if origin.decryptor().is_some() {
+            return Err(WriteError::EncryptedUpdate);
+        }
         let previous = origin
             .trailer()
             .offset
@@ -194,7 +197,7 @@ impl<'a> FileWriter<'a> {
             preceding_len: origin.bytes().len(),
             cross_references: CrossReferenceWriter::default(),
             numbers,
-            encryptor: origin.decryptor().map(DocumentEncryptor::continuing),
+            encryptor: None,
             entropy: &mut *self.entropy,
             layout,
             compression: CompressionLevel::default(),

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use pdf_cmap::UnicodeSequence;
-use pdf_font::FontSource;
+use pdf_font::{FontSource, GlyphId};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
@@ -35,6 +35,8 @@ pub struct EmbeddedFont {
 
 /// A drawn glyph as content streams and font dictionaries refer to it.
 pub(crate) struct UsedCode<'a> {
+    /// The glyph.
+    glyph: GlyphId,
     /// The code that shows the glyph.
     pub(crate) code: u16,
     /// The advance in thousandths of an em.
@@ -62,6 +64,7 @@ impl EmbeddedFont {
             .iter()
             .map(|(glyph, text)| {
                 Ok(UsedCode {
+                    glyph: *glyph,
                     code: self.program.code(*glyph)?,
                     width: self.program.advance(*glyph),
                     text,
@@ -161,7 +164,8 @@ impl Resource for EmbeddedFont {
 impl ToPdfObject for EmbeddedFont {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let codes = self.used_codes()?;
-        let subset = FontSubset::new(&self.program, &self.usage)?;
+        let glyph_codes = codes.iter().map(|used| (used.glyph, used.code)).collect();
+        let subset = FontSubset::new(&self.program, &glyph_codes)?;
         let name = subset.font_name(self.program.name());
         let program = objects.add(&subset)?;
         let descriptor = objects.add(&FontDescriptor {

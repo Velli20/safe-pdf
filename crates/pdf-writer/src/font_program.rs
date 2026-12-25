@@ -219,25 +219,27 @@ impl FontProgram {
         buffer.set_flags(BufferFlags::REMOVE_DEFAULT_IGNORABLES);
         let shaped = rustybuzz::shape(&self.parsed().shaper, &[], buffer);
 
-        let mut starts = shaped
+        let clusters = shaped
             .glyph_infos()
             .iter()
             .map(|glyph| usize::try_from(glyph.cluster))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| WriteError::TextTooLong)?;
+        let mut starts = clusters.clone();
         starts.sort_unstable();
         starts.dedup();
         let user_space = |design_units: i32| {
             self.to_glyph_space(design_units.to_f32().unwrap_or_default()) * size
                 / GLYPH_SPACE_UNITS
         };
-        shaped
+        let glyphs = shaped
             .glyph_infos()
             .iter()
             .zip(shaped.glyph_positions())
-            .map(|(glyph, position)| {
-                let start = usize::try_from(glyph.cluster)?;
+            .zip(clusters)
+            .map(|((glyph, position), start)| {
                 let next = starts.partition_point(|other| *other <= start);
-                Ok(ShapedGlyph {
+                ShapedGlyph {
                     glyph: GlyphId(glyph.glyph_id),
                     cluster: start..starts.get(next).copied().unwrap_or(text.len()),
                     advance: user_space(position.x_advance),
@@ -245,9 +247,10 @@ impl FontProgram {
                         user_space(position.x_offset),
                         user_space(position.y_offset),
                     ),
-                })
+                }
             })
-            .collect()
+            .collect();
+        Ok(glyphs)
     }
 }
 

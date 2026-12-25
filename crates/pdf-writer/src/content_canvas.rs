@@ -129,7 +129,8 @@ impl<'a> ContentCanvas<'a> {
     /// used so they are kept when the font is subset.
     ///
     /// # Errors
-    /// Fails when the text was shaped with a font of another document.
+    /// Fails when the text's font is not one of this document. Text shaped for another
+    /// document may go unnoticed, since fonts are told apart by their object numbers only.
     pub fn draw_text(
         &mut self,
         text: &ShapedText,

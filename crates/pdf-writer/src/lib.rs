@@ -145,6 +145,7 @@ mod font_descriptor;
 pub mod font_program;
 pub mod font_subset;
 mod font_subset_cff;
+pub mod font_subset_error;
 mod font_subset_glyf;
 pub mod form_field_encoding;
 pub mod form_xobject;
