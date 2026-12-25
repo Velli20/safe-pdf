@@ -14,7 +14,6 @@ use crate::{
     content_builder::ContentBuilder,
     document_assets::DocumentAssets,
     error::WriteResult,
-    font::ShapedText,
     form_xobject::FormXObject,
     graphics_state::GraphicsState,
     image::ImageXObject,
@@ -23,7 +22,9 @@ use crate::{
     path_paint::PathPaint,
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},
+    shaped_text::ShapedText,
     structure_tree::StructureElementId,
+    text_operators::TextOperators,
 };
 
 /// Draws into one content stream.
@@ -109,11 +110,7 @@ impl<'a> ContentCanvas<'a> {
         };
         self.content.push(PdfOperatorVariant::SaveGraphicsState);
         if let Some(fill) = &paint.fill {
-            let color = fill.color.select(self.resources);
-            self.content
-                .push(PdfOperatorVariant::SetNonStrokingColorSpace { name: color.space });
-            self.content
-                .push(PdfOperatorVariant::SetNonStrokingColor(color.operands));
+            self.set_fill_color(&fill.color);
         }
         if let Some(stroke) = &paint.stroke {
             let color = stroke.color.select(self.resources);
@@ -139,7 +136,23 @@ impl<'a> ContentCanvas<'a> {
         origin: Point,
         color: &ColorSpec,
     ) -> WriteResult<()> {
-        todo!("emit BT, Tf, Tm, TJ and ET")
+        self.assets.fonts.record_usage(text)?;
+        let font_name = self.resources.name(text.font);
+        self.content.push(PdfOperatorVariant::SaveGraphicsState);
+        self.set_fill_color(color);
+        self.content.push(PdfOperatorVariant::BeginText);
+        self.content.push(PdfOperatorVariant::SetFont {
+            name: font_name,
+            size: text.size,
+        });
+        self.content.push(PdfOperatorVariant::SetTextMatrix {
+            matrix: Transform::from_translate(origin.x, origin.y),
+        });
+        let font = self.assets.fonts.get(text.font)?;
+        let result = TextOperators::new(self.content, font, text.size).show(text);
+        self.content.push(PdfOperatorVariant::EndText);
+        self.content.push(PdfOperatorVariant::RestoreGraphicsState);
+        result
     }
 
     /// Draws `image` stretched over `bounds`.
@@ -240,6 +253,15 @@ impl<'a> ContentCanvas<'a> {
         self.content
             .push(PdfOperatorVariant::InvokeXObject { name });
         self.content.push(PdfOperatorVariant::RestoreGraphicsState);
+    }
+
+    /// Selects the color of fills and text.
+    fn set_fill_color(&mut self, color: &ColorSpec) {
+        let color = color.select(self.resources);
+        self.content
+            .push(PdfOperatorVariant::SetNonStrokingColorSpace { name: color.space });
+        self.content
+            .push(PdfOperatorVariant::SetNonStrokingColor(color.operands));
     }
 
     /// Sets the line parameters that differ from the initial ones, which are in effect

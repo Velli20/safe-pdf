@@ -25,9 +25,18 @@ pub enum WriteError {
     /// An object of the document being edited could not be read.
     #[error(transparent)]
     ObjectRead(#[from] ObjectReadError),
-    /// A font program could not be loaded, measured or subset.
+    /// A font could not be read.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// A font program could not be loaded, measured or subset.
+    #[error("malformed font: {0}")]
+    MalformedFont(String),
+    /// A font program is of a kind that cannot be embedded.
+    #[error("unsupported font: {0}")]
+    UnsupportedFont(&'static str),
+    /// The license bits of a font forbid embedding its outlines.
+    #[error("the font's license does not allow embedding it")]
+    EmbeddingForbidden,
     /// Stream data could not be encoded.
     #[error(transparent)]
     Filter(#[from] FilterError),
