@@ -2,6 +2,7 @@
 
 use pdf_encryption::EncryptionSettings;
 use pdf_filter::encode::CompressionLevel;
+use pdf_object_reader::{object_variant::ObjectVariant, trailer::Trailer};
 
 use crate::conformance::Conformance;
 
@@ -15,17 +16,6 @@ pub enum PdfVersion {
     V2_0,
 }
 
-impl PdfVersion {
-    /// The first lines of a file of this version. The comment's bytes mark the file as binary
-    /// for programs that transfer it.
-    pub(crate) fn header(self) -> &'static [u8] {
-        match self {
-            Self::V1_7 => b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n",
-            Self::V2_0 => b"%PDF-2.0\n%\xE2\xE3\xCF\xD3\n",
-        }
-    }
-}
-
 /// How objects and cross-references are laid out in the file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FileLayout {
@@ -34,6 +24,17 @@ pub enum FileLayout {
     Compact,
     /// Every object on its own, with a plain-text cross-reference table.
     Classic,
+}
+
+/// The layout an update to the file that ends with the trailer has to use, which is told by the
+/// kind of cross-reference section the trailer belongs to.
+impl From<&Trailer> for FileLayout {
+    fn from(trailer: &Trailer) -> Self {
+        match trailer.dictionary.get(b"Type") {
+            Some(ObjectVariant::String(name)) if name.as_bytes() == b"XRef" => Self::Compact,
+            _ => Self::Classic,
+        }
+    }
 }
 
 /// Choices made when a document is saved as a complete file.

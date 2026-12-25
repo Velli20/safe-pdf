@@ -1,5 +1,7 @@
 //! Collection of the operators of one content stream.
 
+use std::iter;
+
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{
     bezier::elevate_quadratic,
@@ -23,6 +25,12 @@ impl ContentBuilder {
     /// Appends an operator.
     pub fn push(&mut self, operator: PdfOperatorVariant) {
         self.operators.push(operator);
+    }
+
+    /// Appends an operator `count` times.
+    pub(crate) fn push_repeated(&mut self, operator: &PdfOperatorVariant, count: usize) {
+        self.operators
+            .extend(iter::repeat_n(operator, count).cloned());
     }
 
     /// Appends the operators that construct `path`. PDF has no quadratic curves, so they are
