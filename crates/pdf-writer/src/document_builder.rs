@@ -93,7 +93,7 @@ impl DocumentBuilder {
     /// # Errors
     /// Fails when the program cannot be loaded.
     pub fn embed_font(&mut self, source: FontSource) -> WriteResult<ObjectRef<EmbeddedFont>> {
-        self.assets.fonts.embed(source, &mut self.assets.objects)
+        self.assets.embed_font(source)
     }
 
     /// Appends a page with the content `draw` gives it.
@@ -132,12 +132,7 @@ impl DocumentBuilder {
         group: Option<TransparencyGroup>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<FormXObject>> {
-        let content = DrawnContent::draw(&mut self.assets, draw)?;
-        self.assets.objects.add(&FormXObject {
-            bounds,
-            group,
-            content,
-        })
+        self.assets.draw_form(bounds, group, draw)
     }
 
     /// Creates a pattern repeating the tile `cell` every `step`.
@@ -151,13 +146,7 @@ impl DocumentBuilder {
         matrix: Transform,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<TilingPattern>> {
-        let content = DrawnContent::draw(&mut self.assets, draw)?;
-        self.assets.objects.add(&TilingPattern {
-            cell,
-            step,
-            matrix,
-            content,
-        })
+        self.assets.draw_pattern(cell, step, matrix, draw)
     }
 
     /// Adds a layer below the existing ones in the reader's list.

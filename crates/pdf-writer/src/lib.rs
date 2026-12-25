@@ -48,7 +48,7 @@
 //!     document.draw_page(PageSetup::new(Size::A4), |canvas| {
 //!         let heading = StructureElement::new(StructureRole::Heading(1));
 //!         let heading = canvas.assets().structure.add(None, heading);
-//!         let text = canvas.assets().fonts.shape(font, 24.0, "Report")?;
+//!         let text = canvas.assets().shape(font, 24.0, "Report")?;
 //!         canvas.tagged(heading, |canvas| {
 //!             canvas.draw_text(&text, Point::new(72.0, 720.0), &ColorSpec::Gray(0.0))
 //!         })
