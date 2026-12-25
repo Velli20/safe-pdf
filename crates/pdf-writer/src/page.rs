@@ -1,12 +1,14 @@
 //! Pages.
 
 use pdf_graphics::{QuarterTurn, Size, rect::Rect};
-use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_reader::{
+    dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
+};
 
 use crate::{
-    annotation_encoding::AnnotationObject, content_builder::ContentBuilder, encode::ToPdfObject,
-    error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore, page_tree::PageTree,
-    resource_builder::ResourceBuilder,
+    annotation_encoding::AnnotationObject, dictionary_encoder::DictionaryEncoder,
+    drawn_content::DrawnContent, encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef,
+    object_store::ObjectStore, page_tree::PageTree,
 };
 
 /// The dimensions of a page, in points.
@@ -46,15 +48,32 @@ pub struct Page {
     /// The page-tree node listing the page.
     pub(crate) parent: ObjectRef<PageTree>,
     /// What the page draws.
-    pub(crate) content: ContentBuilder,
-    /// What the content uses.
-    pub(crate) resources: ResourceBuilder,
+    pub(crate) content: DrawnContent,
     /// The annotations on the page, bottom to top.
     pub(crate) annotations: Vec<ObjectRef<AnnotationObject>>,
 }
 
 impl ToPdfObject for Page {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write the page dictionary and its content stream")
+        let operators = self.content.content.encode()?;
+        let contents = objects.add(&StreamObject::new(0, 0, Dictionary::default(), operators))?;
+
+        let setup = &self.setup;
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Page");
+        dictionary.entry(b"Parent", &self.parent)?;
+        dictionary.entry(b"MediaBox", &setup.media_box)?;
+        dictionary.optional(b"CropBox", setup.crop_box.as_ref())?;
+        dictionary.optional(b"TrimBox", setup.trim_box.as_ref())?;
+        dictionary.optional(b"BleedBox", setup.bleed_box.as_ref())?;
+        if setup.rotation != QuarterTurn::None {
+            dictionary.entry(b"Rotate", &i64::from(setup.rotation.degrees()))?;
+        }
+        dictionary.entry(b"Resources", &self.content.resources)?;
+        dictionary.entry(b"Contents", &contents)?;
+        if !self.annotations.is_empty() {
+            dictionary.entry(b"Annots", self.annotations.as_slice())?;
+        }
+        Ok(dictionary.finish())
     }
 }

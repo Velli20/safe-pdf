@@ -1,6 +1,6 @@
 //! Creation of new documents.
 
-use std::io;
+use std::{io, mem};
 
 use pdf_annotation_core::{
     fields::{FieldId, NewField},
@@ -16,21 +16,24 @@ use crate::{
     annotation_encoding::AnnotationObject,
     attachment::Attachment,
     catalog::Catalog,
+    conformance::ConformanceSubject,
     content_canvas::ContentCanvas,
     destination::NamedDestination,
     document_assets::DocumentAssets,
-    error::WriteResult,
+    drawn_content::DrawnContent,
+    error::{WriteError, WriteResult},
     file_writer::{FileRevision, FileWriter},
     font::EmbeddedFont,
     form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
-    layer::Layer,
-    metadata::DocumentMetadata,
+    layer::{Layer, OptionalContent},
+    metadata::{DocumentMetadata, XmpPacket},
     name_tree::NameTree,
     object_ref::ObjectRef,
     outline::Outline,
     output_intent::OutputIntent,
     page::{Page, PageSetup},
+    page_tree::PageTree,
     pattern::TilingPattern,
     save_options::SaveOptions,
     signature::SignatureRequest,
@@ -43,6 +46,8 @@ pub struct DocumentBuilder {
     assets: DocumentAssets,
     /// The drawn pages. They are written on saving, since annotations can still be added.
     pages: Vec<BuiltPage>,
+    /// The object reserved for the page tree, once a page or saving needs it.
+    page_tree: Option<ObjectRef<PageTree>>,
     /// What the document says about itself.
     metadata: DocumentMetadata,
     /// The bookmarks.
@@ -54,7 +59,7 @@ pub struct DocumentBuilder {
     /// The embedded files.
     attachments: NameTree<Attachment>,
     /// The layers.
-    layers: Vec<ObjectRef<Layer>>,
+    layers: OptionalContent,
     /// The output conditions.
     output_intents: Vec<ObjectRef<OutputIntent>>,
 }
@@ -100,7 +105,20 @@ impl DocumentBuilder {
         setup: PageSetup,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<Page>> {
-        todo!("reserve the page, draw into a new canvas and keep the page")
+        let content = DrawnContent::draw(&mut self.assets, draw)?;
+        let parent = self.reserve_page_tree()?;
+        // Reserved last: after a failed drawing nothing would fill it.
+        let reference = self.assets.objects.reserve()?;
+        self.pages.push(BuiltPage {
+            reference,
+            page: Page {
+                setup,
+                parent,
+                content,
+                annotations: Vec::new(),
+            },
+        });
+        Ok(reference)
     }
 
     /// Creates reusable content with the bounds `bounds`, composited as `group` if there is
@@ -114,7 +132,12 @@ impl DocumentBuilder {
         group: Option<TransparencyGroup>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<FormXObject>> {
-        todo!("draw into a new canvas and add the form")
+        let content = DrawnContent::draw(&mut self.assets, draw)?;
+        self.assets.objects.add(&FormXObject {
+            bounds,
+            group,
+            content,
+        })
     }
 
     /// Creates a pattern repeating the tile `cell` every `step`.
@@ -128,7 +151,13 @@ impl DocumentBuilder {
         matrix: Transform,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<TilingPattern>> {
-        todo!("draw into a new canvas and add the pattern")
+        let content = DrawnContent::draw(&mut self.assets, draw)?;
+        self.assets.objects.add(&TilingPattern {
+            cell,
+            step,
+            matrix,
+            content,
+        })
     }
 
     /// Adds a layer below the existing ones in the reader's list.
@@ -136,9 +165,7 @@ impl DocumentBuilder {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn add_layer(&mut self, layer: &Layer) -> WriteResult<ObjectRef<Layer>> {
-        let layer = self.assets.objects.add(layer)?;
-        self.layers.push(layer);
-        Ok(layer)
+        self.layers.add(layer, &mut self.assets.objects)
     }
 
     /// Adds an annotation, such as a link, on top of its page, with a generated appearance.
@@ -243,6 +270,72 @@ impl DocumentBuilder {
     /// Checks the requested standards, then writes the pages, fonts, structure and document
     /// level objects into the object store.
     fn finish(&mut self, options: &SaveOptions) -> WriteResult<ObjectRef<Catalog>> {
-        todo!("check conformance and fill every reserved object")
+        self.check_conformance(options)?;
+
+        let pages = self.reserve_page_tree()?;
+        let objects = &mut self.assets.objects;
+        for built in &self.pages {
+            objects.fill(built.reference, &built.page)?;
+        }
+        let page_tree = PageTree {
+            pages: self.pages.iter().map(|built| built.reference).collect(),
+        };
+        objects.fill(pages, &page_tree)?;
+        mem::take(&mut self.assets.fonts).finish(objects)?;
+
+        let described =
+            self.metadata != DocumentMetadata::default() || !options.conformance.is_empty();
+        let metadata = described
+            .then(|| objects.add(&XmpPacket::new(&self.metadata, &options.conformance)))
+            .transpose()?;
+        let outline = (!self.outline.items.is_empty())
+            .then(|| objects.add(&self.outline))
+            .transpose()?;
+        let structure = (!self.assets.structure.is_empty())
+            .then(|| objects.add(&self.assets.structure))
+            .transpose()?;
+        let form = (!self.form.is_empty())
+            .then(|| objects.add(&self.form))
+            .transpose()?;
+        objects.add(&Catalog {
+            pages,
+            metadata,
+            language: self.metadata.language.clone(),
+            outline,
+            structure,
+            form,
+            destinations: mem::take(&mut self.destinations),
+            attachments: mem::take(&mut self.attachments),
+            layers: mem::take(&mut self.layers),
+            output_intents: mem::take(&mut self.output_intents),
+        })
+    }
+
+    /// Fails when the document breaks a standard `options` ask for.
+    fn check_conformance(&self, options: &SaveOptions) -> WriteResult<()> {
+        if options.conformance.is_empty() {
+            return Ok(());
+        }
+        let subject = ConformanceSubject {
+            assets: &self.assets,
+            metadata: &self.metadata,
+            output_intents: &self.output_intents,
+            options,
+        };
+        let issues = subject.issues();
+        if issues.is_empty() {
+            return Ok(());
+        }
+        Err(WriteError::Conformance(issues))
+    }
+
+    /// The page tree's object, reserved on first use.
+    fn reserve_page_tree(&mut self) -> WriteResult<ObjectRef<PageTree>> {
+        if let Some(page_tree) = self.page_tree {
+            return Ok(page_tree);
+        }
+        let page_tree = self.assets.objects.reserve()?;
+        self.page_tree = Some(page_tree);
+        Ok(page_tree)
     }
 }

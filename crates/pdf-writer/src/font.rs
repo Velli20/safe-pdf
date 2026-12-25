@@ -115,7 +115,10 @@ impl FontSet {
     /// # Errors
     /// Fails when a program cannot be subset.
     pub fn finish(self, objects: &mut ObjectStore) -> WriteResult<()> {
-        todo!("fill each font's reserved object")
+        for (id, font) in &self.fonts {
+            objects.fill(ObjectRef::from_id(*id), font)?;
+        }
+        Ok(())
     }
 }
 

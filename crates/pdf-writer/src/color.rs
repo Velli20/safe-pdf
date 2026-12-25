@@ -1,15 +1,21 @@
 //! Colors and the color spaces they are given in.
 
+use std::slice;
+
 use bytes::Bytes;
-use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_content_stream_operators::color_operators::{ColorComponents, ColorOperands};
+use pdf_object_reader::{
+    dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName, stream::StreamObject,
+};
 
 use crate::{
     encode::ToPdfObject,
-    error::WriteResult,
+    error::{WriteError, WriteResult},
+    linear_function::LinearFunction,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     pattern::TilingPattern,
-    resource_builder::{Resource, ResourceCategory},
+    resource_builder::{Resource, ResourceBuilder, ResourceCategory},
 };
 
 /// A color to fill or stroke with. Opacity is part of the graphics state instead.
@@ -39,6 +45,63 @@ pub enum ColorSpec {
     Tiling(ObjectRef<TilingPattern>),
 }
 
+/// A color as the operands of the operators that select it.
+pub(crate) struct SelectedColor {
+    /// The name of its color space.
+    pub(crate) space: PdfName,
+    /// Its components or pattern.
+    pub(crate) operands: ColorOperands,
+}
+
+impl ColorSpec {
+    /// Names what the color uses in `resources` and returns the operands that select it.
+    pub(crate) fn select(&self, resources: &mut ResourceBuilder) -> SelectedColor {
+        let space = match self {
+            Self::Gray(_) => PdfName::from(b"DeviceGray"),
+            Self::Rgb(_) => PdfName::from(b"DeviceRGB"),
+            Self::Cmyk(_) => PdfName::from(b"DeviceCMYK"),
+            Self::Icc { profile, .. } => resources.name(*profile),
+            Self::Spot { ink, .. } => resources.name(*ink),
+            Self::Tiling(_) => PdfName::from(b"Pattern"),
+        };
+        let pattern = match self {
+            Self::Tiling(pattern) => Some(resources.name(*pattern)),
+            _ => None,
+        };
+        SelectedColor {
+            space,
+            operands: ColorOperands {
+                components: ColorComponents::from(self.components()),
+                pattern,
+            },
+        }
+    }
+
+    /// The color's values in its color space; none for a pattern.
+    pub(crate) fn components(&self) -> &[f32] {
+        match self {
+            Self::Gray(gray) => slice::from_ref(gray),
+            Self::Rgb(components) => components,
+            Self::Cmyk(components) => components,
+            Self::Icc { components, .. } => components,
+            Self::Spot { tint, .. } => slice::from_ref(tint),
+            Self::Tiling(_) => &[],
+        }
+    }
+
+    /// The color space as an object, or `None` for a pattern.
+    pub(crate) fn space(&self) -> Option<ObjectVariant> {
+        match self {
+            Self::Gray(_) => Some(ObjectVariant::name_from_bytes(b"DeviceGray")),
+            Self::Rgb(_) => Some(ObjectVariant::name_from_bytes(b"DeviceRGB")),
+            Self::Cmyk(_) => Some(ObjectVariant::name_from_bytes(b"DeviceCMYK")),
+            Self::Icc { profile, .. } => Some(ObjectVariant::Reference(profile.id())),
+            Self::Spot { ink, .. } => Some(ObjectVariant::Reference(ink.id())),
+            Self::Tiling(_) => None,
+        }
+    }
+}
+
 /// An embedded ICC profile, used as a color space or an output intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IccProfile {
@@ -55,6 +118,19 @@ pub struct SpotColor {
     pub fallback: [f32; 4],
 }
 
+impl IccProfile {
+    /// The number of components of the profile's colors, from the color space signature in
+    /// its header.
+    fn component_count(&self) -> WriteResult<i64> {
+        match self.data.get(16..20) {
+            Some(b"GRAY") => Ok(1),
+            Some(b"RGB " | b"Lab ") => Ok(3),
+            Some(b"CMYK") => Ok(4),
+            _ => Err(WriteError::MalformedProfile),
+        }
+    }
+}
+
 impl Resource for IccProfile {
     const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
 }
@@ -65,12 +141,33 @@ impl Resource for SpotColor {
 
 impl ToPdfObject for IccProfile {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write [/ICCBased stream] with /N from the profile header")
+        let components = ObjectVariant::Integer(self.component_count()?);
+        let dictionary = Dictionary::from_entries([(b"N", components)]);
+        let profile = objects.add(&StreamObject::new(0, 0, dictionary, self.data.clone()))?;
+        Ok(ObjectVariant::Array(
+            vec![
+                ObjectVariant::name_from_bytes(b"ICCBased"),
+                ObjectVariant::Reference(profile.id()),
+            ]
+            .into(),
+        ))
     }
 }
 
 impl ToPdfObject for SpotColor {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write a /Separation color space with an exponential tint transform")
+        let tint_transform = LinearFunction {
+            start: &[0.0; 4],
+            end: &self.fallback,
+        };
+        Ok(ObjectVariant::Array(
+            vec![
+                ObjectVariant::name_from_bytes(b"Separation"),
+                ObjectVariant::name_from_bytes(self.name.as_bytes()),
+                ObjectVariant::name_from_bytes(b"DeviceCMYK"),
+                tint_transform.to_pdf_object(objects)?,
+            ]
+            .into(),
+        ))
     }
 }

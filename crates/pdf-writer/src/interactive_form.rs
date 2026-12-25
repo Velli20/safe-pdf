@@ -24,6 +24,12 @@ pub struct InteractiveFormBuilder {
 }
 
 impl InteractiveFormBuilder {
+    /// Whether the form has no fields.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.signature.is_none()
+    }
+
     /// The field with the identity `id`, for attaching widgets.
     pub fn field_mut(&mut self, id: FieldId) -> Option<&mut FieldObject> {
         self.fields.get_mut(&id)

@@ -21,4 +21,5 @@ pdf-resources = { path = "../pdf-resources" }
 pdf-shading = { path = "../pdf-shading" }
 pdf-tokenizer = { path = "../pdf-tokenizer" }
 bytes = "1.10.1"
+num-traits = "0.2.19"
 thiserror = "2.0.12"

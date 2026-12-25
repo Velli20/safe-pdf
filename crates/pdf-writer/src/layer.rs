@@ -3,8 +3,10 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    encode::ToPdfObject,
+    dictionary_encoder::DictionaryEncoder,
+    encode::{TextString, ToPdfObject},
     error::WriteResult,
+    object_ref::ObjectRef,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
 };
@@ -20,12 +22,95 @@ pub struct Layer {
     pub printed: bool,
 }
 
+/// The layers of a document, in the order they are listed to the reader.
+#[derive(Debug, Clone, Default)]
+pub struct OptionalContent {
+    /// The layers.
+    layers: Vec<ListedLayer>,
+}
+
+/// A layer of a document.
+#[derive(Debug, Clone, Copy)]
+struct ListedLayer {
+    /// The layer's object.
+    reference: ObjectRef<Layer>,
+    /// Whether the layer is shown when the document opens.
+    visible: bool,
+}
+
+impl OptionalContent {
+    /// Writes `layer` and lists it below the existing ones.
+    ///
+    /// # Errors
+    /// Fails when the document has no object numbers left.
+    pub fn add(
+        &mut self,
+        layer: &Layer,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<ObjectRef<Layer>> {
+        let reference = objects.add(layer)?;
+        self.layers.push(ListedLayer {
+            reference,
+            visible: layer.visible,
+        });
+        Ok(reference)
+    }
+
+    /// Whether the document has no layers.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+}
+
+impl ToPdfObject for OptionalContent {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        let all: Vec<_> = self.layers.iter().map(|layer| layer.reference).collect();
+        let hidden: Vec<_> = self
+            .layers
+            .iter()
+            .filter(|layer| !layer.visible)
+            .map(|layer| layer.reference)
+            .collect();
+
+        // Printing follows each layer's print state instead of what is shown.
+        let mut printing = DictionaryEncoder::new(objects);
+        printing.name(b"Event", b"Print");
+        let print_category = vec![ObjectVariant::name_from_bytes(b"Print")];
+        printing.object(b"Category", ObjectVariant::Array(print_category.into()));
+        printing.entry(b"OCGs", all.as_slice())?;
+        let printing = printing.finish();
+
+        let mut configuration = DictionaryEncoder::new(objects);
+        configuration.entry(b"Order", all.as_slice())?;
+        configuration.entry(b"OFF", hidden.as_slice())?;
+        configuration.object(b"AS", ObjectVariant::Array(vec![printing].into()));
+        let configuration = configuration.finish();
+
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.entry(b"OCGs", all.as_slice())?;
+        dictionary.object(b"D", configuration);
+        Ok(dictionary.finish())
+    }
+}
+
 impl Resource for Layer {
     const CATEGORY: ResourceCategory = ResourceCategory::Properties;
 }
 
 impl ToPdfObject for Layer {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write an optional content group")
+        let mut print = DictionaryEncoder::new(objects);
+        print.name(b"PrintState", if self.printed { b"ON" } else { b"OFF" });
+        let print = print.finish();
+        let mut usage = DictionaryEncoder::new(objects);
+        usage.object(b"Print", print);
+        let usage = usage.finish();
+
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"OCG");
+        dictionary.entry(b"Name", &TextString(&self.name))?;
+        dictionary.object(b"Usage", usage);
+        Ok(dictionary.finish())
     }
 }

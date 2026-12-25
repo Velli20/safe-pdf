@@ -2501,6 +2501,7 @@ name = "pdf-writer"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "num-traits",
  "pdf-annotation-core",
  "pdf-cmap",
  "pdf-content-stream-operators",

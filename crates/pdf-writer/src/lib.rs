@@ -1,8 +1,9 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is an architectural skeleton.** The types and their relations are in place,
-//! but most operations are `todo!()` and panic when called. Steps 1 and 2 of the
-//! [order of implementation](#order-of-implementation) are done.
+//! but most operations are `todo!()` and panic when called. Steps 1 to 3 of the
+//! [order of implementation](#order-of-implementation) are done: documents of paths, forms,
+//! patterns, gradients and layers can be created and saved.
 //!
 //! # Structure
 //!
@@ -94,7 +95,8 @@
 //!
 //! 1. [`object_store`] and [`object_serializer`] (done)
 //! 2. [`file_writer`] with cross-references and object streams (done, except signing)
-//! 3. [`operator_encoding`], [`resource_builder`] and [`content_canvas`]
+//! 3. [`operator_encoding`], [`resource_builder`] and [`content_canvas`], with the pages and
+//!    resources they draw (done, except text, images and tagging)
 //! 4. [`image`], then [`font`] with subsetting
 //! 5. [`document_editor`] with incremental updates
 //! 6. annotations and forms
@@ -120,9 +122,11 @@ pub mod content_builder;
 pub mod content_canvas;
 pub mod cross_reference_writer;
 pub mod destination;
+mod dictionary_encoder;
 pub mod document_assets;
 pub mod document_builder;
 pub mod document_editor;
+pub mod drawn_content;
 pub mod encode;
 pub mod error;
 mod file_body;
@@ -140,6 +144,7 @@ pub mod layout_line_breaking;
 pub mod layout_paragraph;
 pub mod layout_style;
 pub mod layout_table;
+mod linear_function;
 pub mod metadata;
 pub mod name_tree;
 mod object_numbers;
