@@ -10,11 +10,14 @@ use pdf_graphics::{polyline::Polyline, rect::Rect};
 ///
 /// Rules that need surrounding state, such as a page count or a bound field, are
 /// methods on the type that owns that state instead.
-pub(crate) trait Validate {
+pub trait Validate {
     /// Error a rule violation reports.
     type Error: Into<ValidationError>;
 
     /// Check range, count, and cross-property rules.
+    ///
+    /// # Errors
+    /// Returns the first rule the value breaks.
     fn validate(&self) -> Result<(), Self::Error>;
 }
 

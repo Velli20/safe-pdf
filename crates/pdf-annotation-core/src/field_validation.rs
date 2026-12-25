@@ -216,7 +216,10 @@ impl FieldValue for ComboBoxField {
 impl WidgetBinding {
     /// Option bindings must name an option of a matching checkbox group or radio field;
     /// plain bindings must target any other field kind.
-    pub(crate) fn check_target(self, field: &Field) -> Result<(), ValidationError> {
+    ///
+    /// # Errors
+    /// Returns `InvalidWidgetBinding` when `field` is of another kind or lacks the option.
+    pub fn check_target(self, field: &Field) -> Result<(), ValidationError> {
         let valid = match (self, &field.definition.content) {
             (Self::CheckboxOption { option, .. }, FieldKind::CheckboxGroup(group)) => {
                 group.option_position(option).is_ok()

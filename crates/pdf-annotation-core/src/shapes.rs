@@ -86,7 +86,7 @@ pub enum Shape {
 impl AnnotationContent {
     /// The local shapes of this content placed at page-space `bounds`, or `None` for kinds
     /// with native presentation. Shape-drawn kinds return `Some`, even with nothing to draw.
-    pub(crate) fn shapes(&self, bounds: &Rect) -> Option<Vec<Shape>> {
+    pub fn shapes(&self, bounds: &Rect) -> Option<Vec<Shape>> {
         let style = &self.style;
         let local = Transform::page_to_local(Point::new(bounds.left, bounds.bottom));
         Some(match &self.payload {

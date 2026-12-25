@@ -92,6 +92,22 @@ self_cell!(
     }
 );
 
+/// How far a line of text reaches from its baseline, in user space units.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LineExtents {
+    /// The distance to the top of the line.
+    pub(crate) ascent: f32,
+    /// The distance to the bottom of the line.
+    pub(crate) descent: f32,
+}
+
+impl LineExtents {
+    /// The height of the line.
+    pub(crate) fn height(self) -> f32 {
+        self.ascent + self.descent
+    }
+}
+
 /// A font program that can be embedded.
 ///
 /// Its glyph identifiers are glyph indices, also for programs keyed by CID.
@@ -194,6 +210,23 @@ impl FontProgram {
             .ok()
             .and_then(|metrics| metrics.advance(glyph.0.into()));
         self.to_glyph_space(advance.unwrap_or_default())
+    }
+
+    /// The extents of a line of text at `size`, above and below its baseline.
+    ///
+    /// # Errors
+    /// Fails when the program has no horizontal metrics.
+    pub(crate) fn line_extents(&self, size: f32) -> WriteResult<LineExtents> {
+        let metrics = self
+            .parsed()
+            .tables
+            .hhea()
+            .map_err(|error| WriteError::MalformedFont(error.to_string()))?;
+        let scale = size / GLYPH_SPACE_UNITS;
+        Ok(LineExtents {
+            ascent: self.to_glyph_space(metrics.ascender().to_i16()) * scale,
+            descent: -self.to_glyph_space(metrics.descender().to_i16()) * scale,
+        })
     }
 
     /// The code that shows `glyph`: its index, or its CID in a program keyed by CID, where

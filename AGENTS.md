@@ -67,9 +67,9 @@ The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Pag
 over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. It is
-incomplete: documents can be created, edited and saved, but annotations, forms, encryption,
-tagging, signing and layout are still `todo!()`, so nothing may depend on it yet. Its crate
-documentation describes the structure and the order of implementation.
+incomplete: documents can be created, edited and saved, and new ones can have annotations,
+forms, bookmarks and attachments. Annotations in existing documents, encryption, tagging,
+signing and layout are still `todo!()`, so nothing may depend on it yet. Its crate documentation describes the structure and the order of implementation.
 
 Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`

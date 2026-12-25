@@ -61,6 +61,12 @@ impl<'a> DictionaryEncoder<'a> {
         Ok(())
     }
 
+    /// Adds `value` as an object of its own and refers to it.
+    pub(crate) fn indirect<T: ToPdfObject>(&mut self, key: &[u8], value: &T) -> WriteResult<()> {
+        let reference = self.objects.add(value)?;
+        self.entry(key, &reference)
+    }
+
     /// Encodes and adds `value`, if there is one.
     pub(crate) fn optional<T: ToPdfObject>(
         &mut self,

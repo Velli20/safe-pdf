@@ -4,6 +4,7 @@ use std::slice;
 
 use bytes::Bytes;
 use pdf_content_stream_operators::color_operators::{ColorComponents, ColorOperands};
+use pdf_graphics::color::Color;
 use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName, stream::StreamObject,
 };
@@ -43,6 +44,13 @@ pub enum ColorSpec {
     },
     /// A repeating pattern.
     Tiling(ObjectRef<TilingPattern>),
+}
+
+/// The color without its opacity.
+impl From<Color> for ColorSpec {
+    fn from(color: Color) -> Self {
+        Self::Rgb([color.r, color.g, color.b])
+    }
 }
 
 /// A color as the operands of the operators that select it.

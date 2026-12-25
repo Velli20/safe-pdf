@@ -2,10 +2,11 @@
 
 use std::{io, num::TryFromIntError};
 
+use pdf_annotation_core::{error::ValidationError, fields::FieldId, models::AnnotationId};
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font_subset::FontSubsetError;
-use pdf_graphics::{BlendMode, ImageError};
+use pdf_graphics::{BlendMode, ImageError, dash_pattern::DashPatternError};
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
 };
@@ -79,6 +80,30 @@ pub enum WriteError {
     /// was read from a document and is of a kind that is not retained in full.
     #[error("{0} cannot be written")]
     IncompleteAction(&'static str),
+    /// An annotation or field breaks the rules of the annotation model.
+    #[error(transparent)]
+    InvalidAnnotation(#[from] ValidationError),
+    /// An annotation's border has dashes that cannot be drawn.
+    #[error("invalid dashes: {0}")]
+    InvalidDashes(#[from] DashPatternError),
+    /// An annotation or its field shows text, but no font was given to draw it with.
+    #[error("the annotation shows text but has no font to draw it with")]
+    MissingAnnotationFont,
+    /// A popup belongs to no annotation of its page, or to another popup.
+    #[error("{0:?} cannot have a popup on this page")]
+    InvalidPopupParent(AnnotationId),
+    /// A widget displays a field the form does not have.
+    #[error("the form has no field {0:?}")]
+    UnknownField(FieldId),
+    /// A field has no name, or a part of it between periods is empty.
+    #[error("invalid field name {0:?}")]
+    InvalidFieldName(String),
+    /// Two fields have the same name, or one is named like a group of others.
+    #[error("the field name {0:?} conflicts with that of another field")]
+    FieldNameTaken(String),
+    /// The value of a field was read from a document and is of a kind that is not retained.
+    #[error("the field's value cannot be written")]
+    IncompleteFieldValue,
     /// Every object number is taken.
     #[error("the document has too many objects")]
     TooManyObjects,

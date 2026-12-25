@@ -1,10 +1,11 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is incomplete.** The types and their relations are in place, but the
-//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 5 of the
+//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 6a of the
 //! [order of implementation](#order-of-implementation) are done, except tagging and signing:
 //! documents of paths, text, images, forms, patterns, gradients and layers can be created and
-//! saved, and existing documents can be drawn over, given other pages and metadata, and saved
+//! saved, with annotations, form fields, bookmarks, named destinations and attachments.
+//! Existing documents can be drawn over, given other pages and metadata, and saved
 //! as an update or a new file.
 //!
 //! # Structure
@@ -102,7 +103,9 @@
 //! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
 //! 5. `document_editor` with incremental updates and rewriting (done; updates to encrypted
 //!    documents need step 7)
-//! 6. annotations and forms
+//! 6. annotations and forms:
+//!    - 6a. in new documents, with bookmarks, named destinations and attachments (done)
+//!    - 6b. in existing documents, by `DocumentEditor::apply_annotations`
 //! 7. encryption
 //! 8. `structure_tree` and `conformance`
 //! 9. `signature`
@@ -111,8 +114,16 @@
 
 mod action;
 mod annotation_appearance;
+mod annotation_builder;
+mod annotation_entries;
 mod annotation_object;
+mod annotation_style;
+mod appearance_box;
+mod appearance_frame;
+mod appearance_shapes;
+mod appearance_text;
 mod attachment;
+mod button_states;
 mod catalog;
 mod color;
 mod conformance;
@@ -132,6 +143,7 @@ mod edited_page_tree_loader;
 mod error;
 mod existing_content;
 mod field_object;
+mod field_tree;
 mod file_body;
 mod file_output;
 mod file_writer;
@@ -139,6 +151,7 @@ mod font;
 mod font_descriptor;
 mod font_program;
 mod font_subset;
+mod form_font;
 mod form_xobject;
 mod glyph_usage;
 mod graphics_state;
@@ -181,6 +194,7 @@ mod structure_tree;
 mod text_operators;
 mod to_pdf_object;
 mod to_unicode_writer;
+mod widget_appearance;
 mod xmp_packet;
 
 // Documents.

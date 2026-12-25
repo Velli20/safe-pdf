@@ -1,0 +1,104 @@
+//! Names of the states of checkboxes and radio buttons.
+
+use std::collections::BTreeSet;
+
+use pdf_annotation_core::{
+    fields::{ChoiceOption, FieldKind, OptionId},
+    widgets::WidgetBinding,
+};
+use pdf_object_reader::pdf_name::PdfName;
+
+use crate::appearance_frame::OFF_STATE;
+
+/// The state in which a checkbox without options is on.
+const CHECKED_STATE: &[u8] = b"Yes";
+
+/// The state in which a button is on.
+#[derive(Debug, Clone)]
+pub(crate) struct ButtonState {
+    /// The option that is selected in the state; `None` for a checkbox without options.
+    option: Option<OptionId>,
+    /// The name of the state.
+    pub(crate) name: PdfName,
+    /// Whether the field is in the state.
+    pub(crate) selected: bool,
+}
+
+/// The states of a field displayed by checkboxes or radio buttons.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ButtonStates {
+    /// The states in which a button is on; none for other fields.
+    states: Vec<ButtonState>,
+    /// The values the states stand for, when their names do not say.
+    pub(crate) export_values: Option<Vec<String>>,
+}
+
+impl ButtonStates {
+    /// The states of a field of the kind `kind`.
+    pub(crate) fn new(kind: &FieldKind) -> Self {
+        match kind {
+            FieldKind::Checkbox(checkbox) => Self {
+                states: vec![ButtonState {
+                    option: None,
+                    name: PdfName::from_bytes(CHECKED_STATE),
+                    selected: checkbox.checked,
+                }],
+                export_values: None,
+            },
+            FieldKind::CheckboxGroup(group) => Self::of_options(&group.options, group.selected),
+            FieldKind::Radio(radio) => Self::of_options(&radio.options, radio.selected),
+            _ => Self::default(),
+        }
+    }
+
+    /// One state for each of `options`, named after its export value. If one of those cannot
+    /// be a name of its own, all states are numbered instead.
+    fn of_options(options: &[ChoiceOption], selected: Option<OptionId>) -> Self {
+        let mut names = BTreeSet::new();
+        let named_by_value = options.iter().all(|option| {
+            let value = option.export_value.as_bytes();
+            let is_plain = !value.is_empty() && value.iter().all(u8::is_ascii_graphic);
+            is_plain && value != OFF_STATE && names.insert(value)
+        });
+        let states = options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| ButtonState {
+                option: Some(option.id),
+                name: if named_by_value {
+                    PdfName::from_bytes(&option.export_value)
+                } else {
+                    PdfName::from_bytes(index.to_string())
+                },
+                selected: selected == Some(option.id),
+            })
+            .collect();
+        let export_values = (!named_by_value).then(|| {
+            let values = options.iter().map(|option| option.export_value.clone());
+            values.collect()
+        });
+        Self {
+            states,
+            export_values,
+        }
+    }
+
+    /// The state in which the widget bound by `binding` is on; `None` when the field has no
+    /// states.
+    pub(crate) fn of(&self, binding: WidgetBinding) -> Option<&ButtonState> {
+        let option = binding.option();
+        self.states.iter().find(|state| state.option == option)
+    }
+
+    /// The name of the field's current state; `None` when it has no states.
+    pub(crate) fn current(&self) -> Option<PdfName> {
+        if self.states.is_empty() {
+            return None;
+        }
+        let selected = self.states.iter().find(|state| state.selected);
+        Some(selected.map_or_else(
+            || PdfName::from_bytes(OFF_STATE),
+            |state| state.name.clone(),
+        ))
+    }
+}
