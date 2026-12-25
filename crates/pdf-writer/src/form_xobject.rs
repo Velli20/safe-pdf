@@ -5,11 +5,12 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
-    content_builder::ContentBuilder,
+    dictionary_encoder::DictionaryEncoder,
+    drawn_content::DrawnContent,
     encode::ToPdfObject,
     error::WriteResult,
     object_store::ObjectStore,
-    resource_builder::{Resource, ResourceBuilder, ResourceCategory},
+    resource_builder::{Resource, ResourceCategory},
 };
 
 /// Content drawn once and used any number of times, also as an annotation appearance.
@@ -21,9 +22,7 @@ pub struct FormXObject {
     /// if drawn in place.
     pub(crate) group: Option<TransparencyGroup>,
     /// What the form draws.
-    pub(crate) content: ContentBuilder,
-    /// What the content uses.
-    pub(crate) resources: ResourceBuilder,
+    pub(crate) content: DrawnContent,
 }
 
 impl Resource for FormXObject {
@@ -32,6 +31,27 @@ impl Resource for FormXObject {
 
 impl ToPdfObject for FormXObject {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write a form stream with /BBox, /Group and /Resources")
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"XObject");
+        dictionary.name(b"Subtype", b"Form");
+        dictionary.entry(b"BBox", &self.bounds)?;
+        dictionary.optional(b"Group", self.group.as_ref())?;
+        self.content.to_stream(dictionary)
+    }
+}
+
+impl ToPdfObject for TransparencyGroup {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Group");
+        dictionary.name(b"S", b"Transparency");
+        dictionary.entry(b"I", &self.isolated)?;
+        dictionary.entry(b"K", &self.knockout)?;
+        if self.isolated {
+            // Luminosity masks need their group to state the space it is blended in. Other
+            // groups inherit theirs.
+            dictionary.name(b"CS", b"DeviceRGB");
+        }
+        Ok(dictionary.finish())
     }
 }

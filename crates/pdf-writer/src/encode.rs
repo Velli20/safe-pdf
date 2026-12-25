@@ -2,7 +2,7 @@
 
 use pdf_graphics::{BlendMode, rect::Rect, transform::Transform};
 use pdf_object_reader::{
-    object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
+    object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject,
     string_kind::StringKind, text_string,
 };
 
@@ -66,6 +66,12 @@ impl ToPdfObject for f32 {
 impl ToPdfObject for PdfName {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::name_from_bytes(self.as_bytes()))
+    }
+}
+
+impl ToPdfObject for StreamObject {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        Ok(ObjectVariant::Stream(self.clone()))
     }
 }
 

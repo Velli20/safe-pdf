@@ -21,6 +21,16 @@ pub fn bernstein_basis(t: f32) -> [f32; 4] {
     ]
 }
 
+/// Returns the two control points of the cubic Bézier curve that traces the same path as the
+/// quadratic one from `start` to `end` with the control point `control`.
+pub fn elevate_quadratic(start: Point, control: Point, end: Point) -> [Point; 2] {
+    const TOWARDS_CONTROL: f32 = 2.0 / 3.0;
+    [
+        start.lerp(control, TOWARDS_CONTROL),
+        end.lerp(control, TOWARDS_CONTROL),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{bernstein_basis, evaluate_cubic_bezier};

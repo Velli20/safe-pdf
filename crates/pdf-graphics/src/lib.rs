@@ -47,6 +47,17 @@ pub enum LineCap {
     Square = 2,
 }
 
+/// The number that names the cap style in PDF.
+impl From<LineCap> for u8 {
+    fn from(cap: LineCap) -> Self {
+        match cap {
+            LineCap::Butt => 0,
+            LineCap::Round => 1,
+            LineCap::Square => 2,
+        }
+    }
+}
+
 /// Specifies the shape to be used at the corners of paths when they are stroked.
 #[derive(Debug, Clone, Copy, PartialEq, FromPrimitive)]
 pub enum LineJoin {
@@ -56,6 +67,17 @@ pub enum LineJoin {
     Round = 1,
     /// Beveled (flattened) join at the corner.
     Bevel = 2,
+}
+
+/// The number that names the join style in PDF.
+impl From<LineJoin> for u8 {
+    fn from(join: LineJoin) -> Self {
+        match join {
+            LineJoin::Miter => 0,
+            LineJoin::Round => 1,
+            LineJoin::Bevel => 2,
+        }
+    }
 }
 
 /// Specifies how a path should be painted in PDF graphics operations.
@@ -112,6 +134,22 @@ pub enum TextRenderingMode {
     FillStrokeAndClip,
     /// Add glyph outlines to the text clip without painting them.
     Clip,
+}
+
+/// The number that names the mode in PDF.
+impl From<TextRenderingMode> for u8 {
+    fn from(mode: TextRenderingMode) -> Self {
+        match mode {
+            TextRenderingMode::Fill => 0,
+            TextRenderingMode::Stroke => 1,
+            TextRenderingMode::FillAndStroke => 2,
+            TextRenderingMode::Invisible => 3,
+            TextRenderingMode::FillAndClip => 4,
+            TextRenderingMode::StrokeAndClip => 5,
+            TextRenderingMode::FillStrokeAndClip => 6,
+            TextRenderingMode::Clip => 7,
+        }
+    }
 }
 
 impl TextRenderingMode {

@@ -40,6 +40,12 @@ pub enum WriteError {
         /// The expected format.
         format: &'static str,
     },
+    /// An ICC profile has no header, or is for a kind of color PDF cannot use it for.
+    #[error("malformed or unsupported ICC profile")]
+    MalformedProfile,
+    /// A gradient cannot be written as a shading.
+    #[error("invalid gradient: {0}")]
+    InvalidGradient(&'static str),
     /// An object could not be encrypted.
     #[error(transparent)]
     Encryption(#[from] EncryptionError),
@@ -78,6 +84,13 @@ pub enum WriteError {
     /// The blend mode exists only inside the renderer.
     #[error("PDF has no blend mode {0:?}")]
     UnsupportedBlendMode(BlendMode),
+    /// The soft mask mode was not recognized when it was read.
+    #[error("unknown soft mask mode")]
+    UnsupportedMaskMode,
+    /// Inline images are decoded when they are read, so their source data is gone. Images are
+    /// written as external objects instead.
+    #[error("inline images cannot be written")]
+    InlineImage,
     /// A cross-reference table cannot locate objects packed into object streams.
     #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
     PackedObjectInTable(u32),

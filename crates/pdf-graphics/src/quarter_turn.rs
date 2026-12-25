@@ -33,4 +33,14 @@ impl QuarterTurn {
             None
         }
     }
+
+    /// Returns the clockwise rotation in degrees, from 0 to 270.
+    pub const fn degrees(self) -> u16 {
+        match self {
+            Self::None => 0,
+            Self::Clockwise90 => 90,
+            Self::Half => 180,
+            Self::Clockwise270 => 270,
+        }
+    }
 }

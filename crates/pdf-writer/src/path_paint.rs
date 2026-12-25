@@ -1,5 +1,6 @@
 //! How paths are filled and stroked.
 
+use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{LineStyle, PathFillType};
 
 use crate::color::ColorSpec;
@@ -11,6 +12,25 @@ pub struct PathPaint {
     pub fill: Option<PathFill>,
     /// The stroke of the outline, drawn over the fill.
     pub stroke: Option<PathStroke>,
+}
+
+impl PathPaint {
+    /// The operator that paints the current path, or `None` when nothing is drawn.
+    pub(crate) fn operator(&self) -> Option<PdfOperatorVariant> {
+        let Some(fill) = &self.fill else {
+            return self
+                .stroke
+                .is_some()
+                .then_some(PdfOperatorVariant::StrokePath);
+        };
+        let strokes = self.stroke.is_some();
+        Some(match fill.rule {
+            PathFillType::Winding if strokes => PdfOperatorVariant::FillAndStrokePathNonZero,
+            PathFillType::Winding => PdfOperatorVariant::FillPathNonZero,
+            PathFillType::EvenOdd if strokes => PdfOperatorVariant::FillAndStrokePathEvenOdd,
+            PathFillType::EvenOdd => PdfOperatorVariant::FillPathEvenOdd,
+        })
+    }
 }
 
 /// The fill of a path's interior.

@@ -1,14 +1,29 @@
 //! Drawing into a page, form XObject, tiling pattern or annotation appearance.
 
-use pdf_graphics::{
-    PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
+use pdf_content_stream_operators::{
+    marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
+    variants::PdfOperatorVariant,
 };
+use pdf_graphics::{
+    LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
+};
+use pdf_object_reader::pdf_name::PdfName;
 
 use crate::{
-    color::ColorSpec, content_builder::ContentBuilder, document_assets::DocumentAssets,
-    error::WriteResult, font::ShapedText, form_xobject::FormXObject, graphics_state::GraphicsState,
-    image::ImageXObject, layer::Layer, object_ref::ObjectRef, path_paint::PathPaint,
-    pattern::Gradient, resource_builder::ResourceBuilder, structure_tree::StructureElementId,
+    color::ColorSpec,
+    content_builder::ContentBuilder,
+    document_assets::DocumentAssets,
+    error::WriteResult,
+    font::ShapedText,
+    form_xobject::FormXObject,
+    graphics_state::GraphicsState,
+    image::ImageXObject,
+    layer::Layer,
+    object_ref::ObjectRef,
+    path_paint::PathPaint,
+    pattern::Gradient,
+    resource_builder::{Resource, ResourceBuilder},
+    structure_tree::StructureElementId,
 };
 
 /// Draws into one content stream.
@@ -16,6 +31,10 @@ use crate::{
 /// Coordinates are PDF user space: the origin is at the bottom left and `y` points up.
 /// Changes that must be undone are made by methods taking a closure, so that saves and
 /// restores, and the begin and end of marked content, always pair up.
+///
+/// Drawing leaves the graphics state as it was: only [`Self::transform`], [`Self::clip`] and
+/// [`Self::set_graphics_state`] affect what is drawn next. A number that is not finite is
+/// reported when the content is written.
 pub struct ContentCanvas<'a> {
     /// The document drawn into.
     assets: &'a mut DocumentAssets,
@@ -53,32 +72,60 @@ impl<'a> ContentCanvas<'a> {
         &mut self,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        todo!("wrap draw in q and Q")
+        self.enclosed(
+            PdfOperatorVariant::SaveGraphicsState,
+            PdfOperatorVariant::RestoreGraphicsState,
+            draw,
+        )
     }
 
     /// Maps what is drawn next through `matrix`, before the transforms already in effect.
     pub fn transform(&mut self, matrix: &Transform) {
-        todo!("emit cm")
+        self.content
+            .push(PdfOperatorVariant::ConcatMatrix { matrix: *matrix });
     }
 
     /// Restricts what is drawn next to the inside of `path`.
     pub fn clip(&mut self, path: &PdfPath, rule: PathFillType) {
-        todo!("emit the path, W or W*, and n")
+        self.content.append_path(path);
+        self.content.push(match rule {
+            PathFillType::Winding => PdfOperatorVariant::ClipNonZero,
+            PathFillType::EvenOdd => PdfOperatorVariant::ClipEvenOdd,
+        });
+        self.content.push(PdfOperatorVariant::EndPath);
     }
 
     /// Applies opacity, blending and masking to what is drawn next.
     pub fn set_graphics_state(&mut self, state: ObjectRef<GraphicsState>) {
-        todo!("name the state and emit gs")
+        let dict_name = self.resources.name(state);
+        self.content
+            .push(PdfOperatorVariant::SetGraphicsStateFromDict { dict_name });
     }
 
     /// Fills and strokes `path`.
-    ///
-    /// # Errors
-    /// Fails when `path` has coordinates that are not finite.
-    pub fn draw_path(&mut self, path: &PdfPath, paint: &PathPaint) -> WriteResult<()> {
-        todo!(
-            "emit the paint, the path (quadratic curves raised to cubic) and the painting operator"
-        )
+    pub fn draw_path(&mut self, path: &PdfPath, paint: &PathPaint) {
+        let Some(operator) = paint.operator() else {
+            return;
+        };
+        self.content.push(PdfOperatorVariant::SaveGraphicsState);
+        if let Some(fill) = &paint.fill {
+            let color = fill.color.select(self.resources);
+            self.content
+                .push(PdfOperatorVariant::SetNonStrokingColorSpace { name: color.space });
+            self.content
+                .push(PdfOperatorVariant::SetNonStrokingColor(color.operands));
+        }
+        if let Some(stroke) = &paint.stroke {
+            let color = stroke.color.select(self.resources);
+            self.content
+                .push(PdfOperatorVariant::SetStrokeColorSpace { name: color.space });
+            self.content
+                .push(PdfOperatorVariant::SetStrokingColor(color.operands));
+            self.set_line_style(&stroke.line);
+        }
+        self.content.append_path(path);
+        self.content.push(operator);
+        self.content.push(PdfOperatorVariant::RestoreGraphicsState);
     }
 
     /// Draws `text` with its first baseline starting at `origin`, and marks its glyphs as
@@ -97,17 +144,28 @@ impl<'a> ContentCanvas<'a> {
 
     /// Draws `image` stretched over `bounds`.
     pub fn draw_image(&mut self, image: ObjectRef<ImageXObject>, bounds: &Rect) {
-        todo!("map the unit square onto the bounds and emit Do")
+        let bounds = bounds.normalized();
+        // Images fill the unit square with their top row at y = 1.
+        let matrix = Transform::from_row(
+            bounds.width(),
+            0.0,
+            0.0,
+            bounds.height(),
+            bounds.left,
+            bounds.top,
+        );
+        self.draw_external_object(image, &matrix);
     }
 
     /// Draws a form XObject with its coordinate system mapped through `matrix`.
     pub fn draw_form(&mut self, form: ObjectRef<FormXObject>, matrix: &Transform) {
-        todo!("emit cm and Do between q and Q")
+        self.draw_external_object(form, matrix);
     }
 
     /// Paints `gradient` over the current clip.
     pub fn draw_gradient(&mut self, gradient: ObjectRef<Gradient>) {
-        todo!("name the shading and emit sh")
+        let name = self.resources.name(gradient);
+        self.content.push(PdfOperatorVariant::PaintShading { name });
     }
 
     /// Runs `draw` with its output on an optional-content layer.
@@ -119,7 +177,15 @@ impl<'a> ContentCanvas<'a> {
         layer: ObjectRef<Layer>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        todo!("wrap draw in /OC BDC and EMC")
+        let properties = MarkedContentProperties::Named(self.resources.name(layer));
+        self.enclosed(
+            PdfOperatorVariant::BeginMarkedContentWithProps(BeginMarkedContentWithProps::new(
+                PdfName::from(b"OC"),
+                Some(properties),
+            )),
+            PdfOperatorVariant::EndMarkedContent,
+            draw,
+        )
     }
 
     /// Runs `draw` with its output as content of a structure element, for tagged PDF.
@@ -143,6 +209,65 @@ impl<'a> ContentCanvas<'a> {
         &mut self,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        todo!("wrap draw in /Artifact BMC and EMC")
+        self.enclosed(
+            PdfOperatorVariant::BeginMarkedContent {
+                tag: PdfName::from(b"Artifact"),
+            },
+            PdfOperatorVariant::EndMarkedContent,
+            draw,
+        )
+    }
+
+    /// Runs `draw` between `begin` and `end`. The end is written even when `draw` fails, so
+    /// that content stays balanced if the caller carries on.
+    fn enclosed(
+        &mut self,
+        begin: PdfOperatorVariant,
+        end: PdfOperatorVariant,
+        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
+    ) -> WriteResult<()> {
+        self.content.push(begin);
+        let result = draw(self);
+        self.content.push(end);
+        result
+    }
+
+    /// Paints an image or form with its coordinate system mapped through `matrix`.
+    fn draw_external_object<T: Resource>(&mut self, object: ObjectRef<T>, matrix: &Transform) {
+        let name = self.resources.name(object);
+        self.content.push(PdfOperatorVariant::SaveGraphicsState);
+        self.transform(matrix);
+        self.content
+            .push(PdfOperatorVariant::InvokeXObject { name });
+        self.content.push(PdfOperatorVariant::RestoreGraphicsState);
+    }
+
+    /// Sets the line parameters that differ from the initial ones, which are in effect
+    /// because no method leaves others behind.
+    fn set_line_style(&mut self, line: &LineStyle) {
+        let initial = LineStyle::default();
+        if line.width != initial.width {
+            self.content
+                .push(PdfOperatorVariant::SetLineWidth { width: line.width });
+        }
+        if line.cap != initial.cap {
+            self.content
+                .push(PdfOperatorVariant::SetLineCapStyle { style: line.cap });
+        }
+        if line.join != initial.join {
+            self.content
+                .push(PdfOperatorVariant::SetLineJoinStyle { style: line.join });
+        }
+        if line.miter_limit != initial.miter_limit {
+            self.content.push(PdfOperatorVariant::SetMiterLimit {
+                limit: line.miter_limit,
+            });
+        }
+        if let Some(dash) = &line.dash {
+            self.content.push(PdfOperatorVariant::SetDashPattern {
+                array: dash.intervals.clone(),
+                phase: dash.phase,
+            });
+        }
     }
 }

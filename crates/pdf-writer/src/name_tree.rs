@@ -23,6 +23,14 @@ impl<T> Default for NameTree<T> {
     }
 }
 
+impl<T> NameTree<T> {
+    /// Whether nothing is named.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 impl<T> ToPdfObject for NameTree<T> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write leaves with /Limits below intermediate nodes")

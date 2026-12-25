@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
-    page::Page,
+    dictionary_encoder::DictionaryEncoder, encode::ToPdfObject, error::WriteResult,
+    object_ref::ObjectRef, object_store::ObjectStore, page::Page,
 };
 
 /// The pages of a document, in order.
@@ -16,6 +16,10 @@ pub struct PageTree {
 
 impl ToPdfObject for PageTree {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write /Kids and /Count")
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Pages");
+        dictionary.entry(b"Kids", self.pages.as_slice())?;
+        dictionary.entry(b"Count", &i64::try_from(self.pages.len())?)?;
+        Ok(dictionary.finish())
     }
 }

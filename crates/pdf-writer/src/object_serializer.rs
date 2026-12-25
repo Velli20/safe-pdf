@@ -2,6 +2,7 @@
 
 use std::{fmt, io::Write};
 
+use num_traits::Float;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
@@ -68,8 +69,13 @@ impl<'a> ObjectSerializer<'a> {
         }
     }
 
+    /// Ends the line, to separate one operator from the next.
+    pub(crate) fn end_line(&mut self) {
+        self.output.push(b'\n');
+    }
+
     /// Writes a number, keyword or reference, which needs a space after another one.
-    fn write_token(&mut self, token: fmt::Arguments<'_>) -> WriteResult<()> {
+    pub(crate) fn write_token(&mut self, token: fmt::Arguments<'_>) -> WriteResult<()> {
         if self
             .output
             .last()
@@ -82,12 +88,12 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes a real number in its shortest decimal form; PDF has no exponents.
-    fn write_real(&mut self, value: f64) -> WriteResult<()> {
+    pub(crate) fn write_real(&mut self, value: impl Float + fmt::Display) -> WriteResult<()> {
         if !value.is_finite() {
             return Err(WriteError::NonFiniteNumber);
         }
         // Negative zero equals zero, and is written without its sign.
-        if value == 0.0 {
+        if value.is_zero() {
             return self.write_token(format_args!("0"));
         }
         self.write_token(format_args!("{value}"))
@@ -128,7 +134,7 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes a name, with `#xx` for each byte that cannot stand for itself.
-    fn write_name(&mut self, name: &[u8]) -> WriteResult<()> {
+    pub(crate) fn write_name(&mut self, name: &[u8]) -> WriteResult<()> {
         self.output.push(b'/');
         for &byte in name {
             if byte.is_ascii_graphic() && byte != b'#' && is_pdf_regular_character(byte) {
@@ -147,7 +153,7 @@ impl<'a> ObjectSerializer<'a> {
     /// Writes a string between parentheses.
     ///
     /// Line endings are escaped because a reader turns each unescaped one into a line feed.
-    fn write_literal_string(&mut self, bytes: &[u8]) {
+    pub(crate) fn write_literal_string(&mut self, bytes: &[u8]) {
         self.output.push(b'(');
         for &byte in bytes {
             match byte {

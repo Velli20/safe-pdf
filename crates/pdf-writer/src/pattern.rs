@@ -6,11 +6,13 @@ use pdf_shading::{gradient_geometry::GradientGeometry, gradient_shading::Extend}
 
 use crate::{
     color::ColorSpec,
-    content_builder::ContentBuilder,
+    dictionary_encoder::DictionaryEncoder,
+    drawn_content::DrawnContent,
     encode::ToPdfObject,
-    error::WriteResult,
+    error::{WriteError, WriteResult},
+    linear_function::LinearFunction,
     object_store::ObjectStore,
-    resource_builder::{Resource, ResourceBuilder, ResourceCategory},
+    resource_builder::{Resource, ResourceCategory},
 };
 
 /// The color at one position of a gradient.
@@ -43,9 +45,7 @@ pub struct TilingPattern {
     /// The mapping from pattern space to the page's initial coordinates.
     pub(crate) matrix: Transform,
     /// What a tile draws.
-    pub(crate) content: ContentBuilder,
-    /// What the content uses.
-    pub(crate) resources: ResourceBuilder,
+    pub(crate) content: DrawnContent,
 }
 
 impl Resource for Gradient {
@@ -58,12 +58,124 @@ impl Resource for TilingPattern {
 
 impl ToPdfObject for Gradient {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write a type 2 or 3 shading with a stitched function")
+        let first = self
+            .stops
+            .first()
+            .ok_or(WriteError::InvalidGradient("it has no stops"))?;
+        let space = first
+            .color
+            .space()
+            .ok_or(WriteError::InvalidGradient("a stop is a pattern"))?;
+        for stop in &self.stops {
+            if stop.color.space().as_ref() != Some(&space)
+                || stop.color.components().len() != first.color.components().len()
+            {
+                return Err(WriteError::InvalidGradient(
+                    "its stops use different color spaces",
+                ));
+            }
+        }
+        let function = GradientFunction::new(&self.stops)?;
+
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.object(b"ColorSpace", space);
+        match self.geometry {
+            GradientGeometry::Axial { start, end } => {
+                dictionary.entry(b"ShadingType", &2)?;
+                dictionary.entry(b"Coords", [start.x, start.y, end.x, end.y].as_slice())?;
+            }
+            GradientGeometry::Radial {
+                start,
+                start_radius,
+                end,
+                end_radius,
+            } => {
+                dictionary.entry(b"ShadingType", &3)?;
+                let circles = [start.x, start.y, start_radius, end.x, end.y, end_radius];
+                dictionary.entry(b"Coords", circles.as_slice())?;
+            }
+        }
+        dictionary.entry(b"Extend", [self.extend.start, self.extend.end].as_slice())?;
+        dictionary.entry(b"Function", &function)?;
+        Ok(dictionary.finish())
+    }
+}
+
+/// The color of a gradient by position, from 0 to 1.
+struct GradientFunction<'a> {
+    /// The transitions that together cover the whole range; at least one.
+    segments: Vec<LinearFunction<'a>>,
+    /// Where each segment but the first starts.
+    bounds: Vec<f32>,
+}
+
+impl<'a> GradientFunction<'a> {
+    /// Connects `stops`, continuing the first and last colors to the ends of the range.
+    /// Stops at the same offset leave no room for a transition, which makes a hard edge.
+    fn new(stops: &'a [GradientStop]) -> WriteResult<Self> {
+        let mut function = Self {
+            segments: Vec::new(),
+            bounds: Vec::new(),
+        };
+        let mut offset = 0.0;
+        let mut color = stops
+            .first()
+            .map_or(&[][..], |stop| stop.color.components());
+        for stop in stops {
+            if !(offset..=1.0).contains(&stop.offset) {
+                return Err(WriteError::InvalidGradient(
+                    "its offsets do not increase from 0 to 1",
+                ));
+            }
+            let end = stop.color.components();
+            if stop.offset > offset {
+                function.push(offset, LinearFunction { start: color, end });
+            }
+            offset = stop.offset;
+            color = end;
+        }
+        if offset < 1.0 {
+            let start = color;
+            function.push(offset, LinearFunction { start, end: color });
+        }
+        Ok(function)
+    }
+
+    /// Appends a transition starting at `offset`.
+    fn push(&mut self, offset: f32, segment: LinearFunction<'a>) {
+        if !self.segments.is_empty() {
+            self.bounds.push(offset);
+        }
+        self.segments.push(segment);
+    }
+}
+
+impl ToPdfObject for GradientFunction<'_> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        if let [segment] = self.segments.as_slice() {
+            return segment.to_pdf_object(objects);
+        }
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.entry(b"FunctionType", &3)?;
+        dictionary.entry(b"Domain", [0, 1].as_slice())?;
+        dictionary.entry(b"Functions", self.segments.as_slice())?;
+        dictionary.entry(b"Bounds", self.bounds.as_slice())?;
+        dictionary.entry(b"Encode", [0, 1].repeat(self.segments.len()).as_slice())?;
+        Ok(dictionary.finish())
     }
 }
 
 impl ToPdfObject for TilingPattern {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write a colored tiling pattern stream")
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Pattern");
+        dictionary.entry(b"PatternType", &1)?;
+        dictionary.entry(b"PaintType", &1)?;
+        dictionary.entry(b"TilingType", &1)?;
+        dictionary.entry(b"BBox", &self.cell)?;
+        dictionary.entry(b"XStep", &self.step.width)?;
+        dictionary.entry(b"YStep", &self.step.height)?;
+        dictionary.entry(b"Matrix", &self.matrix)?;
+        self.content.to_stream(dictionary)
     }
 }
