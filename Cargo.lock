@@ -2224,6 +2224,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-font-subset"
+version = "0.1.0"
+dependencies = [
+ "read-fonts",
+ "thiserror 2.0.12",
+ "write-fonts",
+]
+
+[[package]]
 name = "pdf-function"
 version = "0.1.0"
 dependencies = [
@@ -2510,6 +2519,7 @@ dependencies = [
  "pdf-encryption",
  "pdf-filter",
  "pdf-font",
+ "pdf-font-subset",
  "pdf-graphics",
  "pdf-jpeg2000",
  "pdf-object-reader",
@@ -2520,7 +2530,6 @@ dependencies = [
  "rustybuzz",
  "self_cell",
  "thiserror 2.0.12",
- "write-fonts",
 ]
 
 [[package]]

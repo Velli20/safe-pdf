@@ -7,10 +7,10 @@ use pdf_resources::form::TransparencyGroup;
 use crate::{
     dictionary_encoder::DictionaryEncoder,
     drawn_content::DrawnContent,
-    encode::ToPdfObject,
     error::WriteResult,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
+    to_pdf_object::ToPdfObject,
 };
 
 /// Content drawn once and used any number of times, also as an annotation appearance.

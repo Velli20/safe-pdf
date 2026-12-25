@@ -1,14 +1,12 @@
 //! Pages.
 
 use pdf_graphics::{QuarterTurn, Size, rect::Rect};
-use pdf_object_reader::{
-    dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
-};
+use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    annotation_encoding::AnnotationObject, dictionary_encoder::DictionaryEncoder,
-    drawn_content::DrawnContent, encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef,
-    object_store::ObjectStore, page_tree::PageTree,
+    annotation_object::AnnotationObject, dictionary_encoder::DictionaryEncoder,
+    drawn_content::DrawnContent, error::WriteResult, object_ref::ObjectRef,
+    object_store::ObjectStore, page_tree::PageTree, to_pdf_object::ToPdfObject,
 };
 
 /// The dimensions of a page, in points.
@@ -55,8 +53,7 @@ pub struct Page {
 
 impl ToPdfObject for Page {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let operators = self.content.content.encode()?;
-        let contents = objects.add(&StreamObject::new(0, 0, Dictionary::default(), operators))?;
+        let contents = objects.add_stream(self.content.operators.clone())?;
 
         let setup = &self.setup;
         let mut dictionary = DictionaryEncoder::new(objects);

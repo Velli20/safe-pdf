@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use read_fonts::{
-    FontRef, ReadError, TableProvider,
+    FontRef, TableProvider,
     tables::{
         glyf::{Glyf, Glyph},
         loca::Loca,
@@ -19,10 +19,7 @@ use write_fonts::{
     },
 };
 
-use crate::{
-    error::{WriteError, WriteResult},
-    glyph_usage::GlyphUsage,
-};
+use crate::error::FontSubsetError;
 
 /// Tag of the table that holds the outlines.
 const GLYF: Tag = Tag::new(b"glyf");
@@ -50,36 +47,41 @@ pub(crate) struct GlyfSubsetter<'a> {
 
 impl<'a> GlyfSubsetter<'a> {
     /// Reads the outline tables of `font`.
-    pub(crate) fn new(font: &'a FontRef<'a>) -> WriteResult<Self> {
-        let malformed = |error: ReadError| WriteError::MalformedFont(error.to_string());
+    pub(crate) fn new(font: &'a FontRef<'a>) -> Result<Self, FontSubsetError> {
         Ok(Self {
             font,
-            glyf: font.glyf().map_err(malformed)?,
-            loca: font.loca(None).map_err(malformed)?,
+            glyf: font.glyf()?,
+            loca: font.loca(None)?,
         })
     }
 
-    /// The program with only the outlines of `usage`. The others are left empty.
-    pub(crate) fn subset(&self, usage: &GlyphUsage) -> WriteResult<Vec<u8>> {
-        let kept = self.with_components(usage);
+    /// The program with only the outlines of `used` glyphs and those they are composed of. The others are left empty.
+    pub(crate) fn subset(
+        &self,
+        used: impl Iterator<Item = GlyphId>,
+    ) -> Result<Vec<u8>, FontSubsetError> {
+        let kept = self.with_components(used);
         let mut outlines = Vec::new();
         let mut offsets = vec![0];
         for index in 0..self.loca.len() {
-            if kept.contains(&GlyphId::new(u32::try_from(index)?)) {
-                outlines.extend_from_slice(self.outline(index)?);
+            let glyph = GlyphId::new(u32::try_from(index)?);
+            if kept.contains(&glyph) {
+                let outline = self
+                    .outline(index)
+                    .ok_or(FontSubsetError::OutlineOutOfBounds(glyph))?;
+                outlines.extend_from_slice(outline);
                 outlines.resize(outlines.len().next_multiple_of(GLYPH_ALIGNMENT), 0);
             }
             offsets.push(u32::try_from(outlines.len())?);
         }
-        self.build(outlines, &LocaTable::new(offsets))
-            .map_err(|error| WriteError::MalformedFont(error.to_string()))
+        Ok(self.build(outlines, &LocaTable::new(offsets))?)
     }
 
-    /// The glyphs in `usage`, `.notdef` and, recursively, the components of both.
-    fn with_components(&self, usage: &GlyphUsage) -> BTreeSet<GlyphId> {
+    /// The `used` glyphs, `.notdef` and, recursively, the components of both.
+    fn with_components(&self, used: impl Iterator<Item = GlyphId>) -> BTreeSet<GlyphId> {
         let mut kept = BTreeSet::new();
         let mut pending = vec![GlyphId::NOTDEF];
-        pending.extend(usage.glyphs.keys().map(|glyph| GlyphId::new(glyph.0)));
+        pending.extend(used);
         while let Some(glyph) = pending.pop() {
             if kept.insert(glyph)
                 && let Ok(Some(Glyph::Composite(composite))) = self.loca.get_glyf(glyph, &self.glyf)
@@ -91,8 +93,8 @@ impl<'a> GlyfSubsetter<'a> {
         kept
     }
 
-    /// The outline of the glyph at `index`.
-    fn outline(&self, index: usize) -> WriteResult<&'a [u8]> {
+    /// The outline of the glyph at `index`, or `None` when it is out of bounds.
+    fn outline(&self, index: usize) -> Option<&'a [u8]> {
         let offset = |index| {
             let offset = self.loca.get_raw(index)?;
             usize::try_from(offset).ok()
@@ -100,7 +102,6 @@ impl<'a> GlyfSubsetter<'a> {
         offset(index)
             .zip(offset(index.saturating_add(1)))
             .and_then(|(start, end)| self.glyf.offset_data().as_bytes().get(start..end))
-            .ok_or_else(|| WriteError::MalformedFont(format!("glyph {index} is out of bounds")))
     }
 
     /// Assembles the program around the new outlines.

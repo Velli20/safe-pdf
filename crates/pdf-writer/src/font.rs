@@ -3,24 +3,24 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use pdf_cmap::UnicodeSequence;
-use pdf_font::FontSource;
+use pdf_font::{FontSource, GlyphId};
+use pdf_font_subset::SubsetFormat;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
+    pdf_string::PdfString, string_kind::StringKind,
 };
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     font_descriptor::FontDescriptor,
     font_program::FontProgram,
-    font_subset::{FontSubset, SubsetFormat},
     glyph_usage::GlyphUsage,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
     shaped_text::ShapedText,
+    to_pdf_object::ToPdfObject,
     to_unicode_writer::ToUnicodeWriter,
 };
 
@@ -35,6 +35,8 @@ pub struct EmbeddedFont {
 
 /// A drawn glyph as content streams and font dictionaries refer to it.
 pub(crate) struct UsedCode<'a> {
+    /// The glyph.
+    glyph: GlyphId,
     /// The code that shows the glyph.
     pub(crate) code: u16,
     /// The advance in thousandths of an em.
@@ -62,6 +64,7 @@ impl EmbeddedFont {
             .iter()
             .map(|(glyph, text)| {
                 Ok(UsedCode {
+                    glyph: *glyph,
                     code: self.program.code(*glyph)?,
                     width: self.program.advance(*glyph),
                     text,
@@ -126,7 +129,7 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when the text's font is not in this set.
-    pub fn record_usage(&mut self, text: &ShapedText) -> WriteResult<()> {
+    pub(crate) fn record_usage(&mut self, text: &ShapedText) -> WriteResult<()> {
         let Entry::Occupied(mut font) = self.fonts.entry(text.font.id()) else {
             return Err(WriteError::UnknownFont(text.font.id()));
         };
@@ -146,7 +149,7 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when a program cannot be subset.
-    pub fn finish(self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub(crate) fn finish(self, objects: &mut ObjectStore) -> WriteResult<()> {
         for (id, font) in &self.fonts {
             objects.fill(ObjectRef::from_id(*id), font)?;
         }
@@ -161,29 +164,31 @@ impl Resource for EmbeddedFont {
 impl ToPdfObject for EmbeddedFont {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let codes = self.used_codes()?;
-        let subset = FontSubset::new(&self.program, &self.usage)?;
-        let name = subset.font_name(self.program.name());
+        let glyph_codes = codes
+            .iter()
+            .map(|used| (read_fonts::types::GlyphId::new(used.glyph.0), used.code))
+            .collect();
+        let subset = self.program.subset(&glyph_codes)?;
         let program = objects.add(&subset)?;
         let descriptor = objects.add(&FontDescriptor {
-            name: &name,
+            name: &subset.name,
             program: &self.program,
             format: subset.format,
             file: program,
         })?;
         let descendant = objects.add(&CidFont {
-            name: &name,
+            name: &subset.name,
             format: subset.format,
             descriptor,
             codes: &codes,
         })?;
         let to_unicode = ToUnicodeWriter::new(&codes).write()?;
-        let to_unicode =
-            objects.add(&StreamObject::new(0, 0, Dictionary::default(), to_unicode))?;
+        let to_unicode = objects.add_stream(to_unicode)?;
 
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Font");
         dictionary.name(b"Subtype", b"Type0");
-        dictionary.name(b"BaseFont", name.as_bytes());
+        dictionary.name(b"BaseFont", subset.name.as_bytes());
         dictionary.name(b"Encoding", b"Identity-H");
         dictionary.entry(b"DescendantFonts", [descendant].as_slice())?;
         dictionary.entry(b"ToUnicode", &to_unicode)?;

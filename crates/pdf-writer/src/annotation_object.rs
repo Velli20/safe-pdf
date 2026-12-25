@@ -4,8 +4,8 @@ use pdf_annotation_core::{metadata::AnnotationMetadata, models::AnnotationConten
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
 
 use crate::{
-    encode::ToPdfObject, error::WriteResult, form_field_encoding::FieldObject,
-    form_xobject::FormXObject, object_ref::ObjectRef, object_store::ObjectStore, page::Page,
+    error::WriteResult, field_object::FieldObject, form_xobject::FormXObject,
+    object_ref::ObjectRef, object_store::ObjectStore, page::Page, to_pdf_object::ToPdfObject,
 };
 
 /// An annotation with the objects it is connected to.
@@ -27,6 +27,7 @@ pub struct AnnotationObject {
 }
 
 impl ToPdfObject for AnnotationObject {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the common entries and those of the annotation's kind over the source")
     }

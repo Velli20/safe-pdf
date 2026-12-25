@@ -1,44 +1,82 @@
 //! The objects of a file revision, followed by the section that locates them.
 
-use std::io::Write;
-
-use pdf_encryption::{DocumentEncryptor, EntropySource};
+use pdf_document::document_origin::DocumentOrigin;
+use pdf_encryption::{DocumentEncryptor, EncryptionSettings, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
-use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    stream::StreamObject,
-};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stream::StreamObject};
 
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
-    error::{WriteError, WriteResult},
+    error::WriteResult,
+    file_output::FileOutput,
     object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
-    save_options::FileLayout,
+    revision_trailer::RevisionTrailer,
+    save_options::{FileLayout, SaveOptions},
 };
 
 /// Serializes the objects of one revision and keeps track of where each one is.
 pub(crate) struct FileBody<'a> {
-    /// The bytes of the revision so far, starting with its header or separator.
-    pub(crate) output: Vec<u8>,
-    /// The length of the file before this revision.
-    pub(crate) preceding_len: usize,
+    /// The bytes of the revision so far.
+    output: FileOutput,
     /// Where the objects are.
-    pub(crate) cross_references: CrossReferenceWriter,
+    cross_references: CrossReferenceWriter,
     /// Numbers the objects that only the file structure needs.
-    pub(crate) numbers: ObjectNumbers,
+    numbers: ObjectNumbers,
     /// Encrypts the objects, if the file is encrypted.
-    pub(crate) encryptor: Option<DocumentEncryptor>,
+    encryptor: Option<DocumentEncryptor>,
     /// Random bytes for encryption.
-    pub(crate) entropy: &'a mut dyn EntropySource,
+    entropy: &'a mut dyn EntropySource,
     /// The arrangement of objects.
-    pub(crate) layout: FileLayout,
+    layout: FileLayout,
     /// How hard streams are compressed.
-    pub(crate) compression: CompressionLevel,
+    compression: CompressionLevel,
 }
 
-impl FileBody<'_> {
+impl<'a> FileBody<'a> {
+    /// Starts a complete file, whose own objects are numbered by `numbers`.
+    ///
+    /// # Errors
+    /// Fails when the encryption cannot be set up.
+    pub(crate) fn complete(
+        options: &SaveOptions,
+        numbers: ObjectNumbers,
+        entropy: &'a mut dyn EntropySource,
+    ) -> WriteResult<Self> {
+        let encryptor = options
+            .encryption
+            .as_ref()
+            .map(|settings| DocumentEncryptor::new(settings, entropy))
+            .transpose()?;
+        Ok(Self {
+            output: FileOutput::with_header(options.version),
+            cross_references: CrossReferenceWriter::for_complete_file(),
+            numbers,
+            encryptor,
+            entropy,
+            layout: options.layout,
+            compression: options.compression,
+        })
+    }
+
+    /// Starts an unencrypted update to the file of `origin`, laid out as that file is.
+    pub(crate) fn update(
+        origin: &DocumentOrigin,
+        numbers: ObjectNumbers,
+        entropy: &'a mut dyn EntropySource,
+    ) -> Self {
+        Self {
+            output: FileOutput::following(origin.bytes()),
+            cross_references: CrossReferenceWriter::default(),
+            numbers,
+            encryptor: None,
+            entropy,
+            layout: origin.trailer().into(),
+            compression: CompressionLevel::default(),
+        }
+    }
+
     /// Writes `objects`, packing those that can be when the layout is compact.
     pub(crate) fn write_objects(
         &mut self,
@@ -69,48 +107,41 @@ impl FileBody<'_> {
         Ok(())
     }
 
-    /// Writes an object without encrypting it, as the encryption dictionary must be, and
-    /// returns its identity.
-    pub(crate) fn write_unencrypted(&mut self, object: &ObjectVariant) -> WriteResult<ObjectId> {
+    /// Writes the encryption dictionary, which is not encrypted itself, and returns its
+    /// identity; `None` for a file that is not encrypted.
+    pub(crate) fn write_encryption(
+        &mut self,
+        settings: &EncryptionSettings,
+    ) -> WriteResult<Option<ObjectId>> {
+        let Some(encryptor) = &self.encryptor else {
+            return Ok(None);
+        };
+        let dictionary = encryptor.dictionary(settings, self.entropy)?;
         let id = self.numbers.allocate()?;
-        self.serialize(id, object)?;
-        Ok(id)
+        self.serialize(id, &ObjectVariant::Dictionary(dictionary))?;
+        Ok(Some(id))
     }
 
-    /// Ends the revision with its cross-reference section and returns its bytes. `/Size` is
-    /// added to `trailer`.
-    pub(crate) fn finish(mut self, mut trailer: Dictionary) -> WriteResult<Vec<u8>> {
-        let byte_offset = self.position()?;
+    /// Ends the revision with its cross-reference section and returns its bytes.
+    pub(crate) fn finish(mut self, trailer: RevisionTrailer) -> WriteResult<Vec<u8>> {
+        let byte_offset = self.output.position()?;
         match self.layout {
             FileLayout::Classic => {
-                trailer.insert(b"Size", self.size());
+                let trailer = trailer.finish(self.numbers.highest());
                 self.cross_references
-                    .write_table(&trailer, &mut self.output)?;
+                    .write_table(&trailer, self.output.buffer())?;
             }
             FileLayout::Compact => {
                 let id = self.numbers.allocate()?;
-                trailer.insert(b"Size", self.size());
+                let trailer = trailer.finish(self.numbers.highest());
                 // The stream lists itself, so it is recorded before it is built.
                 self.cross_references.record(id, byte_offset);
                 let stream = self.compress(self.cross_references.to_stream(id, trailer)?)?;
-                ObjectSerializer::new(&mut self.output)
+                ObjectSerializer::new(self.output.buffer())
                     .write_indirect_object(id, &ObjectVariant::Stream(stream))?;
             }
         }
-        write!(self.output, "startxref\n{byte_offset}\n%%EOF\n")?;
-        Ok(self.output)
-    }
-
-    /// The trailer's `/Size`: one more than the highest object number.
-    fn size(&self) -> ObjectVariant {
-        ObjectVariant::Integer(i64::from(self.numbers.highest()).saturating_add(1))
-    }
-
-    /// The position in the file of the next byte written.
-    fn position(&self) -> WriteResult<usize> {
-        self.preceding_len
-            .checked_add(self.output.len())
-            .ok_or(WriteError::FileTooLarge)
+        self.output.finish(byte_offset)
     }
 
     /// Writes a completed object stream.
@@ -134,9 +165,9 @@ impl FileBody<'_> {
 
     /// Writes one object as it is and records where.
     fn serialize(&mut self, id: ObjectId, object: &ObjectVariant) -> WriteResult<()> {
-        let byte_offset = self.position()?;
+        let byte_offset = self.output.position()?;
         self.cross_references.record(id, byte_offset);
-        ObjectSerializer::new(&mut self.output).write_indirect_object(id, object)
+        ObjectSerializer::new(self.output.buffer()).write_indirect_object(id, object)
     }
 
     /// Compresses a stream that holds plain data, if that makes it smaller.

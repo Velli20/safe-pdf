@@ -35,7 +35,7 @@ use crate::{
 ///
 /// Drawing leaves the graphics state as it was: only [`Self::transform`], [`Self::clip`] and
 /// [`Self::set_graphics_state`] affect what is drawn next. A number that is not finite is
-/// reported when the content is written.
+/// reported once the drawing ends.
 pub struct ContentCanvas<'a> {
     /// The document drawn into.
     assets: &'a mut DocumentAssets,
@@ -47,7 +47,7 @@ pub struct ContentCanvas<'a> {
 
 impl<'a> ContentCanvas<'a> {
     /// Creates a canvas appending to `content` and naming what it uses in `resources`.
-    pub fn new(
+    pub(crate) fn new(
         assets: &'a mut DocumentAssets,
         content: &'a mut ContentBuilder,
         resources: &'a mut ResourceBuilder,
@@ -129,7 +129,8 @@ impl<'a> ContentCanvas<'a> {
     /// used so they are kept when the font is subset.
     ///
     /// # Errors
-    /// Fails when the text was shaped with a font of another document.
+    /// Fails when the text's font is not one of this document. Text shaped for another
+    /// document may go unnoticed, since fonts are told apart by their object numbers only.
     pub fn draw_text(
         &mut self,
         text: &ShapedText,
@@ -205,6 +206,7 @@ impl<'a> ContentCanvas<'a> {
     ///
     /// # Errors
     /// Propagates the failure of `draw`.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn tagged(
         &mut self,
         element: StructureElementId,

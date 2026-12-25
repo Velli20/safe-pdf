@@ -6,10 +6,11 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    encode::{TextString, ToPdfObject},
     error::WriteResult,
-    metadata::{DocumentMetadata, PdfDate},
+    metadata::DocumentMetadata,
     object_store::ObjectStore,
+    pdf_date::PdfDate,
+    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// The information dictionary of an existing document.
@@ -57,7 +58,7 @@ impl FromPdfObject for InformationDictionary {
 }
 
 impl ToPdfObject for InformationDictionary {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Dictionary(self.entries.clone()))
     }
 }

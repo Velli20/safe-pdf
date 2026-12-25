@@ -3,8 +3,9 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    annotation_encoding::AnnotationObject, encode::ToPdfObject, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore, page::Page, structure_role::StructureRole,
+    annotation_object::AnnotationObject, error::WriteResult, object_ref::ObjectRef,
+    object_store::ObjectStore, page::Page, structure_role::StructureRole,
+    to_pdf_object::ToPdfObject,
 };
 
 /// Identifies an element of a [`StructureTree`].
@@ -62,6 +63,7 @@ pub struct StructureTree {
     /// Every element, indexed by its identity.
     elements: Vec<StructureElement>,
     /// The top-level elements.
+    #[expect(dead_code, reason = "not implemented yet")]
     roots: Vec<StructureElementId>,
 }
 
@@ -73,6 +75,7 @@ impl StructureTree {
     }
 
     /// Appends `element` below `parent`, or at the top level.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn add(
         &mut self,
         parent: Option<StructureElementId>,
@@ -82,12 +85,14 @@ impl StructureTree {
     }
 
     /// Appends content to `element`, in reading order.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn attach(&mut self, element: StructureElementId, content: StructureContent) {
         todo!("append the content to the element")
     }
 }
 
 impl ToPdfObject for StructureTree {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the elements, the role map and the parent tree")
     }

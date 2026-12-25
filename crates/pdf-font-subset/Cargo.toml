@@ -1,0 +1,13 @@
+[package]
+name = "pdf-font-subset"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+read-fonts = "0.39.2"
+thiserror = "2.0.12"
+write-fonts = "0.48.1"

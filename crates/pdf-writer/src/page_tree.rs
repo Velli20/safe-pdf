@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder, encode::ToPdfObject, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore, page::Page,
+    dictionary_encoder::DictionaryEncoder, error::WriteResult, object_ref::ObjectRef,
+    object_store::ObjectStore, page::Page, to_pdf_object::ToPdfObject,
 };
 
 /// The pages of a document, in order.

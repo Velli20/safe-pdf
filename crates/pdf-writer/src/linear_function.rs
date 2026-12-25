@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder, encode::ToPdfObject, error::WriteResult,
-    object_store::ObjectStore,
+    dictionary_encoder::DictionaryEncoder, error::WriteResult, object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// A function from 0..1 to the values between `start` and `end`, which have equal lengths.

@@ -78,6 +78,7 @@ impl Flow {
     /// # Errors
     /// Fails when a block is wider or taller than a page allows and cannot be divided, or
     /// when drawing does.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn draw(
         &self,
         document: &mut DocumentBuilder,

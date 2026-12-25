@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    color::IccProfile, encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef,
-    object_store::ObjectStore,
+    color::IccProfile, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    to_pdf_object::ToPdfObject,
 };
 
 /// An output condition. PDF/A needs one to give device colors a meaning.
@@ -17,6 +17,7 @@ pub struct OutputIntent {
 }
 
 impl ToPdfObject for OutputIntent {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write a /GTS_PDFA1 output intent")
     }

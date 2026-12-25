@@ -2,7 +2,7 @@
 
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
 
-use crate::{encode::ToPdfObject, error::WriteResult, object_store::ObjectStore};
+use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
 
 /// What a structure element is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,7 @@ pub enum StructureRole {
 }
 
 impl ToPdfObject for StructureRole {
+    #[expect(unused_variables, reason = "not implemented yet")]
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         todo!("write the structure type name")
     }

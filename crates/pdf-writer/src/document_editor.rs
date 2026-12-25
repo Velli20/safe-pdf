@@ -8,23 +8,24 @@ use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    catalog_edit::EditedCatalog,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
+    edited_catalog::EditedCatalog,
     edited_objects::EditedObjects,
-    encode::{TextString, ToPdfObject},
+    edited_page_tree::EditedPageTree,
     error::WriteResult,
     file_writer::{DocumentRoots, FileRevision, FileWriter},
     information_dictionary::InformationDictionary,
-    metadata::{DocumentMetadata, XmpPacket},
+    metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
     object_ref::ObjectRef,
     object_store::ObjectStore,
     page::{Page, PageSetup},
     page_editor::PageEditor,
-    page_tree_edit::EditedPageTree,
     save_options::SaveOptions,
     signature::SignatureRequest,
+    to_pdf_object::{TextString, ToPdfObject},
+    xmp_packet::XmpPacket,
 };
 
 /// Changes an existing document.
@@ -116,6 +117,7 @@ impl DocumentEditor {
     ///
     /// # Errors
     /// Fails when an annotation's page does not exist or its appearance cannot be drawn.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn apply_annotations<State>(&mut self, snapshot: &Snapshot<State>) -> WriteResult<()> {
         todo!("diff the snapshot against the source annotations and replace what changed")
     }
@@ -156,8 +158,8 @@ impl DocumentEditor {
     /// valid. Removed content stays recoverable from the file.
     ///
     /// # Errors
-    /// Fails when the original file's cross-reference data was damaged, an object cannot be
-    /// written, or `output` fails.
+    /// Fails when the original file is encrypted or its cross-reference data was damaged, an
+    /// object cannot be written, or `output` fails.
     pub fn save_incremental(
         mut self,
         entropy: &mut dyn EntropySource,
@@ -175,6 +177,7 @@ impl DocumentEditor {
     ///
     /// # Errors
     /// Fails as [`Self::save_incremental`] does, or when the signer does.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn save_incremental_signed(
         self,
         request: &SignatureRequest<'_>,

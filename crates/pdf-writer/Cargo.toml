@@ -16,6 +16,7 @@ pdf-document = { path = "../pdf-document" }
 pdf-encryption = { path = "../pdf-encryption" }
 pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }
+pdf-font-subset = { path = "../pdf-font-subset" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-jpeg2000 = { path = "../pdf-jpeg2000" }
 pdf-object-reader = { path = "../pdf-object-reader" }
@@ -28,4 +29,3 @@ read-fonts = "0.39.2"
 rustybuzz = "0.20.1"
 self_cell = "1.3.0"
 thiserror = "2.0.12"
-write-fonts = "0.48.1"

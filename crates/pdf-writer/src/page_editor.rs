@@ -7,16 +7,16 @@ use pdf_object_reader::{
 
 use crate::{
     content_canvas::ContentCanvas,
-    content_isolation::ExistingContent,
     document_assets::DocumentAssets,
     drawn_content::DrawnContent,
     edited_objects::EditedObjects,
-    encode::ToPdfObject,
+    edited_page_tree::{EditedPageTree, KidPosition},
     error::{WriteError, WriteResult},
+    existing_content::ExistingContent,
     object_ref::ObjectRef,
     page::{Page, PageSetup},
-    page_tree_edit::{EditedPageTree, KidPosition},
     resource_builder::ResourceBuilder,
+    to_pdf_object::ToPdfObject,
 };
 
 /// Changes pages, by their index in the document as edited so far.
@@ -50,7 +50,7 @@ impl PageEditor<'_> {
 
         let drawn = DrawnContent::draw_with(resources, self.assets, draw)?;
         let objects = &mut self.assets.objects;
-        let contents = existing.followed_by(&drawn.content.encode()?, objects)?;
+        let contents = existing.followed_by(&drawn.operators, objects)?;
         page.insert(b"Contents", contents);
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
         objects.replace(object, ObjectVariant::Dictionary(page));

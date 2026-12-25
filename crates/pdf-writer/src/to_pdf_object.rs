@@ -30,7 +30,7 @@ pub trait ToPdfObject {
 pub struct TextString<'a>(pub &'a str);
 
 impl ToPdfObject for TextString<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(PdfString::from(
             text_string::encode(self.0),
             StringKind::Literal,
@@ -39,19 +39,19 @@ impl ToPdfObject for TextString<'_> {
 }
 
 impl ToPdfObject for bool {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Boolean(*self))
     }
 }
 
 impl ToPdfObject for i64 {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Integer(*self))
     }
 }
 
 impl ToPdfObject for f32 {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         if !self.is_finite() {
             return Err(WriteError::NonFiniteNumber);
         }
@@ -64,19 +64,19 @@ impl ToPdfObject for f32 {
 }
 
 impl ToPdfObject for PdfName {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::name_from_bytes(self.as_bytes()))
     }
 }
 
 impl ToPdfObject for StreamObject {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Stream(self.clone()))
     }
 }
 
 impl<T> ToPdfObject for ObjectRef<T> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Reference(self.id()))
     }
 }
@@ -109,7 +109,7 @@ impl ToPdfObject for Transform {
 }
 
 impl ToPdfObject for BlendMode {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         self.pdf_name()
             .map(|name| ObjectVariant::name_from_bytes(name.as_bytes()))
             .ok_or(WriteError::UnsupportedBlendMode(*self))

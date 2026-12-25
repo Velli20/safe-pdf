@@ -13,7 +13,7 @@ use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
-    annotation_encoding::AnnotationObject,
+    annotation_object::AnnotationObject,
     attachment::Attachment,
     catalog::Catalog,
     conformance::ConformanceSubject,
@@ -27,7 +27,7 @@ use crate::{
     form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
     layer::{Layer, OptionalContent},
-    metadata::{DocumentMetadata, XmpPacket},
+    metadata::DocumentMetadata,
     name_tree::NameTree,
     object_ref::ObjectRef,
     outline::Outline,
@@ -37,6 +37,7 @@ use crate::{
     pattern::TilingPattern,
     save_options::SaveOptions,
     signature::SignatureRequest,
+    xmp_packet::XmpPacket,
 };
 
 /// Builds a new document.
@@ -93,7 +94,7 @@ impl DocumentBuilder {
     /// # Errors
     /// Fails when the program cannot be loaded.
     pub fn embed_font(&mut self, source: FontSource) -> WriteResult<ObjectRef<EmbeddedFont>> {
-        self.assets.fonts.embed(source, &mut self.assets.objects)
+        self.assets.embed_font(source)
     }
 
     /// Appends a page with the content `draw` gives it.
@@ -132,12 +133,7 @@ impl DocumentBuilder {
         group: Option<TransparencyGroup>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<FormXObject>> {
-        let content = DrawnContent::draw(&mut self.assets, draw)?;
-        self.assets.objects.add(&FormXObject {
-            bounds,
-            group,
-            content,
-        })
+        self.assets.draw_form(bounds, group, draw)
     }
 
     /// Creates a pattern repeating the tile `cell` every `step`.
@@ -151,13 +147,7 @@ impl DocumentBuilder {
         matrix: Transform,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<TilingPattern>> {
-        let content = DrawnContent::draw(&mut self.assets, draw)?;
-        self.assets.objects.add(&TilingPattern {
-            cell,
-            step,
-            matrix,
-            content,
-        })
+        self.assets.draw_pattern(cell, step, matrix, draw)
     }
 
     /// Adds a layer below the existing ones in the reader's list.
@@ -172,6 +162,7 @@ impl DocumentBuilder {
     ///
     /// # Errors
     /// Fails when its page has not been drawn yet, or the appearance cannot be.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn add_annotation(
         &mut self,
         annotation: &NewAnnotation,
@@ -180,6 +171,7 @@ impl DocumentBuilder {
     }
 
     /// Adds a form field. Widget annotations bound to the returned identity display it.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn add_field(&mut self, field: NewField) -> FieldId {
         todo!("register the field with the form")
     }

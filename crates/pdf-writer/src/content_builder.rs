@@ -1,5 +1,7 @@
 //! Collection of the operators of one content stream.
 
+use std::iter;
+
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{
     bezier::elevate_quadratic,
@@ -7,7 +9,7 @@ use pdf_graphics::{
     point::Point,
 };
 
-use crate::{error::WriteResult, operator_encoding::OperatorEncoder};
+use crate::{error::WriteResult, operator_encoder::OperatorEncoder};
 
 /// The operators of a content stream under construction.
 #[derive(Debug, Default)]
@@ -15,6 +17,7 @@ pub struct ContentBuilder {
     /// The operators, in drawing order.
     operators: Vec<PdfOperatorVariant>,
     /// The next unused marked-content identifier of the stream.
+    #[expect(dead_code, reason = "not implemented yet")]
     next_marked_content: u32,
 }
 
@@ -22,6 +25,12 @@ impl ContentBuilder {
     /// Appends an operator.
     pub fn push(&mut self, operator: PdfOperatorVariant) {
         self.operators.push(operator);
+    }
+
+    /// Appends an operator `count` times.
+    pub(crate) fn push_repeated(&mut self, operator: &PdfOperatorVariant, count: usize) {
+        self.operators
+            .extend(iter::repeat_n(operator, count).cloned());
     }
 
     /// Appends the operators that construct `path`. PDF has no quadratic curves, so they are
@@ -80,6 +89,7 @@ impl ContentBuilder {
     }
 
     /// Allocates a marked-content identifier, unique within the stream.
+    #[expect(dead_code, reason = "not implemented yet")]
     pub fn allocate_marked_content(&mut self) -> WriteResult<u32> {
         todo!("return the next identifier")
     }

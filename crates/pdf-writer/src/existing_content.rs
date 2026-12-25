@@ -4,10 +4,13 @@ use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_kind::ObjectKind,
-    object_variant::ObjectVariant, pdf_array::PdfArray, stream::StreamObject,
+    object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 
-use crate::{edited_objects::EditedObjects, error::WriteResult, object_store::ObjectStore};
+use crate::{
+    content_builder::ContentBuilder, edited_objects::EditedObjects, error::WriteResult,
+    object_store::ObjectStore,
+};
 
 /// The content of an existing page, with what it takes to undo its effect on the graphics
 /// state.
@@ -75,19 +78,18 @@ impl ExistingContent {
     ) -> WriteResult<ObjectVariant> {
         let mut streams = Vec::with_capacity(self.streams.len().saturating_add(2));
         if self.saves > 0 {
-            let saves = objects.add(&StreamObject::new(
-                0,
-                0,
-                Dictionary::default(),
-                b"q\n".repeat(self.saves),
-            ))?;
+            let mut content = ContentBuilder::default();
+            content.push_repeated(&PdfOperatorVariant::SaveGraphicsState, self.saves);
+            let saves = objects.add_stream(content.encode()?)?;
             streams.push(ObjectVariant::Reference(saves.id()));
         }
         streams.extend(self.streams);
 
-        let mut data = b"Q\n".repeat(self.restores);
+        let mut content = ContentBuilder::default();
+        content.push_repeated(&PdfOperatorVariant::RestoreGraphicsState, self.restores);
+        let mut data = content.encode()?;
         data.extend_from_slice(added);
-        let added = objects.add(&StreamObject::new(0, 0, Dictionary::default(), data))?;
+        let added = objects.add_stream(data)?;
         streams.push(ObjectVariant::Reference(added.id()));
         Ok(ObjectVariant::Array(streams.into()))
     }

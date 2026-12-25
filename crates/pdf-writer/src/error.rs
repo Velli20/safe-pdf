@@ -4,7 +4,7 @@ use std::{io, num::TryFromIntError};
 
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
-use pdf_font::FontError;
+use pdf_font_subset::FontSubsetError;
 use pdf_graphics::{BlendMode, ImageError};
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
@@ -25,10 +25,7 @@ pub enum WriteError {
     /// An object of the document being edited could not be read.
     #[error(transparent)]
     ObjectRead(#[from] ObjectReadError),
-    /// A font could not be read.
-    #[error(transparent)]
-    Font(#[from] FontError),
-    /// A font program could not be loaded, measured or subset.
+    /// A font program could not be loaded or measured.
     #[error("malformed font: {0}")]
     MalformedFont(String),
     /// A font program is of a kind that cannot be embedded.
@@ -37,6 +34,12 @@ pub enum WriteError {
     /// The license bits of a font forbid embedding its outlines.
     #[error("the font's license does not allow embedding it")]
     EmbeddingForbidden,
+    /// A font program could not be reduced to the glyphs used.
+    #[error(transparent)]
+    FontSubset(#[from] FontSubsetError),
+    /// Positions in the text do not fit in memory.
+    #[error("the text is too long to shape")]
+    TextTooLong,
     /// Stream data could not be encoded.
     #[error(transparent)]
     Filter(#[from] FilterError),
@@ -110,9 +113,14 @@ pub enum WriteError {
     /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
+    /// Objects cannot be encrypted yet, which an update to an encrypted file requires. The
+    /// document can still be rewritten.
+    #[error("encrypted documents cannot be updated incrementally yet")]
+    EncryptedUpdate,
 }
 
-/// Lengths and offsets are the only integers converted while writing.
+/// Only for lengths, counts and offsets in the file. Other conversions, such as those of numbers
+/// read from a font, need an error of their own.
 impl From<TryFromIntError> for WriteError {
     fn from(_: TryFromIntError) -> Self {
         Self::FileTooLarge

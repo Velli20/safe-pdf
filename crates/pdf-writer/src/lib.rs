@@ -21,7 +21,7 @@
 //! - [`ObjectRef`] is a typed reference. Reserving an object before filling it lets objects
 //!   refer to each other.
 //! - [`DocumentBuilder`] and [`DocumentEditor`] share [`DocumentAssets`] and everything below
-//!   it. They differ in the [`FileRevision`](file_writer::FileRevision) they write.
+//!   it. They differ in the `FileRevision` they write.
 //! - Randomness and signing come from the host, through
 //!   [`EntropySource`](pdf_encryption::EntropySource) and [`Signer`].
 //!
@@ -48,7 +48,7 @@
 //!     document.draw_page(PageSetup::new(Size::A4), |canvas| {
 //!         let heading = StructureElement::new(StructureRole::Heading(1));
 //!         let heading = canvas.assets().structure.add(None, heading);
-//!         let text = canvas.assets().fonts.shape(font, 24.0, "Report")?;
+//!         let text = canvas.assets().shape(font, 24.0, "Report")?;
 //!         canvas.tagged(heading, |canvas| {
 //!             canvas.draw_text(&text, Point::new(72.0, 720.0), &ColorSpec::Gray(0.0))
 //!         })
@@ -95,116 +95,143 @@
 //!
 //! Each step can be checked by reading its output back with `pdf-document`:
 //!
-//! 1. [`object_store`] and [`object_serializer`] (done)
-//! 2. [`file_writer`] with cross-references and object streams (done, except signing)
-//! 3. [`operator_encoding`], [`resource_builder`] and [`content_canvas`], with the pages and
+//! 1. `object_store` and `object_serializer` (done)
+//! 2. `file_writer` with cross-references and object streams (done, except signing)
+//! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
 //!    resources they draw (done, except tagging)
-//! 4. [`image`], then [`font`] with subsetting (done)
-//! 5. [`document_editor`] with incremental updates and rewriting (done; updates to encrypted
+//! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
+//! 5. `document_editor` with incremental updates and rewriting (done; updates to encrypted
 //!    documents need step 7)
 //! 6. annotations and forms
 //! 7. encryption
-//! 8. [`structure_tree`] and [`conformance`]
-//! 9. [`signature`]
+//! 8. `structure_tree` and `conformance`
+//! 9. `signature`
 //! 10. `layout_*`
 #![deny(missing_docs)]
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "stubs do not use their inputs yet; remove once they are implemented"
-)]
 
-pub mod action;
-pub mod annotation_appearance;
-pub mod annotation_encoding;
-pub mod attachment;
-pub mod catalog;
-mod catalog_edit;
-mod cff_dict;
-mod cff_writer;
-mod charstring_calls;
-pub mod color;
-pub mod conformance;
-pub mod content_builder;
-pub mod content_canvas;
-mod content_isolation;
-pub mod cross_reference_writer;
-pub mod destination;
+mod action;
+mod annotation_appearance;
+mod annotation_object;
+mod attachment;
+mod catalog;
+mod color;
+mod conformance;
+mod content_builder;
+mod content_canvas;
+mod cross_reference_writer;
+mod destination;
 mod dictionary_encoder;
-pub mod document_assets;
-pub mod document_builder;
-pub mod document_editor;
-pub mod drawn_content;
+mod document_assets;
+mod document_builder;
+mod document_editor;
+mod drawn_content;
+mod edited_catalog;
 mod edited_objects;
-pub mod encode;
-pub mod error;
+mod edited_page_tree;
+mod edited_page_tree_loader;
+mod error;
+mod existing_content;
+mod field_object;
 mod file_body;
-pub mod file_writer;
-pub mod font;
+mod file_output;
+mod file_writer;
+mod font;
 mod font_descriptor;
-pub mod font_program;
-pub mod font_subset;
-mod font_subset_cff;
-mod font_subset_glyf;
-pub mod form_field_encoding;
-pub mod form_xobject;
-pub mod glyph_usage;
-pub mod graphics_state;
-pub mod image;
-pub mod information_dictionary;
-pub mod interactive_form;
-pub mod layer;
-pub mod layout_flow;
-pub mod layout_line_breaking;
-pub mod layout_paragraph;
-pub mod layout_style;
-pub mod layout_table;
+mod font_program;
+mod font_subset;
+mod form_xobject;
+mod glyph_usage;
+mod graphics_state;
+mod image;
+mod information_dictionary;
+mod interactive_form;
+mod layer;
+mod layout_flow;
+mod layout_line_breaking;
+mod layout_paragraph;
+mod layout_style;
+mod layout_table;
 mod linear_function;
-pub mod metadata;
-pub mod name_tree;
+mod metadata;
+mod name_tree;
 mod object_copier;
 mod object_numbers;
-pub mod object_ref;
-pub mod object_serializer;
-pub mod object_store;
-pub mod object_stream_writer;
-pub mod operator_encoding;
-pub mod outline;
-pub mod output_intent;
-pub mod page;
+mod object_ref;
+mod object_serializer;
+mod object_store;
+mod object_stream_writer;
+mod operator_encoder;
+mod outline;
+mod output_intent;
+mod page;
 mod page_editor;
-pub mod page_tree;
-mod page_tree_edit;
-mod page_tree_source;
-pub mod path_paint;
-pub mod pattern;
-pub mod resource_builder;
-pub mod save_options;
-pub mod shaped_text;
-pub mod signature;
-pub mod signature_placeholder;
-pub mod structure_role;
-pub mod structure_tree;
+mod page_tree;
+mod path_paint;
+mod pattern;
+mod pdf_date;
+mod resource_builder;
+mod revision_trailer;
+mod save_options;
+mod shaped_text;
+mod signature;
+mod signature_placeholder;
+mod source_page_tree;
+mod structure_role;
+mod structure_tree;
 mod text_operators;
+mod to_pdf_object;
 mod to_unicode_writer;
+mod xmp_packet;
 
-pub use color::ColorSpec;
-pub use conformance::{Conformance, ConformanceIssue};
-pub use content_canvas::ContentCanvas;
+// Documents.
 pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
-pub use encode::ToPdfObject;
 pub use error::{WriteError, WriteResult};
-pub use layout_flow::{Block, Flow, Margins};
-pub use layout_paragraph::Paragraph;
-pub use layout_style::{ParagraphStyle, TextAlignment, TextStyle};
-pub use layout_table::Table;
 pub use metadata::DocumentMetadata;
 pub use object_ref::ObjectRef;
 pub use object_store::ObjectStore;
-pub use page::PageSetup;
-pub use save_options::{FileLayout, PdfVersion, SaveOptions};
-pub use signature::{SignatureRequest, Signer};
+pub use page::{Page, PageSetup};
+pub use pdf_date::PdfDate;
+pub use to_pdf_object::{TextString, ToPdfObject};
+
+// Drawing.
+pub use color::ColorSpec;
+pub use content_canvas::ContentCanvas;
+pub use path_paint::{PathFill, PathPaint, PathStroke};
+
+// Resources.
+pub use color::{IccProfile, SpotColor};
+pub use form_xobject::FormXObject;
+pub use graphics_state::{GraphicsState, SoftMask};
+pub use image::ImageXObject;
+pub use layer::Layer;
+pub use pattern::{Gradient, GradientStop, TilingPattern};
+
+// Text.
+pub use font::{EmbeddedFont, FontSet};
+pub use shaped_text::{ShapedGlyph, ShapedText};
+
+// Layout.
+pub use layout_flow::{Block, Figure, Flow, Margins};
+pub use layout_line_breaking::{Line, LineBreaker, LineRun};
+pub use layout_paragraph::{Paragraph, TextRun};
+pub use layout_style::{ParagraphStyle, TextAlignment, TextStyle};
+pub use layout_table::{ColumnWidth, Table, TableCell, TableRow};
+
+// Navigation and attachments.
+pub use attachment::{Attachment, AttachmentRelationship};
+pub use outline::{Outline, OutlineItem};
+
+// Logical structure.
 pub use structure_role::StructureRole;
-pub use structure_tree::StructureElement;
+pub use structure_tree::{StructureContent, StructureElement, StructureElementId, StructureTree};
+
+// Annotations and signatures.
+pub use annotation_object::AnnotationObject;
+pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signer};
+
+// Saving.
+pub use conformance::{Conformance, ConformanceIssue, ConformanceViolation};
+pub use output_intent::OutputIntent;
+pub use save_options::{FileLayout, PdfVersion, SaveOptions};

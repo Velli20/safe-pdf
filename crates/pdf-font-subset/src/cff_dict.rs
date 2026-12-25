@@ -1,6 +1,6 @@
 //! Dictionaries of CFF programs.
 
-use crate::error::{WriteError, WriteResult};
+use crate::error::FontSubsetError;
 
 /// The operator byte that announces a second one.
 const ESCAPE: u8 = 12;
@@ -101,8 +101,7 @@ pub(crate) struct CffDict<'a>(pub(crate) Vec<CffEntry<'a>>);
 
 impl<'a> CffDict<'a> {
     /// Splits `data` into entries.
-    pub(crate) fn parse(data: &'a [u8]) -> WriteResult<Self> {
-        let truncated = || WriteError::MalformedFont("a CFF dictionary is truncated".to_owned());
+    pub(crate) fn parse(data: &'a [u8]) -> Result<Self, FontSubsetError> {
         let mut entries = Vec::new();
         let mut operands = data;
         let mut operands_len = 0_usize;
@@ -118,7 +117,7 @@ impl<'a> CffDict<'a> {
                     .iter()
                     .position(|digits| digits & 0x0F == 0x0F || digits >> 4 == 0x0F)
                     .and_then(|last| last.checked_add(2))
-                    .ok_or_else(truncated)?,
+                    .ok_or(FontSubsetError::TruncatedDictionary)?,
                 247..=254 => 2,
                 _ => 1,
             };
@@ -128,14 +127,18 @@ impl<'a> CffDict<'a> {
                 _ => None,
             };
             let token_end = operands_len.saturating_add(token_len);
-            let following = operands.get(token_end..).ok_or_else(truncated)?;
+            let following = operands
+                .get(token_end..)
+                .ok_or(FontSubsetError::TruncatedDictionary)?;
             let Some(operator) = operator else {
                 operands_len = token_end;
                 continue;
             };
             entries.push(CffEntry {
                 operator,
-                operands: operands.get(..operands_len).ok_or_else(truncated)?,
+                operands: operands
+                    .get(..operands_len)
+                    .ok_or(FontSubsetError::TruncatedDictionary)?,
             });
             operands = following;
             operands_len = 0;

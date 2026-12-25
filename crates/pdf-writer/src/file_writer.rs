@@ -3,34 +3,20 @@
 use std::io;
 
 use pdf_document::document_origin::DocumentOrigin;
-use pdf_encryption::{DocumentEncryptor, EncryptionError, EntropySource};
-use pdf_filter::encode::CompressionLevel;
-use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_string::PdfString, string_kind::StringKind,
-};
+use pdf_encryption::EntropySource;
+use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
     catalog::Catalog,
-    cross_reference_writer::CrossReferenceWriter,
     error::{WriteError, WriteResult},
     file_body::FileBody,
     information_dictionary::InformationDictionary,
     object_ref::ObjectRef,
     object_store::ObjectStore,
-    save_options::{FileLayout, SaveOptions},
+    revision_trailer::RevisionTrailer,
+    save_options::SaveOptions,
     signature::SignatureRequest,
 };
-
-/// Trailer entries that describe one cross-reference section rather than the document.
-const SECTION_KEYS: [&[u8]; 6] = [
-    b"W",
-    b"Index",
-    b"Length",
-    b"Filter",
-    b"DecodeParms",
-    b"XRefStm",
-];
 
 /// What a save produces.
 #[derive(Clone, Copy)]
@@ -39,8 +25,8 @@ pub enum FileRevision<'a> {
     Complete(&'a SaveOptions),
     /// The source file unchanged, followed by the new and changed objects.
     ///
-    /// Signatures over earlier revisions stay valid. The update is encrypted with the
-    /// source file's own key and methods, and uses its kind of cross-reference section.
+    /// Signatures over earlier revisions stay valid. The update uses the source file's kind of
+    /// cross-reference section. Encrypted files cannot be updated yet.
     Update(&'a DocumentOrigin),
 }
 
@@ -52,16 +38,6 @@ pub struct DocumentRoots {
     /// The information dictionary, if the document has one. New documents describe
     /// themselves in their metadata stream only.
     pub information: Option<ObjectRef<InformationDictionary>>,
-}
-
-impl DocumentRoots {
-    /// Adds the references to `trailer`.
-    fn insert_into(self, trailer: &mut Dictionary) {
-        trailer.insert(b"Root", ObjectVariant::Reference(self.catalog.id()));
-        if let Some(information) = self.information {
-            trailer.insert(b"Info", ObjectVariant::Reference(information.id()));
-        }
-    }
 }
 
 /// Assembles files: header, body, cross-references and trailer.
@@ -84,7 +60,7 @@ impl<'a> FileWriter<'a> {
     /// Fails when an object cannot be written or `output` does, or when an updated file has no
     /// intact cross-reference section to follow.
     pub fn write(
-        mut self,
+        self,
         objects: ObjectStore,
         roots: DocumentRoots,
         mut output: impl io::Write,
@@ -111,6 +87,7 @@ impl<'a> FileWriter<'a> {
     ///
     /// # Errors
     /// Fails as [`Self::write`] does, or when the signer does.
+    #[expect(unused_variables, reason = "not implemented yet")]
     pub fn write_signed(
         self,
         objects: ObjectStore,
@@ -124,107 +101,44 @@ impl<'a> FileWriter<'a> {
 
     /// The bytes of a complete file.
     fn assemble_complete(
-        &mut self,
+        self,
         options: &SaveOptions,
         objects: ObjectStore,
         roots: DocumentRoots,
     ) -> WriteResult<Vec<u8>> {
-        let mut trailer = Dictionary::default();
-        self.refresh_identifier(&mut trailer)?;
-        let encryptor = options
-            .encryption
-            .as_ref()
-            .map(|settings| DocumentEncryptor::new(settings, self.entropy))
-            .transpose()?;
-        let mut body = FileBody {
-            output: options.version.header().to_vec(),
-            preceding_len: 0,
-            cross_references: CrossReferenceWriter::for_complete_file(),
-            numbers: objects.numbers(),
-            encryptor,
-            entropy: &mut *self.entropy,
-            layout: options.layout,
-            compression: options.compression,
-        };
+        let mut trailer = RevisionTrailer::default();
+        trailer.refresh_identifier(self.entropy)?;
+        trailer.refer_to(roots);
+        let mut body = FileBody::complete(options, objects.numbers(), self.entropy)?;
         body.write_objects(objects.into_objects()?)?;
         if let Some(settings) = &options.encryption
-            && let Some(encryptor) = &body.encryptor
+            && let Some(dictionary) = body.write_encryption(settings)?
         {
-            let dictionary = encryptor.dictionary(settings, body.entropy)?;
-            let id = body.write_unencrypted(&ObjectVariant::Dictionary(dictionary))?;
-            trailer.insert(b"Encrypt", ObjectVariant::Reference(id));
+            trailer.encrypted_by(dictionary);
         }
-        roots.insert_into(&mut trailer);
         body.finish(trailer)
     }
 
     /// The bytes to append to the file of `origin`; none when no object changed.
     fn assemble_update(
-        &mut self,
+        self,
         origin: &DocumentOrigin,
         objects: ObjectStore,
         roots: DocumentRoots,
     ) -> WriteResult<Vec<u8>> {
-        let mut numbers = objects.numbers();
-        numbers.include(origin.highest_object_number());
+        let numbers = objects.numbers();
         let objects = objects.into_objects()?;
         if objects.is_empty() {
             return Ok(Vec::new());
         }
-        let previous = origin
-            .trailer()
-            .offset
-            .ok_or(WriteError::NoCrossReferenceSection)?;
-
-        let mut trailer = origin.trailer().dictionary.as_ref().clone();
-        let layout = match trailer.take(b"Type") {
-            Some(ObjectVariant::String(name)) if name.as_bytes() == b"XRef" => FileLayout::Compact,
-            _ => FileLayout::Classic,
-        };
-        for key in SECTION_KEYS {
-            trailer.take(key);
+        if origin.decryptor().is_some() {
+            return Err(WriteError::EncryptedUpdate);
         }
-        self.refresh_identifier(&mut trailer)?;
-        trailer.insert(b"Prev", ObjectVariant::Integer(previous.try_into()?));
-        roots.insert_into(&mut trailer);
-
-        let ends_line = matches!(origin.bytes().last(), Some(b'\n' | b'\r'));
-        let mut body = FileBody {
-            output: if ends_line { Vec::new() } else { vec![b'\n'] },
-            preceding_len: origin.bytes().len(),
-            cross_references: CrossReferenceWriter::default(),
-            numbers,
-            encryptor: origin.decryptor().map(DocumentEncryptor::continuing),
-            entropy: &mut *self.entropy,
-            layout,
-            compression: CompressionLevel::default(),
-        };
+        let mut trailer = RevisionTrailer::following(origin.trailer())?;
+        trailer.refresh_identifier(self.entropy)?;
+        trailer.refer_to(roots);
+        let mut body = FileBody::update(origin, numbers, self.entropy);
         body.write_objects(objects)?;
         body.finish(trailer)
-    }
-
-    /// Gives `trailer` the `/ID` of a new revision: the first string identifies the document
-    /// and stays, the second identifies the revision.
-    ///
-    /// An encrypted file without an identifier is left without one, because its key may have
-    /// been derived from the absence. So is one with an identifier of another form.
-    fn refresh_identifier(&mut self, trailer: &mut Dictionary) -> WriteResult<()> {
-        let permanent = match trailer.get(b"ID") {
-            Some(ObjectVariant::Array(strings)) => strings.first().cloned(),
-            Some(_) => return Ok(()),
-            None if trailer.get(b"Encrypt").is_some() => return Ok(()),
-            None => None,
-        };
-        let mut bytes = [0; 16];
-        self.entropy
-            .fill(&mut bytes)
-            .map_err(EncryptionError::Entropy)?;
-        let revision = PdfString::from(bytes, StringKind::Hexadecimal);
-        let permanent = permanent.unwrap_or_else(|| revision.clone());
-        trailer.insert(
-            b"ID",
-            ObjectVariant::Array(vec![permanent, revision].into()),
-        );
-        Ok(())
     }
 }

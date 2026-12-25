@@ -2,13 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use bytes::Bytes;
+use pdf_object_reader::{
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    stream::StreamObject,
+};
 
 use crate::{
-    encode::ToPdfObject,
     error::{WriteError, WriteResult},
     object_numbers::ObjectNumbers,
     object_ref::ObjectRef,
+    to_pdf_object::ToPdfObject,
 };
 
 /// Allocates object numbers and holds the objects one save writes.
@@ -27,7 +31,7 @@ impl ObjectStore {
     /// Creates a store that numbers new objects above `highest_number`, the highest number
     /// of the document being edited.
     #[must_use]
-    pub fn numbered_above(highest_number: u32) -> Self {
+    pub(crate) fn numbered_above(highest_number: u32) -> Self {
         Self {
             objects: BTreeMap::new(),
             numbers: ObjectNumbers::above(highest_number),
@@ -66,6 +70,17 @@ impl ObjectStore {
         Ok(ObjectRef::from_id(id))
     }
 
+    /// Adds a stream of `data` that has no entries of its own.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn add_stream(
+        &mut self,
+        data: impl Into<Bytes>,
+    ) -> WriteResult<ObjectRef<StreamObject>> {
+        self.add(&StreamObject::new(0, 0, Dictionary::default(), data))
+    }
+
     /// Replaces an object of the edited document.
     pub fn replace(&mut self, id: ObjectId, mut object: ObjectVariant) {
         object.assign_identity(id);
@@ -97,7 +112,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when a reserved object was never filled.
-    pub fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
+    pub(crate) fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
         self.objects
             .into_iter()
             .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))
