@@ -35,7 +35,7 @@ use crate::{
 ///
 /// Drawing leaves the graphics state as it was: only [`Self::transform`], [`Self::clip`] and
 /// [`Self::set_graphics_state`] affect what is drawn next. A number that is not finite is
-/// reported when the content is written.
+/// reported once the drawing ends.
 pub struct ContentCanvas<'a> {
     /// The document drawn into.
     assets: &'a mut DocumentAssets,

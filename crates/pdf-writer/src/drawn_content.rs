@@ -1,5 +1,6 @@
 //! Finished drawings.
 
+use bytes::Bytes;
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
@@ -9,10 +10,10 @@ use crate::{
 };
 
 /// What a page, form XObject or tiling pattern draws, with the resources it names.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DrawnContent {
-    /// The operators.
-    pub(crate) content: ContentBuilder,
+    /// The operators, as content-stream bytes.
+    pub(crate) operators: Bytes,
     /// What the operators use.
     pub(crate) resources: ResourceBuilder,
 }
@@ -21,7 +22,7 @@ impl DrawnContent {
     /// Collects what `draw` draws on an empty canvas.
     ///
     /// # Errors
-    /// Propagates the failure of `draw`.
+    /// Propagates the failure of `draw`, and fails when an operand cannot be written.
     pub fn draw(
         assets: &mut DocumentAssets,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
@@ -33,22 +34,22 @@ impl DrawnContent {
     /// content.
     ///
     /// # Errors
-    /// Propagates the failure of `draw`.
+    /// Propagates the failure of `draw`, and fails when an operand cannot be written.
     pub(crate) fn draw_with(
-        resources: ResourceBuilder,
+        mut resources: ResourceBuilder,
         assets: &mut DocumentAssets,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<Self> {
-        let mut drawn = Self {
-            content: ContentBuilder::default(),
-            resources,
-        };
+        let mut content = ContentBuilder::default();
         draw(&mut ContentCanvas::new(
             assets,
-            &mut drawn.content,
-            &mut drawn.resources,
+            &mut content,
+            &mut resources,
         ))?;
-        Ok(drawn)
+        Ok(Self {
+            operators: content.encode()?.into(),
+            resources,
+        })
     }
 
     /// The content as a stream with its resources, described further by `dictionary`.
@@ -57,6 +58,6 @@ impl DrawnContent {
         mut dictionary: DictionaryEncoder<'_>,
     ) -> WriteResult<ObjectVariant> {
         dictionary.entry(b"Resources", &self.resources)?;
-        Ok(dictionary.finish_stream(self.content.encode()?))
+        Ok(dictionary.finish_stream(self.operators.clone()))
     }
 }

@@ -50,7 +50,7 @@ impl PageEditor<'_> {
 
         let drawn = DrawnContent::draw_with(resources, self.assets, draw)?;
         let objects = &mut self.assets.objects;
-        let contents = existing.followed_by(&drawn.content.encode()?, objects)?;
+        let contents = existing.followed_by(&drawn.operators, objects)?;
         page.insert(b"Contents", contents);
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
         objects.replace(object, ObjectVariant::Dictionary(page));

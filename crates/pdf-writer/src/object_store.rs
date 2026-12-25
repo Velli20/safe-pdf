@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use bytes::Bytes;
+use pdf_object_reader::{
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    stream::StreamObject,
+};
 
 use crate::{
     encode::ToPdfObject,
@@ -64,6 +68,17 @@ impl ObjectStore {
         let id = self.allocate()?;
         self.replace(id, object);
         Ok(ObjectRef::from_id(id))
+    }
+
+    /// Adds a stream of `data` that has no entries of its own.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn add_stream(
+        &mut self,
+        data: impl Into<Bytes>,
+    ) -> WriteResult<ObjectRef<StreamObject>> {
+        self.add(&StreamObject::new(0, 0, Dictionary::default(), data))
     }
 
     /// Replaces an object of the edited document.

@@ -6,7 +6,7 @@ use pdf_cmap::UnicodeSequence;
 use pdf_font::{FontSource, GlyphId};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
+    pdf_string::PdfString, string_kind::StringKind,
 };
 
 use crate::{
@@ -181,8 +181,7 @@ impl ToPdfObject for EmbeddedFont {
             codes: &codes,
         })?;
         let to_unicode = ToUnicodeWriter::new(&codes).write()?;
-        let to_unicode =
-            objects.add(&StreamObject::new(0, 0, Dictionary::default(), to_unicode))?;
+        let to_unicode = objects.add_stream(to_unicode)?;
 
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Font");
