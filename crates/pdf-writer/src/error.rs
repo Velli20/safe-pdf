@@ -75,6 +75,10 @@ pub enum WriteError {
     /// The document breaks a standard it was to be saved as; nothing was written.
     #[error("the document breaks {} conformance requirements", .0.len())]
     Conformance(Vec<ConformanceIssue>),
+    /// An action or destination lacks what a viewer needs to follow it, which happens when it
+    /// was read from a document and is of a kind that is not retained in full.
+    #[error("{0} cannot be written")]
+    IncompleteAction(&'static str),
     /// Every object number is taken.
     #[error("the document has too many objects")]
     TooManyObjects,

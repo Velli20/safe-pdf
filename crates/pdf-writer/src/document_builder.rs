@@ -10,6 +10,7 @@ use pdf_annotation_core::{
 use pdf_encryption::EntropySource;
 use pdf_font::FontSource;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
+use pdf_object_reader::text_string;
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
@@ -197,7 +198,7 @@ impl DocumentBuilder {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn attach(&mut self, attachment: &Attachment) -> WriteResult<()> {
-        let name = attachment.file_name.as_bytes().to_vec();
+        let name = text_string::encode(&attachment.file_name);
         let attachment = self.assets.objects.add(attachment)?;
         self.attachments.entries.insert(name, attachment);
         Ok(())
@@ -281,7 +282,7 @@ impl DocumentBuilder {
             .then(|| objects.add(&XmpPacket::new(&self.metadata, &options.conformance)))
             .transpose()?;
         let outline = (!self.outline.items.is_empty())
-            .then(|| objects.add(&self.outline))
+            .then(|| self.outline.write(objects))
             .transpose()?;
         let structure = (!self.assets.structure.is_empty())
             .then(|| objects.add(&self.assets.structure))

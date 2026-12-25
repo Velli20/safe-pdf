@@ -20,6 +20,7 @@ pdf-font-subset = { path = "../pdf-font-subset" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-jpeg2000 = { path = "../pdf-jpeg2000" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-optional-content = { path = "../pdf-optional-content" }
 pdf-resources = { path = "../pdf-resources" }
 pdf-shading = { path = "../pdf-shading" }
 pdf-tokenizer = { path = "../pdf-tokenizer" }
