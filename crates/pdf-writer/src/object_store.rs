@@ -7,6 +7,7 @@ use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use crate::{
     encode::ToPdfObject,
     error::{WriteError, WriteResult},
+    object_numbers::ObjectNumbers,
     object_ref::ObjectRef,
 };
 
@@ -18,8 +19,8 @@ use crate::{
 pub struct ObjectStore {
     /// The objects to write; `None` marks one reserved but not filled yet.
     objects: BTreeMap<ObjectId, Option<ObjectVariant>>,
-    /// The highest object number allocated so far.
-    highest_number: u32,
+    /// The object numbers in use.
+    numbers: ObjectNumbers,
 }
 
 impl ObjectStore {
@@ -29,7 +30,7 @@ impl ObjectStore {
     pub fn numbered_above(highest_number: u32) -> Self {
         Self {
             objects: BTreeMap::new(),
-            highest_number,
+            numbers: ObjectNumbers::above(highest_number),
         }
     }
 
@@ -38,12 +39,7 @@ impl ObjectStore {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn reserve<T>(&mut self) -> WriteResult<ObjectRef<T>> {
-        let number = self
-            .highest_number
-            .checked_add(1)
-            .ok_or(WriteError::TooManyObjects)?;
-        self.highest_number = number;
-        let id = ObjectId::new(number, 0);
+        let id = self.numbers.allocate()?;
         self.objects.insert(id, None);
         Ok(ObjectRef::from_id(id))
     }
@@ -71,14 +67,13 @@ impl ObjectStore {
 
     /// Replaces an object of the edited document.
     pub fn replace(&mut self, id: ObjectId, object: ObjectVariant) {
-        self.highest_number = self.highest_number.max(id.number);
+        self.numbers.include(id.number);
         self.objects.insert(id, Some(object));
     }
 
-    /// The highest object number in use, by this store or the document being edited.
-    #[must_use]
-    pub fn highest_number(&self) -> u32 {
-        self.highest_number
+    /// The object numbers in use, by this store or the document being edited.
+    pub(crate) fn numbers(&self) -> ObjectNumbers {
+        self.numbers
     }
 
     /// The objects to write, in object-number order.

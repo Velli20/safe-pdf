@@ -142,6 +142,7 @@ pub mod layout_style;
 pub mod layout_table;
 pub mod metadata;
 pub mod name_tree;
+mod object_numbers;
 pub mod object_ref;
 pub mod object_serializer;
 pub mod object_store;

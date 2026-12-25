@@ -62,16 +62,11 @@ pub fn encode(text: &str) -> Vec<u8> {
 
 /// Returns the PDFDocEncoding code of `character`, if it has one.
 fn encode_pdf_doc_char(character: char) -> Option<u8> {
-    match character {
-        '\t' | '\n' | '\r' | ' '..='~' | '\u{A1}'..='\u{AC}' | '\u{AE}'..='\u{FF}' => {
-            u8::try_from(character).ok()
-        }
-        '\u{20AC}' => Some(0xA0),
-        _ => (0x18..)
-            .zip(PDF_DOC_DIACRITICS)
-            .chain((0x80..).zip(PDF_DOC_PUNCTUATION))
-            .find_map(|(byte, listed)| (listed == character).then_some(byte)),
+    // Undefined bytes decode to the replacement character, which has no code itself.
+    if character == char::REPLACEMENT_CHARACTER {
+        return None;
     }
+    (0..=u8::MAX).find(|byte| decode_pdf_doc_byte(*byte) == character)
 }
 
 fn decode_utf16_big_endian(bytes: &[u8]) -> Result<String, TextStringError> {

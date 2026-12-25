@@ -13,8 +13,10 @@ pub struct Trailer {
     ///
     /// For a document's merged cross-reference table this is its newest section, the one a
     /// later revision names in `/Prev`, and `None` when any section was not usable where the
-    /// file declares it. For a trailer parsed on its own it is the `startxref` value that
-    /// follows, if there is one.
+    /// file declares it. Repairs to the entries of a usable section do not clear it.
+    ///
+    /// For a trailer parsed on its own it is the `startxref` value that follows, if there is
+    /// one.
     pub offset: Option<usize>,
 }
 

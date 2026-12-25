@@ -1,6 +1,6 @@
 //! Errors raised while building or saving a document.
 
-use std::io;
+use std::{io, num::TryFromIntError};
 
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
@@ -84,8 +84,15 @@ pub enum WriteError {
     /// A length or offset does not fit in the file format.
     #[error("the file is too large")]
     FileTooLarge,
-    /// The edited file's cross-reference data was recovered, so an incremental update has
-    /// no section to follow. The document can still be rewritten.
+    /// A cross-reference section of the edited file was not usable where the file declares
+    /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
+}
+
+/// Lengths and offsets are the only integers converted while writing.
+impl From<TryFromIntError> for WriteError {
+    fn from(_: TryFromIntError) -> Self {
+        Self::FileTooLarge
+    }
 }

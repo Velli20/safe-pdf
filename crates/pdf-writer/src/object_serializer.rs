@@ -176,9 +176,7 @@ impl<'a> ObjectSerializer<'a> {
     /// the filters that were removed. When `filters_applied` is set, `/Filter` and
     /// `/DecodeParms` must be dropped, and `/Length` always follows the data written.
     fn write_stream(&mut self, stream: &StreamObject) -> WriteResult<()> {
-        let length =
-            i64::try_from(stream.raw_data().len()).map_err(|_| WriteError::FileTooLarge)?;
-        let length = ObjectVariant::Integer(length);
+        let length = ObjectVariant::Integer(i64::try_from(stream.raw_data().len())?);
         let entries = stream
             .dictionary
             .iter()

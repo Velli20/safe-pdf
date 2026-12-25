@@ -2,7 +2,6 @@
 
 use std::io::Write;
 
-use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
@@ -77,25 +76,24 @@ impl ObjectStreamWriter {
         Ok(index)
     }
 
-    /// Builds the stream.
+    /// Builds the stream, not compressed yet.
     ///
     /// # Errors
-    /// Fails when the data cannot be compressed.
-    pub fn finish(self, level: CompressionLevel) -> WriteResult<StreamObject> {
-        let first = i64::try_from(self.header.len()).map_err(|_| WriteError::FileTooLarge)?;
-        let mut data = self.header;
-        data.extend_from_slice(&self.body);
+    /// Fails when the stream is too large.
+    pub fn finish(self) -> WriteResult<StreamObject> {
+        let first = i64::try_from(self.header.len())?;
         let dictionary = Dictionary::from_entries([
             (b"Type", ObjectVariant::name_from_bytes(b"ObjStm")),
             (b"N", ObjectVariant::Integer(self.count.into())),
             (b"First", ObjectVariant::Integer(first)),
-            (b"Filter", ObjectVariant::name_from_bytes(b"FlateDecode")),
         ]);
-        Ok(StreamObject::new_encoded(
+        let mut data = self.header;
+        data.extend_from_slice(&self.body);
+        Ok(StreamObject::new(
             self.id.number,
             self.id.generation,
             dictionary,
-            Filter::FlateDecode.encode(&data, level)?,
+            data,
         ))
     }
 }

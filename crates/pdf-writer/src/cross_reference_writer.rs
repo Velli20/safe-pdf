@@ -2,7 +2,6 @@
 
 use std::{collections::BTreeMap, io::Write};
 
-use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
@@ -62,7 +61,7 @@ impl TryFrom<WrittenEntry> for StreamRow {
                 generation,
             } => Self {
                 kind: 1,
-                location: u64::try_from(byte_offset).map_err(|_| WriteError::FileTooLarge)?,
+                location: byte_offset.try_into()?,
                 detail: generation.into(),
             },
             WrittenEntry::Packed { stream, index } => Self {
@@ -142,14 +141,13 @@ impl CrossReferenceWriter {
         );
     }
 
-    /// The section as a table, with `trailer` and `startxref`, to be written at `byte_offset`
-    /// in the file.
+    /// Appends the section as a table, followed by `trailer`, to `output`.
     ///
     /// # Errors
     /// Fails when `trailer` cannot be written, or an object is out of a table's reach: too far
     /// into the file, or in an object stream.
-    pub fn finish_table(self, trailer: &Dictionary, byte_offset: usize) -> WriteResult<Vec<u8>> {
-        let mut output = b"xref\n".to_vec();
+    pub fn write_table(&self, trailer: &Dictionary, output: &mut Vec<u8>) -> WriteResult<()> {
+        output.extend_from_slice(b"xref\n");
         for subsection in self.subsections() {
             writeln!(output, "{} {}", subsection.first, subsection.entries.len())?;
             for entry in subsection.entries {
@@ -171,26 +169,19 @@ impl CrossReferenceWriter {
             }
         }
         output.extend_from_slice(b"trailer\n");
-        ObjectSerializer::new(&mut output).write_dictionary(trailer)?;
-        write!(output, "\nstartxref\n{byte_offset}\n%%EOF\n")?;
-        Ok(output)
+        ObjectSerializer::new(output).write_dictionary(trailer)?;
+        output.push(b'\n');
+        Ok(())
     }
 
-    /// The section as a cross-reference stream stored as the object `id`, with `startxref`, to
-    /// be written at `byte_offset` in the file. The stream's dictionary extends `trailer`.
+    /// The section as a cross-reference stream to be stored as the object `id`, not compressed
+    /// yet. The stream's dictionary extends `trailer`.
     ///
-    /// The stream lists itself, and is never encrypted.
+    /// The stream must have been recorded itself, and is never encrypted.
     ///
     /// # Errors
-    /// Fails when the stream cannot be compressed or `trailer` cannot be written.
-    pub fn finish_stream(
-        mut self,
-        id: ObjectId,
-        mut trailer: Dictionary,
-        byte_offset: usize,
-        level: CompressionLevel,
-    ) -> WriteResult<Vec<u8>> {
-        self.record(id, byte_offset);
+    /// Fails when an object is too far into the file.
+    pub fn to_stream(&self, id: ObjectId, mut trailer: Dictionary) -> WriteResult<StreamObject> {
         let rows = self
             .entries
             .values()
@@ -217,47 +208,31 @@ impl CrossReferenceWriter {
             ),
         );
         trailer.insert(b"Index", self.index()?);
-        trailer.insert(b"Filter", ObjectVariant::name_from_bytes(b"FlateDecode"));
-        let stream = StreamObject::new_encoded(
-            id.number,
-            id.generation,
-            trailer,
-            Filter::FlateDecode.encode(&data, level)?,
-        );
-
-        let mut output = Vec::new();
-        ObjectSerializer::new(&mut output)
-            .write_indirect_object(id, &ObjectVariant::Stream(stream))?;
-        write!(output, "startxref\n{byte_offset}\n%%EOF\n")?;
-        Ok(output)
+        Ok(StreamObject::new(id.number, id.generation, trailer, data))
     }
 
     /// The `/Index` array: the first number and length of each subsection.
     fn index(&self) -> WriteResult<ObjectVariant> {
         let mut values = Vec::new();
         for subsection in self.subsections() {
-            let count =
-                i64::try_from(subsection.entries.len()).map_err(|_| WriteError::TooManyObjects)?;
             values.push(ObjectVariant::Integer(subsection.first.into()));
-            values.push(ObjectVariant::Integer(count));
+            values.push(ObjectVariant::Integer(subsection.entries.len().try_into()?));
         }
         Ok(ObjectVariant::Array(values.into()))
     }
 
     /// The entries divided into runs of consecutive object numbers.
     fn subsections(&self) -> Vec<Subsection<'_>> {
-        let mut subsections: Vec<Subsection<'_>> = Vec::new();
-        let mut expected = None;
-        for (&number, entry) in &self.entries {
-            match subsections.last_mut() {
-                Some(current) if expected == Some(number) => current.entries.push(entry),
-                _ => subsections.push(Subsection {
-                    first: number,
-                    entries: vec![entry],
-                }),
-            }
-            expected = number.checked_add(1);
-        }
-        subsections
+        let entries: Vec<_> = self.entries.iter().collect();
+        entries
+            .chunk_by(|(number, _), (next, _)| number.checked_add(1) == Some(**next))
+            .filter_map(|run| {
+                let (first, _) = run.first()?;
+                Some(Subsection {
+                    first: **first,
+                    entries: run.iter().map(|(_, entry)| *entry).collect(),
+                })
+            })
+            .collect()
     }
 }

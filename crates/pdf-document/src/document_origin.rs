@@ -41,8 +41,9 @@ impl DocumentOrigin {
 
     /// The newest trailer, including its `/Encrypt` entry.
     ///
-    /// Its offset is `None` when the file's cross-reference data had to be recovered; an
-    /// incremental update then has no section to name in `/Prev`.
+    /// Its offset is `None` when a cross-reference section was not usable where the file
+    /// declares it; an incremental update then has no section to name in `/Prev`. Wrong object
+    /// offsets inside a usable section are repaired while reading and do not clear it.
     #[must_use]
     pub fn trailer(&self) -> &Trailer {
         &self.trailer

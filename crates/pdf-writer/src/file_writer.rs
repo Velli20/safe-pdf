@@ -110,12 +110,17 @@ impl<'a> FileWriter<'a> {
     ) -> WriteResult<Vec<u8>> {
         let mut trailer = Dictionary::default();
         self.refresh_identifier(&mut trailer)?;
+        let encryptor = options
+            .encryption
+            .as_ref()
+            .map(|settings| DocumentEncryptor::new(settings, self.entropy))
+            .transpose()?;
         let mut body = FileBody {
             output: options.version.header().to_vec(),
             preceding_len: 0,
             cross_references: CrossReferenceWriter::for_complete_file(),
-            structure: ObjectStore::numbered_above(objects.highest_number()),
-            encryptor: self.encryptor()?,
+            numbers: objects.numbers(),
+            encryptor,
             entropy: &mut *self.entropy,
             layout: options.layout,
             compression: options.compression,
@@ -139,7 +144,8 @@ impl<'a> FileWriter<'a> {
         objects: ObjectStore,
         catalog: ObjectRef<Catalog>,
     ) -> WriteResult<Vec<u8>> {
-        let highest_number = objects.highest_number().max(origin.highest_object_number());
+        let mut numbers = objects.numbers();
+        numbers.include(origin.highest_object_number());
         let objects = objects.into_objects()?;
         if objects.is_empty() {
             return Ok(Vec::new());
@@ -148,7 +154,6 @@ impl<'a> FileWriter<'a> {
             .trailer()
             .offset
             .ok_or(WriteError::NoCrossReferenceSection)?;
-        let previous = i64::try_from(previous).map_err(|_| WriteError::FileTooLarge)?;
 
         let mut trailer = origin.trailer().dictionary.as_ref().clone();
         let layout = match trailer.take(b"Type") {
@@ -159,7 +164,7 @@ impl<'a> FileWriter<'a> {
             trailer.take(key);
         }
         self.refresh_identifier(&mut trailer)?;
-        trailer.insert(b"Prev", ObjectVariant::Integer(previous));
+        trailer.insert(b"Prev", ObjectVariant::Integer(previous.try_into()?));
         trailer.insert(b"Root", ObjectVariant::Reference(catalog.id()));
 
         let ends_line = matches!(origin.bytes().last(), Some(b'\n' | b'\r'));
@@ -167,8 +172,8 @@ impl<'a> FileWriter<'a> {
             output: if ends_line { Vec::new() } else { vec![b'\n'] },
             preceding_len: origin.bytes().len(),
             cross_references: CrossReferenceWriter::default(),
-            structure: ObjectStore::numbered_above(highest_number),
-            encryptor: self.encryptor()?,
+            numbers,
+            encryptor: origin.decryptor().map(DocumentEncryptor::continuing),
             entropy: &mut *self.entropy,
             layout,
             compression: CompressionLevel::default(),
@@ -200,20 +205,5 @@ impl<'a> FileWriter<'a> {
             ObjectVariant::Array(vec![permanent, revision].into()),
         );
         Ok(())
-    }
-
-    /// The encryptor of the revision, or `None` when it is not encrypted.
-    fn encryptor(&mut self) -> WriteResult<Option<DocumentEncryptor>> {
-        match &self.revision {
-            FileRevision::Complete(options) => options
-                .encryption
-                .as_ref()
-                .map(|settings| DocumentEncryptor::new(settings, self.entropy))
-                .transpose()
-                .map_err(Into::into),
-            FileRevision::Update(origin) => {
-                Ok(origin.decryptor().map(DocumentEncryptor::continuing))
-            }
-        }
     }
 }

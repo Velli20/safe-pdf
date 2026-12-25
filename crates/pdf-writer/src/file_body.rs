@@ -1,5 +1,7 @@
 //! The objects of a file revision, followed by the section that locates them.
 
+use std::io::Write;
+
 use pdf_encryption::{DocumentEncryptor, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{
@@ -10,8 +12,8 @@ use pdf_object_reader::{
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
     error::{WriteError, WriteResult},
+    object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
-    object_store::ObjectStore,
     object_stream_writer::ObjectStreamWriter,
     save_options::FileLayout,
 };
@@ -25,7 +27,7 @@ pub(crate) struct FileBody<'a> {
     /// Where the objects are.
     pub(crate) cross_references: CrossReferenceWriter,
     /// Numbers the objects that only the file structure needs.
-    pub(crate) structure: ObjectStore,
+    pub(crate) numbers: ObjectNumbers,
     /// Encrypts the objects, if the file is encrypted.
     pub(crate) encryptor: Option<DocumentEncryptor>,
     /// Random bytes for encryption.
@@ -50,7 +52,7 @@ impl FileBody<'_> {
             }
             let mut stream = match open_stream.take() {
                 Some(stream) => stream,
-                None => ObjectStreamWriter::new(self.allocate()?),
+                None => ObjectStreamWriter::new(self.numbers.allocate()?),
             };
             let index = stream.push(id, &object)?;
             self.cross_references
@@ -70,7 +72,7 @@ impl FileBody<'_> {
     /// Writes an object without encrypting it, as the encryption dictionary must be, and
     /// returns its identity.
     pub(crate) fn write_unencrypted(&mut self, object: &ObjectVariant) -> WriteResult<ObjectId> {
-        let id = self.allocate()?;
+        let id = self.numbers.allocate()?;
         self.serialize(id, object)?;
         Ok(id)
     }
@@ -79,30 +81,29 @@ impl FileBody<'_> {
     /// added to `trailer`.
     pub(crate) fn finish(mut self, mut trailer: Dictionary) -> WriteResult<Vec<u8>> {
         let byte_offset = self.position()?;
-        let section = match self.layout {
+        match self.layout {
             FileLayout::Classic => {
                 trailer.insert(b"Size", self.size());
-                self.cross_references.finish_table(&trailer, byte_offset)?
+                self.cross_references
+                    .write_table(&trailer, &mut self.output)?;
             }
             FileLayout::Compact => {
-                let id = self.allocate()?;
+                let id = self.numbers.allocate()?;
                 trailer.insert(b"Size", self.size());
-                self.cross_references
-                    .finish_stream(id, trailer, byte_offset, self.compression)?
+                // The stream lists itself, so it is recorded before it is built.
+                self.cross_references.record(id, byte_offset);
+                let stream = self.compress(self.cross_references.to_stream(id, trailer)?)?;
+                ObjectSerializer::new(&mut self.output)
+                    .write_indirect_object(id, &ObjectVariant::Stream(stream))?;
             }
-        };
-        self.output.extend_from_slice(&section);
+        }
+        write!(self.output, "startxref\n{byte_offset}\n%%EOF\n")?;
         Ok(self.output)
-    }
-
-    /// Allocates the number of an object that only the file structure needs.
-    fn allocate(&mut self) -> WriteResult<ObjectId> {
-        Ok(self.structure.reserve::<ObjectVariant>()?.id())
     }
 
     /// The trailer's `/Size`: one more than the highest object number.
     fn size(&self) -> ObjectVariant {
-        ObjectVariant::Integer(i64::from(self.structure.highest_number()).saturating_add(1))
+        ObjectVariant::Integer(i64::from(self.numbers.highest()).saturating_add(1))
     }
 
     /// The position in the file of the next byte written.
@@ -115,8 +116,7 @@ impl FileBody<'_> {
     /// Writes a completed object stream.
     fn write_object_stream(&mut self, stream: ObjectStreamWriter) -> WriteResult<()> {
         let id = stream.id();
-        let stream = stream.finish(self.compression)?;
-        self.write_object(id, ObjectVariant::Stream(stream))
+        self.write_object(id, ObjectVariant::Stream(stream.finish()?))
     }
 
     /// Compresses, encrypts and writes one object on its own.
