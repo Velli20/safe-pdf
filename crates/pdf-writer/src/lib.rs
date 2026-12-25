@@ -1,10 +1,11 @@
 //! Creation and editing of PDF documents.
 //!
-//! **This crate is an architectural skeleton.** The types and their relations are in place,
-//! but most operations are `todo!()` and panic when called. Steps 1 to 4 of the
+//! **This crate is incomplete.** The types and their relations are in place, but the
+//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 5 of the
 //! [order of implementation](#order-of-implementation) are done, except tagging and signing:
 //! documents of paths, text, images, forms, patterns, gradients and layers can be created and
-//! saved.
+//! saved, and existing documents can be drawn over, given other pages and metadata, and saved
+//! as an update or a new file.
 //!
 //! # Structure
 //!
@@ -99,7 +100,8 @@
 //! 3. [`operator_encoding`], [`resource_builder`] and [`content_canvas`], with the pages and
 //!    resources they draw (done, except tagging)
 //! 4. [`image`], then [`font`] with subsetting (done)
-//! 5. [`document_editor`] with incremental updates
+//! 5. [`document_editor`] with incremental updates and rewriting (done; updates to encrypted
+//!    documents need step 7)
 //! 6. annotations and forms
 //! 7. encryption
 //! 8. [`structure_tree`] and [`conformance`]
@@ -117,6 +119,7 @@ pub mod annotation_appearance;
 pub mod annotation_encoding;
 pub mod attachment;
 pub mod catalog;
+mod catalog_edit;
 mod cff_dict;
 mod cff_writer;
 mod charstring_calls;
@@ -124,6 +127,7 @@ pub mod color;
 pub mod conformance;
 pub mod content_builder;
 pub mod content_canvas;
+mod content_isolation;
 pub mod cross_reference_writer;
 pub mod destination;
 mod dictionary_encoder;
@@ -131,6 +135,7 @@ pub mod document_assets;
 pub mod document_builder;
 pub mod document_editor;
 pub mod drawn_content;
+mod edited_objects;
 pub mod encode;
 pub mod error;
 mod file_body;
@@ -146,6 +151,7 @@ pub mod form_xobject;
 pub mod glyph_usage;
 pub mod graphics_state;
 pub mod image;
+pub mod information_dictionary;
 pub mod interactive_form;
 pub mod layer;
 pub mod layout_flow;
@@ -156,6 +162,7 @@ pub mod layout_table;
 mod linear_function;
 pub mod metadata;
 pub mod name_tree;
+mod object_copier;
 mod object_numbers;
 pub mod object_ref;
 pub mod object_serializer;
@@ -165,7 +172,10 @@ pub mod operator_encoding;
 pub mod outline;
 pub mod output_intent;
 pub mod page;
+mod page_editor;
 pub mod page_tree;
+mod page_tree_edit;
+mod page_tree_source;
 pub mod path_paint;
 pub mod pattern;
 pub mod resource_builder;

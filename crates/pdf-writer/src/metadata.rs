@@ -51,6 +51,28 @@ impl fmt::Display for PdfDate {
     }
 }
 
+impl PdfDate {
+    /// The form PDF dates have, such as `D:20260131093000+02'00'`.
+    pub(crate) fn to_pdf_date(self) -> String {
+        let Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            utc_offset_minutes,
+        } = self;
+        let sign = if utc_offset_minutes < 0 { '-' } else { '+' };
+        let offset = utc_offset_minutes.unsigned_abs();
+        format!(
+            "D:{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}{sign}{:02}'{:02}'",
+            offset / 60,
+            offset % 60,
+        )
+    }
+}
+
 /// What a document says about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentMetadata {

@@ -26,7 +26,23 @@ impl DrawnContent {
         assets: &mut DocumentAssets,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<Self> {
-        let mut drawn = Self::default();
+        Self::draw_with(ResourceBuilder::default(), assets, draw)
+    }
+
+    /// Collects what `draw` draws on an empty canvas that shares `resources` with other
+    /// content.
+    ///
+    /// # Errors
+    /// Propagates the failure of `draw`.
+    pub(crate) fn draw_with(
+        resources: ResourceBuilder,
+        assets: &mut DocumentAssets,
+        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
+    ) -> WriteResult<Self> {
+        let mut drawn = Self {
+            content: ContentBuilder::default(),
+            resources,
+        };
         draw(&mut ContentCanvas::new(
             assets,
             &mut drawn.content,

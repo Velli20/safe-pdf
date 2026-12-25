@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_reader::{
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
+    object_variant::ObjectVariant, pdf_name::PdfName,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder, encode::ToPdfObject, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore,
+    encode::ToPdfObject, error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
 };
 
 /// A subdictionary of a resource dictionary.
@@ -29,6 +31,17 @@ pub enum ResourceCategory {
 }
 
 impl ResourceCategory {
+    /// Every category.
+    const ALL: [Self; 7] = [
+        Self::ColorSpace,
+        Self::GraphicsState,
+        Self::Font,
+        Self::Pattern,
+        Self::Properties,
+        Self::Shading,
+        Self::XObject,
+    ];
+
     /// The key of the subdictionary.
     fn key(self) -> &'static [u8] {
         match self {
@@ -62,53 +75,79 @@ pub trait Resource {
     const CATEGORY: ResourceCategory;
 }
 
-/// A resource with the name it was given.
-#[derive(Debug, Clone)]
-struct NamedResource {
-    /// The name operators use.
-    name: PdfName,
-    /// The object it stands for.
-    object: ObjectId,
-}
-
-/// The resource dictionary of one content stream.
+/// The resource dictionary of one content stream, new or read from an existing page.
 #[derive(Debug, Default)]
 pub struct ResourceBuilder {
     /// The named resources of each category.
-    resources: BTreeMap<ResourceCategory, Vec<NamedResource>>,
+    categories: BTreeMap<ResourceCategory, Dictionary>,
+    /// Entries of an existing dictionary that name no resources, such as `/ProcSet`.
+    other: Dictionary,
 }
 
 impl ResourceBuilder {
-    /// The name of `resource`, assigned on first use.
+    /// The name of `resource`, assigned on first use. Names already taken are kept.
     pub fn name<T: Resource>(&mut self, resource: ObjectRef<T>) -> PdfName {
-        let object = resource.id();
-        let named = self.resources.entry(T::CATEGORY).or_default();
-        if let Some(known) = named.iter().find(|known| known.object == object) {
-            return known.name.clone();
+        let object = ObjectVariant::Reference(resource.id());
+        let named = self.categories.entry(T::CATEGORY).or_default();
+        if let Some((known, _)) = named.iter().find(|(_, known)| **known == object) {
+            return PdfName::from_bytes(known);
         }
-        let name = format!("{}{}", T::CATEGORY.name_prefix(), named.len());
-        let name = PdfName::from(name.into_bytes());
-        named.push(NamedResource {
-            name: name.clone(),
-            object,
-        });
+        let mut number = named.len();
+        let name = loop {
+            let name = format!("{}{number}", T::CATEGORY.name_prefix());
+            if named.get(name.as_bytes()).is_none() {
+                break PdfName::from_bytes(name);
+            }
+            number = number.saturating_add(1);
+        };
+        named.insert(name.clone(), object);
         name
+    }
+
+    /// Adds the resources of `ancestor`, a node above the page in the page tree, under the
+    /// names that are not taken.
+    pub(crate) fn inherit(&mut self, ancestor: Self) {
+        for (category, inherited) in ancestor.categories {
+            let named = self.categories.entry(category).or_default();
+            for (name, resource) in inherited {
+                if named.get(&name).is_none() {
+                    named.insert(name, resource);
+                }
+            }
+        }
+        for (key, value) in ancestor.other {
+            if self.other.get(&key).is_none() {
+                self.other.insert(key, value);
+            }
+        }
+    }
+}
+
+/// Reads a resource dictionary without decoding the resources. A category that is not a
+/// dictionary names none.
+impl FromPdfObject for ResourceBuilder {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let mut other: Dictionary = context.reborrow().decode()?;
+        let mut entries = context.entries()?;
+        let mut categories = BTreeMap::new();
+        for category in ResourceCategory::ALL {
+            other.take(category.key());
+            if let Some(named) = entries.lenient(category.key()) {
+                categories.insert(category, named);
+            }
+        }
+        Ok(Self { categories, other })
     }
 }
 
 impl ToPdfObject for ResourceBuilder {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let mut dictionary = DictionaryEncoder::new(objects);
-        for (category, named) in &self.resources {
-            let subdictionary = named
-                .iter()
-                .map(|resource| {
-                    let reference = ObjectVariant::Reference(resource.object);
-                    (resource.name.clone(), reference)
-                })
-                .collect();
-            dictionary.object(category.key(), ObjectVariant::Dictionary(subdictionary));
+        let mut dictionary = self.other.clone();
+        for (category, named) in &self.categories {
+            dictionary.insert(category.key(), ObjectVariant::Dictionary(named.clone()));
         }
-        Ok(dictionary.finish())
+        Ok(ObjectVariant::Dictionary(dictionary))
     }
 }
