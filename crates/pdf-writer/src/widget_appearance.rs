@@ -1,12 +1,14 @@
 //! Generated appearances of form fields.
 
+use num_traits::ToPrimitive;
 use pdf_annotation_core::{
     fields::{ComboValue, FieldKind, ListBoxField, TextField, TextMode},
+    pdf_data::WidgetAnnotation,
     style::{Alignment, ResolvedStyle},
 };
 use pdf_graphics::{
-    AlphaConstant, LineCap, LineJoin, LineStyle, PathFillType, pdf_path::PdfPath, point::Point,
-    polyline::Polyline, rect::Rect,
+    AlphaConstant, LineCap, LineJoin, LineStyle, PathFillType, QuarterTurn, pdf_path::PdfPath,
+    point::Point, polyline::Polyline, rect::Rect, transform::Transform,
 };
 use pdf_object_reader::pdf_name::PdfName;
 
@@ -37,6 +39,28 @@ const RADIO_DOT_INSET: f32 = 0.28;
 /// The background of selected list options, the light blue viewers commonly use.
 const SELECTION_COLOR: ColorSpec = ColorSpec::Rgb([0.6, 0.757, 0.855]);
 
+/// How a widget arranges its content, beyond what the annotation model says.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct WidgetLayout {
+    /// The rotation of the content in the widget.
+    rotation: QuarterTurn,
+    /// The number of equally wide cells that hold one character each, if the text is spaced
+    /// that way.
+    cells: Option<u32>,
+}
+
+impl From<&WidgetAnnotation> for WidgetLayout {
+    fn from(widget: &WidgetAnnotation) -> Self {
+        let is_comb = widget.is_comb() && widget.text_mode() == TextMode::SingleLine;
+        Self {
+            // The widget states its rotation counterclockwise.
+            rotation: QuarterTurn::from_degrees(widget.rotation().saturating_neg())
+                .unwrap_or_default(),
+            cells: widget.max_length.filter(|cells| is_comb && *cells > 0),
+        }
+    }
+}
+
 /// The appearance of a widget.
 pub(crate) struct WidgetAppearance<'a> {
     /// The field the widget displays, with its value.
@@ -47,6 +71,8 @@ pub(crate) struct WidgetAppearance<'a> {
     pub(crate) style: &'a ResolvedStyle,
     /// Where the widget is.
     pub(crate) bounds: Rect,
+    /// How its content is arranged.
+    pub(crate) layout: WidgetLayout,
     /// The font of its text.
     pub(crate) font: Option<ObjectRef<EmbeddedFont>>,
 }
@@ -63,14 +89,19 @@ impl WidgetAppearance<'_> {
         };
         let Some(state) = self.state else {
             let form = frame.draw(assets, |canvas| {
+                self.turn(canvas);
                 self.frame().draw(canvas)?;
                 self.frame()
                     .draw_inside(canvas, |canvas| self.draw_value(canvas))
             })?;
             return Ok(AppearanceStreams::Single(form));
         };
-        let off = frame.draw(assets, |canvas| self.draw_button(canvas))?;
+        let off = frame.draw(assets, |canvas| {
+            self.turn(canvas);
+            self.draw_button(canvas)
+        })?;
         let on = frame.draw(assets, |canvas| {
+            self.turn(canvas);
             self.draw_button(canvas)?;
             self.draw_mark(canvas);
             Ok(())
@@ -88,10 +119,37 @@ impl WidgetAppearance<'_> {
         })
     }
 
+    /// Maps the upright widget that is drawn onto the place of the rotated one.
+    fn turn(&self, canvas: &mut ContentCanvas<'_>) {
+        let Rect {
+            left,
+            top: bottom,
+            right,
+            bottom: top,
+        } = self.bounds;
+        let placement = match self.layout.rotation {
+            QuarterTurn::None => return,
+            QuarterTurn::Clockwise90 => Transform::from_row(0.0, -1.0, 1.0, 0.0, left, top),
+            QuarterTurn::Half => Transform::from_row(-1.0, 0.0, 0.0, -1.0, right, top),
+            QuarterTurn::Clockwise270 => Transform::from_row(0.0, 1.0, -1.0, 0.0, right, bottom),
+        };
+        canvas.transform(&placement);
+    }
+
+    /// The edges of the widget as it is drawn, before it is turned.
+    fn upright_bounds(&self) -> Rect {
+        let (width, height) = (self.bounds.width(), self.bounds.height());
+        match self.layout.rotation {
+            QuarterTurn::None => self.bounds,
+            QuarterTurn::Half => Rect::new(width, height),
+            QuarterTurn::Clockwise90 | QuarterTurn::Clockwise270 => Rect::new(height, width),
+        }
+    }
+
     /// The widget's background and border.
     fn frame(&self) -> AppearanceBox<'_> {
         AppearanceBox {
-            bounds: self.bounds,
+            bounds: self.upright_bounds(),
             style: self.style,
         }
     }
@@ -180,13 +238,51 @@ impl WidgetAppearance<'_> {
         let line = self.line(&field.value, self.style.alignment);
         match field.mode {
             TextMode::Password => Ok(()),
-            TextMode::SingleLine => line.draw(canvas),
+            TextMode::SingleLine => match self.layout.cells {
+                Some(cells) => self.draw_cells(&field.value, cells, canvas),
+                None => line.draw(canvas),
+            },
             TextMode::Multiline => AppearanceText {
                 placement: TextPlacement::Wrapped,
                 ..line
             }
             .draw(canvas),
         }
+    }
+
+    /// Draws each character of `text` in the middle of its cell, of which there are `cells`.
+    fn draw_cells(
+        &self,
+        text: &str,
+        cells: u32,
+        canvas: &mut ContentCanvas<'_>,
+    ) -> WriteResult<()> {
+        let inside = self.frame().inside();
+        let cells = f64::from(cells).to_f32().unwrap_or(1.0);
+        let width = inside.width() / cells;
+        let used = text.chars().count().to_f32().unwrap_or(cells);
+        let free = (cells - used).max(0.0);
+        let first = match self.style.alignment {
+            Alignment::Left => 0.0,
+            Alignment::Center => (free / 2.0).floor(),
+            Alignment::Right => free,
+        };
+        let mut left = inside.left + first * width;
+        for character in text.chars() {
+            let text = character.to_string();
+            let line = self.line(&text, Alignment::Center);
+            AppearanceText {
+                bounds: Rect {
+                    left,
+                    right: left + width,
+                    ..line.bounds
+                },
+                ..line
+            }
+            .draw(canvas)?;
+            left += width;
+        }
+        Ok(())
     }
 
     /// Draws the options that fit, from the first one, with the selected ones highlighted.

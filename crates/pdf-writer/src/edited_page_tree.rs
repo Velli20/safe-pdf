@@ -65,6 +65,8 @@ pub(crate) struct TreeNode {
 pub(crate) struct EditedPageTree {
     /// The intermediate nodes. Removed ones stay, unlinked.
     pub(crate) nodes: Vec<TreeNode>,
+    /// The pages in the order they had when the tree was read.
+    pub(crate) source_pages: Vec<ObjectId>,
 }
 
 impl EditedPageTree {

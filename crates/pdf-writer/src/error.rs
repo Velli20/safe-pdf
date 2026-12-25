@@ -2,7 +2,9 @@
 
 use std::{io, num::TryFromIntError};
 
-use pdf_annotation_core::{error::ValidationError, fields::FieldId, models::AnnotationId};
+use pdf_annotation_core::{
+    AnnotationLayerError, error::ValidationError, fields::FieldId, models::AnnotationId,
+};
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font_subset::FontSubsetError;
@@ -104,6 +106,15 @@ pub enum WriteError {
     /// The value of a field was read from a document and is of a kind that is not retained.
     #[error("the field's value cannot be written")]
     IncompleteFieldValue,
+    /// The annotations of the document being edited could not be read.
+    #[error(transparent)]
+    AnnotationLayer(#[from] AnnotationLayerError),
+    /// The annotations to apply were not read from the document being edited.
+    #[error("the annotations belong to another document")]
+    ForeignSnapshot,
+    /// Annotations were applied before. Applying them again would add the new ones twice.
+    #[error("annotations were already applied to this document")]
+    AnnotationsAlreadyApplied,
     /// Every object number is taken.
     #[error("the document has too many objects")]
     TooManyObjects,

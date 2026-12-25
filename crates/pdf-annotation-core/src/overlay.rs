@@ -3,7 +3,7 @@ use crate::{
     actions::ActionTrigger,
     appearance_paint::{PaintedAppearance, PresentationState},
     commands::{AnnotationCommand, Operation},
-    engine::DocumentView,
+    engine::{DocumentView, Snapshot, Unsaved},
     entry::AnnotationEntry,
     events::{Change, Event},
     import::{self, ImportedDocument},
@@ -117,6 +117,18 @@ impl AnnotationOverlay {
     /// Returns the current document revision, independent of mounted pages.
     pub fn revision(&self) -> Revision {
         self.document.engine.view().data().revision
+    }
+
+    /// Copies the current annotations and fields, for writing them into the document they
+    /// were imported from.
+    pub fn snapshot(&self) -> Snapshot<Unsaved> {
+        self.document.engine.snapshot()
+    }
+
+    /// Returns the position of the imported annotation `id` among its page's source
+    /// annotations; `None` for one created or deleted since.
+    pub fn source_position(&self, id: AnnotationId) -> Option<usize> {
+        self.document.order.get(&id.0).copied()
     }
 
     /// Projects a complete page from borrowed Core state through `viewport`, the

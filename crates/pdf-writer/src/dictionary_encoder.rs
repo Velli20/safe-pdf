@@ -79,6 +79,11 @@ impl<'a> DictionaryEncoder<'a> {
         }
     }
 
+    /// The entries.
+    pub(crate) fn into_dictionary(self) -> Dictionary {
+        self.dictionary
+    }
+
     /// The dictionary as an object.
     pub(crate) fn finish(self) -> ObjectVariant {
         ObjectVariant::Dictionary(self.dictionary)

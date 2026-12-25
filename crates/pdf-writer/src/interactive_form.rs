@@ -13,11 +13,10 @@ use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 
 use crate::{
     annotation_object::AnnotationObject,
-    button_states::ButtonStates,
     dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
     field_object::{DisplayingWidget, FieldObject, PlacedField},
-    field_tree::{FieldNodeContent, FieldTree},
+    field_tree::{FieldNode, FieldNodeContent, FieldTree},
     form_font::FormFont,
     object_ref::ObjectRef,
     object_store::ObjectStore,
@@ -31,9 +30,9 @@ pub struct InteractiveFormBuilder {
     /// The fields by identity. Each is written once its widgets are known.
     fields: BTreeMap<FieldId, FieldObject>,
     /// The names of the fields.
-    names: FieldTree,
+    pub(crate) names: FieldTree,
     /// The fonts the default appearances of widgets name.
-    fonts: BTreeSet<FormFont>,
+    pub(crate) fonts: BTreeSet<FormFont>,
     /// The signature, for which the form declares that it may only be appended to.
     signature: Option<ObjectRef<SignatureValue>>,
 }
@@ -54,7 +53,6 @@ impl InteractiveFormBuilder {
         definition: NewField,
         objects: &mut ObjectStore,
     ) -> WriteResult<FieldId> {
-        definition.validate().map_err(ValidationError::from)?;
         let id = self
             .fields
             .len()
@@ -62,15 +60,22 @@ impl InteractiveFormBuilder {
             .and_then(|count| count.checked_add(1))
             .map(FieldId)
             .ok_or(WriteError::TooManyObjects)?;
-        self.names.insert(&definition.name, id)?;
-        let object = FieldObject {
-            reference: objects.reserve()?,
-            states: ButtonStates::new(&definition.content),
-            field: Field { id, definition },
-            widgets: Vec::new(),
-        };
-        self.fields.insert(id, object);
+        self.insert(Field { id, definition }, objects)?;
         Ok(id)
+    }
+
+    /// Adds a field that has an identity already and that no widget displays yet.
+    ///
+    /// # Errors
+    /// Fails as [`Self::add`] does.
+    pub(crate) fn insert(&mut self, field: Field, objects: &mut ObjectStore) -> WriteResult<()> {
+        let Field { id, definition } = &field;
+        definition.validate().map_err(ValidationError::from)?;
+        let id = *id;
+        self.names.insert(&definition.name, id)?;
+        self.fields
+            .insert(id, FieldObject::new(field, objects.reserve()?));
+        Ok(())
     }
 
     /// The field with the identity `id`.
@@ -148,34 +153,46 @@ impl InteractiveFormBuilder {
     ) -> WriteResult<Vec<ObjectVariant>> {
         tree.nodes
             .iter()
-            .map(|node| {
-                let object = match &node.content {
-                    FieldNodeContent::Field(id) => {
-                        let object = self.field(*id)?;
-                        let reference = ObjectRef::from_id(object.reference.id());
-                        let field = PlacedField {
-                            object,
-                            name: &node.name,
-                            group,
-                        };
-                        objects.fill(reference, &field)?;
-                        reference.id()
-                    }
-                    FieldNodeContent::Group(tree) => {
-                        let reference = objects.reserve()?;
-                        let kids = self.write_fields(tree, Some(reference.id()), objects)?;
-                        let field_group = FieldGroup {
-                            name: &node.name,
-                            group,
-                            kids,
-                        };
-                        objects.fill(reference, &field_group)?;
-                        reference.id()
-                    }
-                };
-                Ok(ObjectVariant::Reference(object))
-            })
+            .map(|node| self.write_node(node, group, objects))
             .collect()
+    }
+
+    /// Writes the field or group `node`, which is in the group `group`, and returns a
+    /// reference to it.
+    ///
+    /// # Errors
+    /// Fails as [`Self::write`] does.
+    pub(crate) fn write_node(
+        &self,
+        node: &FieldNode,
+        group: Option<ObjectId>,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<ObjectVariant> {
+        let object = match &node.content {
+            FieldNodeContent::Field(id) => {
+                let object = self.field(*id)?;
+                let reference = ObjectRef::from_id(object.reference.id());
+                let field = PlacedField {
+                    object,
+                    name: &node.name,
+                    group,
+                };
+                objects.fill(reference, &field)?;
+                reference.id()
+            }
+            FieldNodeContent::Group(tree) => {
+                let reference = objects.reserve()?;
+                let kids = self.write_fields(tree, Some(reference.id()), objects)?;
+                let field_group = FieldGroup {
+                    name: &node.name,
+                    group,
+                    kids,
+                };
+                objects.fill(reference, &field_group)?;
+                reference.id()
+            }
+        };
+        Ok(ObjectVariant::Reference(object))
     }
 }
 
