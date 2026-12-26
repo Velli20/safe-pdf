@@ -4,7 +4,7 @@ use std::{mem, ops::Range};
 
 use crate::{
     error::{WriteError, WriteResult},
-    layout_block::{MeasuredBlock, MeasuredParagraph},
+    layout_block::{MeasuredBlock, MeasuredBlockKind, MeasuredParagraph},
     layout_flow::Figure,
     layout_line::Line,
     layout_line_breaking::TOLERANCE,
@@ -32,6 +32,8 @@ pub(crate) enum BlockPart<'a> {
     },
     /// An image.
     Figure(&'a Figure),
+    /// Nothing but the label of a list item.
+    LabelOnly,
 }
 
 /// A part of a block with its place on the page.
@@ -80,18 +82,24 @@ impl<'a> Paginator<'a> {
     ) -> WriteResult<Vec<Vec<PlacedPart<'a>>>> {
         for (index, block) in blocks.iter().enumerate() {
             self.block = index;
-            match block {
-                MeasuredBlock::Paragraph(paragraph) => {
+            match &block.kind {
+                MeasuredBlockKind::Paragraph(paragraph) => {
                     let following = blocks.get(index..).unwrap_or_default();
                     if paragraph.is_heading() && self.strands_heading(following) {
                         self.end_page();
                     }
                     self.place_paragraph(paragraph)?;
                 }
-                MeasuredBlock::Table(table) => self.place_table(table)?,
-                MeasuredBlock::Figure(figure) => self.place_figure(figure)?,
-                MeasuredBlock::Spacer(space) if self.fits(*space) => self.used += space,
-                MeasuredBlock::Spacer(_) | MeasuredBlock::PageBreak => self.end_page(),
+                MeasuredBlockKind::Table(table) => self.place_table(table)?,
+                MeasuredBlockKind::Figure(figure) => {
+                    let part = BlockPart::Figure(figure);
+                    self.place_whole(part, figure.size.height, "a figure is too high")?;
+                }
+                MeasuredBlockKind::LabelOnly(height) => {
+                    self.place_whole(BlockPart::LabelOnly, *height, "a list label is too high")?;
+                }
+                MeasuredBlockKind::Spacer(space) if self.fits(*space) => self.used += space,
+                MeasuredBlockKind::Spacer(_) | MeasuredBlockKind::PageBreak => self.end_page(),
             }
         }
         if !self.is_at_top() {
@@ -143,9 +151,9 @@ impl<'a> Paginator<'a> {
     fn strands_heading(&self, blocks: &[MeasuredBlock<'_>]) -> bool {
         let mut height = 0.0;
         for block in blocks {
-            let introduces = match block {
-                MeasuredBlock::Paragraph(paragraph) => paragraph.is_heading(),
-                MeasuredBlock::Spacer(_) => true,
+            let introduces = match &block.kind {
+                MeasuredBlockKind::Paragraph(paragraph) => paragraph.is_heading(),
+                MeasuredBlockKind::Spacer(_) => true,
                 _ => false,
             };
             if !introduces {
@@ -206,12 +214,18 @@ impl<'a> Paginator<'a> {
         if self.is_at_top() { fitting } else { 0 }
     }
 
-    /// Places `figure`.
-    fn place_figure(&mut self, figure: &'a Figure) -> WriteResult<()> {
-        while !self.fits(figure.size.height) {
-            self.make_space("a figure is too high")?;
+    /// Places `part`, which is `height` high and cannot be divided. `problem` describes it
+    /// being too high for a page.
+    fn place_whole(
+        &mut self,
+        part: BlockPart<'a>,
+        height: f32,
+        problem: &'static str,
+    ) -> WriteResult<()> {
+        while !self.fits(height) {
+            self.make_space(problem)?;
         }
-        self.place(BlockPart::Figure(figure), figure.size.height);
+        self.place(part, height);
         Ok(())
     }
 

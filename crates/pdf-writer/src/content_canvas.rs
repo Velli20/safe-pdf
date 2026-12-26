@@ -28,6 +28,25 @@ use crate::{
     text_operators::TextOperators,
 };
 
+/// Decoration that belongs to the page instead of the document's content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageArtifact {
+    /// A page header.
+    Header,
+    /// A page footer.
+    Footer,
+}
+
+impl PageArtifact {
+    /// The name PDF gives the kind of artifact.
+    fn pdf_name(self) -> &'static [u8] {
+        match self {
+            Self::Header => b"Header",
+            Self::Footer => b"Footer",
+        }
+    }
+}
+
 /// Draws into one content stream.
 ///
 /// Coordinates are PDF user space: the origin is at the bottom left and `y` points up.
@@ -250,6 +269,32 @@ impl<'a> ContentCanvas<'a> {
             PdfOperatorVariant::BeginMarkedContent {
                 tag: PdfName::from(b"Artifact"),
             },
+            PdfOperatorVariant::EndMarkedContent,
+            draw,
+        )
+    }
+
+    /// Runs `draw` with its output marked as the page header or footer.
+    ///
+    /// # Errors
+    /// Propagates the failure of `draw`.
+    pub(crate) fn page_artifact(
+        &mut self,
+        kind: PageArtifact,
+        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
+    ) -> WriteResult<()> {
+        let properties = Dictionary::from_entries([
+            (
+                b"Type".as_slice(),
+                ObjectVariant::name_from_bytes(b"Pagination"),
+            ),
+            (b"Subtype", ObjectVariant::name_from_bytes(kind.pdf_name())),
+        ]);
+        self.enclosed(
+            PdfOperatorVariant::BeginMarkedContentWithProps(BeginMarkedContentWithProps::new(
+                PdfName::from(b"Artifact"),
+                Some(MarkedContentProperties::Inline(properties)),
+            )),
             PdfOperatorVariant::EndMarkedContent,
             draw,
         )

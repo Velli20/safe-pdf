@@ -16,6 +16,8 @@ pub(crate) struct ContentArea {
     pub(crate) left: f32,
     /// The distance of the top from the bottom edge of the displayed page.
     pub(crate) top: f32,
+    /// The space around it.
+    pub(crate) margins: Margins,
     /// Maps the displayed page, with its bottom left corner at the origin, to the user space
     /// of the page.
     pub(crate) matrix: Transform,
@@ -65,6 +67,7 @@ impl ContentArea {
                 size,
                 left: margins.left,
                 top: displayed.height - margins.top,
+                margins: *margins,
                 matrix,
             });
         }

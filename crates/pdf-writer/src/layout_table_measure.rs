@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::{
     error::WriteResult,
-    layout_block::{BlockMeasurer, MeasuredBlock},
+    layout_block::{BlockMeasurer, MeasuredContent},
     layout_table::{Table, TableRow},
     layout_table_grid::TableGrid,
     path_paint::PathStroke,
@@ -23,8 +23,8 @@ pub(crate) struct MeasuredCell<'a> {
     pub(crate) left: f32,
     /// The distance of its right edge from the left edge of the table.
     pub(crate) right: f32,
-    /// The content, from top to bottom.
-    pub(crate) blocks: Vec<MeasuredBlock<'a>>,
+    /// What the cell holds.
+    pub(crate) content: MeasuredContent<'a>,
     /// The height the content needs, with the space around it.
     height: f32,
 }
@@ -169,16 +169,15 @@ impl BlockMeasurer<'_> {
                 let left = edge(cell.column);
                 let right = edge(cell.column.saturating_add(cell.span.columns));
                 let padding = table.cell_padding * 2.0;
-                let blocks = self.measure_all(cell.content, right - left - padding)?;
-                let height: f32 = blocks.iter().map(MeasuredBlock::height).sum();
+                let content = self.measure_all(cell.content, right - left - padding)?;
                 Ok(MeasuredCell {
                     row: cell.row,
                     column: cell.column,
                     span: cell.span,
                     left,
                     right,
-                    height: height + padding,
-                    blocks,
+                    height: content.height() + padding,
+                    content,
                 })
             })
             .collect::<WriteResult<Vec<_>>>()?;

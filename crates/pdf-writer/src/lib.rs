@@ -2,8 +2,8 @@
 //!
 //! Documents of paths, text, images, forms, patterns, gradients and layers can be created and
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
-//! Content is placed by hand, or a [`Flow`] of paragraphs, tables and images is laid out over
-//! as many pages as it needs.
+//! Content is placed by hand, or a [`Flow`] of paragraphs, lists, tables and images is laid out
+//! over as many pages as it needs, with links, page headers and footers.
 //! Existing documents can be drawn over, given other pages and metadata, have their
 //! annotations and form fields edited, and be saved as an update or a new file. Files can be
 //! encrypted, and signed by a [`Signer`] of the host.
@@ -29,14 +29,16 @@
 //!   it. They differ in the `FileRevision` they write.
 //! - Randomness and signing come from the host, through
 //!   [`EntropySource`](pdf_encryption::EntropySource) and [`Signer`].
-//! - [`Flow`] measures its blocks, then divides them between pages, and only then draws.
+//! - [`Flow`] measures its blocks, then divides them between pages, and only then draws. Links
+//!   and named places are added to each page once it is drawn.
 //!   [`LineBreaker`] can also be used on its own.
 //!
 //! # Limits of layout
 //!
 //! A table row is not divided between pages. Words are only hyphenated at soft hyphens. Text
-//! is drawn in the font it is given, also where that has no glyph. There are no blocks for
-//! lists, page headers and footers.
+//! is drawn in the font it is given, also where that has no glyph. The columns of tables and the
+//! labels of lists run from left to right, also for right-to-left text. Named places are on pages
+//! instead of in structure elements, which PDF/UA-2 does not allow.
 //!
 //! # Creating a document
 //!
@@ -44,8 +46,9 @@
 //! use pdf_encryption::EntropySource;
 //! use pdf_font::FontSource;
 //! use pdf_writer::{
-//!     Block, ColorSpec, DocumentBuilder, DocumentMetadata, Flow, Margins, PageSetup,
-//!     Paragraph, SaveOptions, StructureElement, StructureRole, TextStyle, WriteResult,
+//!     Block, ColorSpec, DocumentBuilder, DocumentMetadata, Flow, List, ListItem, ListNumbering,
+//!     Margins, PageBands, PageSetup, Paragraph, SaveOptions, StructureElement, StructureRole,
+//!     TextLink, TextRun, TextStyle, WriteResult,
 //! };
 //! use pdf_graphics::{Size, point::Point};
 //!
@@ -70,8 +73,28 @@
 //!     // Laid out over as many pages as needed.
 //!     let body = TextStyle { font, size: 11.0, color: ColorSpec::Gray(0.0) };
 //!     let mut flow = Flow::default();
-//!     flow.push(Block::Paragraph(Paragraph::new("Findings.", body)));
-//!     flow.draw(&mut document, &PageSetup::new(Size::A4), &Margins::uniform(72.0))?;
+//!     let mut findings = Paragraph::new("Findings are ", body.clone());
+//!     findings.runs.push(TextRun {
+//!         link: Some(TextLink::to_uri("https://example.com")),
+//!         ..TextRun::new("online", body.clone())
+//!     });
+//!     flow.push(Block::Paragraph(findings));
+//!     flow.push(Block::List(List {
+//!         numbering: ListNumbering::Decimal,
+//!         start: 1,
+//!         label_style: body.clone(),
+//!         indent: 18.0,
+//!         items: vec![ListItem::new(vec![Block::Paragraph(Paragraph::new("One.", body.clone()))])],
+//!     }));
+//!     let setup = PageSetup::new(Size::A4);
+//!     flow.draw_with_bands(&mut document, &setup, &Margins::uniform(72.0), |page| {
+//!         let text = format!("Page {} of {}", page.number, page.count);
+//!         PageBands {
+//!             footer: vec![Block::Paragraph(Paragraph::new(text, body.clone()))],
+//!             distance: 36.0,
+//!             ..PageBands::default()
+//!         }
+//!     })?;
 //!
 //!     let mut file = Vec::new();
 //!     document.save(&SaveOptions::default(), entropy, &mut file)?;
@@ -173,14 +196,19 @@ mod layout_drawing;
 mod layout_flow;
 mod layout_line;
 mod layout_line_breaking;
+mod layout_link;
+mod layout_list;
+mod layout_page_bands;
 mod layout_pagination;
 mod layout_paragraph;
 mod layout_paragraph_text;
 mod layout_style;
 mod layout_table;
 mod layout_table_columns;
+mod layout_table_drawing;
 mod layout_table_grid;
 mod layout_table_measure;
+mod layout_text_drawing;
 mod linear_function;
 mod marked_page;
 mod metadata;
@@ -253,6 +281,9 @@ pub use shaped_text::{ShapedGlyph, ShapedText};
 pub use layout_flow::{Block, Figure, Flow, Margins};
 pub use layout_line::{Line, LineRun};
 pub use layout_line_breaking::LineBreaker;
+pub use layout_link::TextLink;
+pub use layout_list::{List, ListItem};
+pub use layout_page_bands::{PageBands, PageNumber};
 pub use layout_paragraph::{Paragraph, TextRun};
 pub use layout_style::{ParagraphStyle, TextAlignment, TextStyle};
 pub use layout_table::{ColumnWidth, Table, TableCell, TableRow};
