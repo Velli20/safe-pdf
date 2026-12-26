@@ -80,6 +80,7 @@ impl<'a> EditedStructure<'a> {
             }
             None => StructureWriter::new(self.added, ADDED_TYPES)
                 .write(self.objects)?
+                .root
                 .id(),
         };
         catalog

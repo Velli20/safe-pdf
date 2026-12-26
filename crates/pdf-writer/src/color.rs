@@ -11,6 +11,7 @@ use pdf_object_reader::{
 
 use crate::{
     error::{WriteError, WriteResult},
+    icc_header::{IccColorSpace, IccHeader},
     linear_function::LinearFunction,
     object_ref::ObjectRef,
     object_store::ObjectStore,
@@ -130,13 +131,13 @@ impl IccProfile {
     /// The least and greatest value of each component of the profile's colors, from the color
     /// space signature in its header.
     fn component_ranges(&self) -> WriteResult<&'static [[i64; 2]]> {
-        match self.data.get(16..20) {
-            Some(b"GRAY") => Ok(&[[0, 1]]),
-            Some(b"RGB ") => Ok(&[[0, 1]; 3]),
-            Some(b"CMYK") => Ok(&[[0, 1]; 4]),
-            Some(b"Lab ") => Ok(&[[0, 100], [-128, 127], [-128, 127]]),
-            _ => Err(WriteError::MalformedProfile),
-        }
+        let header = IccHeader::read(&self.data).ok_or(WriteError::MalformedProfile)?;
+        Ok(match header.color_space {
+            IccColorSpace::Gray => &[[0, 1]],
+            IccColorSpace::Rgb => &[[0, 1]; 3],
+            IccColorSpace::Cmyk => &[[0, 1]; 4],
+            IccColorSpace::Lab => &[[0, 100], [-128, 127], [-128, 127]],
+        })
     }
 }
 

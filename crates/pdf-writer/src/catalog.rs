@@ -33,6 +33,8 @@ pub struct Catalog {
     pub outline: Option<ObjectRef<Outline>>,
     /// The logical structure; its presence marks the document as tagged.
     pub structure: Option<ObjectRef<StructureTree>>,
+    /// Whether viewers show the title instead of the file name.
+    pub shows_title: bool,
     /// The form.
     pub form: Option<ObjectRef<InteractiveFormBuilder>>,
     /// The destinations links can name.
@@ -61,6 +63,11 @@ impl ToPdfObject for Catalog {
         dictionary.entry(b"Pages", &self.pages)?;
         dictionary.optional(b"Metadata", self.metadata.as_ref())?;
         dictionary.optional(b"Lang", self.language.as_deref().map(TextString).as_ref())?;
+        if self.shows_title {
+            let preferences =
+                Dictionary::from_entries([(b"DisplayDocTitle", ObjectVariant::Boolean(true))]);
+            dictionary.object(b"ViewerPreferences", ObjectVariant::Dictionary(preferences));
+        }
         dictionary.optional(b"Outlines", self.outline.as_ref())?;
         dictionary.optional(b"AcroForm", self.form.as_ref())?;
         if let Some(structure) = &self.structure {

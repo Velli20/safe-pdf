@@ -1,13 +1,17 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is incomplete.** The types and their relations are in place, but the
-//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 7 of the
-//! [order of implementation](#order-of-implementation) are done, except tagging and signing:
+//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 8 of the
+//! [order of implementation](#order-of-implementation) are done, except signing:
 //! documents of paths, text, images, forms, patterns, gradients and layers can be created and
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
 //! Existing documents can be drawn over, given other pages and metadata, have their
 //! annotations and form fields edited, and be saved as an update or a new file. Files can be
 //! encrypted.
+//!
+//! Content can be tagged with its logical structure, in new and existing documents. New ones
+//! can be saved as PDF/A and PDF/UA, which fails with a list of [`ConformanceIssue`]s when they
+//! break the standard. PDF/UA needs everything drawn to be tagged or marked as an artifact.
 //!
 //! # Structure
 //!
@@ -33,7 +37,7 @@
 //! use pdf_encryption::EntropySource;
 //! use pdf_font::FontSource;
 //! use pdf_writer::{
-//!     Block, ColorSpec, Conformance, DocumentBuilder, DocumentMetadata, Flow, Margins, PageSetup,
+//!     Block, ColorSpec, DocumentBuilder, DocumentMetadata, Flow, Margins, PageSetup,
 //!     Paragraph, SaveOptions, StructureElement, StructureRole, TextStyle, WriteResult,
 //! };
 //! use pdf_graphics::{Size, point::Point};
@@ -62,12 +66,8 @@
 //!     flow.push(Block::Paragraph(Paragraph::new("Findings.", body)));
 //!     flow.draw(&mut document, &PageSetup::new(Size::A4), &Margins::uniform(72.0))?;
 //!
-//!     let options = SaveOptions {
-//!         conformance: vec![Conformance::PdfUa2],
-//!         ..SaveOptions::default()
-//!     };
 //!     let mut file = Vec::new();
-//!     document.save(&options, entropy, &mut file)?;
+//!     document.save(&SaveOptions::default(), entropy, &mut file)?;
 //!     Ok(file)
 //! }
 //! ```
@@ -103,13 +103,13 @@
 //! 1. `object_store` and `object_serializer` (done)
 //! 2. `file_writer` with cross-references and object streams (done, except signing)
 //! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
-//!    resources they draw (done, except tagging)
+//!    resources they draw (done)
 //! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
 //! 5. `document_editor` with incremental updates and rewriting (done)
 //! 6. annotations and forms, with bookmarks, named destinations and attachments in new
 //!    documents (done)
 //! 7. encryption by `pdf-encryption` (done)
-//! 8. `structure_tree` and `conformance`
+//! 8. `structure_tree` and `conformance` (done)
 //! 9. `signature`
 //! 10. `layout_*`
 #![deny(missing_docs)]
@@ -131,6 +131,12 @@ mod button_states;
 mod catalog;
 mod color;
 mod conformance;
+mod conformance_check;
+mod conformance_color;
+mod conformance_content;
+mod conformance_fonts;
+mod conformance_objects;
+mod conformance_structure;
 mod content_builder;
 mod content_canvas;
 mod cross_reference_writer;
@@ -165,6 +171,7 @@ mod form_font;
 mod form_xobject;
 mod glyph_usage;
 mod graphics_state;
+mod icc_header;
 mod image;
 mod information_dictionary;
 mod interactive_form;

@@ -55,7 +55,7 @@ pub enum WriteError {
         /// The expected format.
         format: &'static str,
     },
-    /// An ICC profile has no header, or is for a kind of color PDF cannot use it for.
+    /// An ICC profile has no header, or is for a kind of color or device PDF cannot use it for.
     #[error("malformed or unsupported ICC profile")]
     MalformedProfile,
     /// A gradient cannot be written as a shading.
@@ -78,6 +78,9 @@ pub enum WriteError {
     /// The document breaks a standard it was to be saved as; nothing was written.
     #[error("the document breaks {} conformance requirements", .0.len())]
     Conformance(Vec<ConformanceIssue>),
+    /// An existing document was to be saved as a standard, which its original content may break.
+    #[error("conformance of an existing document cannot be verified")]
+    UnverifiableConformance,
     /// An action or destination lacks what a viewer needs to follow it, which happens when it
     /// was read from a document and is of a kind that is not retained in full.
     #[error("{0} cannot be written")]

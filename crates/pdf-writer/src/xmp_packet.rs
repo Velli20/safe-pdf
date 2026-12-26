@@ -45,6 +45,12 @@ impl XmpPacket {
         for standard in conformance {
             writer.standard(*standard);
         }
+        // Later parts of PDF/A no longer ask for it.
+        if conformance.iter().any(|standard| standard.is_pdf_a2())
+            && conformance.iter().any(|standard| standard.is_accessible())
+        {
+            writer.xml.push_str(ACCESSIBILITY_SCHEMA);
+        }
         writer.xml.push_str(PACKET_END);
         Self {
             xml: writer.xml.into_bytes(),
@@ -68,6 +74,27 @@ const PACKET_START: &str = concat!(
 
 /// Everything after the properties.
 const PACKET_END: &str = "</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>";
+
+/// The description of the properties that declare PDF/UA, which PDF/A-2 asks for because it does
+/// not know them.
+const ACCESSIBILITY_SCHEMA: &str = concat!(
+    "<pdfaExtension:schemas",
+    " xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"",
+    " xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"",
+    " xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n",
+    "<rdf:Bag><rdf:li rdf:parseType=\"Resource\">\n",
+    "<pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema>\n",
+    "<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>\n",
+    "<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>\n",
+    "<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\">\n",
+    "<pdfaProperty:name>part</pdfaProperty:name>\n",
+    "<pdfaProperty:valueType>Integer</pdfaProperty:valueType>\n",
+    "<pdfaProperty:category>internal</pdfaProperty:category>\n",
+    "<pdfaProperty:description>Part of PDF/UA the document conforms to",
+    "</pdfaProperty:description>\n",
+    "</rdf:li></rdf:Seq></pdfaSchema:property>\n",
+    "</rdf:li></rdf:Bag></pdfaExtension:schemas>\n",
+);
 
 /// Writes XMP properties.
 struct XmpWriter {

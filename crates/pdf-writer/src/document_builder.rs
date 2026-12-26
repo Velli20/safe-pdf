@@ -22,7 +22,7 @@ use crate::{
     annotation_object::AnnotationObject,
     attachment::Attachment,
     catalog::Catalog,
-    conformance::ConformanceSubject,
+    conformance_check::ConformanceSubject,
     content_canvas::ContentCanvas,
     destination::NamedDestination,
     document_assets::DocumentAssets,
@@ -83,6 +83,14 @@ struct BuiltPage {
     reference: ObjectRef<Page>,
     /// The page.
     page: Page,
+}
+
+/// A document whose objects are complete.
+struct FinishedDocument {
+    /// What the trailer refers to.
+    roots: DocumentRoots,
+    /// The objects of the structure elements, indexed by the identity of each.
+    structure_elements: Vec<ObjectId>,
 }
 
 impl DocumentBuilder {
@@ -299,11 +307,9 @@ impl DocumentBuilder {
         )
     }
 
-    /// Checks the requested standards, then writes the pages, fonts, structure and document
-    /// level objects into the object store.
+    /// Writes the pages, fonts, structure and document level objects into the object store,
+    /// then checks them against the requested standards.
     fn finish(&mut self, options: &SaveOptions) -> WriteResult<DocumentRoots> {
-        self.check_conformance(options)?;
-
         let pages = self.reserve_page_tree()?;
         let objects = &mut self.assets.objects;
         for (reference, annotation) in &self.annotations {
@@ -321,7 +327,7 @@ impl DocumentBuilder {
             pages: self.pages.iter().map(|built| built.reference).collect(),
         };
         objects.fill(pages, &page_tree)?;
-        mem::take(&mut self.assets.fonts).finish(objects)?;
+        self.assets.fonts.finish(objects)?;
 
         let described =
             self.metadata != DocumentMetadata::default() || !options.conformance.is_empty();
@@ -337,33 +343,43 @@ impl DocumentBuilder {
         let form = (!self.form.is_empty())
             .then(|| self.form.write(objects))
             .transpose()?;
+        self.layers.omits_print_states = !options.conformance.is_empty();
         let catalog = objects.add(&Catalog {
             pages,
             metadata,
             language: self.metadata.language.clone(),
             outline,
-            structure,
+            structure: structure.as_ref().map(|structure| structure.root),
+            shows_title: options.conformance.iter().any(|it| it.is_accessible()),
             form,
             destinations: mem::take(&mut self.destinations),
             attachments: mem::take(&mut self.attachments),
             layers: mem::take(&mut self.layers),
             output_intents: mem::take(&mut self.output_intents),
         })?;
-        Ok(DocumentRoots {
+        let roots = DocumentRoots {
             catalog,
             information: None,
-        })
+        };
+        let finished = FinishedDocument {
+            roots,
+            structure_elements: structure.map_or(Vec::new(), |structure| structure.elements),
+        };
+        self.check_conformance(&finished, options)?;
+        Ok(roots)
     }
 
-    /// Fails when the document breaks a standard `options` ask for.
-    fn check_conformance(&self, options: &SaveOptions) -> WriteResult<()> {
-        if options.conformance.is_empty() {
-            return Ok(());
-        }
+    /// Fails when the finished document breaks a standard `options` ask for.
+    fn check_conformance(
+        &self,
+        finished: &FinishedDocument,
+        options: &SaveOptions,
+    ) -> WriteResult<()> {
         let subject = ConformanceSubject {
             assets: &self.assets,
             metadata: &self.metadata,
-            output_intents: &self.output_intents,
+            catalog: finished.roots.catalog,
+            elements: &finished.structure_elements,
             options,
         };
         let issues = subject.issues();

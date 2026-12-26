@@ -1,12 +1,12 @@
 //! The indirect objects of a document being written.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, convert::Infallible};
 
 use bytes::Bytes;
 use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    stream::StreamObject,
+    ObjectSource, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_object::PdfObject, stream::StreamObject,
 };
 
 use crate::{
@@ -142,6 +142,13 @@ impl ObjectStore {
         object.as_ref()
     }
 
+    /// The objects that have a value, in object-number order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
+        self.objects
+            .iter()
+            .filter_map(|(id, object)| Some((*id, object.as_ref()?)))
+    }
+
     /// The object numbers in use, by this store or the document being edited.
     pub(crate) fn numbers(&self) -> ObjectNumbers {
         self.numbers
@@ -156,5 +163,14 @@ impl ObjectStore {
             .into_iter()
             .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))
             .collect()
+    }
+}
+
+/// Reads the objects of a new document back.
+impl ObjectSource for ObjectStore {
+    type Error = Infallible;
+
+    fn read_object(&self, id: ObjectId) -> Result<Option<PdfObject>, Self::Error> {
+        Ok(self.get(id.number).cloned().map(PdfObject::new))
     }
 }

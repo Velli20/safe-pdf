@@ -63,6 +63,14 @@ pub(crate) struct WrittenStructure {
     pub(crate) top_level: Vec<ObjectVariant>,
 }
 
+/// The logical structure of a new document.
+pub(crate) struct WrittenTree {
+    /// The root.
+    pub(crate) root: ObjectRef<StructureTree>,
+    /// The objects of the elements, indexed by the identity of each.
+    pub(crate) elements: Vec<ObjectId>,
+}
+
 /// Writes structure elements.
 pub(crate) struct StructureWriter<'a> {
     /// The elements.
@@ -92,10 +100,7 @@ impl<'a> StructureWriter<'a> {
     ///
     /// # Errors
     /// Fails when an element is invalid, or refers to something that was not written.
-    pub(crate) fn write(
-        mut self,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<ObjectRef<StructureTree>> {
+    pub(crate) fn write(mut self, objects: &mut ObjectStore) -> WriteResult<WrittenTree> {
         let root = objects.allocate()?;
         let namespace = match self.version {
             PdfVersion::V1_7 => None,
@@ -153,7 +158,10 @@ impl<'a> StructureWriter<'a> {
         }
         let dictionary = dictionary.finish();
         objects.replace(root, dictionary);
-        Ok(ObjectRef::from_id(root))
+        Ok(WrittenTree {
+            root: ObjectRef::from_id(root),
+            elements,
+        })
     }
 
     /// Writes the elements, with the top-level ones below the object `parent`. Those of a

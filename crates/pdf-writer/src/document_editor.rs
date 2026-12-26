@@ -1,6 +1,6 @@
 //! Changes to existing documents.
 
-use std::{io, mem};
+use std::io;
 
 use pdf_annotation_core::engine::Snapshot;
 use pdf_document::document::PdfDocument;
@@ -220,7 +220,8 @@ impl DocumentEditor {
     /// one in `options`.
     ///
     /// # Errors
-    /// Fails as [`DocumentBuilder::save`](crate::DocumentBuilder::save) does.
+    /// Fails as [`DocumentBuilder::save`](crate::DocumentBuilder::save) does, and when `options`
+    /// name a standard: what the document had before cannot be checked against it.
     pub fn save_rewritten(
         mut self,
         options: &SaveOptions,
@@ -228,7 +229,7 @@ impl DocumentEditor {
         output: impl io::Write,
     ) -> WriteResult<()> {
         if !options.conformance.is_empty() {
-            todo!("check each requested standard");
+            return Err(WriteError::UnverifiableConformance);
         }
         let objects = &mut self.assets.objects;
         let mut catalog = EditedCatalog::read(&self.document, objects)?;
@@ -266,7 +267,7 @@ impl DocumentEditor {
         if let Some(tree) = &self.page_tree {
             tree.write(objects)?;
         }
-        mem::take(&mut self.assets.fonts).finish(objects)?;
+        self.assets.fonts.finish(objects)?;
         if !self.assets.structure.is_empty() {
             EditedStructure::new(&self.document, &self.assets.structure, objects).write()?;
         }
