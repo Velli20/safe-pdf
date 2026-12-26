@@ -153,10 +153,6 @@ pub enum WriteError {
     /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
-    /// Objects cannot be encrypted yet, which an update to an encrypted file requires. The
-    /// document can still be rewritten.
-    #[error("encrypted documents cannot be updated incrementally yet")]
-    EncryptedUpdate,
 }
 
 /// Only for lengths, counts and offsets in the file. Other conversions, such as those of numbers

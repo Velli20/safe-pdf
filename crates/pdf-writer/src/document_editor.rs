@@ -180,11 +180,12 @@ impl DocumentEditor {
     }
 
     /// Writes the original file followed by the changes, which keeps existing signatures
-    /// valid. Removed content stays recoverable from the file.
+    /// valid. Removed content stays recoverable from the file. An encrypted file stays
+    /// encrypted, with the same passwords and permissions.
     ///
     /// # Errors
-    /// Fails when the original file is encrypted or its cross-reference data was damaged, an
-    /// object cannot be written, or `output` fails.
+    /// Fails when the cross-reference data of the original file was damaged, an object cannot
+    /// be written, or `output` fails.
     pub fn save_incremental(
         mut self,
         entropy: &mut dyn EntropySource,

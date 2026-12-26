@@ -7,14 +7,9 @@ use pdf_encryption::EntropySource;
 use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
-    catalog::Catalog,
-    error::{WriteError, WriteResult},
-    file_body::FileBody,
-    information_dictionary::InformationDictionary,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    revision_trailer::RevisionTrailer,
-    save_options::SaveOptions,
+    catalog::Catalog, error::WriteResult, file_body::FileBody,
+    information_dictionary::InformationDictionary, object_ref::ObjectRef,
+    object_store::ObjectStore, revision_trailer::RevisionTrailer, save_options::SaveOptions,
     signature::SignatureRequest,
 };
 
@@ -26,7 +21,7 @@ pub enum FileRevision<'a> {
     /// The source file unchanged, followed by the new and changed objects.
     ///
     /// Signatures over earlier revisions stay valid. The update uses the source file's kind of
-    /// cross-reference section. Encrypted files cannot be updated yet.
+    /// cross-reference section, and its encryption.
     Update(&'a DocumentOrigin),
 }
 
@@ -110,7 +105,7 @@ impl<'a> FileWriter<'a> {
         trailer.refresh_identifier(self.entropy)?;
         trailer.refer_to(roots);
         let mut body = FileBody::complete(options, objects.numbers(), self.entropy)?;
-        body.write_objects(objects.into_objects()?)?;
+        body.write_objects(objects.into_objects()?, roots.catalog.id())?;
         if let Some(settings) = &options.encryption
             && let Some(dictionary) = body.write_encryption(settings)?
         {
@@ -131,14 +126,11 @@ impl<'a> FileWriter<'a> {
         if objects.is_empty() {
             return Ok(Vec::new());
         }
-        if origin.decryptor().is_some() {
-            return Err(WriteError::EncryptedUpdate);
-        }
         let mut trailer = RevisionTrailer::following(origin.trailer())?;
         trailer.refresh_identifier(self.entropy)?;
         trailer.refer_to(roots);
         let mut body = FileBody::update(origin, numbers, self.entropy);
-        body.write_objects(objects)?;
+        body.write_objects(objects, roots.catalog.id())?;
         body.finish(trailer)
     }
 }

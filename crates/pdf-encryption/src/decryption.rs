@@ -26,9 +26,9 @@
 use thiserror::Error;
 
 use crate::{
-    cipher::{aes_128_cbc_decrypt, aes_256_cbc_decrypt, rc4_crypt},
+    document_key::{DocumentKey, is_signature_dictionary},
     encryption::{CryptFilterMethod, EncryptDictionary, EncryptionVersion},
-    md5_key_derivation::{Md5KeyDerivation, compute_object_key},
+    md5_key_derivation::Md5KeyDerivation,
     sha2_key_derivation::Sha2KeyDerivation,
 };
 use pdf_object_reader::{
@@ -75,17 +75,8 @@ impl From<DecryptionError> for ObjectReadError {
 /// individual objects within the PDF document.
 #[derive(Debug, Clone)]
 pub struct DocumentDecryptor {
-    /// The file encryption key derived from the password.
-    pub(crate) file_key: Vec<u8>,
-    /// The key length in bytes (used for validation, may be useful for future extensions).
-    #[allow(dead_code)]
-    key_length_bytes: usize,
-    /// Whether metadata streams should be encrypted.
-    pub(crate) encrypt_metadata: bool,
-    /// Default crypt filter used for streams.
-    pub(crate) stream_method: CryptFilterMethod,
-    /// Default crypt filter used for strings.
-    pub(crate) string_method: CryptFilterMethod,
+    /// The document's key and crypt filters.
+    pub(crate) key: DocumentKey,
 }
 
 impl DocumentDecryptor {
@@ -132,50 +123,24 @@ impl DocumentDecryptor {
         Ok(Self::from_file_key(
             encrypt,
             key_derivation.object_key_base(file_key),
-            key_derivation.key_length_bytes,
         ))
     }
 
     /// Creates a V=5 decryptor by retrieving the AES-256 file key.
     fn new_v5(encrypt: &EncryptDictionary, password: &[u8]) -> Result<Self, DecryptionError> {
         let file_key = Sha2KeyDerivation::new(encrypt)?.authenticate(password)?;
-        Ok(Self::from_file_key(
-            encrypt,
-            file_key,
-            Sha2KeyDerivation::FILE_KEY_BYTES,
-        ))
+        Ok(Self::from_file_key(encrypt, file_key))
     }
 
     /// Builds a decryptor from an authenticated file key and the dictionary's crypt filters.
-    fn from_file_key(
-        encrypt: &EncryptDictionary,
-        file_key: Vec<u8>,
-        key_length_bytes: usize,
-    ) -> Self {
+    fn from_file_key(encrypt: &EncryptDictionary, file_key: Vec<u8>) -> Self {
         Self {
-            file_key,
-            key_length_bytes,
-            encrypt_metadata: encrypt.encrypt_metadata,
-            stream_method: encrypt.stream_method,
-            string_method: encrypt.string_method,
-        }
-    }
-
-    /// Returns whether PDF encryption rules exempt this stream from decryption.
-    fn skips_stream(&self, dictionary: &Dictionary) -> bool {
-        // `/Type` is a PDF Name. Names are never encrypted, so they can be compared before
-        // decryption; a string of another kind is still ciphertext here and must not match.
-        match dictionary.get(b"Type") {
-            Some(ObjectVariant::String(name))
-                if name.kind() == pdf_object_reader::string_kind::StringKind::Name =>
-            {
-                match name.as_bytes() {
-                    b"XRef" => true,
-                    b"Metadata" => !self.encrypt_metadata,
-                    _ => false,
-                }
-            }
-            _ => false,
+            key: DocumentKey {
+                file_key,
+                encrypt_metadata: encrypt.encrypt_metadata,
+                stream_method: encrypt.stream_method,
+                string_method: encrypt.string_method,
+            },
         }
     }
 
@@ -197,7 +162,7 @@ impl DocumentDecryptor {
         encrypted_data: &[u8],
     ) -> Result<Vec<u8>, DecryptionError> {
         self.decrypt_data(
-            self.stream_method,
+            self.key.stream_method,
             object_number,
             generation_number,
             encrypted_data,
@@ -212,7 +177,7 @@ impl DocumentDecryptor {
         &self,
         stream: StreamObject,
     ) -> Result<StreamObject, DecryptionError> {
-        if self.skips_stream(&stream.dictionary) {
+        if self.key.exempts_stream(&stream.dictionary) {
             return Ok(stream);
         }
 
@@ -248,7 +213,7 @@ impl DocumentDecryptor {
         encrypted_string: &[u8],
     ) -> Result<Vec<u8>, DecryptionError> {
         self.decrypt_data(
-            self.string_method,
+            self.key.string_method,
             object_number,
             generation_number,
             encrypted_string,
@@ -263,18 +228,9 @@ impl DocumentDecryptor {
         generation_number: u16,
         encrypted_data: &[u8],
     ) -> Result<Vec<u8>, DecryptionError> {
-        match method {
-            CryptFilterMethod::Identity => Ok(encrypted_data.to_vec()),
-            CryptFilterMethod::Aes256 => aes_256_cbc_decrypt(&self.file_key, encrypted_data),
-            CryptFilterMethod::Rc4 => rc4_crypt(
-                &compute_object_key(&self.file_key, object_number, generation_number, method)?,
-                encrypted_data,
-            ),
-            CryptFilterMethod::Aes128 => aes_128_cbc_decrypt(
-                &compute_object_key(&self.file_key, object_number, generation_number, method)?,
-                encrypted_data,
-            ),
-        }
+        self.key
+            .object_cipher(method, ObjectId::new(object_number, generation_number))?
+            .decrypt(encrypted_data)
     }
 
     /// Decrypts every encrypted string and stream contained in an indirect PDF object.
@@ -359,21 +315,6 @@ impl DocumentDecryptor {
     }
 }
 
-/// Returns whether a dictionary represents a signature whose `/Contents` is not encrypted.
-fn is_signature_dictionary(dictionary: &Dictionary) -> bool {
-    const SIGNATURE_KEYS: [&[u8]; 2] = [b"Type", b"FT"];
-    // `/Type` and `/FT` are PDF Names. Names are never encrypted, so they can be compared
-    // before decryption; a string of another kind is still ciphertext here and must not match.
-    SIGNATURE_KEYS.into_iter().any(|key| {
-        matches!(
-            dictionary.get(key),
-            Some(ObjectVariant::String(value))
-                if value.kind() == pdf_object_reader::string_kind::StringKind::Name
-                    && value.as_bytes() == b"Sig"
-        )
-    })
-}
-
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -384,15 +325,17 @@ fn is_signature_dictionary(dictionary: &Dictionary) -> bool {
 )]
 mod tests {
     use super::*;
+    use crate::md5_key_derivation::compute_object_key;
     use std::collections::BTreeMap;
 
     fn make_decryptor(encrypt_metadata: bool) -> DocumentDecryptor {
         DocumentDecryptor {
-            file_key: vec![0; 16],
-            key_length_bytes: 16,
-            encrypt_metadata,
-            stream_method: CryptFilterMethod::Aes128,
-            string_method: CryptFilterMethod::Aes128,
+            key: DocumentKey {
+                file_key: vec![0; 16],
+                encrypt_metadata,
+                stream_method: CryptFilterMethod::Aes128,
+                string_method: CryptFilterMethod::Aes128,
+            },
         }
     }
 
@@ -422,7 +365,7 @@ mod tests {
         type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 
         let object_key = compute_object_key(
-            &decryptor.file_key,
+            &decryptor.key.file_key,
             object_number,
             generation_number,
             CryptFilterMethod::Aes128,

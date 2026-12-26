@@ -1,12 +1,12 @@
 //! Block and stream ciphers used by PDF encryption.
 //!
-//! RC4 decrypts V=1, V=2 and V=4 `/V2` data and drives password checks for the
-//! MD5-based security handler. AES-128 and AES-256 decrypt `/AESV2` and `/AESV3`
-//! data, and the unpadded AES variants unwrap V=5 file keys and hash revision 6
+//! RC4 handles V=1, V=2 and V=4 `/V2` data and drives password checks for the
+//! MD5-based security handler. AES-128 and AES-256 handle `/AESV2` and `/AESV3`
+//! data, and the unpadded AES variants wrap V=5 file keys and hash revision 6
 //! passwords.
 
 use aes::cipher::{
-    BlockDecrypt, BlockDecryptMut, BlockEncryptMut, KeyInit, KeyIvInit,
+    BlockDecrypt, BlockDecryptMut, BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit,
     block_padding::{NoPadding, Pkcs7},
     generic_array::GenericArray,
 };
@@ -140,21 +140,79 @@ pub(crate) fn aes_256_cbc_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, De
     Ok(decrypted.to_vec())
 }
 
+/// AES-128 CBC encryption of a PDF string or stream: the inverse of [`aes_128_cbc_decrypt`].
+pub(crate) fn aes_128_cbc_encrypt(
+    key: &[u8],
+    iv: &[u8; 16],
+    data: &[u8],
+) -> Result<Vec<u8>, DecryptionError> {
+    cbc_encrypt::<cbc::Encryptor<aes::Aes128>>(key, iv, data)
+}
+
+/// AES-256 CBC encryption of a PDF string or stream: the inverse of [`aes_256_cbc_decrypt`].
+pub(crate) fn aes_256_cbc_encrypt(
+    key: &[u8],
+    iv: &[u8; 16],
+    data: &[u8],
+) -> Result<Vec<u8>, DecryptionError> {
+    cbc_encrypt::<cbc::Encryptor<aes::Aes256>>(key, iv, data)
+}
+
+/// Encrypts `data` with PKCS#7 padding and puts the IV in front of it.
+fn cbc_encrypt<Encryptor: BlockEncryptMut + KeyIvInit>(
+    key: &[u8],
+    iv: &[u8; 16],
+    data: &[u8],
+) -> Result<Vec<u8>, DecryptionError> {
+    let encryptor = Encryptor::new_from_slices(key, iv)
+        .map_err(|_| DecryptionError::InvalidData("invalid AES key length".to_string()))?;
+    // Padding takes between one byte and a whole block.
+    let padding = 16_usize.saturating_sub(data.len() % 16);
+    let capacity = data.len().saturating_add(iv.len()).saturating_add(padding);
+    let mut result = Vec::with_capacity(capacity);
+    result.extend_from_slice(iv);
+    result.extend_from_slice(data);
+    result.resize(capacity, 0);
+    let (_, body) = result.split_at_mut(iv.len());
+    encryptor
+        .encrypt_padded_mut::<Pkcs7>(body, data.len())
+        .map_err(|_| DecryptionError::InvalidData("data too long for AES".to_string()))?;
+    Ok(result)
+}
+
 /// AES-128 CBC encryption without padding, used by revision 6 hashing.
 pub(crate) fn aes_128_cbc_encrypt_without_padding(
     key: &[u8],
     iv: &[u8],
     data: &[u8],
 ) -> Result<Vec<u8>, DecryptionError> {
+    cbc_encrypt_without_padding::<cbc::Encryptor<aes::Aes128>>(key, iv, data)
+}
+
+/// AES-256 CBC encryption without padding, used for OE and UE entries.
+pub(crate) fn aes_256_cbc_encrypt_without_padding(
+    key: &[u8],
+    iv: &[u8],
+    data: &[u8],
+) -> Result<Vec<u8>, DecryptionError> {
+    cbc_encrypt_without_padding::<cbc::Encryptor<aes::Aes256>>(key, iv, data)
+}
+
+/// Encrypts `data`, whose length must be a multiple of the block size.
+fn cbc_encrypt_without_padding<Encryptor: BlockEncryptMut + KeyIvInit>(
+    key: &[u8],
+    iv: &[u8],
+    data: &[u8],
+) -> Result<Vec<u8>, DecryptionError> {
     let mut buffer = data.to_vec();
-    let encryptor = cbc::Encryptor::<aes::Aes128>::new_from_slices(key, iv).map_err(|_| {
-        DecryptionError::InvalidData("AES-128 requires a 16-byte key and a 16-byte IV".to_string())
-    })?;
-    let data_length = buffer.len();
-    let encrypted = encryptor
-        .encrypt_padded_mut::<NoPadding>(&mut buffer, data_length)
-        .map_err(|error| DecryptionError::AesDecryptionFailed(error.to_string()))?;
-    Ok(encrypted.to_vec())
+    let encryptor = Encryptor::new_from_slices(key, iv)
+        .map_err(|_| DecryptionError::InvalidData("invalid AES key or IV length".to_string()))?;
+    encryptor
+        .encrypt_padded_mut::<NoPadding>(&mut buffer, data.len())
+        .map_err(|_| {
+            DecryptionError::InvalidData("AES input length must be a multiple of 16".to_string())
+        })?;
+    Ok(buffer)
 }
 
 /// AES-256 CBC decryption without padding, used for OE and UE entries.
@@ -182,6 +240,18 @@ pub(crate) fn aes_256_ecb_decrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, De
     })?;
     let mut block = GenericArray::from(block);
     cipher.decrypt_block(&mut block);
+    Ok(block.to_vec())
+}
+
+/// Encrypts the single AES-256 ECB permissions block.
+pub(crate) fn aes_256_ecb_encrypt(key: &[u8], data: &[u8]) -> Result<Vec<u8>, DecryptionError> {
+    let cipher = aes::Aes256::new_from_slice(key)
+        .map_err(|_| DecryptionError::InvalidData("AES-256 requires a 32-byte key".to_string()))?;
+    let block: [u8; 16] = data.try_into().map_err(|_| {
+        DecryptionError::InvalidData("AES-256 permissions data must contain 16 bytes".to_string())
+    })?;
+    let mut block = GenericArray::from(block);
+    cipher.encrypt_block(&mut block);
     Ok(block.to_vec())
 }
 

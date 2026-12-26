@@ -5,7 +5,7 @@ use bitflags::bitflags;
 bitflags! {
     /// The permission bits of an encryption dictionary's `/P` entry.
     ///
-    /// The remaining bits of `/P` are reserved and must be set when it is written.
+    /// The remaining bits of `/P` are reserved.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct Permissions: i32 {
         /// Print the document, possibly at reduced quality.
@@ -24,5 +24,15 @@ bitflags! {
         const ASSEMBLE = 1 << 10;
         /// Print at full quality.
         const PRINT_HIGH_QUALITY = 1 << 11;
+    }
+}
+
+impl Permissions {
+    /// The value of `/P` that grants these permissions. The two lowest reserved bits must be
+    /// clear and the others set, as must the bit for accessibility since PDF 2.0.
+    pub(crate) fn to_entry(self) -> i32 {
+        const CLEAR: i32 = 0b11;
+        let reserved = !Self::all().bits() & !CLEAR;
+        (self & Self::all()).bits() | Self::ACCESSIBILITY.bits() | reserved
     }
 }
