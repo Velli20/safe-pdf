@@ -143,6 +143,9 @@ pub enum WriteError {
     /// The cells of a table do not form a grid, or hold something they cannot.
     #[error("invalid table: {0}")]
     InvalidTable(&'static str),
+    /// A page header or footer contains a page break.
+    #[error("a page header or footer contains a page break")]
+    PageBreakInBand,
     /// A structure element is not one of this document.
     #[error("{0:?} is not in the structure tree of this document")]
     UnknownStructureElement(StructureElementId),

@@ -111,6 +111,11 @@ impl DocumentBuilder {
         &mut self.assets
     }
 
+    /// The number of pages drawn so far.
+    pub(crate) fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
     /// Embeds a font.
     ///
     /// # Errors

@@ -2,6 +2,7 @@
 
 use crate::{
     layout_character::LayoutCharacter,
+    layout_link::TextLink,
     layout_style::{ParagraphStyle, TextStyle},
     structure_role::StructureRole,
 };
@@ -13,6 +14,20 @@ pub struct TextRun {
     pub text: String,
     /// Its appearance.
     pub style: TextStyle,
+    /// What it opens when it is clicked. Neighboring runs with the same link are one link.
+    pub link: Option<TextLink>,
+}
+
+impl TextRun {
+    /// Text that is not a link.
+    #[must_use]
+    pub fn new(text: impl Into<String>, style: TextStyle) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            link: None,
+        }
+    }
 }
 
 /// A paragraph or heading.
@@ -24,6 +39,9 @@ pub struct Paragraph {
     pub style: ParagraphStyle,
     /// What it is in the document's structure, such as a paragraph or a heading.
     pub role: StructureRole,
+    /// A name for the place where it starts, which links can lead to. It is left out in
+    /// repeated table headers and in page headers and footers.
+    pub destination: Option<String>,
 }
 
 impl Paragraph {
@@ -31,12 +49,10 @@ impl Paragraph {
     #[must_use]
     pub fn new(text: impl Into<String>, style: TextStyle) -> Self {
         Self {
-            runs: vec![TextRun {
-                text: text.into(),
-                style,
-            }],
+            runs: vec![TextRun::new(text, style)],
             style: ParagraphStyle::default(),
             role: StructureRole::Paragraph,
+            destination: None,
         }
     }
 

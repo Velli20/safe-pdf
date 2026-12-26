@@ -100,7 +100,7 @@ impl<'a> GridPlacement<'a> {
         if span.columns == 0 || span.rows == 0 {
             return Err(WriteError::InvalidTable("a cell covers no rows or columns"));
         }
-        if cell.content.contains(&Block::PageBreak) {
+        if cell.content.iter().any(Block::breaks_page) {
             return Err(WriteError::InvalidTable("a cell contains a page break"));
         }
         let row_end = row.saturating_add(span.rows);

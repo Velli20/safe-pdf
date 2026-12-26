@@ -1,26 +1,34 @@
 //! Drawing of laid out content.
 
-use std::ops::Range;
+use std::collections::BTreeMap;
 
-use pdf_graphics::{pdf_path::PdfPath, point::Point, rect::Rect};
+use pdf_graphics::{point::Point, rect::Rect};
 
 use crate::{
     content_canvas::ContentCanvas,
     error::WriteResult,
-    layout_area::ContentArea,
-    layout_block::MeasuredBlock,
+    layout_block::{MeasuredBlock, MeasuredBlockKind, MeasuredContent, MeasuredLabel},
     layout_flow::Figure,
     layout_line::Line,
+    layout_link::{NamedPlace, PageMarks},
     layout_pagination::{BlockPart, PlacedPart},
-    layout_table_measure::{MeasuredCell, MeasuredRows, MeasuredTable},
-    path_paint::PathPaint,
-    structure_role::{HeaderScope, StructureRole},
+    layout_table_drawing::TableDrawing,
+    layout_text_drawing::LinesDrawing,
+    structure_role::StructureRole,
     structure_tree::{StructureElement, StructureElementId},
 };
 
+/// A page that is drawn.
+pub(crate) struct PageCanvas<'a, 'd> {
+    /// Draws the content.
+    pub(crate) canvas: &'a mut ContentCanvas<'d>,
+    /// Collects the links and named places.
+    pub(crate) marks: &'a mut PageMarks,
+}
+
 /// How drawn content relates to the logical structure.
 #[derive(Clone, Copy)]
-enum Tagging {
+pub(crate) enum Tagging {
     /// New elements are added below this one, or at the top level.
     Below(Option<StructureElementId>),
     /// The content is part of an artifact.
@@ -29,7 +37,7 @@ enum Tagging {
 
 impl Tagging {
     /// Adds `element` where the tagging says, unless that is an artifact.
-    fn add(
+    pub(crate) fn add(
         self,
         element: StructureElement,
         canvas: &mut ContentCanvas<'_>,
@@ -43,7 +51,7 @@ impl Tagging {
 
 /// What a block is tagged as.
 #[derive(Clone, Copy)]
-enum BlockElement {
+pub(crate) enum BlockElement {
     /// This element.
     Known(StructureElementId),
     /// Nothing, since the block is part of an artifact.
@@ -52,12 +60,12 @@ enum BlockElement {
 
 impl BlockElement {
     /// The element, unless the block is part of an artifact.
-    fn new(element: Option<StructureElementId>) -> Self {
+    pub(crate) fn new(element: Option<StructureElementId>) -> Self {
         element.map_or(Self::Artifact, Self::Known)
     }
 
     /// The tagging of what the block contains.
-    fn contents(self) -> Tagging {
+    pub(crate) fn contents(self) -> Tagging {
         match self {
             Self::Known(element) => Tagging::Below(Some(element)),
             Self::Artifact => Tagging::Artifact,
@@ -65,7 +73,7 @@ impl BlockElement {
     }
 
     /// Runs `draw` with its output as content of the element.
-    fn tag(
+    pub(crate) fn tag(
         self,
         canvas: &mut ContentCanvas<'_>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
@@ -77,74 +85,219 @@ impl BlockElement {
     }
 }
 
-/// Draws the pages of a flow.
-pub(crate) struct FlowDrawing {
-    /// Where the elements of the blocks are added.
-    tagging: Tagging,
-    /// The elements of the blocks drawn so far, which those continued on another page keep.
-    elements: Vec<Option<BlockElement>>,
+/// What a block that is being drawn is tagged as, which it keeps on the next page.
+#[derive(Default)]
+struct BlockTags {
+    /// The element of the block, once a part of it was drawn.
+    element: Option<BlockElement>,
+    /// The elements of its links, by the position of the first run of each.
+    links: BTreeMap<usize, StructureElementId>,
 }
 
-impl FlowDrawing {
-    /// Starts drawing `block_count` blocks, whose elements are added below `parent`.
-    pub(crate) fn new(parent: Option<StructureElementId>, block_count: usize) -> Self {
+/// Draws measured content.
+pub(crate) struct ContentDrawing<'a> {
+    /// The content.
+    content: &'a MeasuredContent<'a>,
+    /// Where the elements of the content are added.
+    tagging: Tagging,
+    /// The tags of each block.
+    blocks: Vec<BlockTags>,
+    /// The element of each container something was drawn in.
+    containers: Vec<Option<BlockElement>>,
+}
+
+impl<'a> ContentDrawing<'a> {
+    /// Starts drawing `content`, which is tagged as `tagging` says.
+    pub(crate) fn new(content: &'a MeasuredContent<'a>, tagging: Tagging) -> Self {
         Self {
-            tagging: Tagging::Below(parent),
-            elements: vec![None; block_count],
+            content,
+            tagging,
+            blocks: content
+                .blocks
+                .iter()
+                .map(|_| BlockTags::default())
+                .collect(),
+            containers: vec![None; content.containers.len()],
         }
     }
 
-    /// Draws `parts` in `area` of a page.
+    /// Draws `parts`, with the top left corner of the page's content at `origin`.
     ///
     /// # Errors
     /// Fails when a font or structure element is not one of the document.
-    pub(crate) fn draw(
+    pub(crate) fn draw_parts(
         &mut self,
-        parts: &[PlacedPart<'_>],
-        area: &ContentArea,
-        canvas: &mut ContentCanvas<'_>,
+        parts: &[PlacedPart<'a>],
+        origin: Point,
+        page: &mut PageCanvas<'_, '_>,
     ) -> WriteResult<()> {
-        canvas.transform(&area.matrix);
         for placed in parts {
-            let origin = Point::new(area.left, area.top - placed.top);
-            let known = self.elements.get(placed.block).copied().flatten();
-            let element = known.unwrap_or_else(|| placed.part.add_element(self.tagging, canvas));
-            if let Some(slot) = self.elements.get_mut(placed.block) {
-                *slot = Some(element);
-            }
-            placed.part.draw(origin, element, canvas)?;
+            let origin = Point::new(origin.x, origin.y - placed.top);
+            self.draw_part(placed.block, &placed.part, origin, page)?;
         }
         Ok(())
+    }
+
+    /// Draws all blocks below each other, with their top left corner at `origin`.
+    ///
+    /// # Errors
+    /// Fails when a font or structure element is not one of the document.
+    pub(crate) fn draw_whole(
+        mut self,
+        origin: Point,
+        page: &mut PageCanvas<'_, '_>,
+    ) -> WriteResult<()> {
+        let mut top = origin.y;
+        for (index, block) in self.content.blocks.iter().enumerate() {
+            if let Some(part) = block.whole() {
+                let origin = Point::new(origin.x, top - block.space_before());
+                self.draw_part(index, &part, origin, page)?;
+            }
+            top -= block.height();
+        }
+        Ok(())
+    }
+
+    /// Draws `part` of the block at `index`. The top left corner of the content would be at
+    /// `origin` if it started with the part.
+    fn draw_part(
+        &mut self,
+        index: usize,
+        part: &BlockPart<'_>,
+        origin: Point,
+        page: &mut PageCanvas<'_, '_>,
+    ) -> WriteResult<()> {
+        let Some(block) = self.content.blocks.get(index) else {
+            return Ok(());
+        };
+        let block_origin = Point::new(origin.x + block.left, origin.y);
+        let known = self.blocks.get(index).and_then(|tags| tags.element);
+        let element = match known {
+            Some(element) => element,
+            None => {
+                let baseline = part.first_baseline();
+                for label in &block.labels {
+                    self.draw_label(label, baseline, origin, page)?;
+                }
+                let Some(element) = part.structure_element() else {
+                    return Ok(());
+                };
+                let tagging = self.container_tagging(block.container, page.canvas);
+                let element = BlockElement::new(tagging.add(element, page.canvas));
+                part.mark_destination(block_origin, element, page.marks);
+                element
+            }
+        };
+        let Some(tags) = self.blocks.get_mut(index) else {
+            return Ok(());
+        };
+        tags.element = Some(element);
+        part.draw(block_origin, element, &mut tags.links, page)
+    }
+
+    /// Draws `label` with the first line of its item, whose baseline is `baseline` below
+    /// `origin`, or else with its top at `origin`.
+    fn draw_label(
+        &mut self,
+        label: &MeasuredLabel,
+        baseline: Option<f32>,
+        origin: Point,
+        page: &mut PageCanvas<'_, '_>,
+    ) -> WriteResult<()> {
+        let tagging = self.container_tagging(Some(label.item), page.canvas);
+        let element = StructureElement::new(StructureRole::ListLabel);
+        let element = BlockElement::new(tagging.add(element, page.canvas));
+        let baseline = baseline.unwrap_or_else(|| label.line.baseline());
+        let origin = Point::new(origin.x + label.left, origin.y - baseline);
+        element.tag(page.canvas, |canvas| label.line.draw(origin, canvas))
+    }
+
+    /// The tagging of what is directly in `container`, whose element is added when it has
+    /// none yet.
+    fn container_tagging(
+        &mut self,
+        container: Option<usize>,
+        canvas: &mut ContentCanvas<'_>,
+    ) -> Tagging {
+        let Some(position) = container else {
+            return self.tagging;
+        };
+        if let Some(element) = self.containers.get(position).copied().flatten() {
+            return element.contents();
+        }
+        let Some(container) = self.content.containers.get(position) else {
+            return self.tagging;
+        };
+        let parent = self.container_tagging(container.parent, canvas);
+        let element = StructureElement::new(container.role.clone());
+        let element = BlockElement::new(parent.add(element, canvas));
+        if let Some(slot) = self.containers.get_mut(position) {
+            *slot = Some(element);
+        }
+        element.contents()
     }
 }
 
 impl BlockPart<'_> {
-    /// Adds the element of the block.
-    fn add_element(&self, tagging: Tagging, canvas: &mut ContentCanvas<'_>) -> BlockElement {
-        let element = match self {
-            Self::Lines { paragraph, .. } => StructureElement::new(paragraph.role.clone()),
-            Self::Rows { .. } => StructureElement::new(StructureRole::Table),
-            Self::Figure(figure) => {
-                let mut element = StructureElement::new(StructureRole::Figure);
-                element
-                    .alternative_text
-                    .clone_from(&figure.alternative_text);
-                element
-            }
+    /// The element of the block, unless it has none of its own.
+    fn structure_element(&self) -> Option<StructureElement> {
+        let role = match self {
+            Self::Lines { paragraph, .. } => paragraph.role.clone(),
+            Self::Rows { .. } => StructureRole::Table,
+            Self::Figure(_) => StructureRole::Figure,
+            Self::LabelOnly => return None,
         };
-        BlockElement::new(tagging.add(element, canvas))
+        let mut element = StructureElement::new(role);
+        if let Self::Figure(figure) = self {
+            element
+                .alternative_text
+                .clone_from(&figure.alternative_text);
+        }
+        Some(element)
     }
 
-    /// Draws the part with its top left corner at `origin`.
+    /// The distance from the top to the baseline of the first line, if the part is text.
+    fn first_baseline(&self) -> Option<f32> {
+        match self {
+            Self::Lines { lines, .. } => lines.first().map(Line::baseline),
+            _ => None,
+        }
+    }
+
+    /// Adds the name of a paragraph that starts at `origin` to `marks`. An artifact can be
+    /// repeated, so its names are left out.
+    fn mark_destination(&self, origin: Point, element: BlockElement, marks: &mut PageMarks) {
+        let Self::Lines { paragraph, .. } = self else {
+            return;
+        };
+        if matches!(element, BlockElement::Artifact) {
+            return;
+        }
+        if let Some(name) = &paragraph.destination {
+            marks.places.push(NamedPlace {
+                name: name.clone(),
+                position: origin,
+            });
+        }
+    }
+
+    /// Draws the part with its top left corner at `origin`. `links` has the elements of the
+    /// block's links.
     fn draw(
         &self,
         origin: Point,
         element: BlockElement,
-        canvas: &mut ContentCanvas<'_>,
+        links: &mut BTreeMap<usize, StructureElementId>,
+        page: &mut PageCanvas<'_, '_>,
     ) -> WriteResult<()> {
         match self {
-            Self::Lines { lines, .. } => lines.draw(origin, element, canvas),
-            Self::Figure(figure) => element.tag(canvas, |canvas| {
+            Self::Lines { paragraph, lines } => LinesDrawing {
+                paragraph,
+                lines,
+                origin,
+            }
+            .draw(element, links, page),
+            Self::Figure(figure) => element.tag(page.canvas, |canvas| {
                 canvas.draw_image(figure.image, &figure.bounds(origin));
                 Ok(())
             }),
@@ -158,7 +311,8 @@ impl BlockPart<'_> {
                 repeats_header: *repeats_header,
                 element,
             }
-            .draw(origin, canvas),
+            .draw(origin, page),
+            Self::LabelOnly => Ok(()),
         }
     }
 }
@@ -175,196 +329,30 @@ impl Figure {
     }
 }
 
-/// Lines drawn below each other.
-trait DrawnLines {
-    /// Draws the lines as content of `element`, with their top left corner at `origin`.
-    fn draw(
-        &self,
-        origin: Point,
-        element: BlockElement,
-        canvas: &mut ContentCanvas<'_>,
-    ) -> WriteResult<()>;
-}
-
-impl DrawnLines for [Line] {
-    fn draw(
-        &self,
-        origin: Point,
-        element: BlockElement,
-        canvas: &mut ContentCanvas<'_>,
-    ) -> WriteResult<()> {
-        if self.iter().all(|line| line.runs.is_empty()) {
-            return Ok(());
-        }
-        element.tag(canvas, |canvas| {
-            let mut top = origin.y;
-            for line in self {
-                line.draw(Point::new(origin.x, top - line.baseline()), canvas)?;
-                top -= line.height;
-            }
-            Ok(())
-        })
-    }
-}
-
-impl MeasuredCell<'_> {
-    /// Draws the content below each other, with its top left corner at `origin`.
-    fn draw(
-        &self,
-        origin: Point,
-        tagging: Tagging,
-        canvas: &mut ContentCanvas<'_>,
-    ) -> WriteResult<()> {
-        let mut top = origin.y;
-        for block in &self.blocks {
-            if let Some(part) = block.whole() {
-                let element = part.add_element(tagging, canvas);
-                let origin = Point::new(origin.x, top - block.space_before());
-                part.draw(origin, element, canvas)?;
-            }
-            top -= block.height();
-        }
-        Ok(())
-    }
-}
-
 impl MeasuredBlock<'_> {
     /// The whole block as one part, unless it draws nothing.
     fn whole(&self) -> Option<BlockPart<'_>> {
-        match self {
-            Self::Paragraph(measured) => Some(BlockPart::Lines {
+        match &self.kind {
+            MeasuredBlockKind::Paragraph(measured) => Some(BlockPart::Lines {
                 paragraph: measured.paragraph,
                 lines: &measured.lines,
             }),
-            Self::Table(table) => Some(BlockPart::Rows {
+            MeasuredBlockKind::Table(table) => Some(BlockPart::Rows {
                 table,
                 rows: 0..table.body.heights.len(),
                 repeats_header: false,
             }),
-            Self::Figure(figure) => Some(BlockPart::Figure(figure)),
-            Self::Spacer(_) | Self::PageBreak => None,
+            MeasuredBlockKind::Figure(figure) => Some(BlockPart::Figure(figure)),
+            MeasuredBlockKind::LabelOnly(_) => Some(BlockPart::LabelOnly),
+            MeasuredBlockKind::Spacer(_) | MeasuredBlockKind::PageBreak => None,
         }
     }
 
     /// The space above what the block draws.
     fn space_before(&self) -> f32 {
-        match self {
-            Self::Paragraph(measured) => measured.paragraph.style.space_before,
+        match &self.kind {
+            MeasuredBlockKind::Paragraph(measured) => measured.paragraph.style.space_before,
             _ => 0.0,
         }
-    }
-}
-
-/// Draws the rows of a table that are on one page.
-struct TableDrawing<'a> {
-    /// The table.
-    table: &'a MeasuredTable<'a>,
-    /// The rows of the body.
-    rows: &'a Range<usize>,
-    /// Whether the header was shown on a page before.
-    repeats_header: bool,
-    /// What the table is tagged as.
-    element: BlockElement,
-}
-
-impl TableDrawing<'_> {
-    /// Draws the header, the rows and the rules, with the top left corner at `origin`.
-    fn draw(&self, origin: Point, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
-        let header_role = StructureRole::TableHeader(HeaderScope::Column);
-        let header = &self.table.header;
-        let header_rows = 0..header.heights.len();
-        let tagging = self.element.contents();
-        // Artifacts do not contain each other.
-        let is_artifact = matches!(self.element, BlockElement::Artifact);
-        if self.repeats_header && !is_artifact && !header.heights.is_empty() {
-            canvas.artifact(|canvas| {
-                let tagging = Tagging::Artifact;
-                self.draw_rows(header, &header_rows, &header_role, origin, tagging, canvas)
-            })?;
-        } else {
-            self.draw_rows(header, &header_rows, &header_role, origin, tagging, canvas)?;
-        }
-        let body_origin = Point::new(origin.x, origin.y - header.height());
-        let body = &self.table.body;
-        let body_role = StructureRole::TableData;
-        self.draw_rows(body, self.rows, &body_role, body_origin, tagging, canvas)?;
-
-        if is_artifact {
-            self.draw_rules(origin, canvas);
-            return Ok(());
-        }
-        if self.table.border.is_none() {
-            return Ok(());
-        }
-        canvas.artifact(|canvas| {
-            self.draw_rules(origin, canvas);
-            Ok(())
-        })
-    }
-
-    /// Draws the content of `rows` of `section`, whose cells have the role `role`.
-    fn draw_rows(
-        &self,
-        section: &MeasuredRows<'_>,
-        rows: &Range<usize>,
-        role: &StructureRole,
-        origin: Point,
-        tagging: Tagging,
-        canvas: &mut ContentCanvas<'_>,
-    ) -> WriteResult<()> {
-        let padding = self.table.padding;
-        let mut top = origin.y;
-        for row in rows.clone() {
-            let row_element = StructureElement::new(StructureRole::TableRow);
-            let row_element = BlockElement::new(tagging.add(row_element, canvas));
-            for cell in section.row_cells(row) {
-                let mut element = StructureElement::new(role.clone());
-                element.cell_span = cell.span;
-                let element = row_element.contents().add(element, canvas);
-                let origin = Point::new(origin.x + cell.left + padding, top - padding);
-                cell.draw(origin, BlockElement::new(element).contents(), canvas)?;
-            }
-            top -= section.rows_height(&(row..row.saturating_add(1)));
-        }
-        Ok(())
-    }
-
-    /// Draws the rules around and between the cells.
-    fn draw_rules(&self, origin: Point, canvas: &mut ContentCanvas<'_>) {
-        let Some(border) = self.table.border else {
-            return;
-        };
-        let header = &self.table.header;
-        let body = &self.table.body;
-        let height = header.height() + body.rows_height(self.rows);
-        if height <= 0.0 {
-            return;
-        }
-        let mut path = PdfPath::default();
-        path.rect(origin.x, origin.y - height, self.table.width, height);
-        let mut top = origin.y;
-        let header_rows = 0..header.heights.len();
-        for (section, rows) in [(header, &header_rows), (body, self.rows)] {
-            for row in rows.clone() {
-                for cell in section.row_cells(row) {
-                    let left = origin.x + cell.left;
-                    // The outline has the other edges.
-                    if top < origin.y {
-                        path.move_to(left, top);
-                        path.line_to(origin.x + cell.right, top);
-                    }
-                    if cell.column > 0 {
-                        path.move_to(left, top);
-                        path.line_to(left, top - section.rows_height(&cell.rows()));
-                    }
-                }
-                top -= section.rows_height(&(row..row.saturating_add(1)));
-            }
-        }
-        let paint = PathPaint {
-            fill: None,
-            stroke: Some(border.clone()),
-        };
-        canvas.draw_path(&path, &paint);
     }
 }

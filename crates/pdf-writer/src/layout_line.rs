@@ -24,6 +24,21 @@ pub struct LineRun {
     /// The distance from the left edge of the width available to the line. It is negative for
     /// spaces that end a line of right-to-left text, which reach past the edge.
     pub x: f32,
+    /// The position of its text in the paragraph.
+    pub(crate) start: usize,
+    /// The link it belongs to, as the position of its first run in the paragraph.
+    pub(crate) link: Option<usize>,
+    /// The part of the line it covers, without spaces at the end.
+    pub(crate) extent: RunExtent,
+}
+
+/// The part of a line that is covered by a run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RunExtent {
+    /// The distance from the left edge of the width available to the line.
+    pub(crate) left: f32,
+    /// The width.
+    pub(crate) width: f32,
 }
 
 /// One line of a paragraph.
@@ -56,10 +71,20 @@ impl Line {
     /// Fails when a font is not one of the document.
     pub(crate) fn draw(&self, origin: Point, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
         for run in &self.runs {
-            let origin = Point::new(origin.x + run.x, origin.y);
-            canvas.draw_text(&run.text, origin, &run.color)?;
+            run.draw(origin, canvas)?;
         }
         Ok(())
+    }
+}
+
+impl LineRun {
+    /// Draws the run as part of a line whose baseline starts at `origin`.
+    ///
+    /// # Errors
+    /// Fails when its font is not one of the document.
+    pub(crate) fn draw(&self, origin: Point, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
+        let origin = Point::new(origin.x + self.x, origin.y);
+        canvas.draw_text(&self.text, origin, &self.color)
     }
 }
 
@@ -82,9 +107,29 @@ struct ShapedRun<'a> {
     style: &'a TextStyle,
     /// The bytes at the start of the text that are not spaces at the end of the line.
     visible: usize,
+    /// The position of the text in the paragraph.
+    start: usize,
+    /// The link it belongs to.
+    link: Option<usize>,
 }
 
 impl ShapedRun<'_> {
+    /// The part of the line covered when the run starts at `x`.
+    fn extent(&self, x: f32) -> RunExtent {
+        // Spaces at the end of right-to-left text come first.
+        let hanging: f32 = self
+            .text
+            .glyphs
+            .iter()
+            .take_while(|glyph| glyph.cluster.start >= self.visible)
+            .map(|glyph| glyph.advance)
+            .sum();
+        RunExtent {
+            left: x + hanging,
+            width: self.visible_width(),
+        }
+    }
+
     /// The width without spaces at the end of the line.
     fn visible_width(&self) -> f32 {
         self.text
@@ -137,6 +182,8 @@ impl<'a> LineBuilder<'a> {
                 text: style.shape_hyphen(self.fonts)?,
                 style,
                 visible: SOFT_HYPHEN.len_utf8(),
+                start: span.range.end,
+                link: self.text.link_at(span.range.end),
             };
             let index = if is_rtl { 0 } else { runs.len() };
             runs.insert(index, hyphen);
@@ -170,6 +217,9 @@ impl<'a> LineBuilder<'a> {
         for run in runs {
             let advance = run.text.width();
             line.runs.push(LineRun {
+                start: run.start,
+                link: run.link,
+                extent: run.extent(x),
                 text: run.text,
                 color: run.style.color.clone(),
                 x,
@@ -195,6 +245,8 @@ impl<'a> LineBuilder<'a> {
                     text: self.text.shape(&piece, self.fonts)?,
                     style: piece.style,
                     visible: visible_end.saturating_sub(piece.range.start),
+                    start: piece.range.start,
+                    link: piece.link,
                 })
             })
             .collect()
