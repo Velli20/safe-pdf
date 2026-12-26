@@ -8,7 +8,6 @@ use pdf_annotation_core::{
     models::Annotation,
     pdf_data::AppearanceStreams,
 };
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray, pdf_name::PdfName, pdf_string::PdfString, string_kind::StringKind,
@@ -16,8 +15,8 @@ use pdf_object_reader::{
 
 use crate::{
     annotation_object::AnnotationObject, appearance_frame::OFF_STATE,
-    edited_objects::EditedObjects, entry_changes::EntryChanges, error::WriteResult,
-    field_object::FieldObject, object_ref::ObjectRef, object_store::ObjectStore,
+    edited_document::EditedDocument, entry_changes::EntryChanges, error::WriteResult,
+    field_object::FieldObject, object_ref::ObjectRef,
 };
 
 /// The entries of a dictionary that is both a field and its only widget which belong to the
@@ -45,20 +44,17 @@ const WIDGET_ENTRIES: [&[u8]; 16] = [
 const VALUE_ENTRIES: [&[u8]; 3] = [b"V", b"I", b"RV"];
 
 /// A field, before and after it was edited.
-pub(crate) struct EditedField<'a> {
-    /// The document as it was read.
-    document: &'a PdfDocument,
+pub(crate) struct EditedField {
     /// The field as it was read.
     before: FieldObject,
     /// The field now.
     pub(crate) after: FieldObject,
 }
 
-impl<'a> EditedField<'a> {
+impl EditedField {
     /// Describes the field held by `object`, which `widgets` displayed when the document was
     /// read.
     pub(crate) fn new<'widget>(
-        document: &'a PdfDocument,
         object: ObjectId,
         before: &Field,
         after: &Field,
@@ -73,11 +69,7 @@ impl<'a> EditedField<'a> {
                 after.states.rename(option, name);
             }
         }
-        Self {
-            document,
-            before,
-            after,
-        }
+        Self { before, after }
     }
 
     /// The object holding the field.
@@ -94,7 +86,8 @@ impl<'a> EditedField<'a> {
     ///
     /// # Errors
     /// Fails when the value cannot be written or the field cannot be read.
-    pub(crate) fn write_value(&self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub(crate) fn write_value(&self, document: &mut EditedDocument) -> WriteResult<()> {
+        let objects = &mut document.assets.objects;
         let before = self.before.value_entries(objects)?;
         let after = self.after.value_entries(objects)?;
         let mut changes = EntryChanges::between(&before, &after);
@@ -102,11 +95,11 @@ impl<'a> EditedField<'a> {
         changes.put(b"RV", None);
         if after.get(b"V").is_none() {
             // An empty value hides the one a group above may state for all its fields.
-            let hides = !self.is_password() && self.inherits_value(objects)?;
+            let hides = !self.is_password() && self.inherits_value(document)?;
             let empty = hides.then(|| PdfString::from(b"", StringKind::Literal));
             changes.put(b"V", empty);
         }
-        objects.edit_dictionary(self.document, self.object(), |field| changes.apply(field))
+        document.edit_dictionary(self.object(), |field| changes.apply(field))
     }
 
     /// Whether the field is for passwords, which are not written.
@@ -118,8 +111,8 @@ impl<'a> EditedField<'a> {
     }
 
     /// Whether a group above the field states a value.
-    fn inherits_value(&self, objects: &ObjectStore) -> WriteResult<bool> {
-        let reader = EditedObjects::new(self.document, objects).reader();
+    fn inherits_value(&self, document: &EditedDocument) -> WriteResult<bool> {
+        let reader = document.reader();
         let mut node: Dictionary = reader.read_indirect(self.object())?;
         let mut visited = BTreeSet::from([self.object().number]);
         while let Some(ObjectVariant::Reference(group)) = node.get(b"Parent") {
@@ -145,12 +138,12 @@ impl<'a> EditedField<'a> {
     pub(crate) fn clear_widget_value(
         &self,
         widget: ObjectId,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
         if widget == self.object() {
             return Ok(());
         }
-        objects.edit_dictionary(self.document, widget, |widget| {
+        document.edit_dictionary(widget, |widget| {
             for key in VALUE_ENTRIES {
                 widget.take(key);
             }
@@ -189,12 +182,10 @@ impl<'a> EditedField<'a> {
     pub(crate) fn add_widget(
         &self,
         widget: ObjectRef<AnnotationObject>,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<Option<ObjectId>> {
-        let mut field: Dictionary = EditedObjects::new(self.document, objects)
-            .reader()
-            .read_indirect(self.object())?;
-        let mut kids = self.widgets(objects)?;
+        let mut field: Dictionary = document.reader().read_indirect(self.object())?;
+        let mut kids = self.widgets(document)?;
         let mut separated = None;
         if field.get(b"Subtype").is_some() {
             let mut own_widget = Dictionary::default();
@@ -210,14 +201,20 @@ impl<'a> EditedField<'a> {
                 }
             }
             own_widget.insert(b"Parent", ObjectVariant::Reference(self.object()));
-            let id = objects.allocate()?;
-            objects.replace(id, ObjectVariant::Dictionary(own_widget));
+            let id = document.assets.objects.allocate()?;
+            document
+                .assets
+                .objects
+                .replace(id, ObjectVariant::Dictionary(own_widget));
             kids.push(ObjectVariant::Reference(id));
             separated = Some(id);
         }
         kids.push(ObjectVariant::Reference(widget.id()));
         field.insert(b"Kids", ObjectVariant::Array(kids.into()));
-        objects.replace(self.object(), ObjectVariant::Dictionary(field));
+        document
+            .assets
+            .objects
+            .replace(self.object(), ObjectVariant::Dictionary(field));
         Ok(separated)
     }
 
@@ -228,27 +225,27 @@ impl<'a> EditedField<'a> {
     pub(crate) fn remove_widget(
         &self,
         widget: ObjectId,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
         if widget == self.object() {
-            return objects.edit_dictionary(self.document, widget, |field| {
+            return document.edit_dictionary(widget, |field| {
                 for key in WIDGET_ENTRIES {
                     field.take(key);
                 }
             });
         }
-        let mut kids = self.widgets(objects)?;
+        let mut kids = self.widgets(document)?;
         kids.retain(|kid| *kid != ObjectVariant::Reference(widget));
-        objects.edit_dictionary(self.document, self.object(), |field| {
+        document.edit_dictionary(self.object(), |field| {
             field.insert(b"Kids", ObjectVariant::Array(kids.into()));
         })?;
-        objects.replace(widget, ObjectVariant::Null);
+        document.assets.objects.replace(widget, ObjectVariant::Null);
         Ok(())
     }
 
     /// The widgets listed by the field.
-    fn widgets(&self, objects: &ObjectStore) -> WriteResult<Vec<ObjectVariant>> {
-        let reader = EditedObjects::new(self.document, objects).reader();
+    fn widgets(&self, document: &EditedDocument) -> WriteResult<Vec<ObjectVariant>> {
+        let reader = document.reader();
         let field: Dictionary = reader.read_indirect(self.object())?;
         let kids: Option<PdfArray> = reader.optional(&field, b"Kids")?;
         Ok(kids

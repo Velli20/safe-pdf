@@ -1,14 +1,13 @@
 //! Changes to the list of annotations of an existing page.
 
 use pdf_annotation_core::SourceAnnotation;
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     ObjectReader, ObjectSource, dictionary::Dictionary, object_id::ObjectId,
     object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 
 use crate::{
-    annotation_object::AnnotationObject, edited_objects::EditedObjects, error::WriteResult,
+    annotation_object::AnnotationObject, edited_document::EditedDocument, error::WriteResult,
     object_ref::ObjectRef, object_store::ObjectStore, page::Page,
 };
 
@@ -30,18 +29,13 @@ pub(crate) struct EditedAnnotationList {
 impl EditedAnnotationList {
     /// Reads the annotations of `page`. Those of a removed page are read as well, since they
     /// may display fields the document keeps.
-    pub(crate) fn load(
-        page: ObjectId,
-        has_page: bool,
-        document: &PdfDocument,
-        objects: &ObjectStore,
-    ) -> Self {
+    pub(crate) fn load(page: ObjectId, has_page: bool, document: &EditedDocument) -> Self {
+        let reader = document.reader();
         let elements = if has_page {
-            Self::read_elements(page, &EditedObjects::new(document, objects).reader())
+            Self::read_elements(page, &reader)
         } else {
-            Self::read_elements(page, document.objects())
+            Self::read_elements(page, document.source.objects())
         };
-        let reader = EditedObjects::new(document, objects).reader();
         // The positions of annotations count the ones that were readable when the document
         // was opened.
         let readable = elements
@@ -136,16 +130,12 @@ impl EditedAnnotationList {
     ///
     /// # Errors
     /// Fails when the page is not a dictionary.
-    pub(crate) fn write(
-        self,
-        document: &PdfDocument,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<()> {
+    pub(crate) fn write(self, document: &mut EditedDocument) -> WriteResult<()> {
         if !self.changed || !self.has_page {
             return Ok(());
         }
         let elements: PdfArray = self.elements.into_iter().flatten().collect();
-        objects.edit_dictionary(document, self.page, |page| {
+        document.edit_dictionary(self.page, |page| {
             if elements.is_empty() {
                 page.take(b"Annots");
             } else {

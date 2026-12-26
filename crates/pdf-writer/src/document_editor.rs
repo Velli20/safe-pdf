@@ -1,6 +1,6 @@
 //! Changes to existing documents.
 
-use std::io;
+use std::{io, mem};
 
 use pdf_annotation_core::engine::Snapshot;
 use pdf_document::document::PdfDocument;
@@ -12,8 +12,7 @@ use crate::{
     annotation_editor::AnnotationEditor,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
-    edited_catalog::EditedCatalog,
-    edited_objects::EditedObjects,
+    edited_document::EditedDocument,
     edited_page_tree::EditedPageTree,
     edited_structure::EditedStructure,
     error::{WriteError, WriteResult},
@@ -23,7 +22,6 @@ use crate::{
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
     object_ref::ObjectRef,
-    object_store::ObjectStore,
     page::{Page, PageSetup},
     page_editor::PageEditor,
     save_options::SaveOptions,
@@ -41,10 +39,8 @@ use crate::{
 /// Pages are given by their index in the document as edited so far, so removing the first page
 /// twice removes the first two.
 pub struct DocumentEditor {
-    /// The document as it was read.
-    document: PdfDocument,
-    /// The added and changed objects.
-    assets: DocumentAssets,
+    /// The document as edited so far, without the changes to its page tree.
+    document: EditedDocument,
     /// The current page tree, read once a page is changed.
     page_tree: Option<EditedPageTree>,
     /// The information dictionary, if the document has one.
@@ -57,14 +53,12 @@ impl DocumentEditor {
     /// Starts editing `document`.
     #[must_use]
     pub fn new(document: PdfDocument) -> Self {
-        let objects = ObjectStore::numbered_above(document.origin().highest_object_number());
         let information = match document.origin().trailer().dictionary.get(b"Info") {
             Some(ObjectVariant::Reference(id)) => Some(ObjectRef::from_id(*id)),
             _ => None,
         };
         Self {
-            document,
-            assets: DocumentAssets::new(objects),
+            document: EditedDocument::new(document),
             page_tree: None,
             information,
             has_applied_annotations: false,
@@ -74,12 +68,12 @@ impl DocumentEditor {
     /// The document as it was read, without the changes made since.
     #[must_use]
     pub fn document(&self) -> &PdfDocument {
-        &self.document
+        &self.document.source
     }
 
     /// The added and changed objects, and the fonts and structure of added content.
     pub fn assets(&mut self) -> &mut DocumentAssets {
-        &mut self.assets
+        &mut self.document.assets
     }
 
     /// Draws over the page at `index`, in its unrotated coordinates.
@@ -138,15 +132,11 @@ impl DocumentEditor {
         if self.has_applied_annotations {
             return Err(WriteError::AnnotationsAlreadyApplied);
         }
-        let baseline = AnnotationBaseline::read(&self.document)?;
+        let baseline = AnnotationBaseline::read(&self.document.source)?;
         baseline.check_origin(snapshot.data())?;
         self.has_applied_annotations = true;
-        let PageEditor {
-            document,
-            assets,
-            tree,
-        } = self.pages()?;
-        AnnotationEditor::new(document, assets, tree, font, &baseline, snapshot.data())?.apply()
+        let PageEditor { document, tree } = self.pages()?;
+        AnnotationEditor::new(document, tree, font, &baseline, snapshot.data())?.apply()
     }
 
     /// Replaces the document's metadata. Without a language in `metadata`, the document keeps
@@ -157,26 +147,29 @@ impl DocumentEditor {
     /// # Errors
     /// Fails when the catalog cannot be read or the document has no object numbers left.
     pub fn set_metadata(&mut self, metadata: &DocumentMetadata) -> WriteResult<()> {
-        let objects = &mut self.assets.objects;
-        let mut catalog = EditedCatalog::read(&self.document, objects)?;
+        let objects = &mut self.document.assets.objects;
         let packet = objects.add(&XmpPacket::new(metadata, &[]))?;
-        catalog
-            .dictionary
-            .insert(b"Metadata", ObjectVariant::Reference(packet.id()));
-        if let Some(language) = &metadata.language {
-            let language = TextString(language).to_pdf_object(objects)?;
-            catalog.dictionary.insert(b"Lang", language);
-        }
-        catalog.write(objects);
+        let language = metadata.language.as_deref().map(TextString);
+        let language = language
+            .map(|language| language.to_pdf_object(objects))
+            .transpose()?;
+        self.document.edit_catalog(|catalog| {
+            catalog.insert(b"Metadata", ObjectVariant::Reference(packet.id()));
+            if let Some(language) = language {
+                catalog.insert(b"Lang", language);
+            }
+        })?;
 
         let Some(target) = self.information else {
             return Ok(());
         };
         // An unreadable dictionary has nothing to keep.
-        let mut information: InformationDictionary = EditedObjects::new(&self.document, objects)
+        let mut information: InformationDictionary = self
+            .document
             .reader()
             .read_indirect(target.id())
             .unwrap_or_default();
+        let objects = &mut self.document.assets.objects;
         information.describe(metadata, objects)?;
         objects.fill(target, &information)
     }
@@ -194,8 +187,8 @@ impl DocumentEditor {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let roots = self.finish()?;
-        FileWriter::new(FileRevision::Update(self.document.origin()), entropy).write(
-            self.assets.objects,
+        FileWriter::new(FileRevision::Update(self.document.source.origin()), entropy).write(
+            self.document.assets.objects,
             roots,
             output,
         )
@@ -215,8 +208,8 @@ impl DocumentEditor {
     ) -> WriteResult<()> {
         let signature = SignatureEditor::new(self.pages()?)?.add(request)?;
         let roots = self.finish()?;
-        FileWriter::new(FileRevision::Update(self.document.origin()), entropy).write_signed(
-            self.assets.objects,
+        FileWriter::new(FileRevision::Update(self.document.source.origin()), entropy).write_signed(
+            self.document.assets.objects,
             roots,
             signature,
             request.signer,
@@ -241,16 +234,15 @@ impl DocumentEditor {
         if !options.conformance.is_empty() {
             return Err(WriteError::UnverifiableConformance);
         }
-        let objects = &mut self.assets.objects;
-        let mut catalog = EditedCatalog::read(&self.document, objects)?;
-        // The header states the version, and the permissions belong to signatures.
-        catalog.dictionary.take(b"Version");
-        catalog.dictionary.take(b"Perms");
-        catalog.write(objects);
+        self.document.edit_catalog(|catalog| {
+            // The header states the version, and the permissions belong to signatures.
+            catalog.take(b"Version");
+            catalog.take(b"Perms");
+        })?;
 
         let roots = self.finish()?;
-        let source = EditedObjects::new(&self.document, &self.assets.objects);
-        let CopiedDocument { objects, roots } = ObjectCopier::new(source).copy(roots)?;
+        let copier = ObjectCopier::new(self.document.objects());
+        let CopiedDocument { objects, roots } = copier.copy(roots)?;
         FileWriter::new(FileRevision::Complete(options), entropy).write(objects, roots, output)
     }
 
@@ -258,14 +250,10 @@ impl DocumentEditor {
     fn pages(&mut self) -> WriteResult<PageEditor<'_>> {
         let tree = match &mut self.page_tree {
             Some(tree) => tree,
-            unread => unread.insert(EditedPageTree::load(
-                &self.document,
-                &mut self.assets.objects,
-            )?),
+            unread => unread.insert(EditedPageTree::load(&mut self.document)?),
         };
         Ok(PageEditor {
-            document: &self.document,
-            assets: &mut self.assets,
+            document: &mut self.document,
             tree,
         })
     }
@@ -273,16 +261,21 @@ impl DocumentEditor {
     /// Writes the changed page tree, the added fonts and the structure into the object store,
     /// and returns what the trailer refers to.
     fn finish(&mut self) -> WriteResult<DocumentRoots> {
-        let objects = &mut self.assets.objects;
+        let DocumentAssets {
+            objects,
+            fonts,
+            structure,
+        } = &mut self.document.assets;
         if let Some(tree) = &self.page_tree {
             tree.write(objects)?;
         }
-        self.assets.fonts.finish(objects)?;
-        if !self.assets.structure.is_empty() {
-            EditedStructure::new(&self.document, &self.assets.structure, objects).write()?;
+        fonts.finish(objects)?;
+        let added = mem::take(structure);
+        if !added.is_empty() {
+            EditedStructure::new(&mut self.document, &added).write()?;
         }
         Ok(DocumentRoots {
-            catalog: ObjectRef::from_id(EditedCatalog::locate(&self.document)?),
+            catalog: ObjectRef::from_id(self.document.catalog_object()?),
             information: self.information,
         })
     }

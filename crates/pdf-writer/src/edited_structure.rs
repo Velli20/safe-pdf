@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray, pdf_name::PdfName,
@@ -10,12 +9,11 @@ use pdf_object_reader::{
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    edited_catalog::EditedCatalog,
+    edited_document::EditedDocument,
     edited_objects::EditedObjects,
     error::WriteResult,
     name_tree::NameTree,
     object_ref::ObjectRef,
-    object_store::ObjectStore,
     parent_tree::{PageParents, ParentTree, StructureParents},
     save_options::PdfVersion,
     search_tree::SearchTreeReader,
@@ -29,26 +27,16 @@ const ADDED_TYPES: PdfVersion = PdfVersion::V1_7;
 
 /// Adds structure elements to an edited document.
 pub(crate) struct EditedStructure<'a> {
-    /// The document as it was read.
-    document: &'a PdfDocument,
+    /// The document.
+    document: &'a mut EditedDocument,
     /// The added elements.
     added: &'a StructureTree,
-    /// The added and changed objects.
-    objects: &'a mut ObjectStore,
 }
 
 impl<'a> EditedStructure<'a> {
     /// Prepares to add the elements of `added` to `document`.
-    pub(crate) fn new(
-        document: &'a PdfDocument,
-        added: &'a StructureTree,
-        objects: &'a mut ObjectStore,
-    ) -> Self {
-        Self {
-            document,
-            added,
-            objects,
-        }
+    pub(crate) fn new(document: &'a mut EditedDocument, added: &'a StructureTree) -> Self {
+        Self { document, added }
     }
 
     /// Writes the added elements after those the document has.
@@ -60,34 +48,32 @@ impl<'a> EditedStructure<'a> {
     pub(crate) fn write(mut self) -> WriteResult<()> {
         for object in self.added.tagged_objects() {
             // Collects the object among the changed ones, since it is given a key.
-            self.objects
-                .edit_dictionary(self.document, object, |_| {})?;
+            self.document.edit_dictionary(object, |_| {})?;
         }
-        let mut catalog = EditedCatalog::read(self.document, self.objects)?;
+        let catalog = self.document.catalog()?;
         let existing = self
+            .document
             .reader()
-            .optional::<Dictionary>(&catalog.dictionary, b"StructTreeRoot")
+            .optional::<Dictionary>(&catalog, b"StructTreeRoot")
             .ok()
             .flatten();
         let root = match existing {
             Some(dictionary) => {
-                let object = match catalog.dictionary.get(b"StructTreeRoot") {
+                let object = match catalog.get(b"StructTreeRoot") {
                     Some(ObjectVariant::Reference(id)) => *id,
-                    _ => self.objects.allocate()?,
+                    _ => self.document.assets.objects.allocate()?,
                 };
                 self.extend(StructureRoot { object, dictionary })?;
                 object
             }
             None => StructureWriter::new(self.added, ADDED_TYPES)
-                .write(self.objects)?
+                .write(&mut self.document.assets.objects)?
                 .root
                 .id(),
         };
-        catalog
-            .dictionary
-            .insert(b"StructTreeRoot", ObjectVariant::Reference(root));
-        catalog.write(self.objects);
-        Ok(())
+        self.document.edit_catalog(|catalog| {
+            catalog.insert(b"StructTreeRoot", ObjectVariant::Reference(root));
+        })
     }
 
     /// Writes the added elements below `root`, with everything that leads to them.
@@ -96,7 +82,7 @@ impl<'a> EditedStructure<'a> {
             object,
             mut dictionary,
         } = root;
-        let reader = self.reader();
+        let reader = self.document.reader();
         let mut writer = StructureWriter::new(self.added, ADDED_TYPES);
         writer.roles = RoleMap {
             entries: reader
@@ -131,14 +117,17 @@ impl<'a> EditedStructure<'a> {
         let parent = document_element
             .as_ref()
             .map_or(object, |element| element.object);
-        let written = writer.write_elements(parent, None, self.objects)?;
+        let written = writer.write_elements(parent, None, &mut self.document.assets.objects)?;
         kids.extend(written.top_level);
         let kids = ObjectVariant::Array(kids.into());
         match document_element {
             Some(mut element) => {
                 element.dictionary.insert(b"K", kids);
                 let dictionary = ObjectVariant::Dictionary(element.dictionary);
-                self.objects.replace(element.object, dictionary);
+                self.document
+                    .assets
+                    .objects
+                    .replace(element.object, dictionary);
             }
             None => {
                 dictionary.insert(b"K", kids);
@@ -152,11 +141,13 @@ impl<'a> EditedStructure<'a> {
         for (annotation, element) in &parents.annotations {
             let key = parent_tree.add(ObjectVariant::Reference(*element))?;
             let key = ObjectVariant::Integer(key);
-            self.objects
+            self.document
+                .assets
+                .objects
                 .insert_entry(*annotation, b"StructParent", key)?;
         }
 
-        let mut entries = DictionaryEncoder::new(self.objects);
+        let mut entries = DictionaryEncoder::new(&mut self.document.assets.objects);
         entries.indirect(b"ParentTree", &parent_tree)?;
         entries.entry(b"ParentTreeNextKey", &parent_tree.next_key)?;
         if !writer.roles.entries.is_empty() {
@@ -168,7 +159,9 @@ impl<'a> EditedStructure<'a> {
         for (key, value) in entries.into_dictionary() {
             dictionary.insert(key, value);
         }
-        self.objects
+        self.document
+            .assets
+            .objects
             .replace(object, ObjectVariant::Dictionary(dictionary));
         Ok(())
     }
@@ -180,7 +173,7 @@ impl<'a> EditedStructure<'a> {
         parents: &PageParents,
         parent_tree: &mut ParentTree,
     ) -> WriteResult<()> {
-        let reader = self.reader();
+        let reader = self.document.reader();
         let dictionary: Dictionary = reader.read_indirect(page)?;
         let key: Option<i64> = reader
             .optional(&dictionary, b"StructParents")
@@ -195,12 +188,10 @@ impl<'a> EditedStructure<'a> {
         drop(reader);
         let key = parent_tree.add(parents.added_to(Vec::new()))?;
         let key = ObjectVariant::Integer(key);
-        self.objects.insert_entry(page, b"StructParents", key)
-    }
-
-    /// A reader of the document's current state.
-    fn reader(&self) -> ObjectReader<EditedObjects<'_>> {
-        EditedObjects::new(self.document, self.objects).reader()
+        self.document
+            .assets
+            .objects
+            .insert_entry(page, b"StructParents", key)
     }
 }
 

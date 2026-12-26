@@ -9,7 +9,6 @@ use pdf_annotation_core::{
     pdf_data::NativeAnnotation,
     widgets::WidgetBinding,
 };
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -17,12 +16,11 @@ use pdf_object_reader::{
 use crate::{
     annotation_baseline::AnnotationBaseline,
     annotation_object::AnnotationObject,
-    document_assets::DocumentAssets,
     edited_annotation::EditedAnnotation,
     edited_annotation_list::EditedAnnotationList,
+    edited_document::EditedDocument,
     edited_field::EditedField,
     edited_form::EditedForm,
-    edited_objects::EditedObjects,
     edited_page_tree::EditedPageTree,
     entry_changes::EntryChanges,
     error::{WriteError, WriteResult},
@@ -42,10 +40,8 @@ const SIZE_TOLERANCE: f32 = 0.01;
 /// Writes the difference between the annotations a document was read with and their edited
 /// state.
 pub(crate) struct AnnotationEditor<'a> {
-    /// The document as it was read.
-    document: &'a PdfDocument,
-    /// The added and changed objects.
-    assets: &'a mut DocumentAssets,
+    /// The document.
+    document: &'a mut EditedDocument,
     /// The current page tree.
     tree: &'a EditedPageTree,
     /// The font of the text in new appearances.
@@ -64,7 +60,7 @@ pub(crate) struct AnnotationEditor<'a> {
     /// The new annotations. A popup still changes the annotation it belongs to.
     created: BTreeMap<ObjectId, AnnotationObject>,
     /// The form.
-    form: EditedForm<'a>,
+    form: EditedForm,
     /// The new fields.
     new_fields: InteractiveFormBuilder,
     /// The fonts that new widgets of existing fields name.
@@ -77,17 +73,15 @@ impl<'a> AnnotationEditor<'a> {
     /// # Errors
     /// Fails when the catalog cannot be read.
     pub(crate) fn new(
-        document: &'a PdfDocument,
-        assets: &'a mut DocumentAssets,
+        document: &'a mut EditedDocument,
         tree: &'a EditedPageTree,
         font: Option<ObjectRef<EmbeddedFont>>,
         baseline: &'a AnnotationBaseline,
         edited: &'a DocumentData,
     ) -> WriteResult<Self> {
-        let form = EditedForm::read(document, &assets.objects)?;
+        let form = EditedForm::read(document)?;
         Ok(Self {
             document,
-            assets,
             tree,
             font,
             baseline,
@@ -121,7 +115,7 @@ impl<'a> AnnotationEditor<'a> {
         for field in &self.edited.fields {
             if self.baseline.field(field.id).is_none() {
                 self.new_fields
-                    .insert(field.clone(), &mut self.assets.objects)?;
+                    .insert(field.clone(), &mut self.document.assets.objects)?;
             }
         }
         Ok(())
@@ -166,7 +160,8 @@ impl<'a> AnnotationEditor<'a> {
                 reference
             }
             _ => {
-                let object = AnnotationObject::drawn(&new, page, self.font, self.assets)?;
+                let object =
+                    AnnotationObject::drawn(&new, page, self.font, &mut self.document.assets)?;
                 self.create(object)?
             }
         };
@@ -186,8 +181,14 @@ impl<'a> AnnotationEditor<'a> {
         let style = &annotation.content.style;
         let Some(field) = self.edited_field(id)? else {
             let field = self.new_fields.field(id)?;
-            let object =
-                AnnotationObject::widget(annotation, binding, field, page, self.font, self.assets)?;
+            let object = AnnotationObject::widget(
+                annotation,
+                binding,
+                field,
+                page,
+                self.font,
+                &mut self.document.assets,
+            )?;
             let reference = self.create(object)?;
             self.new_fields
                 .display(id, reference, binding.option(), style)?;
@@ -199,12 +200,12 @@ impl<'a> AnnotationEditor<'a> {
             &field.after,
             page,
             self.font,
-            self.assets,
+            &mut self.document.assets,
         )?;
         let kind = &field.after.field.definition.content;
         self.fonts.insert(FormFont::of_field(kind, style));
         let reference = self.create(object)?;
-        if let Some(separated) = field.add_widget(reference, &mut self.assets.objects)? {
+        if let Some(separated) = field.add_widget(reference, self.document)? {
             self.separate_widget(id, separated)?;
         }
         Ok(reference)
@@ -228,7 +229,7 @@ impl<'a> AnnotationEditor<'a> {
 
     /// Reserves an object for the new annotation `annotation`.
     fn create(&mut self, annotation: AnnotationObject) -> WriteResult<ObjectRef<AnnotationObject>> {
-        let reference = self.assets.objects.reserve()?;
+        let reference = self.document.assets.objects.reserve()?;
         self.created.insert(reference.id(), annotation);
         Ok(reference)
     }
@@ -264,7 +265,7 @@ impl<'a> AnnotationEditor<'a> {
             let Some(field) = self.edited_field(field.id)? else {
                 continue;
             };
-            field.write_value(&mut self.assets.objects)?;
+            field.write_value(self.document)?;
             self.form.remove_xfa();
         }
         Ok(())
@@ -312,7 +313,7 @@ impl<'a> AnnotationEditor<'a> {
             parent_before,
             parent_after,
         };
-        let changes = annotation.changes(self.assets)?;
+        let changes = annotation.changes(&mut self.document.assets)?;
         self.change(object, changes)?;
         if parent_before != parent_after {
             self.link_popup(parent_before, None)?;
@@ -329,7 +330,7 @@ impl<'a> AnnotationEditor<'a> {
         binding: WidgetBinding,
     ) -> WriteResult<()> {
         let mut changes = EntryChanges::default();
-        let objects = &mut self.assets.objects;
+        let objects = &mut self.document.assets.objects;
         if before.metadata.flags != after.metadata.flags {
             let flags = i64::from(after.metadata.flags.bits()).to_pdf_object(objects)?;
             changes.put(b"F", Some(flags));
@@ -356,7 +357,7 @@ impl<'a> AnnotationEditor<'a> {
             && let Some(field) = self.edited_field(binding.field())?
         {
             if has_new_value {
-                field.clear_widget_value(object, &mut self.assets.objects)?;
+                field.clear_widget_value(object, self.document)?;
             }
             self.show_field(&field, before, after, binding, &mut changes)?;
         }
@@ -366,7 +367,7 @@ impl<'a> AnnotationEditor<'a> {
     /// Adds to `changes` what makes an existing widget show its field.
     fn show_field(
         &mut self,
-        field: &EditedField<'_>,
+        field: &EditedField,
         before: &Annotation,
         after: &Annotation,
         binding: WidgetBinding,
@@ -402,8 +403,8 @@ impl<'a> AnnotationEditor<'a> {
             layout,
             font: self.font,
         };
-        let streams = appearance.draw(self.assets)?;
-        let objects = &mut self.assets.objects;
+        let streams = appearance.draw(&mut self.document.assets)?;
+        let objects = &mut self.document.assets.objects;
         let state = streams
             .state()
             .map(|state| state.to_pdf_object(objects))
@@ -460,12 +461,15 @@ impl<'a> AnnotationEditor<'a> {
             return Ok(());
         }
         match field {
-            Some(field) => field.remove_widget(object, &mut self.assets.objects),
+            Some(field) => field.remove_widget(object, self.document),
             // The object may hold the field as well, whose place in the form is needed to
             // remove it.
             None if self.is_field_object(annotation, object)? => Ok(()),
             None => {
-                self.assets.objects.replace(object, ObjectVariant::Null);
+                self.document
+                    .assets
+                    .objects
+                    .replace(object, ObjectVariant::Null);
                 Ok(())
             }
         }
@@ -498,9 +502,7 @@ impl<'a> AnnotationEditor<'a> {
         let Some(object) = self.locate(parent)? else {
             return Ok(());
         };
-        let entries: Dictionary = EditedObjects::new(self.document, &self.assets.objects)
-            .reader()
-            .read_indirect(object)?;
+        let entries: Dictionary = self.document.reader().read_indirect(object)?;
         let Some(ObjectVariant::Reference(popup)) = entries.get(b"Popup") else {
             return Ok(());
         };
@@ -508,7 +510,10 @@ impl<'a> AnnotationEditor<'a> {
             return Ok(());
         }
         self.list(parent)?.remove(*popup);
-        self.assets.objects.replace(*popup, ObjectVariant::Null);
+        self.document
+            .assets
+            .objects
+            .replace(*popup, ObjectVariant::Null);
         Ok(())
     }
 
@@ -520,7 +525,7 @@ impl<'a> AnnotationEditor<'a> {
                 continue;
             }
             if let Some(object) = self.locate_field(field.id)? {
-                self.form.remove_field(object, &mut self.assets.objects)?;
+                self.form.remove_field(object, self.document)?;
                 self.form.remove_xfa();
             }
         }
@@ -529,19 +534,18 @@ impl<'a> AnnotationEditor<'a> {
 
     /// Writes the new annotations, the new fields and the lists of both.
     fn finish(mut self) -> WriteResult<()> {
-        let objects = &mut self.assets.objects;
         if !self.new_fields.is_empty() {
             self.fonts.extend(&self.new_fields.fonts);
-            self.form.add_fields(&self.new_fields, objects)?;
+            self.form.add_fields(&self.new_fields, self.document)?;
             self.form.remove_xfa();
         }
-        self.form.add_fonts(&self.fonts, objects)?;
-        self.form.write(objects)?;
+        self.form.add_fonts(&self.fonts, self.document)?;
+        self.form.write(self.document)?;
         for (object, annotation) in &self.created {
-            objects.define(*object, annotation)?;
+            self.document.assets.objects.define(*object, annotation)?;
         }
         for list in self.lists.into_values() {
-            list.write(self.document, objects)?;
+            list.write(self.document)?;
         }
         Ok(())
     }
@@ -551,9 +555,8 @@ impl<'a> AnnotationEditor<'a> {
         if changes.is_empty() {
             return Ok(());
         }
-        self.assets
-            .objects
-            .edit_dictionary(self.document, object, |entries| changes.apply(entries))
+        self.document
+            .edit_dictionary(object, |entries| changes.apply(entries))
     }
 
     /// The annotations of the page `annotation` is on.
@@ -565,12 +568,7 @@ impl<'a> AnnotationEditor<'a> {
             .get(index)
             .ok_or(WriteError::PageOutOfRange(index))?;
         Ok(self.lists.entry(index).or_insert_with(|| {
-            EditedAnnotationList::load(
-                *page,
-                self.tree.lists(*page),
-                self.document,
-                &self.assets.objects,
-            )
+            EditedAnnotationList::load(*page, self.tree.lists(*page), self.document)
         }))
     }
 
@@ -588,7 +586,7 @@ impl<'a> AnnotationEditor<'a> {
         let Some(list) = self.lists.get_mut(&index) else {
             return Ok(None);
         };
-        let object = list.object_at(position, &mut self.assets.objects)?;
+        let object = list.object_at(position, &mut self.document.assets.objects)?;
         if let Some(object) = object {
             self.located.insert(annotation.id.0, object);
         }
@@ -623,7 +621,7 @@ impl<'a> AnnotationEditor<'a> {
         let Some(object) = self.locate(widget)? else {
             return Ok(None);
         };
-        let reader = EditedObjects::new(self.document, &self.assets.objects).reader();
+        let reader = self.document.reader();
         let entries: Dictionary = reader.read_indirect(object)?;
         let has_parent = reader
             .optional::<Dictionary>(&entries, b"Parent")?
@@ -639,15 +637,13 @@ impl<'a> AnnotationEditor<'a> {
     }
 
     /// The field `id` with its changes; `None` when it is a new or deleted one.
-    fn edited_field(&mut self, id: FieldId) -> WriteResult<Option<EditedField<'a>>> {
+    fn edited_field(&mut self, id: FieldId) -> WriteResult<Option<EditedField>> {
         let (baseline, edited) = (self.baseline, self.edited);
         let after = edited.fields.iter().find(|field| field.id == id);
         let (Some(before), Some(after)) = (baseline.field(id), after) else {
             return Ok(None);
         };
         let object = self.locate_field(id)?;
-        Ok(object.map(|object| {
-            EditedField::new(self.document, object, before, after, baseline.widgets(id))
-        }))
+        Ok(object.map(|object| EditedField::new(object, before, after, baseline.widgets(id))))
     }
 }

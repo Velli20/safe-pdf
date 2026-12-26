@@ -1,16 +1,13 @@
 //! Addition of a signature to an existing document.
 
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
-    document_assets::DocumentAssets,
     edited_annotation_list::EditedAnnotationList,
-    edited_catalog::EditedCatalog,
+    edited_document::EditedDocument,
     edited_form::{EditedForm, ExistingField},
-    edited_objects::EditedObjects,
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     interactive_form::InteractiveFormBuilder,
@@ -21,14 +18,12 @@ use crate::{
 
 /// Adds the signature dictionary, and the field if the document has none to hold it.
 pub(crate) struct SignatureEditor<'a> {
-    /// The document as it was read.
-    document: &'a PdfDocument,
-    /// The added and changed objects.
-    assets: &'a mut DocumentAssets,
+    /// The document.
+    document: &'a mut EditedDocument,
     /// The current page tree.
     tree: &'a EditedPageTree,
     /// The form.
-    form: EditedForm<'a>,
+    form: EditedForm,
 }
 
 impl<'a> SignatureEditor<'a> {
@@ -37,15 +32,10 @@ impl<'a> SignatureEditor<'a> {
     /// # Errors
     /// Fails when the catalog cannot be read.
     pub(crate) fn new(pages: PageEditor<'a>) -> WriteResult<Self> {
-        let PageEditor {
-            document,
-            assets,
-            tree,
-        } = pages;
+        let PageEditor { document, tree } = pages;
         Ok(Self {
+            form: EditedForm::read(document)?,
             document,
-            form: EditedForm::read(document, &assets.objects)?,
-            assets,
             tree,
         })
     }
@@ -57,7 +47,7 @@ impl<'a> SignatureEditor<'a> {
     /// Fails when the field is signed already or is not for signatures, when a certifying
     /// signature would not be the first, or when a new field has no page to be on.
     pub(crate) fn add(mut self, request: &SignatureRequest<'_>) -> WriteResult<ObjectId> {
-        let fields = self.form.fields(&self.assets.objects);
+        let fields = self.form.fields(self.document);
         if request.certification.is_some() && fields.iter().any(ExistingField::is_signed) {
             return Err(WriteError::CertificationNotFirst);
         }
@@ -72,7 +62,7 @@ impl<'a> SignatureEditor<'a> {
             self.certify(signature)?;
         }
         self.form.declare_signature();
-        self.form.write(&mut self.assets.objects)?;
+        self.form.write(self.document)?;
         Ok(signature)
     }
 
@@ -88,9 +78,8 @@ impl<'a> SignatureEditor<'a> {
         if field.is_signed() {
             return Err(WriteError::FieldAlreadySigned(field.name.clone()));
         }
-        let objects = &mut self.assets.objects;
-        let signature = objects.add(request)?.id();
-        objects.edit_dictionary(self.document, field.object, |field| {
+        let signature = self.document.assets.objects.add(request)?.id();
+        self.document.edit_dictionary(field.object, |field| {
             field.insert(b"V", ObjectVariant::Reference(signature));
         })?;
         Ok(signature)
@@ -103,42 +92,37 @@ impl<'a> SignatureEditor<'a> {
             .locate(0)
             .and_then(|position| self.tree.page(position))
             .ok_or(WriteError::PageOutOfRange(0))?;
-        let objects = &mut self.assets.objects;
+        let objects = &mut self.document.assets.objects;
         let mut added = InteractiveFormBuilder::default();
         let field = added.add_signature(request, ObjectRef::from_id(page), objects)?;
-        self.form.add_fields(&added, objects)?;
+        self.form.add_fields(&added, self.document)?;
 
-        let mut annotations = EditedAnnotationList::load(page, true, self.document, objects);
+        let mut annotations = EditedAnnotationList::load(page, true, self.document);
         annotations.append(field.widget);
-        annotations.write(self.document, objects)?;
+        annotations.write(self.document)?;
         if self.is_tagged()? {
-            field.tag(&mut self.assets.structure);
+            field.tag(&mut self.document.assets.structure);
         }
         Ok(field.signature)
     }
 
     /// Whether the document has a logical structure, or is given one.
     fn is_tagged(&self) -> WriteResult<bool> {
-        if !self.assets.structure.is_empty() {
+        if !self.document.assets.structure.is_empty() {
             return Ok(true);
         }
-        let catalog = EditedCatalog::read(self.document, &self.assets.objects)?;
-        Ok(catalog.dictionary.get(b"StructTreeRoot").is_some())
+        let catalog = self.document.catalog()?;
+        Ok(catalog.get(b"StructTreeRoot").is_some())
     }
 
     /// Declares in the catalog that `signature` restricts later changes.
     fn certify(&mut self, signature: ObjectId) -> WriteResult<()> {
-        let objects = &mut self.assets.objects;
-        let mut catalog = EditedCatalog::read(self.document, objects)?;
-        let mut permissions: Dictionary = EditedObjects::new(self.document, objects)
-            .reader()
-            .optional(&catalog.dictionary, b"Perms")?
-            .unwrap_or_default();
+        let catalog = self.document.catalog()?;
+        let permissions = self.document.reader().optional(&catalog, b"Perms")?;
+        let mut permissions: Dictionary = permissions.unwrap_or_default();
         permissions.insert(b"DocMDP", ObjectVariant::Reference(signature));
-        catalog
-            .dictionary
-            .insert(b"Perms", ObjectVariant::Dictionary(permissions));
-        catalog.write(objects);
-        Ok(())
+        self.document.edit_catalog(|catalog| {
+            catalog.insert(b"Perms", ObjectVariant::Dictionary(permissions));
+        })
     }
 }

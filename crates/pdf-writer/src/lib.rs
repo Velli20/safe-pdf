@@ -161,7 +161,7 @@ mod document_editor;
 mod drawn_content;
 mod edited_annotation;
 mod edited_annotation_list;
-mod edited_catalog;
+mod edited_document;
 mod edited_field;
 mod edited_form;
 mod edited_objects;
