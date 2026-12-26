@@ -10,10 +10,10 @@ use pdf_annotation_core::{
 use pdf_graphics::{geometry::Bounds, point::Point, quad::Quad, transform::Transform};
 
 use crate::{
-    document_builder::DocumentBuilder,
     error::WriteResult,
     layout_character::{LayoutCharacter, SOFT_HYPHEN},
     layout_paragraph::TextRun,
+    layout_target::FlowTarget,
     object_ref::ObjectRef,
     page::Page,
     structure_tree::StructureElementId,
@@ -162,22 +162,28 @@ impl PageMarks {
         self.links.push(link);
     }
 
-    /// Adds the links and names to `page`, the last page of `document`. `matrix` maps the
-    /// displayed page to its user space.
+    /// Adds the links and names to `page`, the page added to `target` last. `matrix` maps
+    /// the displayed page to its user space.
     ///
     /// # Errors
-    /// Fails when the document has no object numbers left.
+    /// Fails when a place of an existing document has one of the names, or the document has no
+    /// object numbers left.
     pub(crate) fn add_to(
         self,
-        document: &mut DocumentBuilder,
+        target: &mut FlowTarget<'_>,
         page: ObjectRef<Page>,
         matrix: &Transform,
     ) -> WriteResult<()> {
-        let index = PageIndex(u32::try_from(document.page_count().saturating_sub(1))?);
-        for link in self.links {
-            let element = link.element;
-            let annotation = document.add_annotation(&link.annotation(index, matrix), None)?;
-            let structure = &mut document.assets().structure;
+        let index = target.last_page()?;
+        let elements: Vec<_> = self.links.iter().map(|link| link.element).collect();
+        let links: Vec<_> = self
+            .links
+            .into_iter()
+            .map(|link| link.annotation(index, matrix))
+            .collect();
+        let annotations = target.add_links(page, &links)?;
+        let structure = &mut target.assets().structure;
+        for (element, annotation) in elements.into_iter().zip(annotations) {
             structure.attach_annotation(element, annotation, page);
         }
         for place in self.places {
@@ -188,7 +194,7 @@ impl PageMarks {
                 top: Some(position.y.into()),
                 zoom: None,
             };
-            document.name_destination(&place.name, destination)?;
+            target.name_destination(&place.name, destination)?;
         }
         Ok(())
     }

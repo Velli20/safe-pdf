@@ -5,8 +5,9 @@
 //! Content is placed by hand, or a [`Flow`] of paragraphs, lists, tables and images is laid out
 //! over as many pages as it needs, with links, page headers and footers.
 //! Existing documents can be drawn over, given other pages and metadata, have their
-//! annotations and form fields edited, and be saved as an update or a new file. Files can be
-//! encrypted, and signed by a [`Signer`] of the host.
+//! annotations and form fields edited, and be saved as an update or a new file. A flow can be
+//! laid out on pages inserted between theirs. Files can be encrypted, and signed by a [`Signer`]
+//! of the host.
 //!
 //! Content can be tagged with its logical structure, in new and existing documents. New ones
 //! can be saved as PDF/A and PDF/UA, which fails with a list of [`ConformanceIssue`]s when they
@@ -30,7 +31,8 @@
 //! - Randomness and signing come from the host, through
 //!   [`EntropySource`](pdf_encryption::EntropySource) and [`Signer`].
 //! - [`Flow`] measures its blocks, then divides them between pages, and only then draws. Links
-//!   and named places are added to each page once it is drawn.
+//!   and named places are added to each page once it is drawn. `FlowTarget` hides whether the
+//!   pages go into a new or an existing document.
 //!   [`LineBreaker`] can also be used on its own.
 //!
 //! # Limits of layout
@@ -38,7 +40,8 @@
 //! A table row is not divided between pages. Words are only hyphenated at soft hyphens. Text
 //! is drawn in the font it is given, also where that has no glyph. The columns of tables and the
 //! labels of lists run from left to right, also for right-to-left text. Named places are on pages
-//! instead of in structure elements, which PDF/UA-2 does not allow.
+//! instead of in structure elements, which PDF/UA-2 does not allow. The tags of pages inserted
+//! into an existing document follow all the tags it had, wherever the pages are.
 //!
 //! # Creating a document
 //!
@@ -109,9 +112,12 @@
 //! use pdf_document::document::PdfDocument;
 //! use pdf_encryption::EntropySource;
 //! use pdf_font::FontSource;
-//! use pdf_writer::{DocumentEditor, WriteResult};
+//! use pdf_graphics::Size;
+//! use pdf_writer::{
+//!     Block, ColorSpec, DocumentEditor, Flow, Margins, PageSetup, Paragraph, TextStyle, WriteResult,
+//! };
 //!
-//! fn save_annotations(
+//! fn save_changes(
 //!     document: PdfDocument,
 //!     annotations: &Snapshot<Unsaved>,
 //!     font: FontSource,
@@ -120,6 +126,13 @@
 //!     let mut editor = DocumentEditor::new(document);
 //!     let font = editor.assets().embed_font(font)?;
 //!     editor.apply_annotations(annotations, Some(font))?;
+//!
+//!     // Laid out on pages before the first one.
+//!     let style = TextStyle { font, size: 11.0, color: ColorSpec::Gray(0.0) };
+//!     let mut summary = Flow::default();
+//!     summary.push(Block::Paragraph(Paragraph::new("Summary of the review.", style)));
+//!     summary.insert(&mut editor, 0, &PageSetup::new(Size::A4), &Margins::uniform(72.0))?;
+//!
 //!     let mut file = Vec::new();
 //!     editor.save_incremental(entropy, &mut file)?;
 //!     Ok(file)
@@ -168,6 +181,7 @@ mod drawn_content;
 mod edited_annotation;
 mod edited_annotation_list;
 mod edited_annotations;
+mod edited_destinations;
 mod edited_document;
 mod edited_field;
 mod edited_form;
@@ -216,6 +230,7 @@ mod layout_table_columns;
 mod layout_table_drawing;
 mod layout_table_grid;
 mod layout_table_measure;
+mod layout_target;
 mod layout_text_drawing;
 mod linear_function;
 mod marked_page;

@@ -2,7 +2,7 @@
 
 use std::{io, mem};
 
-use pdf_annotation_core::engine::Snapshot;
+use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
 use pdf_document::document::PdfDocument;
 use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
@@ -10,9 +10,11 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use crate::{
     annotation_baseline::AnnotationBaseline,
     annotation_editor::AnnotationEditor,
+    annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
     edited_annotations::EditedAnnotations,
+    edited_destinations::EditedDestinations,
     edited_document::EditedDocument,
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
@@ -43,6 +45,8 @@ pub struct DocumentEditor {
     document: EditedDocument,
     /// The current page tree, read once a page is changed.
     page_tree: Option<EditedPageTree>,
+    /// The current named destinations, read once one is added.
+    destinations: Option<EditedDestinations>,
     /// The information dictionary, if the document has one.
     information: Option<ObjectRef<InformationDictionary>>,
     /// Whether edited annotations have been written.
@@ -60,6 +64,7 @@ impl DocumentEditor {
         Self {
             document: EditedDocument::new(document),
             page_tree: None,
+            destinations: None,
             information,
             has_applied_annotations: false,
         }
@@ -110,6 +115,35 @@ impl DocumentEditor {
     /// Fails when there is no such page.
     pub fn remove_page(&mut self, index: usize) -> WriteResult<()> {
         self.pages()?.remove(index)
+    }
+
+    /// Adds `links` to `page`, and returns their objects in the same order.
+    ///
+    /// # Errors
+    /// Fails when a link is invalid or no object numbers are left.
+    pub(crate) fn add_links(
+        &mut self,
+        page: ObjectRef<Page>,
+        links: &[NewAnnotation],
+    ) -> WriteResult<Vec<ObjectRef<AnnotationObject>>> {
+        self.pages()?.add_links(page, links)
+    }
+
+    /// Gives a place in the document a name that links can use.
+    ///
+    /// # Errors
+    /// Fails when another place has the name, since links to it would lead elsewhere. Also
+    /// fails when the catalog cannot be read or the document has no object numbers left.
+    pub fn name_destination(
+        &mut self,
+        name: &str,
+        destination: ExplicitDestination,
+    ) -> WriteResult<()> {
+        let destinations = match &mut self.destinations {
+            Some(destinations) => destinations,
+            unread => unread.insert(EditedDestinations::read(&self.document)?),
+        };
+        destinations.add(name, destination, &mut self.document.assets.objects)
     }
 
     /// Writes the annotations and field values of `snapshot`, the edited state of the
@@ -270,8 +304,8 @@ impl DocumentEditor {
         })
     }
 
-    /// Writes the changed page tree, the added fonts and the structure into the object store,
-    /// and returns what the trailer refers to.
+    /// Writes the changed page tree and named destinations, the added fonts and the structure
+    /// into the object store, and returns what the trailer refers to.
     fn finish(&mut self) -> WriteResult<DocumentRoots> {
         let DocumentAssets {
             objects,
@@ -283,6 +317,9 @@ impl DocumentEditor {
         }
         fonts.finish(objects)?;
         let added = mem::take(structure);
+        if let Some(destinations) = &self.destinations {
+            destinations.write(&mut self.document)?;
+        }
         if !added.is_empty() {
             self.document.add_structure(&added)?;
         }
