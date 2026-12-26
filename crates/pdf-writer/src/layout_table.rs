@@ -9,14 +9,15 @@ pub enum ColumnWidth {
     Fixed(f32),
     /// A share of the width left by the other columns.
     Share(f32),
-    /// As wide as its content needs.
+    /// As wide as its content is without breaking lines. Such columns are narrowed in
+    /// proportion when the table does not fit. Cells covering several columns do not count.
     Content,
 }
 
 /// One cell of a table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
-    /// What the cell holds.
+    /// What the cell holds, from top to bottom. Page breaks are not allowed.
     pub content: Vec<Block>,
     /// The number of columns it covers.
     pub column_span: usize,
@@ -24,14 +25,28 @@ pub struct TableCell {
     pub row_span: usize,
 }
 
+impl TableCell {
+    /// A cell of one column and row.
+    #[must_use]
+    pub fn new(content: Vec<Block>) -> Self {
+        Self {
+            content,
+            column_span: 1,
+            row_span: 1,
+        }
+    }
+}
+
 /// One row of a table.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableRow {
-    /// The cells, from the start side.
+    /// The cells, from left to right. Columns covered by a cell of a row above are skipped,
+    /// and those left over are empty.
     pub cells: Vec<TableCell>,
 }
 
-/// A table, which may continue over several pages.
+/// A table, which may continue over several pages. It is divided between rows, except those
+/// joined by a cell that covers both.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     /// The columns.

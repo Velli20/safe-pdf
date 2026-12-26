@@ -44,6 +44,24 @@ impl StructureContent {
     }
 }
 
+/// The rows and columns a table cell covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellSpan {
+    /// The number of columns.
+    pub columns: usize,
+    /// The number of rows.
+    pub rows: usize,
+}
+
+impl Default for CellSpan {
+    fn default() -> Self {
+        Self {
+            columns: 1,
+            rows: 1,
+        }
+    }
+}
+
 /// An element of the logical structure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructureElement {
@@ -55,6 +73,8 @@ pub struct StructureElement {
     pub actual_text: Option<String>,
     /// The natural language, when it differs from the parent's.
     pub language: Option<String>,
+    /// The rows and columns covered, for the cells of a table.
+    pub cell_span: CellSpan,
     /// The content, in reading order.
     content: Vec<StructureContent>,
 }
@@ -68,6 +88,7 @@ impl StructureElement {
             alternative_text: None,
             actual_text: None,
             language: None,
+            cell_span: CellSpan::default(),
             content: Vec::new(),
         }
     }

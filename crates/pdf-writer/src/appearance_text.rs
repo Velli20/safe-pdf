@@ -1,7 +1,4 @@
 //! Text in generated appearances.
-//!
-//! Lines are broken at spaces only, and each runs in the one direction its script decides.
-//! [`LineBreaker`](crate::LineBreaker) will lift both limits.
 
 use pdf_annotation_core::style::Alignment;
 use pdf_graphics::{color::Color, point::Point, rect::Rect};
@@ -10,8 +7,11 @@ use crate::{
     content_canvas::ContentCanvas,
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
+    layout_character::LayoutCharacter,
+    layout_line_breaking::LineBreaker,
+    layout_paragraph::Paragraph,
+    layout_style::{TextAlignment, TextStyle},
     object_ref::ObjectRef,
-    shaped_text::ShapedText,
 };
 
 /// Where text is placed vertically.
@@ -51,31 +51,36 @@ impl AppearanceText<'_> {
             return Ok(());
         }
         let font = self.font.ok_or(WriteError::MissingAnnotationFont)?;
-        let extents = canvas
-            .assets()
-            .fonts
-            .get(font)?
-            .program()
-            .line_extents(self.size)?;
-        let shaper = LineShaper {
+        let style = TextStyle {
             font,
             size: self.size,
-            width: self.bounds.width(),
+            color: self.color.into(),
         };
+        let fonts = &canvas.assets().fonts;
+        let extents = fonts.get(font)?.program().line_extents(self.size)?;
         // The bottom edge of a rectangle is the one with the greater y.
-        let (lines, top) = match self.placement {
-            TextPlacement::Wrapped => (shaper.wrap(self.text, canvas)?, self.bounds.bottom),
+        let (text, width, top) = match self.placement {
+            TextPlacement::Wrapped => (
+                self.text.to_owned(),
+                self.bounds.width(),
+                self.bounds.bottom,
+            ),
             TextPlacement::SingleLine => {
                 let above = (self.bounds.height() - extents.height()) / 2.0;
-                let line = shaper.shape(self.text, canvas)?;
-                (vec![line], self.bounds.bottom - above)
+                (
+                    self.text.replace(char::ends_line, " "),
+                    f32::INFINITY,
+                    self.bounds.bottom - above,
+                )
             }
         };
+        let mut paragraph = Paragraph::new(text, style);
+        // The lines are placed below, since the alignment does not depend on the direction.
+        paragraph.style.alignment = TextAlignment::Left;
+        let lines = LineBreaker::new(fonts, width).break_lines(&paragraph)?;
         let mut baseline = top - extents.ascent;
-        let color = self.color.into();
         for line in &lines {
-            let origin = Point::new(self.line_start(line.width()), baseline);
-            canvas.draw_text(line, origin, &color)?;
+            line.draw(Point::new(self.line_start(line.width), baseline), canvas)?;
             baseline -= extents.height();
         }
         Ok(())
@@ -89,56 +94,5 @@ impl AppearanceText<'_> {
             Alignment::Center => self.bounds.left + free / 2.0,
             Alignment::Right => self.bounds.left + free,
         }
-    }
-}
-
-/// Shapes text and breaks it into lines.
-struct LineShaper {
-    /// The font.
-    font: ObjectRef<EmbeddedFont>,
-    /// The font size.
-    size: f32,
-    /// The width lines have to fit.
-    width: f32,
-}
-
-impl LineShaper {
-    /// Shapes `text` as one line.
-    fn shape(&self, text: &str, canvas: &mut ContentCanvas<'_>) -> WriteResult<ShapedText> {
-        canvas.assets().shape(self.font, self.size, text)
-    }
-
-    /// Breaks `text` where it has line breaks, and at spaces where a line would become too
-    /// wide.
-    fn wrap(&self, text: &str, canvas: &mut ContentCanvas<'_>) -> WriteResult<Vec<ShapedText>> {
-        let mut lines = Vec::new();
-        for paragraph in text.replace("\r\n", "\n").split(['\r', '\n']) {
-            self.wrap_paragraph(paragraph, &mut lines, canvas)?;
-        }
-        Ok(lines)
-    }
-
-    /// Appends the lines of `paragraph` to `lines`. A word wider than a line gets one of its
-    /// own.
-    fn wrap_paragraph(
-        &self,
-        paragraph: &str,
-        lines: &mut Vec<ShapedText>,
-        canvas: &mut ContentCanvas<'_>,
-    ) -> WriteResult<()> {
-        let mut line = String::new();
-        let mut line_width = 0.0;
-        for word in paragraph.split_inclusive(' ') {
-            let word_width = self.shape(word.trim_end_matches(' '), canvas)?.width();
-            if !line.is_empty() && line_width + word_width > self.width {
-                lines.push(self.shape(line.trim_end_matches(' '), canvas)?);
-                line.clear();
-                line_width = 0.0;
-            }
-            line.push_str(word);
-            line_width += self.shape(word, canvas)?.width();
-        }
-        lines.push(self.shape(line.trim_end_matches(' '), canvas)?);
-        Ok(())
     }
 }

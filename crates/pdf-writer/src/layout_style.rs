@@ -23,7 +23,12 @@ pub enum TextAlignment {
     Center,
     /// Against the side the text ends at.
     End,
-    /// Stretched to both sides, except for the last line.
+    /// Against the left side, whichever way the text runs.
+    Left,
+    /// Against the right side, whichever way the text runs.
+    Right,
+    /// Stretched to both sides by widening the spaces between words, except for the last line
+    /// and those before a line break in the text.
     Justify,
 }
 

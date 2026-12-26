@@ -92,7 +92,7 @@ pub enum ConformanceViolation {
     SkippedHeadingLevel,
     /// A structure element is in one it cannot belong to, such as a list item outside a list.
     MisplacedElement,
-    /// The rows of a table have different numbers of cells.
+    /// The rows of a table cover different numbers of columns.
     IrregularTable,
     /// A list has labels but does not state their numbering.
     MissingListNumbering,
@@ -146,7 +146,7 @@ impl fmt::Display for ConformanceViolation {
             }
             Self::SkippedHeadingLevel => "heading levels must not be skipped",
             Self::MisplacedElement => "a structure element is in one it cannot belong to",
-            Self::IrregularTable => "the rows of a table need the same number of cells",
+            Self::IrregularTable => "the rows of a table must cover the same number of columns",
             Self::MissingListNumbering => "a list with labels must state their numbering",
             Self::RemappedStandardType => "standard structure types must not be mapped to others",
             Self::UnmappedGlyph => "every glyph needs Unicode text",
