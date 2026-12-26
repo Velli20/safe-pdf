@@ -112,6 +112,9 @@ pub enum WriteError {
     /// Two fields have the same name, or one is named like a group of others.
     #[error("the field name {0:?} conflicts with that of another field")]
     FieldNameTaken(String),
+    /// A place was to be given a name that links to another place of the document use.
+    #[error("another destination has the name {0:?}")]
+    DestinationNameTaken(String),
     /// The value of a field was read from a document and is of a kind that is not retained.
     #[error("the field's value cannot be written")]
     IncompleteFieldValue,

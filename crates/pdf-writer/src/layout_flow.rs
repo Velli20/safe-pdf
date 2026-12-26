@@ -4,6 +4,7 @@ use pdf_graphics::{Size, point::Point};
 
 use crate::{
     document_builder::DocumentBuilder,
+    document_editor::DocumentEditor,
     error::WriteResult,
     image::ImageXObject,
     layout_area::ContentArea,
@@ -15,6 +16,7 @@ use crate::{
     layout_pagination::Paginator,
     layout_paragraph::Paragraph,
     layout_table::Table,
+    layout_target::FlowTarget,
     object_ref::ObjectRef,
     page::{Page, PageSetup},
     structure_tree::StructureElementId,
@@ -138,9 +140,55 @@ impl Flow {
         margins: &Margins,
         bands: impl FnMut(PageNumber) -> PageBands,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
+        self.draw_on(FlowTarget::New(document), setup, margins, bands)
+    }
+
+    /// Draws the content as [`Self::draw`] does, but on pages inserted before the one of
+    /// `editor` at `index`, or at the end when `index` is the page count.
+    ///
+    /// # Errors
+    /// Fails as [`Self::draw`] does, before drawing anything when `index` is past the end, and
+    /// when a paragraph names its place like another one in the document. The pages finished by
+    /// then stay in the document, including the one with the name.
+    pub fn insert(
+        &self,
+        editor: &mut DocumentEditor,
+        index: usize,
+        setup: &PageSetup,
+        margins: &Margins,
+    ) -> WriteResult<Vec<ObjectRef<Page>>> {
+        self.insert_with_bands(editor, index, setup, margins, |_| PageBands::default())
+    }
+
+    /// Inserts pages as [`Self::insert`] does, with the header and footer `bands` returns for
+    /// each. The numbers it is given count only the inserted pages.
+    ///
+    /// # Errors
+    /// Fails as [`Self::insert`] and [`Self::draw_with_bands`] do.
+    pub fn insert_with_bands(
+        &self,
+        editor: &mut DocumentEditor,
+        index: usize,
+        setup: &PageSetup,
+        margins: &Margins,
+        bands: impl FnMut(PageNumber) -> PageBands,
+    ) -> WriteResult<Vec<ObjectRef<Page>>> {
+        let target = FlowTarget::Existing { editor, index };
+        self.draw_on(target, setup, margins, bands)
+    }
+
+    /// Draws the content on new pages of `target`, with the header and footer `bands` returns
+    /// for each.
+    fn draw_on(
+        &self,
+        mut target: FlowTarget<'_>,
+        setup: &PageSetup,
+        margins: &Margins,
+        bands: impl FnMut(PageNumber) -> PageBands,
+    ) -> WriteResult<Vec<ObjectRef<Page>>> {
         let area = ContentArea::new(setup, margins)?;
         let measurer = BlockMeasurer {
-            fonts: &document.assets().fonts,
+            fonts: &target.assets().fonts,
         };
         let content = measurer.measure_all(&self.blocks, area.size.width)?;
         let pages = Paginator::new(area.size.height).paginate(&content.blocks)?;
@@ -161,7 +209,7 @@ impl Flow {
             .zip(&bands)
             .map(|(parts, bands)| {
                 let mut marks = PageMarks::default();
-                let page = document.draw_page(setup.clone(), |canvas| {
+                let page = target.draw_page(setup.clone(), |canvas| {
                     canvas.transform(&area.matrix);
                     let page = &mut PageCanvas {
                         canvas,
@@ -170,7 +218,7 @@ impl Flow {
                     drawing.draw_parts(parts, origin, page)?;
                     bands.draw(&area, page)
                 })?;
-                marks.add_to(document, page, &area.matrix)?;
+                marks.add_to(&mut target, page, &area.matrix)?;
                 Ok(page)
             })
             .collect()

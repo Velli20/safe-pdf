@@ -2,13 +2,16 @@
 
 use std::collections::BTreeSet;
 
+use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
+    annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     drawn_content::DrawnContent,
+    edited_annotation_list::EditedAnnotationList,
     edited_document::EditedDocument,
     edited_page_tree::{EditedPageTree, KidPosition},
     error::{WriteError, WriteResult},
@@ -92,6 +95,34 @@ impl PageEditor<'_> {
         self.document.assets.objects.fill(page, &inserted)?;
         self.tree.insert(position, page);
         Ok(page)
+    }
+
+    /// Adds `links` to `page`, above its other annotations, and returns their objects in the
+    /// same order.
+    pub(crate) fn add_links(
+        self,
+        page: ObjectRef<Page>,
+        links: &[NewAnnotation],
+    ) -> WriteResult<Vec<ObjectRef<AnnotationObject>>> {
+        if links.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut annotations = EditedAnnotationList::load(page.id(), true, self.document);
+        let mut added = Vec::with_capacity(links.len());
+        for link in links {
+            link.content.validate()?;
+            let assets = &mut self.document.assets;
+            let link = AnnotationObject::drawn(link, page, None, assets)?;
+            let link = assets.objects.add(&link)?;
+            annotations.append(link);
+            added.push(link);
+        }
+        annotations.write(self.document)?;
+        self.document.edit_dictionary(page.id(), |page| {
+            // Makes the tab key follow the logical structure.
+            page.insert(b"Tabs", ObjectVariant::name_from_bytes(b"S"));
+        })?;
+        Ok(added)
     }
 
     /// Removes the page at `index`.
