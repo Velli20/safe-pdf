@@ -1,180 +1,41 @@
 //! Writing of structure elements.
 
 use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName,
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    error::{WriteError, WriteResult},
-    name_tree::NameTree,
+    error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
     page::Page,
-    parent_tree::{ParentTree, StructureParents},
     save_options::PdfVersion,
     structure_role::{ListNumbering, StructureRole},
+    structure_root::StructureRoot,
     structure_tree::{CellSpan, StructureContent, StructureElement, StructureTree},
     to_pdf_object::{ByteString, TextString, ToPdfObject},
 };
 
-/// The namespace of the structure types PDF 2.0 defines.
-const PDF_2_0_NAMESPACE: &[u8] = b"http://iso.org/pdf2/ssn";
-
-/// The structure types of a document that PDF 1.7 does not define, with those they are
-/// treated as.
-#[derive(Debug, Default)]
-pub(crate) struct RoleMap {
-    /// The names of the standard types, by the name of the document's own.
-    pub(crate) entries: Dictionary,
-}
-
-impl RoleMap {
-    /// Maps `role`, unless it is a standard type.
-    ///
-    /// # Errors
-    /// Fails when its name is already mapped to another type.
-    fn add(&mut self, role: &StructureRole) -> WriteResult<()> {
-        let mut role = role;
-        while let Some(standard) = role.mapped_to() {
-            let name = role.name(PdfVersion::V1_7)?;
-            let target = ObjectVariant::name_from_bytes(&standard.name(PdfVersion::V1_7)?);
-            match self.entries.get(&name) {
-                // The document may map types it shares with a later version in its own way.
-                Some(known) if *known != target && matches!(role, StructureRole::Custom { .. }) => {
-                    return Err(WriteError::RoleMappedTwice(PdfName::from_bytes(&*name)));
-                }
-                Some(_) => {}
-                None => {
-                    self.entries.insert(&*name, target);
-                }
-            }
-            role = standard;
-        }
-        Ok(())
-    }
-}
-
-/// A structure tree whose elements have been written.
-pub(crate) struct WrittenStructure {
-    /// The objects of the elements, indexed by the identity of each.
-    pub(crate) elements: Vec<ObjectId>,
-    /// References to the top-level elements.
-    pub(crate) top_level: Vec<ObjectVariant>,
-}
-
-/// The logical structure of a new document.
-pub(crate) struct WrittenTree {
-    /// The root.
-    pub(crate) root: ObjectRef<StructureTree>,
-    /// The objects of the elements, indexed by the identity of each.
-    pub(crate) elements: Vec<ObjectId>,
-}
-
-/// Writes structure elements.
+/// Writes structure elements below a root.
 pub(crate) struct StructureWriter<'a> {
     /// The elements.
-    tree: &'a StructureTree,
-    /// The version whose structure types are used.
-    version: PdfVersion,
-    /// The types of the document's own.
-    pub(crate) roles: RoleMap,
-    /// The elements that have an identifier.
-    pub(crate) identifiers: NameTree<StructureElement>,
+    pub(crate) tree: &'a StructureTree,
+    /// The root, which records the types and identifiers of the elements.
+    pub(crate) root: &'a mut StructureRoot,
 }
 
-impl<'a> StructureWriter<'a> {
-    /// Creates a writer of `tree` in terms of the structure types of `version`.
-    pub(crate) fn new(tree: &'a StructureTree, version: PdfVersion) -> Self {
-        Self {
-            tree,
-            version,
-            roles: RoleMap::default(),
-            identifiers: NameTree::default(),
-        }
-    }
-
-    /// Writes the elements as the logical structure of a new document. The pages and
-    /// annotations it refers to have to be written already, and are given their keys in the
-    /// parent tree.
-    ///
-    /// # Errors
-    /// Fails when an element is invalid, or refers to something that was not written.
-    pub(crate) fn write(mut self, objects: &mut ObjectStore) -> WriteResult<WrittenTree> {
-        let root = objects.allocate()?;
-        let namespace = match self.version {
-            PdfVersion::V1_7 => None,
-            PdfVersion::V2_0 => Some(objects.add(&StandardNamespace)?.id()),
-        };
-        let document = match self.tree.document_element() {
-            Some(_) => None,
-            None => Some(objects.allocate()?),
-        };
-        let WrittenStructure {
-            elements,
-            top_level,
-        } = self.write_elements(document.unwrap_or(root), namespace, objects)?;
-        let kids = match document {
-            Some(document) => {
-                let element = ElementObject {
-                    element: &StructureElement::new(StructureRole::Document),
-                    version: self.version,
-                    namespace,
-                    parent: root,
-                    identifier: None,
-                    kids: top_level,
-                };
-                objects.define(document, &element)?;
-                vec![ObjectVariant::Reference(document)]
-            }
-            None => top_level,
-        };
-
-        let mut parent_tree = ParentTree::default();
-        let parents = StructureParents::new(self.tree, &elements);
-        for (page, parents) in &parents.pages {
-            let key = parent_tree.add(parents.added_to(Vec::new()))?;
-            objects.insert_entry(*page, b"StructParents", ObjectVariant::Integer(key))?;
-        }
-        for (annotation, element) in &parents.annotations {
-            let key = parent_tree.add(ObjectVariant::Reference(*element))?;
-            objects.insert_entry(*annotation, b"StructParent", ObjectVariant::Integer(key))?;
-        }
-
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.name(b"Type", b"StructTreeRoot");
-        dictionary.object(b"K", ObjectVariant::Array(kids.into()));
-        dictionary.indirect(b"ParentTree", &parent_tree)?;
-        dictionary.entry(b"ParentTreeNextKey", &parent_tree.next_key)?;
-        if !self.roles.entries.is_empty() {
-            dictionary.object(b"RoleMap", ObjectVariant::Dictionary(self.roles.entries));
-        }
-        if !self.identifiers.is_empty() {
-            dictionary.indirect(b"IDTree", &self.identifiers)?;
-        }
-        if let Some(namespace) = namespace {
-            let namespaces = vec![ObjectVariant::Reference(namespace)];
-            dictionary.object(b"Namespaces", ObjectVariant::Array(namespaces.into()));
-        }
-        let dictionary = dictionary.finish();
-        objects.replace(root, dictionary);
-        Ok(WrittenTree {
-            root: ObjectRef::from_id(root),
-            elements,
-        })
-    }
-
-    /// Writes the elements, with the top-level ones below the object `parent`. Those of a
-    /// standard type are in the namespace `namespace`.
+impl StructureWriter<'_> {
+    /// Writes the elements, with the top-level ones below the object `parent`, and returns
+    /// their objects, indexed by the identity of each.
     ///
     /// # Errors
     /// Fails when an element that is not in the tree was used, or one is invalid.
-    pub(crate) fn write_elements(
-        &mut self,
+    pub(crate) fn write(
+        self,
         parent: ObjectId,
-        namespace: Option<ObjectId>,
         objects: &mut ObjectStore,
-    ) -> WriteResult<WrittenStructure> {
+    ) -> WriteResult<Vec<ObjectId>> {
         self.tree.check_elements()?;
         let elements = self
             .tree
@@ -195,18 +56,17 @@ impl<'a> StructureWriter<'a> {
 
         for ((element, object), parent) in self.tree.elements().iter().zip(&elements).zip(parents) {
             let is_custom = matches!(element.role, StructureRole::Custom { .. });
-            let namespace = namespace.filter(|_| !is_custom);
+            let namespace = self.root.namespace.filter(|_| !is_custom);
             if namespace.is_none() {
-                self.roles.add(&element.role)?;
+                self.root.roles.add(&element.role)?;
             }
-            let reference = ObjectRef::from_id(*object);
             let identifier = match element.role.standard() {
-                StructureRole::Note => Some(self.identify(reference)),
+                StructureRole::Note => Some(self.root.identify(ObjectRef::from_id(*object))),
                 _ => None,
             };
             let element = ElementObject {
                 element,
-                version: self.version,
+                version: self.root.version,
                 namespace,
                 parent,
                 identifier,
@@ -218,43 +78,7 @@ impl<'a> StructureWriter<'a> {
             };
             objects.define(*object, &element)?;
         }
-        let top_level = self
-            .tree
-            .roots()
-            .iter()
-            .filter_map(|root| root.select(&elements))
-            .map(|root| ObjectVariant::Reference(*root))
-            .collect();
-        Ok(WrittenStructure {
-            elements,
-            top_level,
-        })
-    }
-
-    /// Gives `element` an identifier no other element has.
-    fn identify(&mut self, element: ObjectRef<StructureElement>) -> Vec<u8> {
-        let mut number = u64::from(element.id().number);
-        let identifier = loop {
-            let identifier = format!("note-{number}").into_bytes();
-            if !self.identifiers.entries.contains_key(&identifier) {
-                break identifier;
-            }
-            number = number.saturating_add(1);
-        };
-        self.identifiers.entries.insert(identifier.clone(), element);
-        identifier
-    }
-}
-
-/// The namespace of the types PDF 2.0 defines, as an object.
-struct StandardNamespace;
-
-impl ToPdfObject for StandardNamespace {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.name(b"Type", b"Namespace");
-        dictionary.entry(b"NS", &ByteString(PDF_2_0_NAMESPACE))?;
-        Ok(dictionary.finish())
+        Ok(elements)
     }
 }
 

@@ -18,9 +18,14 @@ pub(crate) struct DictionaryEncoder<'a> {
 impl<'a> DictionaryEncoder<'a> {
     /// Creates an encoder of an empty dictionary.
     pub(crate) fn new(objects: &'a mut ObjectStore) -> Self {
+        Self::extending(Dictionary::default(), objects)
+    }
+
+    /// Creates an encoder that adds to `dictionary` and replaces what it has already.
+    pub(crate) fn extending(dictionary: Dictionary, objects: &'a mut ObjectStore) -> Self {
         Self {
             objects,
-            dictionary: Dictionary::default(),
+            dictionary,
         }
     }
 

@@ -14,7 +14,6 @@ use crate::{
     document_assets::DocumentAssets,
     edited_document::EditedDocument,
     edited_page_tree::EditedPageTree,
-    edited_structure::EditedStructure,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter},
     font::EmbeddedFont,
@@ -272,7 +271,7 @@ impl DocumentEditor {
         fonts.finish(objects)?;
         let added = mem::take(structure);
         if !added.is_empty() {
-            EditedStructure::new(&mut self.document, &added).write()?;
+            self.document.add_structure(&added)?;
         }
         Ok(DocumentRoots {
             catalog: ObjectRef::from_id(self.document.catalog_object()?),

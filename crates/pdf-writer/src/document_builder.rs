@@ -45,7 +45,7 @@ use crate::{
     resource_builder::ResourceBuilder,
     save_options::SaveOptions,
     signature::SignatureRequest,
-    structure_writer::StructureWriter,
+    structure_root::StructureRoot,
     xmp_packet::XmpPacket,
 };
 
@@ -360,7 +360,10 @@ impl DocumentBuilder {
             .then(|| self.form.write(objects))
             .transpose()?;
         let structure = (!self.assets.structure.is_empty())
-            .then(|| StructureWriter::new(&self.assets.structure, options.version).write(objects))
+            .then(|| {
+                let tree = &self.assets.structure;
+                StructureRoot::new(tree, options.version, objects)?.write(tree, objects)
+            })
             .transpose()?;
         self.layers.omits_print_states = !options.conformance.is_empty();
         let catalog = objects.add(&Catalog {
