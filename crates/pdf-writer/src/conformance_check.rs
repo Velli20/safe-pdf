@@ -4,12 +4,13 @@ use pdf_object_reader::{ObjectReader, dictionary::Dictionary, object_id::ObjectI
 
 use crate::{
     catalog::Catalog,
-    conformance::{Conformance, ConformanceIssue, ConformanceReport, ConformanceViolation},
+    conformance::{Conformance, ConformanceReport, ConformanceViolation},
     conformance_color::OutputProfiles,
     conformance_fonts::FontRules,
     conformance_objects::ObjectRules,
     conformance_structure::StructureRules,
     document_assets::DocumentAssets,
+    error::{WriteError, WriteResult},
     metadata::DocumentMetadata,
     object_ref::ObjectRef,
     save_options::SaveOptions,
@@ -31,19 +32,27 @@ pub(crate) struct ConformanceSubject<'a> {
 }
 
 impl ConformanceSubject<'_> {
-    /// Lists every way the document breaks the standards its options name.
+    /// Checks the document against the standards its options name.
     ///
     /// Objects are checked whether the document uses them or not.
-    pub(crate) fn issues(&self) -> Vec<ConformanceIssue> {
-        self.options
+    ///
+    /// # Errors
+    /// Fails with every way the document breaks the standards.
+    pub(crate) fn check(&self) -> WriteResult<()> {
+        let issues: Vec<_> = self
+            .options
             .conformance
             .iter()
-            .flat_map(|conformance| self.check(*conformance).issues)
-            .collect()
+            .flat_map(|conformance| self.report(*conformance).issues)
+            .collect();
+        if issues.is_empty() {
+            return Ok(());
+        }
+        Err(WriteError::Conformance(issues))
     }
 
     /// Checks the document against `conformance`.
-    fn check(&self, conformance: Conformance) -> ConformanceReport {
+    fn report(&self, conformance: Conformance) -> ConformanceReport {
         let mut report = ConformanceReport::new(conformance);
         self.check_document(&mut report);
         FontRules {

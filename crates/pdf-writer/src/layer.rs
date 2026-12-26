@@ -27,7 +27,7 @@ pub struct Layer {
 
 /// The layers of a document, in the order they are listed to the reader.
 #[derive(Debug, Clone, Default)]
-pub struct OptionalContent {
+pub(crate) struct OptionalContent {
     /// The layers.
     layers: Vec<ListedLayer>,
     /// Whether to leave out what makes viewers print layers by their print state, when that
@@ -51,7 +51,7 @@ impl OptionalContent {
     ///
     /// # Errors
     /// Fails when the document has no object numbers left.
-    pub fn add(
+    pub(crate) fn add(
         &mut self,
         layer: &Layer,
         objects: &mut ObjectStore,
@@ -67,7 +67,7 @@ impl OptionalContent {
 
     /// Whether the document has no layers.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.layers.is_empty()
     }
 }

@@ -9,9 +9,9 @@ use crate::{
 
 /// The pages of a document, in order.
 #[derive(Debug, Clone, Default)]
-pub struct PageTree {
+pub(crate) struct PageTree {
     /// The pages.
-    pub pages: Vec<ObjectRef<Page>>,
+    pub(crate) pages: Vec<ObjectRef<Page>>,
 }
 
 impl ToPdfObject for PageTree {

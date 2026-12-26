@@ -15,14 +15,14 @@ use crate::{
 };
 
 /// Writes objects in PDF syntax: the inverse of the parser.
-pub struct ObjectSerializer<'a> {
+pub(crate) struct ObjectSerializer<'a> {
     /// The bytes written so far.
     output: &'a mut Vec<u8>,
 }
 
 impl<'a> ObjectSerializer<'a> {
     /// Creates a serializer appending to `output`.
-    pub fn new(output: &'a mut Vec<u8>) -> Self {
+    pub(crate) fn new(output: &'a mut Vec<u8>) -> Self {
         Self { output }
     }
 
@@ -30,7 +30,7 @@ impl<'a> ObjectSerializer<'a> {
     ///
     /// # Errors
     /// Fails for a value PDF cannot represent.
-    pub fn write_indirect_object(
+    pub(crate) fn write_indirect_object(
         &mut self,
         id: ObjectId,
         object: &ObjectVariant,
@@ -55,10 +55,7 @@ impl<'a> ObjectSerializer<'a> {
     ) -> WriteResult<SignaturePlaceholder> {
         writeln!(self.output, "{} {} obj", id.number, id.generation)?;
         self.output.extend_from_slice(b"<<");
-        for (key, value) in dictionary.iter() {
-            self.write_name(key)?;
-            self.write_object(value)?;
-        }
+        self.write_entries(dictionary.iter())?;
         self.write_name(b"ByteRange")?;
         let byte_range = self.fill(b' ', BYTE_RANGE_LEN)?;
         self.write_name(b"Contents")?;
@@ -84,7 +81,7 @@ impl<'a> ObjectSerializer<'a> {
     /// # Errors
     /// Fails for a non-finite number, and for the trailer, cross-reference and end-of-file
     /// variants, which are file structure rather than objects.
-    pub fn write_object(&mut self, object: &ObjectVariant) -> WriteResult<()> {
+    pub(crate) fn write_object(&mut self, object: &ObjectVariant) -> WriteResult<()> {
         match object {
             ObjectVariant::Null => self.write_token(format_args!("null")),
             ObjectVariant::Boolean(value) => self.write_token(format_args!("{value}")),
@@ -144,21 +141,22 @@ impl<'a> ObjectSerializer<'a> {
     ///
     /// # Errors
     /// Fails when one of its values cannot be written.
-    pub fn write_dictionary(&mut self, dictionary: &Dictionary) -> WriteResult<()> {
-        self.write_entries(dictionary.iter())
+    pub(crate) fn write_dictionary(&mut self, dictionary: &Dictionary) -> WriteResult<()> {
+        self.output.extend_from_slice(b"<<");
+        self.write_entries(dictionary.iter())?;
+        self.output.extend_from_slice(b">>");
+        Ok(())
     }
 
-    /// Writes a dictionary of `entries`.
+    /// Writes the names and values of `entries`.
     fn write_entries<'object>(
         &mut self,
         entries: impl Iterator<Item = (&'object [u8], &'object ObjectVariant)>,
     ) -> WriteResult<()> {
-        self.output.extend_from_slice(b"<<");
         for (key, value) in entries {
             self.write_name(key)?;
             self.write_object(value)?;
         }
-        self.output.extend_from_slice(b">>");
         Ok(())
     }
 
@@ -233,8 +231,9 @@ impl<'a> ObjectSerializer<'a> {
                 _ => true,
             })
             .chain([(b"Length".as_slice(), &length)]);
+        self.output.extend_from_slice(b"<<");
         self.write_entries(entries)?;
-        self.output.extend_from_slice(b"\nstream\n");
+        self.output.extend_from_slice(b">>\nstream\n");
         self.output.extend_from_slice(stream.raw_data());
         self.output.extend_from_slice(b"\nendstream");
         Ok(())

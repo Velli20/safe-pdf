@@ -17,7 +17,7 @@ use crate::{
 
 /// The operators of a content stream under construction.
 #[derive(Debug, Default)]
-pub struct ContentBuilder {
+pub(crate) struct ContentBuilder {
     /// The operators, in drawing order.
     operators: Vec<PdfOperatorVariant>,
     /// The page drawn on; `None` for content that can be drawn more than once.
@@ -34,7 +34,7 @@ impl ContentBuilder {
     }
 
     /// Appends an operator.
-    pub fn push(&mut self, operator: PdfOperatorVariant) {
+    pub(crate) fn push(&mut self, operator: PdfOperatorVariant) {
         self.operators.push(operator);
     }
 
@@ -46,7 +46,7 @@ impl ContentBuilder {
 
     /// Appends the operators that construct `path`. PDF has no quadratic curves, so they are
     /// raised to cubic ones.
-    pub fn append_path(&mut self, path: &PdfPath) {
+    pub(crate) fn append_path(&mut self, path: &PdfPath) {
         let mut subpath_start = Point::default();
         let mut current = Point::default();
         for verb in &path.verbs {
@@ -119,7 +119,7 @@ impl ContentBuilder {
     ///
     /// # Errors
     /// Fails when an operand cannot be written.
-    pub fn encode(&self) -> WriteResult<Vec<u8>> {
+    pub(crate) fn encode(&self) -> WriteResult<Vec<u8>> {
         let mut output = Vec::new();
         let mut encoder = OperatorEncoder::new(&mut output);
         for operator in &self.operators {

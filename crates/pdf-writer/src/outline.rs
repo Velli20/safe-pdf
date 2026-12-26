@@ -33,15 +33,18 @@ pub struct OutlineItem {
 
 impl Outline {
     /// Writes the bookmarks, each as an object linked to its neighbors, and returns the
-    /// object above them.
+    /// object above them; `None` when there are none.
     ///
     /// # Errors
     /// Fails when a destination cannot be written or no object numbers are left.
-    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<ObjectRef<Self>> {
+    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<ObjectRef<Self>>> {
+        if self.items.is_empty() {
+            return Ok(None);
+        }
         let root = objects.reserve()?;
         let siblings = OutlineSiblings::write(&self.items, root.id(), objects)?;
         objects.define(root.id(), &OutlineRoot { siblings })?;
-        Ok(root)
+        Ok(Some(root))
     }
 }
 

@@ -15,9 +15,9 @@ use crate::{
 
 /// Objects by name, in the byte order a name tree requires.
 #[derive(Debug, Clone)]
-pub struct NameTree<T> {
+pub(crate) struct NameTree<T> {
     /// The named objects.
-    pub entries: BTreeMap<Vec<u8>, ObjectRef<T>>,
+    pub(crate) entries: BTreeMap<Vec<u8>, ObjectRef<T>>,
 }
 
 impl<T> Default for NameTree<T> {
@@ -31,7 +31,7 @@ impl<T> Default for NameTree<T> {
 impl<T> NameTree<T> {
     /// Whether nothing is named.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }

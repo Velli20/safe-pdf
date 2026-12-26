@@ -58,7 +58,7 @@
 //!         language: Some("en-US".to_owned()),
 //!         ..DocumentMetadata::default()
 //!     });
-//!     let font = document.embed_font(font)?;
+//!     let font = document.assets().embed_font(font)?;
 //!
 //!     // Placed by hand.
 //!     document.draw_page(PageSetup::new(Size::A4), |canvas| {
@@ -126,6 +126,7 @@
 //! }
 //! ```
 #![deny(missing_docs)]
+#![warn(unreachable_pub)]
 
 mod action;
 mod annotation_appearance;

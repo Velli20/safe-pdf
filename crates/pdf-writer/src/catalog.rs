@@ -24,31 +24,31 @@ use crate::{
 
 /// The document catalog, assembled when the document is saved.
 #[derive(Debug, Clone)]
-pub struct Catalog {
+pub(crate) struct Catalog {
     /// The pages.
-    pub pages: ObjectRef<PageTree>,
+    pub(crate) pages: ObjectRef<PageTree>,
     /// The metadata stream.
-    pub metadata: Option<ObjectRef<XmpPacket>>,
+    pub(crate) metadata: Option<ObjectRef<XmpPacket>>,
     /// The document's natural language, such as `en-US`.
-    pub language: Option<String>,
+    pub(crate) language: Option<String>,
     /// The bookmarks.
-    pub outline: Option<ObjectRef<Outline>>,
+    pub(crate) outline: Option<ObjectRef<Outline>>,
     /// The logical structure; its presence marks the document as tagged.
-    pub structure: Option<ObjectRef<StructureTree>>,
+    pub(crate) structure: Option<ObjectRef<StructureTree>>,
     /// Whether viewers show the title instead of the file name.
-    pub shows_title: bool,
+    pub(crate) shows_title: bool,
     /// The form.
-    pub form: Option<ObjectRef<InteractiveFormBuilder>>,
+    pub(crate) form: Option<ObjectRef<InteractiveFormBuilder>>,
     /// The signature that restricts later changes.
-    pub certification: Option<ObjectId>,
+    pub(crate) certification: Option<ObjectId>,
     /// The destinations links can name.
-    pub destinations: NameTree<NamedDestination>,
+    pub(crate) destinations: NameTree<NamedDestination>,
     /// The embedded files.
-    pub attachments: NameTree<Attachment>,
+    pub(crate) attachments: NameTree<Attachment>,
     /// The optional-content layers.
-    pub layers: OptionalContent,
+    pub(crate) layers: OptionalContent,
     /// The output conditions colors are meant for.
-    pub output_intents: Vec<ObjectRef<OutputIntent>>,
+    pub(crate) output_intents: Vec<ObjectRef<OutputIntent>>,
 }
 
 impl ToPdfObject for Catalog {

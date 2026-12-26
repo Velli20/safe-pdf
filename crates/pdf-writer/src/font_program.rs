@@ -111,7 +111,7 @@ impl LineExtents {
 /// A font program that can be embedded.
 ///
 /// Its glyph identifiers are glyph indices, also for programs keyed by CID.
-pub struct FontProgram {
+pub(crate) struct FontProgram {
     /// The bytes and their parsed views.
     cell: FontProgramCell,
     /// The PostScript name.

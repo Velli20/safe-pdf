@@ -32,7 +32,7 @@ pub(crate) const SIGNED_FORM_FLAGS: i64 = 0b11;
 
 /// The interactive form of a document. A form without fields is not written.
 #[derive(Debug, Default)]
-pub struct InteractiveFormBuilder {
+pub(crate) struct InteractiveFormBuilder {
     /// The fields by identity. Each is written once its widgets are known.
     fields: BTreeMap<FieldId, FieldObject>,
     /// The names of the fields.
@@ -46,7 +46,7 @@ pub struct InteractiveFormBuilder {
 impl InteractiveFormBuilder {
     /// Whether the form has no fields.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.names.nodes.is_empty()
     }
 
@@ -141,11 +141,15 @@ impl InteractiveFormBuilder {
         Ok(field)
     }
 
-    /// Writes the fields with the groups their names describe, and returns the form.
+    /// Writes the fields with the groups their names describe, and returns the form; `None`
+    /// when there are no fields.
     ///
     /// # Errors
     /// Fails when the value of a field cannot be written or no object numbers are left.
-    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<ObjectRef<Self>> {
+    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<ObjectRef<Self>>> {
+        if self.is_empty() {
+            return Ok(None);
+        }
         let fields = self.write_fields(&self.names, None, objects)?;
         let mut fonts = DictionaryEncoder::new(objects);
         for font in &self.fonts {
@@ -161,7 +165,7 @@ impl InteractiveFormBuilder {
             resources,
             is_signed: self.is_signed,
         })?;
-        Ok(ObjectRef::from_id(form.id()))
+        Ok(Some(ObjectRef::from_id(form.id())))
     }
 
     /// Writes the fields and groups in `tree`, which are in the group `group`, and returns

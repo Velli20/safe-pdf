@@ -14,10 +14,10 @@ use crate::{
 ///
 /// Subsetting keeps these glyphs, and the text becomes the `/ToUnicode` map.
 #[derive(Debug, Clone, Default)]
-pub struct GlyphUsage {
+pub(crate) struct GlyphUsage {
     /// The text of each used glyph. It is empty for one that so far only stands for text
     /// together with others.
-    pub glyphs: BTreeMap<GlyphId, UnicodeSequence>,
+    pub(crate) glyphs: BTreeMap<GlyphId, UnicodeSequence>,
 }
 
 impl GlyphUsage {

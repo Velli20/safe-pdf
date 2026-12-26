@@ -11,7 +11,7 @@ use crate::{
 
 /// What a page, form XObject or tiling pattern draws, with the resources it names.
 #[derive(Debug)]
-pub struct DrawnContent {
+pub(crate) struct DrawnContent {
     /// The operators, as content-stream bytes.
     pub(crate) operators: Bytes,
     /// What the operators use.
@@ -24,7 +24,7 @@ impl DrawnContent {
     ///
     /// # Errors
     /// Propagates the failure of `draw`, and fails when an operand cannot be written.
-    pub fn draw(
+    pub(crate) fn draw(
         assets: &mut DocumentAssets,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<Self> {

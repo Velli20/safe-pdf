@@ -25,7 +25,7 @@ const RADIO_DOT: &str = "l";
 
 /// A form field with the widgets that display it.
 #[derive(Debug)]
-pub struct FieldObject {
+pub(crate) struct FieldObject {
     /// The object the field will be written as.
     pub(crate) reference: ObjectRef<FieldObject>,
     /// The field's name, value and constraints.

@@ -16,7 +16,7 @@ use crate::{
     edited_document::EditedDocument,
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
-    file_writer::{DocumentRoots, FileRevision, FileWriter},
+    file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     font::EmbeddedFont,
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
@@ -187,11 +187,7 @@ impl DocumentEditor {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let roots = self.finish()?;
-        FileWriter::new(FileRevision::Update(self.document.source.origin()), entropy).write(
-            self.document.assets.objects,
-            roots,
-            output,
-        )
+        self.write_update(roots, None, entropy, output)
     }
 
     /// Writes the original file followed by the changes and a signature over all of it.
@@ -207,12 +203,27 @@ impl DocumentEditor {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let signature = SignatureEditor::new(self.pages()?)?.add(request)?;
+        let signing = Signing {
+            object: signature,
+            signer: request.signer,
+        };
         let roots = self.finish()?;
-        FileWriter::new(FileRevision::Update(self.document.source.origin()), entropy).write_signed(
-            self.document.assets.objects,
+        self.write_update(roots, Some(signing), entropy, output)
+    }
+
+    /// Writes the original file followed by the changes, which are complete.
+    fn write_update(
+        self,
+        roots: DocumentRoots,
+        signing: Option<Signing<'_>>,
+        entropy: &mut dyn EntropySource,
+        output: impl io::Write,
+    ) -> WriteResult<()> {
+        let EditedDocument { source, assets } = self.document;
+        FileWriter::new(FileRevision::Update(source.origin()), entropy).write(
+            assets.objects,
             roots,
-            signature,
-            request.signer,
+            signing,
             output,
         )
     }
@@ -243,7 +254,8 @@ impl DocumentEditor {
         let roots = self.finish()?;
         let copier = ObjectCopier::new(self.document.objects());
         let CopiedDocument { objects, roots } = copier.copy(roots)?;
-        FileWriter::new(FileRevision::Complete(options), entropy).write(objects, roots, output)
+        FileWriter::new(FileRevision::Complete(options), entropy)
+            .write(objects, roots, None, output)
     }
 
     /// The pages, with their tree read on first use.
