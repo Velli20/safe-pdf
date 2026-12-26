@@ -1,8 +1,7 @@
 //! Archival and accessibility standards.
 
-use std::fmt;
-
 use pdf_object_reader::object_id::ObjectId;
+use thiserror::Error;
 
 use crate::save_options::PdfVersion;
 
@@ -62,108 +61,99 @@ pub struct ConformanceIssue {
 }
 
 /// Something a standard forbids or requires.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ConformanceViolation {
     /// The file is encrypted.
+    #[error("encryption is not allowed")]
     Encrypted,
     /// The declared PDF version is not the one the standard is based on.
+    #[error("the PDF version does not match the standard")]
     WrongVersion,
     /// Device colors or transparency are used without an output intent.
+    #[error("device colors and transparency need an output intent")]
     MissingOutputIntent,
     /// Device colors are used that the output intent is not for, or there is more than one
     /// output profile.
+    #[error("the output intent is not for the colors used")]
     UnsuitableOutputIntent,
     /// An ICC profile is of a kind or version that is not allowed, or a CMYK profile is both
     /// that of a color and that of the output intent.
+    #[error("the ICC profile is not allowed")]
     UnsuitableProfile,
     /// The document has no title.
+    #[error("a title is required")]
     MissingTitle,
     /// The document has no language.
+    #[error("a language is required")]
     MissingLanguage,
     /// A language is not a valid tag, such as `en-US`.
+    #[error("a language is not a valid tag")]
     InvalidLanguage,
     /// Content is neither tagged nor marked as an artifact.
+    #[error("content must be tagged or marked as an artifact")]
     UntaggedContent,
     /// Tagged content and an artifact contain each other.
+    #[error("tagged content and artifacts must not contain each other")]
     MisnestedArtifact,
     /// A figure, formula, annotation or form field has no alternative text or description.
+    #[error("figures, formulas, annotations and form fields need alternative text")]
     MissingAlternativeText,
     /// Heading levels are skipped.
+    #[error("heading levels must not be skipped")]
     SkippedHeadingLevel,
     /// A structure element is in one it cannot belong to, such as a list item outside a list.
+    #[error("a structure element is in one it cannot belong to")]
     MisplacedElement,
     /// The rows of a table cover different numbers of columns.
+    #[error("the rows of a table must cover the same number of columns")]
     IrregularTable,
     /// A list has labels but does not state their numbering.
+    #[error("a list with labels must state their numbering")]
     MissingListNumbering,
     /// A type of the document's own has the name of a standard one.
+    #[error("standard structure types must not be mapped to others")]
     RemappedStandardType,
     /// A glyph has no Unicode text.
+    #[error("every glyph needs Unicode text")]
     UnmappedGlyph,
     /// Text contains a character its font has no glyph for.
+    #[error("the font has no glyph for a character")]
     MissingGlyph,
     /// An annotation has no appearance.
+    #[error("annotations need an appearance")]
     MissingAppearance,
     /// An annotation of a kind that is not allowed, which push buttons are in PDF/A.
+    #[error("the kind of annotation is not allowed")]
     ForbiddenAnnotation,
     /// An annotation is hidden or not printed.
+    #[error("annotations must be shown and printed")]
     ForbiddenAnnotationFlags,
     /// An annotation is not in a structure element for its kind: a link in a link, a form
     /// field alone in a form element, any other in an annotation element.
+    #[error("an annotation is not in a structure element for its kind")]
     MisplacedAnnotation,
     /// An action the standard forbids.
+    #[error("the action is not allowed")]
     ForbiddenAction,
     /// A link or bookmark leads to a page instead of a structure element.
+    #[error("destinations must be structure elements")]
     PageDestination,
     /// A file is attached. Whether it conforms to PDF/A itself, as it has to, is not checked.
+    #[error("attached files cannot be verified")]
     ForbiddenAttachment,
     /// An image is smoothed when it is enlarged.
+    #[error("images must not be interpolated")]
     InterpolatedImage,
     /// An image is in the JPEG 2000 format, whose use in PDF/A is restricted in ways that are
     /// not checked.
+    #[error("JPEG 2000 images cannot be verified")]
     UnverifiedImage,
     /// A layer is printed when it is not shown, or the other way around.
+    #[error("layers must be printed as they are shown")]
     LayerPrintState,
     /// A number, name, string, page or nesting is larger than allowed.
+    #[error("a size limit is exceeded")]
     LimitExceeded,
-}
-
-impl fmt::Display for ConformanceViolation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Encrypted => "encryption is not allowed",
-            Self::WrongVersion => "the PDF version does not match the standard",
-            Self::MissingOutputIntent => "device colors and transparency need an output intent",
-            Self::UnsuitableOutputIntent => "the output intent is not for the colors used",
-            Self::UnsuitableProfile => "the ICC profile is not allowed",
-            Self::MissingTitle => "a title is required",
-            Self::MissingLanguage => "a language is required",
-            Self::InvalidLanguage => "a language is not a valid tag",
-            Self::UntaggedContent => "content must be tagged or marked as an artifact",
-            Self::MisnestedArtifact => "tagged content and artifacts must not contain each other",
-            Self::MissingAlternativeText => {
-                "figures, formulas, annotations and form fields need alternative text"
-            }
-            Self::SkippedHeadingLevel => "heading levels must not be skipped",
-            Self::MisplacedElement => "a structure element is in one it cannot belong to",
-            Self::IrregularTable => "the rows of a table must cover the same number of columns",
-            Self::MissingListNumbering => "a list with labels must state their numbering",
-            Self::RemappedStandardType => "standard structure types must not be mapped to others",
-            Self::UnmappedGlyph => "every glyph needs Unicode text",
-            Self::MissingGlyph => "the font has no glyph for a character",
-            Self::MissingAppearance => "annotations need an appearance",
-            Self::ForbiddenAnnotation => "the kind of annotation is not allowed",
-            Self::ForbiddenAnnotationFlags => "annotations must be shown and printed",
-            Self::MisplacedAnnotation => "an annotation is not in a structure element for its kind",
-            Self::ForbiddenAction => "the action is not allowed",
-            Self::PageDestination => "destinations must be structure elements",
-            Self::ForbiddenAttachment => "attached files cannot be verified",
-            Self::InterpolatedImage => "images must not be interpolated",
-            Self::UnverifiedImage => "JPEG 2000 images cannot be verified",
-            Self::LayerPrintState => "layers must be printed as they are shown",
-            Self::LimitExceeded => "a size limit is exceeded",
-        })
-    }
 }
 
 /// The ways a document breaks one standard.
@@ -183,8 +173,23 @@ impl ConformanceReport {
         }
     }
 
-    /// Adds `violation` by `object`, once.
-    pub(crate) fn add(&mut self, violation: ConformanceViolation, object: Option<ObjectId>) {
+    /// Adds what `object` breaks.
+    pub(crate) fn of(&mut self, object: ObjectId) -> ObjectReport<'_> {
+        ObjectReport {
+            report: self,
+            object,
+        }
+    }
+
+    /// Adds `violation` by the document as a whole unless `is_met`.
+    pub(crate) fn require(&mut self, is_met: bool, violation: ConformanceViolation) {
+        if !is_met {
+            self.add(violation, None);
+        }
+    }
+
+    /// Adds `violation` by `object`, or by the document as a whole, once.
+    fn add(&mut self, violation: ConformanceViolation, object: Option<ObjectId>) {
         let issue = ConformanceIssue {
             conformance: self.conformance,
             violation,
@@ -194,16 +199,31 @@ impl ConformanceReport {
             self.issues.push(issue);
         }
     }
+}
 
-    /// Adds `violation` by `object` unless `is_met`.
-    pub(crate) fn require(
-        &mut self,
-        is_met: bool,
-        violation: ConformanceViolation,
-        object: Option<ObjectId>,
-    ) {
+/// The ways one object breaks a standard.
+pub(crate) struct ObjectReport<'a> {
+    /// What the whole document breaks.
+    report: &'a mut ConformanceReport,
+    /// The object at fault.
+    pub(crate) object: ObjectId,
+}
+
+impl ObjectReport<'_> {
+    /// The standard.
+    pub(crate) fn conformance(&self) -> Conformance {
+        self.report.conformance
+    }
+
+    /// Adds `violation`.
+    pub(crate) fn add(&mut self, violation: ConformanceViolation) {
+        self.report.add(violation, Some(self.object));
+    }
+
+    /// Adds `violation` unless `is_met`.
+    pub(crate) fn require(&mut self, is_met: bool, violation: ConformanceViolation) {
         if !is_met {
-            self.add(violation, object);
+            self.add(violation);
         }
     }
 }

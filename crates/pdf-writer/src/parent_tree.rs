@@ -3,12 +3,16 @@
 use std::collections::BTreeMap;
 
 use num_traits::ToPrimitive;
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_object_reader::{
+    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_array::PdfArray,
+};
 
 use crate::{
+    edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
     object_store::ObjectStore,
-    search_tree::{KeyedValue, SearchKey, SearchTree},
+    search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
     structure_tree::{StructureContent, StructureTree},
     to_pdf_object::ToPdfObject,
 };
@@ -22,17 +26,84 @@ impl SearchKey for i64 {
 pub(crate) struct ParentTree {
     /// For a page, the elements of its marked content, indexed by marked-content identifier.
     /// For an annotation, a reference to its element.
-    pub(crate) entries: BTreeMap<i64, ObjectVariant>,
+    entries: BTreeMap<i64, ObjectVariant>,
     /// The least key that has never been used.
     pub(crate) next_key: i64,
+    /// The keys of pages that have elements already, whose entries are arrays.
+    page_keys: BTreeMap<ObjectId, i64>,
 }
 
 impl ParentTree {
+    /// Reads the parent tree of the structure root `root`, with the elements of `pages`.
+    /// What is damaged is left out.
+    pub(crate) fn read(
+        root: &Dictionary,
+        pages: impl Iterator<Item = ObjectId>,
+        reader: &ObjectReader<EditedObjects<'_>>,
+    ) -> Self {
+        let mut tree = Self::default();
+        for pair in SearchTreeReader::new(reader).read(root.get(b"ParentTree")) {
+            if let Ok(key) = reader.read::<i64>(&pair.key) {
+                tree.entries.insert(key, pair.value);
+            }
+        }
+        let declared: Option<i64> = reader.lenient(root, b"ParentTreeNextKey");
+        let unused = tree
+            .entries
+            .last_key_value()
+            .map_or(0, |(greatest, _)| greatest.saturating_add(1));
+        tree.next_key = declared.unwrap_or_default().max(unused).max(0);
+        for page in pages {
+            tree.read_page(page, reader);
+        }
+        tree
+    }
+
+    /// Reads the elements of `page`, if it has a key.
+    fn read_page(&mut self, page: ObjectId, reader: &ObjectReader<EditedObjects<'_>>) {
+        let page_entries: Dictionary = reader.read_indirect(page).unwrap_or_default();
+        let Some(key) = reader.lenient(&page_entries, b"StructParents") else {
+            return;
+        };
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
+        };
+        *entry = ObjectVariant::Array(reader.read(entry).unwrap_or_default());
+        self.page_keys.insert(page, key);
+    }
+
+    /// Adds the pages and annotations in `parents`, and gives a key to those without one.
+    ///
+    /// # Errors
+    /// Fails when no keys are left, or a page or annotation was not written.
+    pub(crate) fn extend(
+        &mut self,
+        parents: &StructureParents,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<()> {
+        for (page, parents) in &parents.pages {
+            let known = self.page_keys.get(page);
+            let known = known.and_then(|key| self.entries.get_mut(key));
+            if let Some(ObjectVariant::Array(elements)) = known {
+                *elements = parents.added_to(elements.as_slice().to_vec());
+                continue;
+            }
+            let elements = parents.added_to(Vec::new());
+            let key = self.add(ObjectVariant::Array(elements))?;
+            objects.insert_entry(*page, b"StructParents", ObjectVariant::Integer(key))?;
+        }
+        for (annotation, element) in &parents.annotations {
+            let key = self.add(ObjectVariant::Reference(*element))?;
+            objects.insert_entry(*annotation, b"StructParent", ObjectVariant::Integer(key))?;
+        }
+        Ok(())
+    }
+
     /// Adds a page or annotation with the value `value` and returns its key.
     ///
     /// # Errors
     /// Fails when no keys are left.
-    pub(crate) fn add(&mut self, value: ObjectVariant) -> WriteResult<i64> {
+    fn add(&mut self, value: ObjectVariant) -> WriteResult<i64> {
         let key = self.next_key;
         self.next_key = key.checked_add(1).ok_or(WriteError::TooManyObjects)?;
         self.entries.insert(key, value);
@@ -61,14 +132,14 @@ impl ToPdfObject for ParentTree {
 
 /// The elements of the marked content of one page, by marked-content identifier.
 #[derive(Debug, Default)]
-pub(crate) struct PageParents {
+struct PageParents {
     /// The objects of the elements.
     elements: BTreeMap<u32, ObjectId>,
 }
 
 impl PageParents {
     /// Adds the elements to `known`, those the page has already.
-    pub(crate) fn added_to(&self, known: Vec<ObjectVariant>) -> ObjectVariant {
+    fn added_to(&self, known: Vec<ObjectVariant>) -> PdfArray {
         let mut array = known;
         for (identifier, element) in &self.elements {
             let index = identifier.to_usize().unwrap_or(usize::MAX);
@@ -79,7 +150,7 @@ impl PageParents {
                 *entry = ObjectVariant::Reference(*element);
             }
         }
-        ObjectVariant::Array(array.into())
+        array.into()
     }
 }
 
@@ -87,9 +158,9 @@ impl PageParents {
 #[derive(Debug, Default)]
 pub(crate) struct StructureParents {
     /// The pages with marked content.
-    pub(crate) pages: BTreeMap<ObjectId, PageParents>,
+    pages: BTreeMap<ObjectId, PageParents>,
     /// The objects of the elements of annotations.
-    pub(crate) annotations: BTreeMap<ObjectId, ObjectId>,
+    annotations: BTreeMap<ObjectId, ObjectId>,
 }
 
 impl StructureParents {

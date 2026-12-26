@@ -6,10 +6,9 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
-use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
-    conformance::{Conformance, ConformanceReport, ConformanceViolation},
+    conformance::{Conformance, ConformanceViolation, ObjectReport},
     conformance_color::{DeviceColor, OutputProfiles},
     conformance_objects::STRING_LIMIT,
 };
@@ -52,31 +51,27 @@ impl From<&BeginMarkedContentWithProps> for ContentMark {
 }
 
 /// Checks one content stream.
-pub(crate) struct ContentRules<'a> {
-    /// The page, form or pattern that draws the content.
-    object: ObjectId,
+pub(crate) struct ContentRules<'a, 'report> {
     /// Whether the content is that of a page. Other content is tagged where it is drawn.
     is_page: bool,
     /// The output conditions.
     output: &'a OutputProfiles,
     /// Receives what is wrong.
-    report: &'a mut ConformanceReport,
+    report: &'a mut ObjectReport<'report>,
     /// The open marked-content sequences.
     marks: Vec<ContentMark>,
     /// The number of saved graphics states.
     saved_states: usize,
 }
 
-impl<'a> ContentRules<'a> {
-    /// Creates the rules for the content of `object`.
+impl<'a, 'report> ContentRules<'a, 'report> {
+    /// Creates the rules for the content of a page, form or pattern.
     pub(crate) fn new(
-        object: ObjectId,
         is_page: bool,
         output: &'a OutputProfiles,
-        report: &'a mut ConformanceReport,
+        report: &'a mut ObjectReport<'report>,
     ) -> Self {
         Self {
-            object,
             is_page,
             output,
             report,
@@ -87,7 +82,7 @@ impl<'a> ContentRules<'a> {
 
     /// Checks `content`.
     pub(crate) fn check(mut self, content: &ContentStream) {
-        let conformance = self.report.conformance;
+        let conformance = self.report.conformance();
         for operator in &content.operators {
             if conformance.is_accessible() && self.is_page {
                 self.check_marks(operator);
@@ -113,11 +108,8 @@ impl<'a> ContentRules<'a> {
             }
             _ if operator.paints() => {
                 let is_marked = self.marks.iter().any(|mark| *mark != ContentMark::Other);
-                self.report.require(
-                    is_marked,
-                    ConformanceViolation::UntaggedContent,
-                    Some(self.object),
-                );
+                self.report
+                    .require(is_marked, ConformanceViolation::UntaggedContent);
             }
             _ => {}
         }
@@ -131,11 +123,10 @@ impl<'a> ContentRules<'a> {
             ContentMark::Other => None,
         };
         // PDF 2.0 has artifacts within the structure.
-        if self.report.conformance == Conformance::PdfUa1
+        if self.report.conformance() == Conformance::PdfUa1
             && opposite.is_some_and(|opposite| self.marks.contains(&opposite))
         {
-            self.report
-                .add(ConformanceViolation::MisnestedArtifact, Some(self.object));
+            self.report.add(ConformanceViolation::MisnestedArtifact);
         }
         self.marks.push(mark);
     }
@@ -158,8 +149,7 @@ impl<'a> ContentRules<'a> {
                 _ => None,
             };
         if let Some(color) = color {
-            self.output
-                .check_device_color(color, self.object, self.report);
+            self.output.check_device_color(color, self.report);
         }
     }
 
@@ -182,11 +172,8 @@ impl<'a> ContentRules<'a> {
             }
             _ => true,
         };
-        self.report.require(
-            is_within,
-            ConformanceViolation::LimitExceeded,
-            Some(self.object),
-        );
+        self.report
+            .require(is_within, ConformanceViolation::LimitExceeded);
     }
 }
 

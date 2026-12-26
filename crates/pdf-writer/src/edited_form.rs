@@ -2,7 +2,6 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray, pdf_name::PdfName,
@@ -10,19 +9,16 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    edited_catalog::EditedCatalog,
+    edited_document::EditedDocument,
     edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
     field_tree::{FieldNodeContent, FieldTree, NAME_SEPARATOR},
     form_font::FormFont,
     interactive_form::{InteractiveFormBuilder, SIGNED_FORM_FLAGS},
-    object_store::ObjectStore,
 };
 
 /// The form of an edited document, with every entry it has.
-pub(crate) struct EditedForm<'a> {
-    /// The document as it was read.
-    document: &'a PdfDocument,
+pub(crate) struct EditedForm {
     /// The object holding the form; `None` when the catalog holds it, or there is none.
     object: Option<ObjectId>,
     /// The entries.
@@ -31,22 +27,20 @@ pub(crate) struct EditedForm<'a> {
     changed: bool,
 }
 
-impl<'a> EditedForm<'a> {
-    /// Reads the form of `document` with the changes in `objects`. A document without a form
-    /// has an empty one.
+impl EditedForm {
+    /// Reads the form of `document`. One without a form has an empty one.
     ///
     /// # Errors
     /// Fails when the catalog cannot be read.
-    pub(crate) fn read(document: &'a PdfDocument, objects: &ObjectStore) -> WriteResult<Self> {
-        let catalog = EditedCatalog::read(document, objects)?.dictionary;
-        let reader = EditedObjects::new(document, objects).reader();
-        let dictionary: Option<Dictionary> = reader.optional(&catalog, b"AcroForm").ok().flatten();
+    pub(crate) fn read(document: &EditedDocument) -> WriteResult<Self> {
+        let catalog = document.catalog()?;
+        let reader = document.reader();
+        let dictionary: Option<Dictionary> = reader.lenient(&catalog, b"AcroForm");
         let object = match catalog.get(b"AcroForm") {
             Some(ObjectVariant::Reference(id)) if dictionary.is_some() => Some(*id),
             _ => None,
         };
         Ok(Self {
-            document,
             object,
             dictionary: dictionary.unwrap_or_default(),
             changed: false,
@@ -66,9 +60,9 @@ impl<'a> EditedForm<'a> {
     pub(crate) fn add_fonts(
         &mut self,
         fonts: &BTreeSet<FormFont>,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
-        let reader = self.reader(objects);
+        let reader = document.reader();
         let mut resources: Dictionary = reader
             .optional(&self.dictionary, b"DR")?
             .unwrap_or_default();
@@ -77,7 +71,7 @@ impl<'a> EditedForm<'a> {
         let count = known.len();
         for font in fonts {
             if known.get(font.resource_name()).is_none() {
-                let font_object = objects.add(font)?;
+                let font_object = document.assets.objects.add(font)?;
                 known.insert(
                     font.resource_name(),
                     ObjectVariant::Reference(font_object.id()),
@@ -102,9 +96,9 @@ impl<'a> EditedForm<'a> {
     pub(crate) fn add_fields(
         &mut self,
         added: &InteractiveFormBuilder,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
-        self.place(&added.names, None, added, objects)
+        self.place(&added.names, None, added, document)
     }
 
     /// Writes the fields and groups in `tree` below the existing group `group`.
@@ -113,12 +107,12 @@ impl<'a> EditedForm<'a> {
         tree: &FieldTree,
         group: Option<ObjectId>,
         added: &InteractiveFormBuilder,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
-        let mut members = self.members(group, objects)?;
+        let mut members = self.members(group, document)?;
         let count = members.len();
         for node in &tree.nodes {
-            let reader = self.reader(objects);
+            let reader = document.reader();
             let named = members
                 .iter()
                 .take(count)
@@ -126,18 +120,21 @@ impl<'a> EditedForm<'a> {
                 .find(|existing| existing.name.as_deref() == Some(&*node.name));
             drop(reader);
             match (named, &node.content) {
-                (None, _) => members.push(added.write_node(node, group, objects)?),
+                (None, _) => {
+                    let object = added.write_node(node, group, &mut document.assets.objects)?;
+                    members.push(ObjectVariant::Reference(object));
+                }
                 (
                     Some(ExistingNode {
                         group: Some(group), ..
                     }),
                     FieldNodeContent::Group(tree),
-                ) => self.place(tree, Some(group), added, objects)?,
+                ) => self.place(tree, Some(group), added, document)?,
                 (Some(_), _) => return Err(WriteError::FieldNameTaken(node.name.clone())),
             }
         }
         if members.len() > count {
-            self.set_members(group, members, objects)?;
+            self.set_members(group, members, document)?;
         }
         Ok(())
     }
@@ -150,14 +147,12 @@ impl<'a> EditedForm<'a> {
     }
 
     /// The fields that have a type. What cannot be read is left out.
-    pub(crate) fn fields(&self, objects: &ObjectStore) -> Vec<ExistingField> {
-        let reader = self.reader(objects);
-        let top_level = reader.optional::<PdfArray>(&self.dictionary, b"Fields");
+    pub(crate) fn fields(&self, document: &EditedDocument) -> Vec<ExistingField> {
+        let reader = document.reader();
+        let top_level = reader.lenient::<PdfArray>(&self.dictionary, b"Fields");
         let mut fields = Vec::new();
         let mut visited = BTreeSet::new();
         let mut pending: Vec<_> = top_level
-            .ok()
-            .flatten()
             .into_iter()
             .flatten()
             .map(|node| PendingNode { node, group: None })
@@ -175,8 +170,8 @@ impl<'a> EditedForm<'a> {
                 continue;
             }
             let field = ExistingField::read(object, &dictionary, name, group.as_ref(), &reader);
-            let kids = reader.optional::<PdfArray>(&dictionary, b"Kids");
-            for node in kids.ok().flatten().into_iter().flatten() {
+            let kids = reader.lenient::<PdfArray>(&dictionary, b"Kids");
+            for node in kids.into_iter().flatten() {
                 pending.push(PendingNode {
                     node,
                     group: Some(field.clone()),
@@ -196,20 +191,23 @@ impl<'a> EditedForm<'a> {
     pub(crate) fn remove_field(
         &mut self,
         id: ObjectId,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
         let mut removed = id;
         loop {
-            let node: Dictionary = self.reader(objects).read_indirect(removed)?;
-            objects.replace(removed, ObjectVariant::Null);
+            let node: Dictionary = document.reader().read_indirect(removed)?;
+            document
+                .assets
+                .objects
+                .replace(removed, ObjectVariant::Null);
             let group = match node.get(b"Parent") {
                 Some(ObjectVariant::Reference(id)) => Some(*id),
                 _ => None,
             };
-            let mut members = self.members(group, objects)?;
+            let mut members = self.members(group, document)?;
             members.retain(|member| *member != ObjectVariant::Reference(removed));
             let is_empty = members.is_empty();
-            self.set_members(group, members, objects)?;
+            self.set_members(group, members, document)?;
             match group {
                 Some(group) if is_empty => removed = group,
                 _ => return Ok(()),
@@ -221,9 +219,9 @@ impl<'a> EditedForm<'a> {
     fn members(
         &self,
         group: Option<ObjectId>,
-        objects: &ObjectStore,
+        document: &EditedDocument,
     ) -> WriteResult<Vec<ObjectVariant>> {
-        let reader = self.reader(objects);
+        let reader = document.reader();
         let members: Option<PdfArray> = match group {
             Some(group) => reader.optional(&reader.read_indirect(group)?, b"Kids")?,
             None => reader.optional(&self.dictionary, b"Fields")?,
@@ -238,7 +236,7 @@ impl<'a> EditedForm<'a> {
         &mut self,
         group: Option<ObjectId>,
         members: Vec<ObjectVariant>,
-        objects: &mut ObjectStore,
+        document: &mut EditedDocument,
     ) -> WriteResult<()> {
         let members = ObjectVariant::Array(members.into());
         let Some(group) = group else {
@@ -246,40 +244,33 @@ impl<'a> EditedForm<'a> {
             self.changed = true;
             return Ok(());
         };
-        objects.edit_dictionary(self.document, group, |group| {
+        document.edit_dictionary(group, |group| {
             group.insert(b"Kids", members);
         })
-    }
-
-    /// A reader of the document's current state.
-    fn reader<'read>(&self, objects: &'read ObjectStore) -> ObjectReader<EditedObjects<'read>>
-    where
-        'a: 'read,
-    {
-        EditedObjects::new(self.document, objects).reader()
     }
 
     /// Writes the form if it changed.
     ///
     /// # Errors
     /// Fails when the catalog cannot be read or no object numbers are left.
-    pub(crate) fn write(self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub(crate) fn write(self, document: &mut EditedDocument) -> WriteResult<()> {
         if !self.changed {
             return Ok(());
         }
         let object = match self.object {
             Some(object) => object,
             None => {
-                let object = objects.allocate()?;
-                let mut catalog = EditedCatalog::read(self.document, objects)?;
-                catalog
-                    .dictionary
-                    .insert(b"AcroForm", ObjectVariant::Reference(object));
-                catalog.write(objects);
+                let object = document.assets.objects.allocate()?;
+                document.edit_catalog(|catalog| {
+                    catalog.insert(b"AcroForm", ObjectVariant::Reference(object));
+                })?;
                 object
             }
         };
-        objects.replace(object, ObjectVariant::Dictionary(self.dictionary));
+        document
+            .assets
+            .objects
+            .replace(object, ObjectVariant::Dictionary(self.dictionary));
         Ok(())
     }
 }
@@ -316,7 +307,7 @@ impl ExistingField {
         reader: &ObjectReader<EditedObjects<'_>>,
     ) -> Self {
         let name = name.unwrap_or_default();
-        let kind: Option<PdfName> = reader.optional(dictionary, b"FT").ok().flatten();
+        let kind: Option<PdfName> = reader.lenient(dictionary, b"FT");
         let has_value = dictionary.get(b"V").is_some_and(|value| {
             let value = reader.session().resolve(value);
             value.is_ok_and(|value| value.kind() != ObjectKind::Null)
@@ -357,7 +348,7 @@ impl ExistingNode {
     /// Reads the element `member` of a list of fields. An unreadable one has no name.
     fn read(member: &ObjectVariant, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
         let node: Dictionary = reader.read(member).unwrap_or_default();
-        let name: Option<Arc<[u8]>> = reader.optional(&node, b"T").ok().flatten();
+        let name: Option<Arc<[u8]>> = reader.lenient(&node, b"T");
         // What has a type is a field, whose kids are widgets.
         let is_group = node.get(b"FT").is_none() && node.get(b"Kids").is_some();
         Self {

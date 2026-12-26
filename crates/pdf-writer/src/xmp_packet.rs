@@ -9,7 +9,7 @@ use crate::{
 
 /// The metadata stream of a document.
 #[derive(Debug, Clone)]
-pub struct XmpPacket {
+pub(crate) struct XmpPacket {
     /// The XML packet.
     xml: Vec<u8>,
 }
@@ -17,7 +17,7 @@ pub struct XmpPacket {
 impl XmpPacket {
     /// Writes `metadata`, declaring the standards the document meets.
     #[must_use]
-    pub fn new(metadata: &DocumentMetadata, conformance: &[Conformance]) -> Self {
+    pub(crate) fn new(metadata: &DocumentMetadata, conformance: &[Conformance]) -> Self {
         let mut writer = XmpWriter {
             xml: PACKET_START.to_owned(),
         };

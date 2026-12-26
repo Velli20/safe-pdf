@@ -2,14 +2,12 @@
 
 use std::iter;
 
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
-    edited_catalog::EditedCatalog,
-    edited_objects::EditedObjects,
+    edited_document::EditedDocument,
     edited_page_tree_loader::EditedPageTreeLoader,
     error::WriteResult,
     object_ref::ObjectRef,
@@ -77,24 +75,22 @@ impl EditedPageTree {
     ///
     /// # Errors
     /// Fails when the tree cannot be read or no object numbers are left.
-    pub(crate) fn load(document: &PdfDocument, objects: &mut ObjectStore) -> WriteResult<Self> {
-        let mut catalog = EditedCatalog::read(document, objects)?;
-        let root: SourceNode = EditedObjects::new(document, objects)
-            .reader()
-            .required(&catalog.dictionary, b"Pages")?;
-        let object = match catalog.dictionary.get(b"Pages") {
+    pub(crate) fn load(document: &mut EditedDocument) -> WriteResult<Self> {
+        let catalog = document.catalog()?;
+        let root: SourceNode = document.reader().required(&catalog, b"Pages")?;
+        let object = match catalog.get(b"Pages") {
             Some(ObjectVariant::Reference(id)) => Some(*id),
             _ => None,
         };
 
-        let tree = EditedPageTreeLoader::new(objects).load(SourceKid { object, node: root })?;
+        let tree = EditedPageTreeLoader::new(&mut document.assets.objects)
+            .load(SourceKid { object, node: root })?;
         if object.is_none()
             && let Some(root) = tree.node(ROOT)
         {
-            catalog
-                .dictionary
-                .insert(b"Pages", ObjectVariant::Reference(root.object));
-            catalog.write(objects);
+            document.edit_catalog(|catalog| {
+                catalog.insert(b"Pages", ObjectVariant::Reference(root.object));
+            })?;
         }
         Ok(tree)
     }

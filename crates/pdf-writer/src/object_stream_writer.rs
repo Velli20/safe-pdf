@@ -18,7 +18,7 @@ const MAX_MEMBERS: u32 = 200;
 
 /// Packs objects into one object stream.
 #[derive(Debug)]
-pub struct ObjectStreamWriter {
+pub(crate) struct ObjectStreamWriter {
     /// The object the stream is stored as.
     id: ObjectId,
     /// The number of packed objects.
@@ -32,7 +32,7 @@ pub struct ObjectStreamWriter {
 impl ObjectStreamWriter {
     /// Creates an empty stream to be stored as the object `id`.
     #[must_use]
-    pub fn new(id: ObjectId) -> Self {
+    pub(crate) fn new(id: ObjectId) -> Self {
         Self {
             id,
             count: 0,
@@ -47,19 +47,19 @@ impl ObjectStreamWriter {
     /// The encryption dictionary may not either, but cannot be told apart here; the caller
     /// has to keep it out.
     #[must_use]
-    pub fn accepts(id: ObjectId, object: &ObjectVariant) -> bool {
+    pub(crate) fn accepts(id: ObjectId, object: &ObjectVariant) -> bool {
         id.generation == 0 && !object.is_stream()
     }
 
     /// The object the stream is stored as.
     #[must_use]
-    pub fn id(&self) -> ObjectId {
+    pub(crate) fn id(&self) -> ObjectId {
         self.id
     }
 
     /// Whether the stream holds as many objects as it should.
     #[must_use]
-    pub fn is_full(&self) -> bool {
+    pub(crate) fn is_full(&self) -> bool {
         self.count >= MAX_MEMBERS
     }
 
@@ -67,7 +67,7 @@ impl ObjectStreamWriter {
     ///
     /// # Errors
     /// Fails when the object cannot be serialized.
-    pub fn push(&mut self, id: ObjectId, object: &ObjectVariant) -> WriteResult<u32> {
+    pub(crate) fn push(&mut self, id: ObjectId, object: &ObjectVariant) -> WriteResult<u32> {
         let index = self.count;
         write!(self.header, "{} {} ", id.number, self.body.len())?;
         ObjectSerializer::new(&mut self.body).write_object(object)?;
@@ -80,7 +80,7 @@ impl ObjectStreamWriter {
     ///
     /// # Errors
     /// Fails when the stream is too large.
-    pub fn finish(self) -> WriteResult<StreamObject> {
+    pub(crate) fn finish(self) -> WriteResult<StreamObject> {
         let first = i64::try_from(self.header.len())?;
         let dictionary = Dictionary::from_entries([
             (b"Type", ObjectVariant::name_from_bytes(b"ObjStm")),

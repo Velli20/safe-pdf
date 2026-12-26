@@ -6,7 +6,7 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    conformance::{Conformance, ConformanceReport, ConformanceViolation},
+    conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
     icc_header::{IccColorSpace, IccHeader},
     object_store::ObjectStore,
 };
@@ -46,8 +46,7 @@ pub(crate) struct OutputProfiles {
 impl OutputProfiles {
     /// Reads the output intents of `catalog`.
     pub(crate) fn read(catalog: &Dictionary, reader: &ObjectReader<&ObjectStore>) -> Self {
-        let intents: Option<Vec<Dictionary>> =
-            reader.optional(catalog, b"OutputIntents").ok().flatten();
+        let intents: Option<Vec<Dictionary>> = reader.lenient(catalog, b"OutputIntents");
         let mut output = Self::default();
         for intent in intents.unwrap_or_default() {
             let Some(ObjectVariant::Reference(profile)) = intent.get(b"DestOutputProfile") else {
@@ -71,19 +70,13 @@ impl OutputProfiles {
         report.require(
             self.profiles.len() <= 1,
             ConformanceViolation::UnsuitableOutputIntent,
-            None,
         );
     }
 
-    /// Checks that the output intent gives colors of `color`, used by `object`, a meaning.
-    pub(crate) fn check_device_color(
-        &self,
-        color: DeviceColor,
-        object: ObjectId,
-        report: &mut ConformanceReport,
-    ) {
+    /// Checks that the output intent gives colors of `color` a meaning.
+    pub(crate) fn check_device_color(&self, color: DeviceColor, report: &mut ObjectReport<'_>) {
         let Some(color_space) = self.color_space else {
-            report.add(ConformanceViolation::MissingOutputIntent, Some(object));
+            report.add(ConformanceViolation::MissingOutputIntent);
             return;
         };
         let is_suitable = match color {
@@ -91,29 +84,23 @@ impl OutputProfiles {
             DeviceColor::Rgb => color_space == IccColorSpace::Rgb,
             DeviceColor::Cmyk => color_space == IccColorSpace::Cmyk,
         };
-        report.require(
-            is_suitable,
-            ConformanceViolation::UnsuitableOutputIntent,
-            Some(object),
-        );
+        report.require(is_suitable, ConformanceViolation::UnsuitableOutputIntent);
     }
 
-    /// Checks that there is a color space for `object` to be blended in.
-    pub(crate) fn check_transparency(&self, object: ObjectId, report: &mut ConformanceReport) {
+    /// Checks that there is a color space for transparency to be blended in.
+    pub(crate) fn check_transparency(&self, report: &mut ObjectReport<'_>) {
         report.require(
             self.color_space.is_some(),
             ConformanceViolation::MissingOutputIntent,
-            Some(object),
         );
     }
 
-    /// Checks the color space `space`, an array in `object`.
+    /// Checks the color space `space`.
     pub(crate) fn check_color_space(
         &self,
         space: &PdfArray,
-        object: ObjectId,
         reader: &ObjectReader<&ObjectStore>,
-        report: &mut ConformanceReport,
+        report: &mut ObjectReport<'_>,
     ) {
         let Some(ObjectVariant::String(family)) = space.first() else {
             return;
@@ -123,7 +110,7 @@ impl OutputProfiles {
                 if let Some(ObjectVariant::String(alternate)) = space.get(2)
                     && let Some(color) = DeviceColor::from_name(alternate.as_bytes())
                 {
-                    self.check_device_color(color, object, report);
+                    self.check_device_color(color, report);
                 }
             }
             b"ICCBased" => {
@@ -137,7 +124,6 @@ impl OutputProfiles {
                 report.require(
                     header.is_some_and(|header| header.is_input()),
                     ConformanceViolation::UnsuitableProfile,
-                    Some(object),
                 );
             }
             _ => {}
@@ -148,12 +134,11 @@ impl OutputProfiles {
     pub(crate) fn check_named(
         &self,
         named: &Dictionary,
-        object: ObjectId,
         reader: &ObjectReader<&ObjectStore>,
-        report: &mut ConformanceReport,
+        report: &mut ObjectReport<'_>,
     ) {
         let is_cmyk = self.color_space == Some(IccColorSpace::Cmyk);
-        if report.conformance != Conformance::PdfA4 || !is_cmyk {
+        if report.conformance() != Conformance::PdfA4 || !is_cmyk {
             return;
         }
         for (_, space) in named.iter() {
@@ -162,7 +147,6 @@ impl OutputProfiles {
                 report.require(
                     !self.profiles.contains(profile),
                     ConformanceViolation::UnsuitableProfile,
-                    Some(object),
                 );
             }
         }

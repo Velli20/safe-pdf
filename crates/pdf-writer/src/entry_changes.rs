@@ -1,5 +1,7 @@
 //! Differences between dictionaries.
 
+use std::collections::BTreeMap;
+
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 
 /// The entries in which one encoding of a value differs from another.
@@ -9,7 +11,7 @@ use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, p
 #[derive(Debug, Default)]
 pub(crate) struct EntryChanges {
     /// The changed entries; `None` removes one.
-    entries: Vec<(PdfName, Option<ObjectVariant>)>,
+    entries: BTreeMap<PdfName, Option<ObjectVariant>>,
 }
 
 impl EntryChanges {
@@ -31,15 +33,12 @@ impl EntryChanges {
     /// Sets the entry `key` to `value`, or removes it without one, whatever was to become of
     /// it before.
     pub(crate) fn put(&mut self, key: &[u8], value: Option<ObjectVariant>) {
-        self.entries.retain(|(name, _)| name.as_bytes() != key);
-        self.entries.push((PdfName::from_bytes(key), value));
+        self.entries.insert(PdfName::from_bytes(key), value);
     }
 
     /// Adds the changes in `other`, which win over these.
     pub(crate) fn merge(&mut self, other: Self) {
-        for (key, value) in other.entries {
-            self.put(key.as_bytes(), value);
-        }
+        self.entries.extend(other.entries);
     }
 
     /// Whether nothing changes.

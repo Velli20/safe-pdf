@@ -2,8 +2,8 @@
 
 use pdf_annotation_core::{kind::AnnotationKind, models::AnnotationContent, style::Alignment};
 use pdf_graphics::{
-    AlphaConstant, LineCap, LineJoin, LineStyle, PathFillType, geometry::Bounds, pdf_path::PdfPath,
-    point::Point, polyline::Polyline, rect::Rect, transform::Transform,
+    AlphaConstant, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
+    polyline::Polyline, rect::Rect, transform::Transform,
 };
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
     object_ref::ObjectRef,
-    path_paint::{PathFill, PathPaint, PathStroke},
+    path_paint::PathPaint,
 };
 
 /// The width and height the note icon is designed at.
@@ -139,27 +139,17 @@ impl<'a> AnnotationAppearance<'a> {
             writing.move_to(3.0, height);
             writing.line_to(17.0, height);
         }
-        let stroke = PathStroke {
-            color: self.content.style.color.into(),
-            line: LineStyle::default(),
+        let writing_paint = PathPaint::stroked(self.content.style.color, LineStyle::default());
+        let bubble_paint = PathPaint {
+            stroke: writing_paint.stroke.clone(),
+            ..PathPaint::filled(ColorSpec::Gray(1.0))
         };
         let design = Rect::new(NOTE_ICON_SIZE, NOTE_ICON_SIZE);
         canvas.scoped(|canvas| {
             if let Some(placement) = design.transform_onto(&self.bounds) {
                 canvas.transform(&placement);
             }
-            let bubble_paint = PathPaint {
-                fill: Some(PathFill {
-                    color: ColorSpec::Gray(1.0),
-                    rule: PathFillType::Winding,
-                }),
-                stroke: Some(stroke.clone()),
-            };
             canvas.draw_path(&bubble, &bubble_paint);
-            let writing_paint = PathPaint {
-                fill: None,
-                stroke: Some(stroke),
-            };
             canvas.draw_path(&writing, &writing_paint);
             Ok(())
         })
@@ -173,18 +163,15 @@ impl<'a> AnnotationAppearance<'a> {
     ) -> WriteResult<()> {
         let style = &self.content.style;
         if let Some(callout) = callout {
-            let line = PathPaint {
-                fill: None,
-                stroke: Some(PathStroke {
-                    color: style.border_color.unwrap_or(style.color).into(),
-                    line: LineStyle {
-                        width: style.stroke_width(),
-                        cap: LineCap::Round,
-                        join: LineJoin::Round,
-                        ..LineStyle::default()
-                    },
-                }),
-            };
+            let line = PathPaint::stroked(
+                style.border_color.unwrap_or(style.color),
+                LineStyle {
+                    width: style.stroke_width(),
+                    cap: LineCap::Round,
+                    join: LineJoin::Round,
+                    ..LineStyle::default()
+                },
+            );
             canvas.draw_path(&callout.to_pdf_path(), &line);
         }
         let text_box = AppearanceBox {
@@ -207,16 +194,13 @@ impl<'a> AnnotationAppearance<'a> {
     /// Draws a frame around the words of the stamp's name, as large as fits.
     fn draw_stamp(&self, name: &[u8], canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
         let color = self.content.style.color;
-        let frame = PathPaint {
-            fill: None,
-            stroke: Some(PathStroke {
-                color: color.into(),
-                line: LineStyle {
-                    width: STAMP_BORDER_WIDTH,
-                    ..LineStyle::default()
-                },
-            }),
-        };
+        let frame = PathPaint::stroked(
+            color,
+            LineStyle {
+                width: STAMP_BORDER_WIDTH,
+                ..LineStyle::default()
+            },
+        );
         let outline = self.bounds.inset(STAMP_BORDER_WIDTH / 2.0);
         canvas.draw_path(&PdfPath::from(&outline), &frame);
 
@@ -255,13 +239,7 @@ impl<'a> AnnotationAppearance<'a> {
         wedge.quad_to(middle, bottom, middle, top);
         wedge.quad_to(middle, bottom, right, bottom);
         wedge.close();
-        let paint = PathPaint {
-            fill: Some(PathFill {
-                color: self.content.style.color.into(),
-                rule: PathFillType::Winding,
-            }),
-            stroke: None,
-        };
+        let paint = PathPaint::filled(self.content.style.color);
         canvas.draw_path(&wedge, &paint);
     }
 }

@@ -3,9 +3,10 @@
 use crate::{
     error::{WriteError, WriteResult},
     font::FontSet,
+    layout_area::TOLERANCE,
     layout_flow::{Block, Figure},
     layout_line::Line,
-    layout_line_breaking::{LineBreaker, TOLERANCE},
+    layout_line_breaking::LineBreaker,
     layout_list::List,
     layout_paragraph::Paragraph,
     layout_table_measure::MeasuredTable,

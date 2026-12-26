@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io, mem,
+    io,
 };
 
 use num_traits::ToPrimitive;
@@ -12,10 +12,7 @@ use pdf_annotation_core::{
     pdf_data::ExplicitDestination,
 };
 use pdf_encryption::EntropySource;
-use pdf_font::FontSource;
-use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
-use pdf_resources::form::TransparencyGroup;
 
 use crate::{
     annotation_builder::AnnotationBuilder,
@@ -28,24 +25,23 @@ use crate::{
     document_assets::DocumentAssets,
     drawn_content::DrawnContent,
     error::{WriteError, WriteResult},
-    file_writer::{DocumentRoots, FileRevision, FileWriter},
+    file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     font::EmbeddedFont,
-    form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
     layer::{Layer, OptionalContent},
     marked_page::MarkedPage,
     metadata::DocumentMetadata,
     name_tree::NameTree,
     object_ref::ObjectRef,
+    object_store::ObjectStore,
     outline::Outline,
     output_intent::OutputIntent,
     page::{Page, PageSetup},
     page_tree::PageTree,
-    pattern::TilingPattern,
     resource_builder::ResourceBuilder,
-    save_options::SaveOptions,
+    save_options::{PdfVersion, SaveOptions},
     signature::SignatureRequest,
-    structure_writer::StructureWriter,
+    structure_root::{StructureRoot, WrittenStructure},
     xmp_packet::XmpPacket,
 };
 
@@ -89,10 +85,10 @@ struct BuiltPage {
 
 /// A document whose objects are complete.
 struct FinishedDocument {
+    /// The objects.
+    objects: ObjectStore,
     /// What the trailer refers to.
     roots: DocumentRoots,
-    /// The objects of the structure elements, indexed by the identity of each.
-    structure_elements: Vec<ObjectId>,
 }
 
 impl DocumentBuilder {
@@ -105,8 +101,8 @@ impl DocumentBuilder {
         }
     }
 
-    /// The document's objects, fonts and structure. Images, gradients and other resources
-    /// are added to its object store.
+    /// The document's objects, fonts and structure. Fonts, forms and patterns are added here,
+    /// and images, gradients and other resources to its object store.
     pub fn assets(&mut self) -> &mut DocumentAssets {
         &mut self.assets
     }
@@ -114,14 +110,6 @@ impl DocumentBuilder {
     /// The number of pages drawn so far.
     pub(crate) fn page_count(&self) -> usize {
         self.pages.len()
-    }
-
-    /// Embeds a font.
-    ///
-    /// # Errors
-    /// Fails when the program cannot be loaded.
-    pub fn embed_font(&mut self, source: FontSource) -> WriteResult<ObjectRef<EmbeddedFont>> {
-        self.assets.embed_font(source)
     }
 
     /// Appends a page with the content `draw` gives it.
@@ -149,34 +137,6 @@ impl DocumentBuilder {
             },
         });
         Ok(reference)
-    }
-
-    /// Creates reusable content with the bounds `bounds`, composited as `group` if there is
-    /// one.
-    ///
-    /// # Errors
-    /// Propagates the failure of `draw`.
-    pub fn draw_form(
-        &mut self,
-        bounds: Rect,
-        group: Option<TransparencyGroup>,
-        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
-    ) -> WriteResult<ObjectRef<FormXObject>> {
-        self.assets.draw_form(bounds, group, draw)
-    }
-
-    /// Creates a pattern repeating the tile `cell` every `step`.
-    ///
-    /// # Errors
-    /// Propagates the failure of `draw`.
-    pub fn draw_pattern(
-        &mut self,
-        cell: Rect,
-        step: Size,
-        matrix: Transform,
-        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
-    ) -> WriteResult<ObjectRef<TilingPattern>> {
-        self.assets.draw_pattern(cell, step, matrix, draw)
     }
 
     /// Adds a layer below the existing ones in the reader's list.
@@ -279,17 +239,14 @@ impl DocumentBuilder {
     /// Fails before writing anything when the document breaks a standard in `options`, and
     /// otherwise when an object cannot be written or `output` fails.
     pub fn save(
-        mut self,
+        self,
         options: &SaveOptions,
         entropy: &mut dyn EntropySource,
         output: impl io::Write,
     ) -> WriteResult<()> {
-        let roots = self.finish(options)?;
-        FileWriter::new(FileRevision::Complete(options), entropy).write(
-            self.assets.objects,
-            roots,
-            output,
-        )
+        let FinishedDocument { objects, roots } = self.finish(options)?;
+        FileWriter::new(FileRevision::Complete(options), entropy)
+            .write(objects, roots, None, output)
     }
 
     /// Writes the document to `output`, signed.
@@ -315,23 +272,68 @@ impl DocumentBuilder {
             field.tag(&mut self.assets.structure);
         }
         self.certification = request.certification.map(|_| field.signature);
-        let roots = self.finish(options)?;
-        FileWriter::new(FileRevision::Complete(options), entropy).write_signed(
-            self.assets.objects,
+        let signing = Signing {
+            object: field.signature,
+            signer: request.signer,
+        };
+        let FinishedDocument { objects, roots } = self.finish(options)?;
+        FileWriter::new(FileRevision::Complete(options), entropy).write(
+            objects,
             roots,
-            field.signature,
-            request.signer,
+            Some(signing),
             output,
         )
     }
 
     /// Writes the pages, fonts, structure and document level objects into the object store,
     /// then checks them against the requested standards.
-    fn finish(&mut self, options: &SaveOptions) -> WriteResult<DocumentRoots> {
-        let pages = self.reserve_page_tree()?;
+    fn finish(mut self, options: &SaveOptions) -> WriteResult<FinishedDocument> {
+        let pages = self.write_pages()?;
+        let metadata = self.write_metadata(options)?;
+        let objects = &mut self.assets.objects;
+        let outline = self.outline.write(objects)?;
+        // Before the structure, which adds an entry to the widget of the signature.
+        let form = self.form.write(objects)?;
+        let structure = self.write_structure(options.version)?;
+
+        self.layers.omits_print_states = !options.conformance.is_empty();
+        let catalog = self.assets.objects.add(&Catalog {
+            pages,
+            metadata,
+            language: self.metadata.language.clone(),
+            outline,
+            structure: structure.as_ref().map(|structure| structure.root),
+            shows_title: options.conformance.iter().any(|it| it.is_accessible()),
+            form,
+            certification: self.certification,
+            destinations: self.destinations,
+            attachments: self.attachments,
+            layers: self.layers,
+            output_intents: self.output_intents,
+        })?;
+        ConformanceSubject {
+            assets: &self.assets,
+            metadata: &self.metadata,
+            catalog,
+            elements: &structure.map_or(Vec::new(), |structure| structure.elements),
+            options,
+        }
+        .check()?;
+        Ok(FinishedDocument {
+            objects: self.assets.objects,
+            roots: DocumentRoots {
+                catalog,
+                information: None,
+            },
+        })
+    }
+
+    /// Writes the annotations, the pages with their tree, and the fonts they use.
+    fn write_pages(&mut self) -> WriteResult<ObjectRef<PageTree>> {
+        let page_tree = self.reserve_page_tree()?;
         let objects = &mut self.assets.objects;
         for (reference, annotation) in &self.annotations {
-            objects.fill(ObjectRef::from_id(*reference), annotation)?;
+            objects.define(*reference, annotation)?;
         }
         for built in &self.pages {
             objects.fill(built.reference, &built.page)?;
@@ -341,72 +343,34 @@ impl DocumentBuilder {
                 objects.insert_entry(built.reference.id(), b"Tabs", order)?;
             }
         }
-        let page_tree = PageTree {
-            pages: self.pages.iter().map(|built| built.reference).collect(),
-        };
-        objects.fill(pages, &page_tree)?;
+        let pages = self.pages.iter().map(|built| built.reference).collect();
+        objects.fill(page_tree, &PageTree { pages })?;
         self.assets.fonts.finish(objects)?;
-
-        let described =
-            self.metadata != DocumentMetadata::default() || !options.conformance.is_empty();
-        let metadata = described
-            .then(|| objects.add(&XmpPacket::new(&self.metadata, &options.conformance)))
-            .transpose()?;
-        let outline = (!self.outline.items.is_empty())
-            .then(|| self.outline.write(objects))
-            .transpose()?;
-        // Before the structure, which adds an entry to the widget of the signature.
-        let form = (!self.form.is_empty())
-            .then(|| self.form.write(objects))
-            .transpose()?;
-        let structure = (!self.assets.structure.is_empty())
-            .then(|| StructureWriter::new(&self.assets.structure, options.version).write(objects))
-            .transpose()?;
-        self.layers.omits_print_states = !options.conformance.is_empty();
-        let catalog = objects.add(&Catalog {
-            pages,
-            metadata,
-            language: self.metadata.language.clone(),
-            outline,
-            structure: structure.as_ref().map(|structure| structure.root),
-            shows_title: options.conformance.iter().any(|it| it.is_accessible()),
-            form,
-            certification: self.certification,
-            destinations: mem::take(&mut self.destinations),
-            attachments: mem::take(&mut self.attachments),
-            layers: mem::take(&mut self.layers),
-            output_intents: mem::take(&mut self.output_intents),
-        })?;
-        let roots = DocumentRoots {
-            catalog,
-            information: None,
-        };
-        let finished = FinishedDocument {
-            roots,
-            structure_elements: structure.map_or(Vec::new(), |structure| structure.elements),
-        };
-        self.check_conformance(&finished, options)?;
-        Ok(roots)
+        Ok(page_tree)
     }
 
-    /// Fails when the finished document breaks a standard `options` ask for.
-    fn check_conformance(
-        &self,
-        finished: &FinishedDocument,
+    /// Writes the metadata, unless there is none and no standard asks for it.
+    fn write_metadata(
+        &mut self,
         options: &SaveOptions,
-    ) -> WriteResult<()> {
-        let subject = ConformanceSubject {
-            assets: &self.assets,
-            metadata: &self.metadata,
-            catalog: finished.roots.catalog,
-            elements: &finished.structure_elements,
-            options,
-        };
-        let issues = subject.issues();
-        if issues.is_empty() {
-            return Ok(());
+    ) -> WriteResult<Option<ObjectRef<XmpPacket>>> {
+        if self.metadata == DocumentMetadata::default() && options.conformance.is_empty() {
+            return Ok(None);
         }
-        Err(WriteError::Conformance(issues))
+        let packet = XmpPacket::new(&self.metadata, &options.conformance);
+        Ok(Some(self.assets.objects.add(&packet)?))
+    }
+
+    /// Writes the logical structure in terms of the types of `version`, if there is any.
+    fn write_structure(&mut self, version: PdfVersion) -> WriteResult<Option<WrittenStructure>> {
+        let DocumentAssets {
+            objects, structure, ..
+        } = &mut self.assets;
+        if structure.is_empty() {
+            return Ok(None);
+        }
+        let root = StructureRoot::new(structure, version, objects)?;
+        Ok(Some(root.write(structure, objects)?))
     }
 
     /// The page tree's object, reserved on first use.

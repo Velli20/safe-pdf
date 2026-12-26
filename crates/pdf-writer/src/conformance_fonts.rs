@@ -21,12 +21,9 @@ impl FontRules<'_> {
     pub(crate) fn check(&self, report: &mut ConformanceReport) {
         let conformance = report.conformance;
         for (id, font) in self.fonts.iter() {
+            let mut report = report.of(id);
             for (glyph, text) in &font.usage().glyphs {
-                report.require(
-                    *glyph != MISSING_GLYPH,
-                    ConformanceViolation::MissingGlyph,
-                    Some(id),
-                );
+                report.require(*glyph != MISSING_GLYPH, ConformanceViolation::MissingGlyph);
                 let text = text.as_slice();
                 let is_mapped = !text.is_empty()
                     && text
@@ -35,7 +32,6 @@ impl FontRules<'_> {
                 report.require(
                     is_mapped || conformance == Conformance::PdfA2b,
                     ConformanceViolation::UnmappedGlyph,
-                    Some(id),
                 );
             }
         }

@@ -4,15 +4,13 @@ use std::sync::Arc;
 
 use pdf_annotation_core::{Shape, ShapePaint};
 use pdf_graphics::{
-    AlphaConstant, DashPattern, LineCap, LineJoin, LineStyle, PathFillType, geometry::Bounds,
-    pdf_path::PdfPath, point::Point, polyline::Polyline, rect::Rect, transform::Transform,
+    AlphaConstant, DashPattern, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath,
+    point::Point, polyline::Polyline, rect::Rect, transform::Transform,
 };
 
 use crate::{
-    content_canvas::ContentCanvas,
-    error::WriteResult,
-    graphics_state::GraphicsState,
-    path_paint::{PathFill, PathPaint, PathStroke},
+    content_canvas::ContentCanvas, error::WriteResult, graphics_state::GraphicsState,
+    path_paint::PathPaint,
 };
 
 /// Shapes in units of their own, placed on the page.
@@ -120,23 +118,11 @@ impl ShapeBrush<'_> {
     /// Draws the interior, then the outline, each with its own opacity.
     fn draw(&self, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
         if let Some(color) = self.paint.fill {
-            let fill = PathPaint {
-                fill: Some(PathFill {
-                    color: color.into(),
-                    rule: PathFillType::Winding,
-                }),
-                stroke: None,
-            };
+            let fill = PathPaint::filled(color);
             self.draw_part(&fill, AlphaConstant::from(color.a), canvas)?;
         }
         if let Some(color) = self.paint.stroke {
-            let stroke = PathPaint {
-                fill: None,
-                stroke: Some(PathStroke {
-                    color: color.into(),
-                    line: self.line_style()?,
-                }),
-            };
+            let stroke = PathPaint::stroked(color, self.line_style()?);
             self.draw_part(&stroke, AlphaConstant::from(color.a), canvas)?;
         }
         Ok(())
