@@ -4,17 +4,18 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
-    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_array::PdfArray, text_string,
+    ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
+    object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray, pdf_name::PdfName,
+    text_string,
 };
 
 use crate::{
     edited_catalog::EditedCatalog,
     edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
-    field_tree::{FieldNodeContent, FieldTree},
+    field_tree::{FieldNodeContent, FieldTree, NAME_SEPARATOR},
     form_font::FormFont,
-    interactive_form::InteractiveFormBuilder,
+    interactive_form::{InteractiveFormBuilder, SIGNED_FORM_FLAGS},
     object_store::ObjectStore,
 };
 
@@ -141,6 +142,53 @@ impl<'a> EditedForm<'a> {
         Ok(())
     }
 
+    /// Declares that one of the fields holds a signature.
+    pub(crate) fn declare_signature(&mut self) {
+        self.dictionary
+            .insert(b"SigFlags", ObjectVariant::Integer(SIGNED_FORM_FLAGS));
+        self.changed = true;
+    }
+
+    /// The fields that have a type. What cannot be read is left out.
+    pub(crate) fn fields(&self, objects: &ObjectStore) -> Vec<ExistingField> {
+        let reader = self.reader(objects);
+        let top_level = reader.optional::<PdfArray>(&self.dictionary, b"Fields");
+        let mut fields = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut pending: Vec<_> = top_level
+            .ok()
+            .flatten()
+            .into_iter()
+            .flatten()
+            .map(|node| PendingNode { node, group: None })
+            .collect();
+        while let Some(PendingNode { node, group }) = pending.pop() {
+            let ObjectVariant::Reference(object) = node else {
+                continue;
+            };
+            let Ok(dictionary) = reader.read_indirect::<Dictionary>(object) else {
+                continue;
+            };
+            let name = ExistingNode::read(&node, &reader).name;
+            // Kids without a name are widgets.
+            if (name.is_none() && group.is_some()) || !visited.insert(object.number) {
+                continue;
+            }
+            let field = ExistingField::read(object, &dictionary, name, group.as_ref(), &reader);
+            let kids = reader.optional::<PdfArray>(&dictionary, b"Kids");
+            for node in kids.ok().flatten().into_iter().flatten() {
+                pending.push(PendingNode {
+                    node,
+                    group: Some(field.clone()),
+                });
+            }
+            if field.kind.is_some() {
+                fields.push(field);
+            }
+        }
+        fields
+    }
+
     /// Unlists the field `id`, along with the groups this leaves empty.
     ///
     /// # Errors
@@ -233,6 +281,67 @@ impl<'a> EditedForm<'a> {
         };
         objects.replace(object, ObjectVariant::Dictionary(self.dictionary));
         Ok(())
+    }
+}
+
+/// An element of a list of fields that has not been read yet.
+struct PendingNode {
+    /// The element.
+    node: ObjectVariant,
+    /// The group it is in.
+    group: Option<ExistingField>,
+}
+
+/// A field of the source document, or a group while its fields are read.
+#[derive(Clone)]
+pub(crate) struct ExistingField {
+    /// The object holding the field.
+    pub(crate) object: ObjectId,
+    /// The full name.
+    pub(crate) name: String,
+    /// The type, which may be stated by a group above.
+    kind: Option<PdfName>,
+    /// Whether the field or a group above states a value.
+    has_value: bool,
+}
+
+impl ExistingField {
+    /// Reads the field `object` with the entries `dictionary`, which is named `name` in
+    /// `group`.
+    fn read(
+        object: ObjectId,
+        dictionary: &Dictionary,
+        name: Option<String>,
+        group: Option<&Self>,
+        reader: &ObjectReader<EditedObjects<'_>>,
+    ) -> Self {
+        let name = name.unwrap_or_default();
+        let kind: Option<PdfName> = reader.optional(dictionary, b"FT").ok().flatten();
+        let has_value = dictionary.get(b"V").is_some_and(|value| {
+            let value = reader.session().resolve(value);
+            value.is_ok_and(|value| value.kind() != ObjectKind::Null)
+        });
+        Self {
+            object,
+            name: match group {
+                Some(group) => format!("{}{NAME_SEPARATOR}{name}", group.name),
+                None => name,
+            },
+            kind: kind.or_else(|| group?.kind.clone()),
+            has_value: has_value || group.is_some_and(|group| group.has_value),
+        }
+    }
+
+    /// Whether the field is for signatures.
+    pub(crate) fn is_signature(&self) -> bool {
+        self.kind
+            .as_ref()
+            .is_some_and(|kind| kind.as_bytes() == b"Sig")
+    }
+
+    /// Whether the field holds a signature.
+    pub(crate) fn is_signed(&self) -> bool {
+        self.is_signature() && self.has_value
     }
 }
 

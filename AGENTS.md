@@ -68,8 +68,8 @@ over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `rende
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. It is
 incomplete: documents can be created, edited and saved, with annotations, forms,
-tags and encryption, and new ones can have bookmarks and attachments and be saved as PDF/A and
-PDF/UA. Signing and layout are still `todo!()`, so nothing may depend on it yet. Its crate documentation describes the structure and the order of implementation.
+tags, encryption and signatures, and new ones can have bookmarks and attachments and be saved as
+PDF/A and PDF/UA. Layout is still `todo!()`, so nothing may depend on it yet. Its crate documentation describes the structure and the order of implementation.
 
 Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`

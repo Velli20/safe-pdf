@@ -158,6 +158,15 @@ impl StructureTree {
         &self.roots
     }
 
+    /// The element for the whole document, if everything else is in it.
+    pub(crate) fn document_element(&self) -> Option<StructureElementId> {
+        let [only] = self.roots.as_slice() else {
+            return None;
+        };
+        let element = self.elements.get(only.0)?;
+        (element.role == StructureRole::Document).then_some(*only)
+    }
+
     /// Fails when an element that is not in the tree was used.
     pub(crate) fn check_elements(&self) -> WriteResult<()> {
         match self.unknown {

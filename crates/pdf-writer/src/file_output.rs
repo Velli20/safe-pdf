@@ -2,9 +2,13 @@
 
 use std::io::Write;
 
+use pdf_object_reader::{dictionary::Dictionary, object_id::ObjectId};
+
 use crate::{
     error::{WriteError, WriteResult},
+    object_serializer::ObjectSerializer,
     save_options::PdfVersion,
+    signature_placeholder::SignaturePlaceholder,
 };
 
 /// The bytes of one revision, from its header or separator to its end-of-file marker.
@@ -51,6 +55,18 @@ impl FileOutput {
         self.preceding_len
             .checked_add(self.bytes.len())
             .ok_or(WriteError::FileTooLarge)
+    }
+
+    /// Writes a signature dictionary and returns where in the file its signature goes.
+    pub(crate) fn write_signature(
+        &mut self,
+        id: ObjectId,
+        dictionary: &Dictionary,
+        reserved_len: usize,
+    ) -> WriteResult<SignaturePlaceholder> {
+        ObjectSerializer::new(&mut self.bytes)
+            .write_signature(id, dictionary, reserved_len)?
+            .moved_by(self.preceding_len)
     }
 
     /// Ends the revision, whose cross-reference section is at `section_offset`, and returns

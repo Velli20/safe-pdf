@@ -1,9 +1,15 @@
 //! Digital signatures.
 
+use std::slice;
+
 use pdf_object_reader::{BoxedError, object_variant::ObjectVariant};
 
 use crate::{
-    error::WriteResult, object_store::ObjectStore, pdf_date::PdfDate, to_pdf_object::ToPdfObject,
+    dictionary_encoder::DictionaryEncoder,
+    error::WriteResult,
+    object_store::ObjectStore,
+    pdf_date::PdfDate,
+    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// Signs with a key this crate never sees, such as one in a hardware token.
@@ -43,6 +49,11 @@ pub enum CertificationLevel {
 }
 
 /// A signature to add on saving.
+///
+/// The field created for it shows nothing on the page. A field the document has already keeps
+/// its appearance, and restrictions it places on its signature are not checked. Neither
+/// timestamps nor data for long-term validation are added to the document; a timestamp can be
+/// part of what the signer returns.
 pub struct SignatureRequest<'a> {
     /// Who signs.
     pub signer: &'a dyn Signer,
@@ -60,26 +71,61 @@ pub struct SignatureRequest<'a> {
     pub certification: Option<CertificationLevel>,
 }
 
-/// A signature dictionary with room for the signature. Its `/Contents` is never encrypted.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignatureValue {
-    /// The format of the container.
-    pub format: SignatureFormat,
-    /// Bytes reserved for the container.
-    pub reserved_len: usize,
-    /// When the document is signed.
-    pub signed_at: PdfDate,
-    /// Why the document is signed.
-    pub reason: Option<String>,
-    /// Where the document is signed.
-    pub location: Option<String>,
-    /// The permitted changes, when this is the document's certifying signature.
-    pub certification: Option<CertificationLevel>,
+/// The signature dictionary without `/ByteRange` and `/Contents`, which are written when the
+/// rest of the file is complete.
+impl ToPdfObject for SignatureRequest<'_> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Sig");
+        dictionary.name(b"Filter", b"Adobe.PPKLite");
+        dictionary.name(b"SubFilter", self.format.name());
+        dictionary.entry(b"M", &TextString(&self.signed_at.to_pdf_date()))?;
+        dictionary.optional(b"Reason", self.reason.as_deref().map(TextString).as_ref())?;
+        dictionary.optional(
+            b"Location",
+            self.location.as_deref().map(TextString).as_ref(),
+        )?;
+        if let Some(certification) = &self.certification {
+            dictionary.entry(b"Reference", slice::from_ref(certification))?;
+        }
+        Ok(dictionary.finish())
+    }
 }
 
-impl ToPdfObject for SignatureValue {
-    #[expect(unused_variables, reason = "not implemented yet")]
+impl SignatureFormat {
+    /// The name PDF has for the format.
+    fn name(self) -> &'static [u8] {
+        match self {
+            Self::Pades => b"ETSI.CAdES.detached",
+            Self::Pkcs7Detached => b"adbe.pkcs7.detached",
+        }
+    }
+}
+
+impl CertificationLevel {
+    /// The number PDF has for the level.
+    fn number(self) -> i64 {
+        match self {
+            Self::NoChanges => 1,
+            Self::FormFilling => 2,
+            Self::FormFillingAndAnnotations => 3,
+        }
+    }
+}
+
+/// A signature reference dictionary, which tells how to detect changes that are not permitted.
+impl ToPdfObject for CertificationLevel {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write the dictionary with fixed-width /ByteRange and /Contents placeholders")
+        let mut parameters = DictionaryEncoder::new(objects);
+        parameters.name(b"Type", b"TransformParams");
+        parameters.entry(b"P", &self.number())?;
+        parameters.name(b"V", b"1.2");
+        let parameters = parameters.finish();
+
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"SigRef");
+        dictionary.name(b"TransformMethod", b"DocMDP");
+        dictionary.object(b"TransformParams", parameters);
+        Ok(dictionary.finish())
     }
 }

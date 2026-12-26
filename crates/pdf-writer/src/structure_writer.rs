@@ -106,9 +106,9 @@ impl<'a> StructureWriter<'a> {
             PdfVersion::V1_7 => None,
             PdfVersion::V2_0 => Some(objects.add(&StandardNamespace)?.id()),
         };
-        let document = match self.tree.roots() {
-            [only] if self.tree.element(*only)?.role == StructureRole::Document => None,
-            _ => Some(objects.allocate()?),
+        let document = match self.tree.document_element() {
+            Some(_) => None,
+            None => Some(objects.allocate()?),
         };
         let WrittenStructure {
             elements,

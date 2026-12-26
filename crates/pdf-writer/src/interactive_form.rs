@@ -20,9 +20,15 @@ use crate::{
     form_font::FormFont,
     object_ref::ObjectRef,
     object_store::ObjectStore,
-    signature::{SignatureRequest, SignatureValue},
+    page::Page,
+    signature::SignatureRequest,
+    signature_field::{PlacedSignatureField, SignatureField},
     to_pdf_object::{TextString, ToPdfObject},
 };
+
+/// The `/SigFlags` of a form with a signature: there are signatures, and changes may only be
+/// appended to the file.
+pub(crate) const SIGNED_FORM_FLAGS: i64 = 0b11;
 
 /// The interactive form of a document. A form without fields is not written.
 #[derive(Debug, Default)]
@@ -33,15 +39,15 @@ pub struct InteractiveFormBuilder {
     pub(crate) names: FieldTree,
     /// The fonts the default appearances of widgets name.
     pub(crate) fonts: BTreeSet<FormFont>,
-    /// The signature, for which the form declares that it may only be appended to.
-    signature: Option<ObjectRef<SignatureValue>>,
+    /// Whether one of the fields holds a signature.
+    is_signed: bool,
 }
 
 impl InteractiveFormBuilder {
     /// Whether the form has no fields.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.signature.is_none()
+        self.names.nodes.is_empty()
     }
 
     /// Adds a field that no widget displays yet.
@@ -72,7 +78,8 @@ impl InteractiveFormBuilder {
         let Field { id, definition } = &field;
         definition.validate().map_err(ValidationError::from)?;
         let id = *id;
-        self.names.insert(&definition.name, id)?;
+        self.names
+            .insert(&definition.name, FieldNodeContent::Field(id))?;
         self.fields
             .insert(id, FieldObject::new(field, objects.reserve()?));
         Ok(())
@@ -111,17 +118,27 @@ impl InteractiveFormBuilder {
         Ok(())
     }
 
-    /// Adds a signature field and its value, with the signature itself still missing.
+    /// Adds a signature field on `page` and its value, with the signature itself still
+    /// missing.
     ///
     /// # Errors
-    /// Fails when the document has no object numbers left.
-    #[expect(unused_variables, reason = "not implemented yet")]
-    pub fn add_signature(
+    /// Fails when the name of the field is invalid or taken.
+    pub(crate) fn add_signature(
         &mut self,
         request: &SignatureRequest<'_>,
+        page: ObjectRef<Page>,
         objects: &mut ObjectStore,
-    ) -> WriteResult<ObjectRef<SignatureValue>> {
-        todo!("add the field and a signature dictionary with room for the signature")
+    ) -> WriteResult<SignatureField> {
+        let field = SignatureField {
+            signature: objects.add(request)?.id(),
+            widget: objects.reserve()?,
+            name: request.field_name.clone(),
+            page,
+        };
+        let content = FieldNodeContent::Signature(field.clone());
+        self.names.insert(&request.field_name, content)?;
+        self.is_signed = true;
+        Ok(field)
     }
 
     /// Writes the fields with the groups their names describe, and returns the form.
@@ -139,7 +156,11 @@ impl InteractiveFormBuilder {
         resources.object(b"Font", fonts);
         let resources = resources.finish();
 
-        let form = objects.add(&FormDictionary { fields, resources })?;
+        let form = objects.add(&FormDictionary {
+            fields,
+            resources,
+            is_signed: self.is_signed,
+        })?;
         Ok(ObjectRef::from_id(form.id()))
     }
 
@@ -174,6 +195,16 @@ impl InteractiveFormBuilder {
                 let reference = ObjectRef::from_id(object.reference.id());
                 let field = PlacedField {
                     object,
+                    name: &node.name,
+                    group,
+                };
+                objects.fill(reference, &field)?;
+                reference.id()
+            }
+            FieldNodeContent::Signature(field) => {
+                let reference = ObjectRef::from_id(field.widget.id());
+                let field = PlacedSignatureField {
+                    field,
                     name: &node.name,
                     group,
                 };
@@ -224,6 +255,8 @@ struct FormDictionary {
     fields: Vec<ObjectVariant>,
     /// The fonts of default appearances.
     resources: ObjectVariant,
+    /// Whether one of the fields holds a signature.
+    is_signed: bool,
 }
 
 impl ToPdfObject for FormDictionary {
@@ -231,6 +264,9 @@ impl ToPdfObject for FormDictionary {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.object(b"Fields", ObjectVariant::Array(self.fields.clone().into()));
         dictionary.object(b"DR", self.resources.clone());
+        if self.is_signed {
+            dictionary.entry(b"SigFlags", &SIGNED_FORM_FLAGS)?;
+        }
         Ok(dictionary.finish())
     }
 }

@@ -1,13 +1,13 @@
 //! Creation and editing of PDF documents.
 //!
 //! **This crate is incomplete.** The types and their relations are in place, but the
-//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 8 of the
-//! [order of implementation](#order-of-implementation) are done, except signing:
+//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 9 of the
+//! [order of implementation](#order-of-implementation) are done, which leaves layout:
 //! documents of paths, text, images, forms, patterns, gradients and layers can be created and
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
 //! Existing documents can be drawn over, given other pages and metadata, have their
 //! annotations and form fields edited, and be saved as an update or a new file. Files can be
-//! encrypted.
+//! encrypted, and signed by a [`Signer`] of the host.
 //!
 //! Content can be tagged with its logical structure, in new and existing documents. New ones
 //! can be saved as PDF/A and PDF/UA, which fails with a list of [`ConformanceIssue`]s when they
@@ -101,7 +101,7 @@
 //! Each step can be checked by reading its output back with `pdf-document`:
 //!
 //! 1. `object_store` and `object_serializer` (done)
-//! 2. `file_writer` with cross-references and object streams (done, except signing)
+//! 2. `file_writer` with cross-references and object streams (done)
 //! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
 //!    resources they draw (done)
 //! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
@@ -110,7 +110,7 @@
 //!    documents (done)
 //! 7. encryption by `pdf-encryption` (done)
 //! 8. `structure_tree` and `conformance` (done)
-//! 9. `signature`
+//! 9. `signature` (done)
 //! 10. `layout_*`
 #![deny(missing_docs)]
 
@@ -207,6 +207,8 @@ mod save_options;
 mod search_tree;
 mod shaped_text;
 mod signature;
+mod signature_editor;
+mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
 mod structure_role;
