@@ -142,7 +142,7 @@ safe-pdf/
 
 The workspace members are `crates/*`, `examples`, `examples/web-canvas`, and `xtask`.
 
-## Examples And Features
+## Examples and features
 
 The `examples` workspace member contains the currently supported demos.
 
