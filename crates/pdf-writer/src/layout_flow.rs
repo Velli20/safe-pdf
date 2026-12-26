@@ -3,9 +3,18 @@
 use pdf_graphics::Size;
 
 use crate::{
-    document_builder::DocumentBuilder, error::WriteResult, image::ImageXObject,
-    layout_paragraph::Paragraph, layout_table::Table, object_ref::ObjectRef, page::Page,
-    page::PageSetup,
+    document_builder::DocumentBuilder,
+    error::WriteResult,
+    image::ImageXObject,
+    layout_area::ContentArea,
+    layout_block::BlockMeasurer,
+    layout_drawing::FlowDrawing,
+    layout_pagination::Paginator,
+    layout_paragraph::Paragraph,
+    layout_table::Table,
+    object_ref::ObjectRef,
+    page::{Page, PageSetup},
+    structure_tree::StructureElementId,
 };
 
 /// The space between the edges of a page and its content, in points.
@@ -65,6 +74,8 @@ pub enum Block {
 pub struct Flow {
     /// The content, in reading order.
     pub blocks: Vec<Block>,
+    /// The structure element the content is part of, or `None` to put it at the top level.
+    pub parent: Option<StructureElementId>,
 }
 
 impl Flow {
@@ -73,18 +84,36 @@ impl Flow {
         self.blocks.push(block);
     }
 
-    /// Draws the content on new pages of `document`, tagging it in reading order.
+    /// Draws the content on new pages of `document`, tagging it in reading order. Without
+    /// content there are no pages.
+    ///
+    /// `margins` are those of the page as it is displayed, within its crop box if it has one.
+    /// Paragraphs are divided between pages, and so are tables between their rows. A heading
+    /// stays on the page of the block after it. Space that does not fit ends the page and does
+    /// not continue on the next one.
     ///
     /// # Errors
-    /// Fails when a block is wider or taller than a page allows and cannot be divided, or
-    /// when drawing does.
-    #[expect(unused_variables, reason = "not implemented yet")]
+    /// Fails before drawing anything when a block is wider or taller than a page allows and
+    /// cannot be divided, a table is invalid, or a font is not one of the document. Otherwise
+    /// fails when drawing does, and the pages finished by then stay in the document.
     pub fn draw(
         &self,
         document: &mut DocumentBuilder,
         setup: &PageSetup,
         margins: &Margins,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
-        todo!("measure blocks, divide them between pages and draw each page")
+        let area = ContentArea::new(setup, margins)?;
+        let measurer = BlockMeasurer {
+            fonts: &document.assets().fonts,
+        };
+        let blocks = measurer.measure_all(&self.blocks, area.size.width)?;
+        let pages = Paginator::new(area.size.height).paginate(&blocks)?;
+        let mut drawing = FlowDrawing::new(self.parent, blocks.len());
+        pages
+            .iter()
+            .map(|page| {
+                document.draw_page(setup.clone(), |canvas| drawing.draw(page, &area, canvas))
+            })
+            .collect()
     }
 }

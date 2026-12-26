@@ -14,7 +14,7 @@ use crate::{
     parent_tree::{ParentTree, StructureParents},
     save_options::PdfVersion,
     structure_role::{ListNumbering, StructureRole},
-    structure_tree::{StructureContent, StructureElement, StructureTree},
+    structure_tree::{CellSpan, StructureContent, StructureElement, StructureTree},
     to_pdf_object::{ByteString, TextString, ToPdfObject},
 };
 
@@ -349,28 +349,51 @@ impl ToPdfObject for ElementObject<'_> {
         dictionary.optional(b"ActualText", actual_text.as_ref())?;
         let language = element.language.as_deref().map(TextString);
         dictionary.optional(b"Lang", language.as_ref())?;
-        if let Some(attributes) = element.role.standard().attributes() {
+        if let Some(attributes) = element.attributes()? {
             dictionary.object(b"A", ObjectVariant::Dictionary(attributes));
         }
         Ok(dictionary.finish())
     }
 }
 
-impl StructureRole {
+impl StructureElement {
     /// The attributes that say more about the element than its type does.
-    fn attributes(&self) -> Option<Dictionary> {
+    ///
+    /// # Errors
+    /// Fails when a cell covers more rows or columns than PDF has numbers for.
+    fn attributes(&self) -> WriteResult<Option<Dictionary>> {
         let name = ObjectVariant::name_from_bytes;
-        match self {
-            Self::List(ListNumbering::None) => None,
-            Self::List(numbering) => Some(Dictionary::from_entries([
-                (b"O", name(b"List")),
-                (b"ListNumbering", name(numbering.pdf_name())),
-            ])),
-            Self::TableHeader(scope) => Some(Dictionary::from_entries([
-                (b"O", name(b"Table")),
-                (b"Scope", name(scope.pdf_name())),
-            ])),
-            _ => None,
+        let role = self.role.standard();
+        let mut attributes = Dictionary::default();
+        match role {
+            StructureRole::List(numbering) if *numbering != ListNumbering::None => {
+                attributes.insert(b"ListNumbering", name(numbering.pdf_name()));
+            }
+            StructureRole::TableHeader(scope) => {
+                attributes.insert(b"Scope", name(scope.pdf_name()));
+            }
+            _ => {}
         }
+        if matches!(
+            role,
+            StructureRole::TableHeader(_) | StructureRole::TableData
+        ) {
+            let CellSpan { columns, rows } = self.cell_span;
+            if columns != 1 {
+                attributes.insert(b"ColSpan", ObjectVariant::Integer(columns.try_into()?));
+            }
+            if rows != 1 {
+                attributes.insert(b"RowSpan", ObjectVariant::Integer(rows.try_into()?));
+            }
+        }
+        if attributes.is_empty() {
+            return Ok(None);
+        }
+        let owner = match role {
+            StructureRole::List(_) => name(b"List"),
+            _ => name(b"Table"),
+        };
+        attributes.insert(b"O", owner);
+        Ok(Some(attributes))
     }
 }

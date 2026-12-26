@@ -13,7 +13,7 @@ use read_fonts::{
     tables::name::Name,
     types::{NameId, Tag},
 };
-use rustybuzz::{BufferFlags, UnicodeBuffer};
+use rustybuzz::{BufferFlags, Direction, UnicodeBuffer};
 use self_cell::self_cell;
 
 use crate::{
@@ -250,10 +250,19 @@ impl FontProgram {
             .map(|glyph| GlyphId(u32::from(glyph.0)))
     }
 
-    /// Shapes `text`, which runs in one direction, at `size`. The glyphs are in visual order.
-    pub(crate) fn shape(&self, size: f32, text: &str) -> WriteResult<Vec<ShapedGlyph>> {
+    /// Shapes `text`, which runs in one direction, at `size`. Its script decides the direction
+    /// when there is no `direction`. The glyphs are in visual order.
+    pub(crate) fn shape(
+        &self,
+        size: f32,
+        text: &str,
+        direction: Option<Direction>,
+    ) -> WriteResult<Vec<ShapedGlyph>> {
         let mut buffer = UnicodeBuffer::new();
         buffer.push_str(text);
+        if let Some(direction) = direction {
+            buffer.set_direction(direction);
+        }
         // Characters without an appearance would otherwise become spaces of no width.
         buffer.set_flags(BufferFlags::REMOVE_DEFAULT_IGNORABLES);
         let shaped = rustybuzz::shape(&self.parsed().shaper, &[], buffer);

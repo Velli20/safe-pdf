@@ -137,6 +137,12 @@ pub enum WriteError {
     /// than once. Drawing the form can be tagged instead.
     #[error("only content drawn directly on a page can be tagged")]
     TaggedOutsidePage,
+    /// Content that cannot be divided does not fit on an empty page.
+    #[error("content does not fit on a page: {0}")]
+    ContentTooLarge(&'static str),
+    /// The cells of a table do not form a grid, or hold something they cannot.
+    #[error("invalid table: {0}")]
+    InvalidTable(&'static str),
     /// A structure element is not one of this document.
     #[error("{0:?} is not in the structure tree of this document")]
     UnknownStructureElement(StructureElementId),

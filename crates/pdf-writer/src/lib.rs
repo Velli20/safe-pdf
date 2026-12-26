@@ -1,10 +1,9 @@
 //! Creation and editing of PDF documents.
 //!
-//! **This crate is incomplete.** The types and their relations are in place, but the
-//! operations not implemented yet are `todo!()` and panic when called. Steps 1 to 9 of the
-//! [order of implementation](#order-of-implementation) are done, which leaves layout:
-//! documents of paths, text, images, forms, patterns, gradients and layers can be created and
+//! Documents of paths, text, images, forms, patterns, gradients and layers can be created and
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
+//! Content is placed by hand, or a [`Flow`] of paragraphs, tables and images is laid out over
+//! as many pages as it needs.
 //! Existing documents can be drawn over, given other pages and metadata, have their
 //! annotations and form fields edited, and be saved as an update or a new file. Files can be
 //! encrypted, and signed by a [`Signer`] of the host.
@@ -30,6 +29,14 @@
 //!   it. They differ in the `FileRevision` they write.
 //! - Randomness and signing come from the host, through
 //!   [`EntropySource`](pdf_encryption::EntropySource) and [`Signer`].
+//! - [`Flow`] measures its blocks, then divides them between pages, and only then draws.
+//!   [`LineBreaker`] can also be used on its own.
+//!
+//! # Limits of layout
+//!
+//! A table row is not divided between pages. Words are only hyphenated at soft hyphens. Text
+//! is drawn in the font it is given, also where that has no glyph. There are no blocks for
+//! lists, page headers and footers.
 //!
 //! # Creating a document
 //!
@@ -95,23 +102,6 @@
 //!     Ok(file)
 //! }
 //! ```
-//!
-//! # Order of implementation
-//!
-//! Each step can be checked by reading its output back with `pdf-document`:
-//!
-//! 1. `object_store` and `object_serializer` (done)
-//! 2. `file_writer` with cross-references and object streams (done)
-//! 3. `operator_encoder`, `resource_builder` and `content_canvas`, with the pages and
-//!    resources they draw (done)
-//! 4. `image`, then `font` with subsetting by `pdf-font-subset` (done)
-//! 5. `document_editor` with incremental updates and rewriting (done)
-//! 6. annotations and forms, with bookmarks, named destinations and attachments in new
-//!    documents (done)
-//! 7. encryption by `pdf-encryption` (done)
-//! 8. `structure_tree` and `conformance` (done)
-//! 9. `signature` (done)
-//! 10. `layout_*`
 #![deny(missing_docs)]
 
 mod action;
@@ -176,11 +166,21 @@ mod image;
 mod information_dictionary;
 mod interactive_form;
 mod layer;
+mod layout_area;
+mod layout_block;
+mod layout_character;
+mod layout_drawing;
 mod layout_flow;
+mod layout_line;
 mod layout_line_breaking;
+mod layout_pagination;
 mod layout_paragraph;
+mod layout_paragraph_text;
 mod layout_style;
 mod layout_table;
+mod layout_table_columns;
+mod layout_table_grid;
+mod layout_table_measure;
 mod linear_function;
 mod marked_page;
 mod metadata;
@@ -251,7 +251,8 @@ pub use shaped_text::{ShapedGlyph, ShapedText};
 
 // Layout.
 pub use layout_flow::{Block, Figure, Flow, Margins};
-pub use layout_line_breaking::{Line, LineBreaker, LineRun};
+pub use layout_line::{Line, LineRun};
+pub use layout_line_breaking::LineBreaker;
 pub use layout_paragraph::{Paragraph, TextRun};
 pub use layout_style::{ParagraphStyle, TextAlignment, TextStyle};
 pub use layout_table::{ColumnWidth, Table, TableCell, TableRow};
@@ -262,7 +263,7 @@ pub use outline::{Outline, OutlineItem};
 
 // Logical structure.
 pub use structure_role::{HeaderScope, ListNumbering, StructureRole};
-pub use structure_tree::{StructureElement, StructureElementId, StructureTree};
+pub use structure_tree::{CellSpan, StructureElement, StructureElementId, StructureTree};
 
 // Annotations and signatures.
 pub use annotation_object::AnnotationObject;

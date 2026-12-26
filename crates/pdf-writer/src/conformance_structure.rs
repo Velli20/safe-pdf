@@ -12,7 +12,9 @@ use crate::{
     conformance::{Conformance, ConformanceReport, ConformanceViolation},
     object_store::ObjectStore,
     structure_role::{ListNumbering, StructureRole},
-    structure_tree::{StructureContent, StructureElement, StructureElementId, StructureTree},
+    structure_tree::{
+        CellSpan, StructureContent, StructureElement, StructureElementId, StructureTree,
+    },
 };
 
 /// The structure types PDF 1.7 defines.
@@ -145,13 +147,8 @@ impl StructureRules<'_> {
         }
         match role {
             StructureRole::Table => {
-                let mut rows = self
-                    .children(element)
-                    .filter(|child| *child.role.standard() == StructureRole::TableRow)
-                    .map(|row| row.content().len());
-                let first = rows.next();
                 report.require(
-                    rows.all(|cells| Some(cells) == first),
+                    self.is_regular_table(element),
                     ConformanceViolation::IrregularTable,
                     Some(object),
                 );
@@ -169,6 +166,33 @@ impl StructureRules<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Whether the cells of `table` cover the same number of columns in every row.
+    fn is_regular_table(&self, table: &StructureElement) -> bool {
+        let rows: Vec<_> = self
+            .children(table)
+            .filter(|child| *child.role.standard() == StructureRole::TableRow)
+            .collect();
+        let mut covered = vec![0_usize; rows.len()];
+        for (index, row) in rows.iter().enumerate() {
+            for cell in self.children(row) {
+                let CellSpan { columns, rows } = cell.cell_span;
+                let Some(end) = index.checked_add(rows) else {
+                    return false;
+                };
+                let Some(covered) = covered.get_mut(index..end) else {
+                    return false;
+                };
+                for count in covered {
+                    *count = count.saturating_add(columns);
+                }
+            }
+        }
+        covered
+            .iter()
+            .zip(covered.iter().skip(1))
+            .all(|(row, next)| row == next)
     }
 
     /// Checks that a type of the document's own does not replace a standard one.

@@ -9,6 +9,7 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_string::PdfString, string_kind::StringKind,
 };
+use rustybuzz::Direction;
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
@@ -117,11 +118,25 @@ impl FontSet {
         size: f32,
         text: &str,
     ) -> WriteResult<ShapedText> {
+        self.shape_run(font, size, text, None)
+    }
+
+    /// Shapes `text` in `direction`, or that of its script when there is none.
+    ///
+    /// # Errors
+    /// Fails when `font` is not in this set or the text is too long.
+    pub(crate) fn shape_run(
+        &self,
+        font: ObjectRef<EmbeddedFont>,
+        size: f32,
+        text: &str,
+        direction: Option<Direction>,
+    ) -> WriteResult<ShapedText> {
         Ok(ShapedText {
             font,
             size,
             text: text.to_owned(),
-            glyphs: self.get(font)?.program.shape(size, text)?,
+            glyphs: self.get(font)?.program.shape(size, text, direction)?,
         })
     }
 

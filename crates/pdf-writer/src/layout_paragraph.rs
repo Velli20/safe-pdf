@@ -1,6 +1,7 @@
 //! Paragraphs.
 
 use crate::{
+    layout_character::LayoutCharacter,
     layout_style::{ParagraphStyle, TextStyle},
     structure_role::StructureRole,
 };
@@ -37,5 +38,21 @@ impl Paragraph {
             style: ParagraphStyle::default(),
             role: StructureRole::Paragraph,
         }
+    }
+
+    /// The text of all runs, with tabs and other control characters replaced by spaces. Every
+    /// character keeps its position.
+    pub(crate) fn text(&self) -> String {
+        self.runs
+            .iter()
+            .flat_map(|run| run.text.chars())
+            .map(|character| {
+                if character.is_ascii_control() && !character.ends_line() {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .collect()
     }
 }
