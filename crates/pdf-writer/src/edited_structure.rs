@@ -49,8 +49,7 @@ impl EditedDocument {
     /// becomes an object.
     fn structure_node(&mut self) -> WriteResult<Option<StructureNode>> {
         let catalog = self.catalog()?;
-        let entries = self.reader().optional(&catalog, b"StructTreeRoot");
-        let Some(entries) = entries.ok().flatten() else {
+        let Some(entries) = self.reader().lenient(&catalog, b"StructTreeRoot") else {
             return Ok(None);
         };
         let object = match catalog.get(b"StructTreeRoot") {
@@ -85,14 +84,15 @@ impl StructureRoot {
             Some(document) => document.kids(reader),
             None => top_level,
         };
-        let roles = reader.optional(&node.entries, b"RoleMap");
         Self {
             document,
             kids,
             version: ADDED_TYPES,
             namespace: None,
             roles: RoleMap {
-                entries: roles.ok().flatten().unwrap_or_default(),
+                entries: reader
+                    .lenient(&node.entries, b"RoleMap")
+                    .unwrap_or_default(),
             },
             identifiers: NameTree::read(node.entries.get(b"IDTree"), reader),
             parents: ParentTree::read(&node.entries, added.tagged_objects().into_iter(), reader),
@@ -104,7 +104,7 @@ impl StructureRoot {
 impl StructureNode {
     /// Whether this is an element for a whole document.
     fn is_document(&self, reader: &ObjectReader<EditedObjects<'_>>) -> bool {
-        let role: Option<PdfName> = reader.optional(&self.entries, b"S").ok().flatten();
+        let role: Option<PdfName> = reader.lenient(&self.entries, b"S");
         role.is_some_and(|role| role.as_bytes() == b"Document")
     }
 }

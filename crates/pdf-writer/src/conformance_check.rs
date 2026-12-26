@@ -63,7 +63,17 @@ impl ConformanceSubject<'_> {
         let reader = ObjectReader::new(&self.assets.objects);
         let catalog: Dictionary = reader.read_indirect(self.catalog.id()).unwrap_or_default();
         let output = OutputProfiles::read(&catalog, &reader);
-        ObjectRules::new(&reader, &output, &mut report).check(&self.assets.objects);
+        if conformance.is_archival() {
+            output.check(&mut report);
+        }
+        for (id, object) in self.assets.objects.iter() {
+            ObjectRules {
+                reader: &reader,
+                output: &output,
+                report: report.of(id),
+            }
+            .check(object);
+        }
         if conformance.is_accessible() {
             StructureRules {
                 tree: &self.assets.structure,
@@ -81,29 +91,25 @@ impl ConformanceSubject<'_> {
         report.require(
             self.options.version == conformance.version(),
             ConformanceViolation::WrongVersion,
-            None,
         );
         if conformance.is_archival() {
             report.require(
                 self.options.encryption.is_none(),
                 ConformanceViolation::Encrypted,
-                None,
             );
         }
         if !conformance.is_accessible() {
             return;
         }
         let title = self.metadata.title.as_deref().unwrap_or_default();
-        report.require(!title.is_empty(), ConformanceViolation::MissingTitle, None);
+        report.require(!title.is_empty(), ConformanceViolation::MissingTitle);
         report.require(
             self.metadata.language.is_some(),
             ConformanceViolation::MissingLanguage,
-            None,
         );
         report.require(
             !self.assets.structure.is_empty(),
             ConformanceViolation::UntaggedContent,
-            None,
         );
         let languages = self
             .assets
@@ -116,7 +122,6 @@ impl ConformanceSubject<'_> {
             report.require(
                 LanguageTag(language).is_valid(),
                 ConformanceViolation::InvalidLanguage,
-                None,
             );
         }
     }

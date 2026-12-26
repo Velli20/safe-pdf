@@ -47,7 +47,7 @@ impl ParentTree {
                 tree.entries.insert(key, pair.value);
             }
         }
-        let declared: Option<i64> = reader.optional(root, b"ParentTreeNextKey").ok().flatten();
+        let declared: Option<i64> = reader.lenient(root, b"ParentTreeNextKey");
         let unused = tree
             .entries
             .last_key_value()
@@ -62,8 +62,7 @@ impl ParentTree {
     /// Reads the elements of `page`, if it has a key.
     fn read_page(&mut self, page: ObjectId, reader: &ObjectReader<EditedObjects<'_>>) {
         let page_entries: Dictionary = reader.read_indirect(page).unwrap_or_default();
-        let key = reader.optional(&page_entries, b"StructParents");
-        let Some(key) = key.ok().flatten() else {
+        let Some(key) = reader.lenient(&page_entries, b"StructParents") else {
             return;
         };
         let Some(entry) = self.entries.get_mut(&key) else {

@@ -35,7 +35,7 @@ impl EditedForm {
     pub(crate) fn read(document: &EditedDocument) -> WriteResult<Self> {
         let catalog = document.catalog()?;
         let reader = document.reader();
-        let dictionary: Option<Dictionary> = reader.optional(&catalog, b"AcroForm").ok().flatten();
+        let dictionary: Option<Dictionary> = reader.lenient(&catalog, b"AcroForm");
         let object = match catalog.get(b"AcroForm") {
             Some(ObjectVariant::Reference(id)) if dictionary.is_some() => Some(*id),
             _ => None,
@@ -149,12 +149,10 @@ impl EditedForm {
     /// The fields that have a type. What cannot be read is left out.
     pub(crate) fn fields(&self, document: &EditedDocument) -> Vec<ExistingField> {
         let reader = document.reader();
-        let top_level = reader.optional::<PdfArray>(&self.dictionary, b"Fields");
+        let top_level = reader.lenient::<PdfArray>(&self.dictionary, b"Fields");
         let mut fields = Vec::new();
         let mut visited = BTreeSet::new();
         let mut pending: Vec<_> = top_level
-            .ok()
-            .flatten()
             .into_iter()
             .flatten()
             .map(|node| PendingNode { node, group: None })
@@ -172,8 +170,8 @@ impl EditedForm {
                 continue;
             }
             let field = ExistingField::read(object, &dictionary, name, group.as_ref(), &reader);
-            let kids = reader.optional::<PdfArray>(&dictionary, b"Kids");
-            for node in kids.ok().flatten().into_iter().flatten() {
+            let kids = reader.lenient::<PdfArray>(&dictionary, b"Kids");
+            for node in kids.into_iter().flatten() {
                 pending.push(PendingNode {
                     node,
                     group: Some(field.clone()),
@@ -309,7 +307,7 @@ impl ExistingField {
         reader: &ObjectReader<EditedObjects<'_>>,
     ) -> Self {
         let name = name.unwrap_or_default();
-        let kind: Option<PdfName> = reader.optional(dictionary, b"FT").ok().flatten();
+        let kind: Option<PdfName> = reader.lenient(dictionary, b"FT");
         let has_value = dictionary.get(b"V").is_some_and(|value| {
             let value = reader.session().resolve(value);
             value.is_ok_and(|value| value.kind() != ObjectKind::Null)
@@ -350,7 +348,7 @@ impl ExistingNode {
     /// Reads the element `member` of a list of fields. An unreadable one has no name.
     fn read(member: &ObjectVariant, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
         let node: Dictionary = reader.read(member).unwrap_or_default();
-        let name: Option<Arc<[u8]>> = reader.optional(&node, b"T").ok().flatten();
+        let name: Option<Arc<[u8]>> = reader.lenient(&node, b"T");
         // What has a type is a field, whose kids are widgets.
         let is_group = node.get(b"FT").is_none() && node.get(b"Kids").is_some();
         Self {

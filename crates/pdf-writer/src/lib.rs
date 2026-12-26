@@ -148,6 +148,8 @@ mod button_states;
 mod catalog;
 mod color;
 mod conformance;
+mod conformance_actions;
+mod conformance_annotations;
 mod conformance_check;
 mod conformance_color;
 mod conformance_content;

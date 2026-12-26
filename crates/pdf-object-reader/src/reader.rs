@@ -139,6 +139,12 @@ where
         DictionaryContext::new(dictionary, &mut self.session()).optional(key)
     }
 
+    /// Reads an optional dictionary entry in a fresh session; a missing key or malformed
+    /// value is `None`.
+    pub fn lenient<T: FromPdfObject>(&self, dictionary: &Dictionary, key: &[u8]) -> Option<T> {
+        DictionaryContext::new(dictionary, &mut self.session()).lenient(key)
+    }
+
     /// Decodes through the typed cache, preserving recursive links as handles.
     ///
     /// For an indirect input, atomically reserve its typed entry before decoding.
