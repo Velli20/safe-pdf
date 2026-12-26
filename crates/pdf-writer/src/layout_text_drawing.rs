@@ -6,7 +6,7 @@ use pdf_graphics::{point::Point, quad::Quad};
 
 use crate::{
     error::WriteResult,
-    layout_drawing::{BlockElement, PageCanvas},
+    layout_drawing::{PageCanvas, Tagging},
     layout_line::{Line, LineRun},
     layout_link::PlacedLink,
     layout_paragraph::Paragraph,
@@ -35,32 +35,32 @@ struct PlacedRun<'a> {
 }
 
 impl LinesDrawing<'_> {
-    /// Draws the lines as content of `element`, and their links as content of the elements
+    /// Draws the lines tagged as `tagging` says, and their links as content of the elements
     /// `links`, which are added when a link starts.
     ///
     /// # Errors
     /// Fails when a font or structure element is not one of the document.
     pub(crate) fn draw(
         &self,
-        element: BlockElement,
+        tagging: Tagging,
         links: &mut BTreeMap<usize, StructureElementId>,
         page: &mut PageCanvas<'_, '_>,
     ) -> WriteResult<()> {
         let runs = self.runs();
         for runs in runs.chunk_by(|run, next| run.run.link == next.run.link) {
             let link = runs.first().and_then(|placed| placed.run.link);
-            let element = match (link, element) {
-                (Some(link), BlockElement::Known(parent)) => {
-                    let link_element = *links.entry(link).or_insert_with(|| {
-                        let element = StructureElement::new(StructureRole::Link);
-                        page.canvas.assets().structure.add(Some(parent), element)
-                    });
-                    self.mark_link(link, link_element, runs, page);
-                    BlockElement::Known(link_element)
-                }
-                _ => element,
-            };
-            element.tag(page.canvas, |canvas| {
+            let mut tagging = tagging;
+            if let Some(link) = link
+                && let Tagging::Below(parent) = tagging
+            {
+                let element = *links.entry(link).or_insert_with(|| {
+                    let element = StructureElement::new(StructureRole::Link);
+                    page.canvas.assets().structure.add(parent, element)
+                });
+                self.mark_link(link, element, runs, page);
+                tagging = Tagging::Below(Some(element));
+            }
+            tagging.tag(page.canvas, |canvas| {
                 runs.iter()
                     .try_for_each(|placed| placed.run.draw(placed.origin, canvas))
             })?;

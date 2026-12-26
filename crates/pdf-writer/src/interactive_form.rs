@@ -32,7 +32,7 @@ pub(crate) const SIGNED_FORM_FLAGS: i64 = 0b11;
 
 /// The interactive form of a document. A form without fields is not written.
 #[derive(Debug, Default)]
-pub struct InteractiveFormBuilder {
+pub(crate) struct InteractiveFormBuilder {
     /// The fields by identity. Each is written once its widgets are known.
     fields: BTreeMap<FieldId, FieldObject>,
     /// The names of the fields.
@@ -46,7 +46,7 @@ pub struct InteractiveFormBuilder {
 impl InteractiveFormBuilder {
     /// Whether the form has no fields.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.names.nodes.is_empty()
     }
 
@@ -141,11 +141,15 @@ impl InteractiveFormBuilder {
         Ok(field)
     }
 
-    /// Writes the fields with the groups their names describe, and returns the form.
+    /// Writes the fields with the groups their names describe, and returns the form; `None`
+    /// when there are no fields.
     ///
     /// # Errors
     /// Fails when the value of a field cannot be written or no object numbers are left.
-    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<ObjectRef<Self>> {
+    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<ObjectRef<Self>>> {
+        if self.is_empty() {
+            return Ok(None);
+        }
         let fields = self.write_fields(&self.names, None, objects)?;
         let mut fonts = DictionaryEncoder::new(objects);
         for font in &self.fonts {
@@ -161,7 +165,7 @@ impl InteractiveFormBuilder {
             resources,
             is_signed: self.is_signed,
         })?;
-        Ok(ObjectRef::from_id(form.id()))
+        Ok(Some(ObjectRef::from_id(form.id())))
     }
 
     /// Writes the fields and groups in `tree`, which are in the group `group`, and returns
@@ -171,7 +175,7 @@ impl InteractiveFormBuilder {
         tree: &FieldTree,
         group: Option<ObjectId>,
         objects: &mut ObjectStore,
-    ) -> WriteResult<Vec<ObjectVariant>> {
+    ) -> WriteResult<Vec<ObjectId>> {
         tree.nodes
             .iter()
             .map(|node| self.write_node(node, group, objects))
@@ -188,42 +192,42 @@ impl InteractiveFormBuilder {
         node: &FieldNode,
         group: Option<ObjectId>,
         objects: &mut ObjectStore,
-    ) -> WriteResult<ObjectVariant> {
+    ) -> WriteResult<ObjectId> {
         let object = match &node.content {
             FieldNodeContent::Field(id) => {
                 let object = self.field(*id)?;
-                let reference = ObjectRef::from_id(object.reference.id());
+                let reference = object.reference.id();
                 let field = PlacedField {
                     object,
                     name: &node.name,
                     group,
                 };
-                objects.fill(reference, &field)?;
-                reference.id()
+                objects.define(reference, &field)?;
+                reference
             }
             FieldNodeContent::Signature(field) => {
-                let reference = ObjectRef::from_id(field.widget.id());
+                let reference = field.widget.id();
                 let field = PlacedSignatureField {
                     field,
                     name: &node.name,
                     group,
                 };
-                objects.fill(reference, &field)?;
-                reference.id()
+                objects.define(reference, &field)?;
+                reference
             }
             FieldNodeContent::Group(tree) => {
-                let reference = objects.reserve()?;
-                let kids = self.write_fields(tree, Some(reference.id()), objects)?;
+                let reference = objects.allocate()?;
+                let kids = self.write_fields(tree, Some(reference), objects)?;
                 let field_group = FieldGroup {
                     name: &node.name,
                     group,
                     kids,
                 };
-                objects.fill(reference, &field_group)?;
-                reference.id()
+                objects.define(reference, &field_group)?;
+                reference
             }
         };
-        Ok(ObjectVariant::Reference(object))
+        Ok(object)
     }
 }
 
@@ -234,17 +238,15 @@ struct FieldGroup<'a> {
     /// The group this one is in.
     group: Option<ObjectId>,
     /// The fields and groups in it.
-    kids: Vec<ObjectVariant>,
+    kids: Vec<ObjectId>,
 }
 
 impl ToPdfObject for FieldGroup<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"T", &TextString(self.name))?;
-        if let Some(group) = self.group {
-            dictionary.object(b"Parent", ObjectVariant::Reference(group));
-        }
-        dictionary.object(b"Kids", ObjectVariant::Array(self.kids.clone().into()));
+        dictionary.optional(b"Parent", self.group)?;
+        dictionary.entry(b"Kids", self.kids.as_slice())?;
         Ok(dictionary.finish())
     }
 }
@@ -252,7 +254,7 @@ impl ToPdfObject for FieldGroup<'_> {
 /// The form with its fields written.
 struct FormDictionary {
     /// The fields and groups that are in no group.
-    fields: Vec<ObjectVariant>,
+    fields: Vec<ObjectId>,
     /// The fonts of default appearances.
     resources: ObjectVariant,
     /// Whether one of the fields holds a signature.
@@ -262,7 +264,7 @@ struct FormDictionary {
 impl ToPdfObject for FormDictionary {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.object(b"Fields", ObjectVariant::Array(self.fields.clone().into()));
+        dictionary.entry(b"Fields", self.fields.as_slice())?;
         dictionary.object(b"DR", self.resources.clone());
         if self.is_signed {
             dictionary.entry(b"SigFlags", &SIGNED_FORM_FLAGS)?;

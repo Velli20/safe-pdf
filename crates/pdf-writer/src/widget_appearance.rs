@@ -7,8 +7,8 @@ use pdf_annotation_core::{
     style::{Alignment, ResolvedStyle},
 };
 use pdf_graphics::{
-    AlphaConstant, LineCap, LineJoin, LineStyle, PathFillType, QuarterTurn, pdf_path::PdfPath,
-    point::Point, polyline::Polyline, rect::Rect, transform::Transform,
+    AlphaConstant, LineCap, LineJoin, LineStyle, QuarterTurn, pdf_path::PdfPath, point::Point,
+    polyline::Polyline, rect::Rect, transform::Transform,
 };
 use pdf_object_reader::pdf_name::PdfName;
 
@@ -23,7 +23,7 @@ use crate::{
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
     object_ref::ObjectRef,
-    path_paint::{PathFill, PathPaint, PathStroke},
+    path_paint::PathPaint,
 };
 
 /// The corners of a check mark in a unit square.
@@ -181,13 +181,7 @@ impl WidgetAppearance<'_> {
                 right: left + side,
                 bottom: bottom + side,
             };
-            let dot = PathPaint {
-                fill: Some(PathFill {
-                    color: self.style.color.into(),
-                    rule: PathFillType::Winding,
-                }),
-                stroke: None,
-            };
+            let dot = PathPaint::filled(self.style.color);
             let dot_bounds = square.inset(side * RADIO_DOT_INSET);
             canvas.draw_path(&PdfPath::ellipse(&dot_bounds), &dot);
             return;
@@ -195,18 +189,15 @@ impl WidgetAppearance<'_> {
         let corners = CHECK_MARK
             .map(|corner| Point::new(left + corner.x * side, bottom + corner.y * side))
             .to_vec();
-        let mark = PathPaint {
-            fill: None,
-            stroke: Some(PathStroke {
-                color: self.style.color.into(),
-                line: LineStyle {
-                    width: side * CHECK_MARK_WIDTH,
-                    cap: LineCap::Round,
-                    join: LineJoin::Round,
-                    ..LineStyle::default()
-                },
-            }),
-        };
+        let mark = PathPaint::stroked(
+            self.style.color,
+            LineStyle {
+                width: side * CHECK_MARK_WIDTH,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                ..LineStyle::default()
+            },
+        );
         canvas.draw_path(&Polyline::new(corners, false).to_pdf_path(), &mark);
     }
 
@@ -304,13 +295,7 @@ impl WidgetAppearance<'_> {
                 break;
             }
             if list.selection.selected().contains(&option.id) {
-                let highlight = PathPaint {
-                    fill: Some(PathFill {
-                        color: SELECTION_COLOR,
-                        rule: PathFillType::Winding,
-                    }),
-                    stroke: None,
-                };
+                let highlight = PathPaint::filled(SELECTION_COLOR);
                 canvas.draw_path(&PdfPath::from(&row), &highlight);
             }
             AppearanceText {

@@ -110,8 +110,8 @@ impl<K: SearchKey> ToPdfObject for TreeNode<'_, K> {
                 dictionary.entry(K::PAIRS_ENTRY, &KeyValuePairs(values))?;
             }
             NodeContent::Kids(kids) => {
-                let kids = kids.iter().map(|kid| ObjectVariant::Reference(kid.object));
-                dictionary.object(b"Kids", ObjectVariant::Array(kids.collect()));
+                let kids: Vec<_> = kids.iter().map(|kid| kid.object).collect();
+                dictionary.entry(b"Kids", kids.as_slice())?;
             }
         }
         Ok(dictionary.finish())

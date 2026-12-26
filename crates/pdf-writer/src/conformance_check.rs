@@ -4,12 +4,13 @@ use pdf_object_reader::{ObjectReader, dictionary::Dictionary, object_id::ObjectI
 
 use crate::{
     catalog::Catalog,
-    conformance::{Conformance, ConformanceIssue, ConformanceReport, ConformanceViolation},
+    conformance::{Conformance, ConformanceReport, ConformanceViolation},
     conformance_color::OutputProfiles,
     conformance_fonts::FontRules,
     conformance_objects::ObjectRules,
     conformance_structure::StructureRules,
     document_assets::DocumentAssets,
+    error::{WriteError, WriteResult},
     metadata::DocumentMetadata,
     object_ref::ObjectRef,
     save_options::SaveOptions,
@@ -31,19 +32,27 @@ pub(crate) struct ConformanceSubject<'a> {
 }
 
 impl ConformanceSubject<'_> {
-    /// Lists every way the document breaks the standards its options name.
+    /// Checks the document against the standards its options name.
     ///
     /// Objects are checked whether the document uses them or not.
-    pub(crate) fn issues(&self) -> Vec<ConformanceIssue> {
-        self.options
+    ///
+    /// # Errors
+    /// Fails with every way the document breaks the standards.
+    pub(crate) fn check(&self) -> WriteResult<()> {
+        let issues: Vec<_> = self
+            .options
             .conformance
             .iter()
-            .flat_map(|conformance| self.check(*conformance).issues)
-            .collect()
+            .flat_map(|conformance| self.report(*conformance).issues)
+            .collect();
+        if issues.is_empty() {
+            return Ok(());
+        }
+        Err(WriteError::Conformance(issues))
     }
 
     /// Checks the document against `conformance`.
-    fn check(&self, conformance: Conformance) -> ConformanceReport {
+    fn report(&self, conformance: Conformance) -> ConformanceReport {
         let mut report = ConformanceReport::new(conformance);
         self.check_document(&mut report);
         FontRules {
@@ -54,7 +63,17 @@ impl ConformanceSubject<'_> {
         let reader = ObjectReader::new(&self.assets.objects);
         let catalog: Dictionary = reader.read_indirect(self.catalog.id()).unwrap_or_default();
         let output = OutputProfiles::read(&catalog, &reader);
-        ObjectRules::new(&reader, &output, &mut report).check(&self.assets.objects);
+        if conformance.is_archival() {
+            output.check(&mut report);
+        }
+        for (id, object) in self.assets.objects.iter() {
+            ObjectRules {
+                reader: &reader,
+                output: &output,
+                report: report.of(id),
+            }
+            .check(object);
+        }
         if conformance.is_accessible() {
             StructureRules {
                 tree: &self.assets.structure,
@@ -72,29 +91,25 @@ impl ConformanceSubject<'_> {
         report.require(
             self.options.version == conformance.version(),
             ConformanceViolation::WrongVersion,
-            None,
         );
         if conformance.is_archival() {
             report.require(
                 self.options.encryption.is_none(),
                 ConformanceViolation::Encrypted,
-                None,
             );
         }
         if !conformance.is_accessible() {
             return;
         }
         let title = self.metadata.title.as_deref().unwrap_or_default();
-        report.require(!title.is_empty(), ConformanceViolation::MissingTitle, None);
+        report.require(!title.is_empty(), ConformanceViolation::MissingTitle);
         report.require(
             self.metadata.language.is_some(),
             ConformanceViolation::MissingLanguage,
-            None,
         );
         report.require(
             !self.assets.structure.is_empty(),
             ConformanceViolation::UntaggedContent,
-            None,
         );
         let languages = self
             .assets
@@ -107,7 +122,6 @@ impl ConformanceSubject<'_> {
             report.require(
                 LanguageTag(language).is_valid(),
                 ConformanceViolation::InvalidLanguage,
-                None,
             );
         }
     }

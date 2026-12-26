@@ -7,7 +7,7 @@ use pdf_graphics::{pdf_path::PdfPath, point::Point};
 use crate::{
     content_canvas::ContentCanvas,
     error::WriteResult,
-    layout_drawing::{BlockElement, ContentDrawing, PageCanvas, Tagging},
+    layout_drawing::{ContentDrawing, PageCanvas, Tagging},
     layout_table_measure::{MeasuredRows, MeasuredTable},
     path_paint::PathPaint,
     structure_role::{HeaderScope, StructureRole},
@@ -23,7 +23,41 @@ pub(crate) struct TableDrawing<'a> {
     /// Whether the header was shown on a page before.
     pub(crate) repeats_header: bool,
     /// What the table is tagged as.
-    pub(crate) element: BlockElement,
+    pub(crate) tagging: Tagging,
+}
+
+/// Rows of the header or body of a table.
+struct TableSection<'a> {
+    /// The header or body.
+    measured: &'a MeasuredRows<'a>,
+    /// The rows of it that are drawn.
+    rows: Range<usize>,
+    /// The role of the cells.
+    cell_role: StructureRole,
+    /// The space between the edges of a cell and its content.
+    padding: f32,
+    /// Where the elements of the rows are added.
+    tagging: Tagging,
+}
+
+impl TableSection<'_> {
+    /// Draws the content of the rows, with their top left corner at `origin`.
+    fn draw(&self, origin: Point, page: &mut PageCanvas<'_, '_>) -> WriteResult<()> {
+        let mut top = origin.y;
+        for row in self.rows.clone() {
+            let element = StructureElement::new(StructureRole::TableRow);
+            let row_tagging = self.tagging.add(element, page.canvas);
+            for cell in self.measured.row_cells(row) {
+                let mut element = StructureElement::new(self.cell_role.clone());
+                element.cell_span = cell.span;
+                let tagging = row_tagging.add(element, page.canvas);
+                let origin = Point::new(origin.x + cell.left + self.padding, top - self.padding);
+                ContentDrawing::new(&cell.content, tagging).draw_whole(origin, page)?;
+            }
+            top -= self.measured.rows_height(&(row..row.saturating_add(1)));
+        }
+        Ok(())
+    }
 }
 
 impl TableDrawing<'_> {
@@ -32,66 +66,41 @@ impl TableDrawing<'_> {
     /// # Errors
     /// Fails when a font or structure element is not one of the document.
     pub(crate) fn draw(&self, origin: Point, page: &mut PageCanvas<'_, '_>) -> WriteResult<()> {
-        let header_role = StructureRole::TableHeader(HeaderScope::Column);
-        let header = &self.table.header;
-        let header_rows = 0..header.heights.len();
-        let tagging = self.element.contents();
+        let header = TableSection {
+            measured: &self.table.header,
+            rows: 0..self.table.header.heights.len(),
+            cell_role: StructureRole::TableHeader(HeaderScope::Column),
+            padding: self.table.padding,
+            tagging: self.tagging,
+        };
+        let body = TableSection {
+            measured: &self.table.body,
+            rows: self.rows.clone(),
+            cell_role: StructureRole::TableData,
+            ..header
+        };
         // Artifacts do not contain each other.
-        let is_artifact = matches!(self.element, BlockElement::Artifact);
-        if self.repeats_header && !is_artifact && !header.heights.is_empty() {
-            let marks = &mut *page.marks;
-            page.canvas.artifact(|canvas| {
-                let tagging = Tagging::Artifact;
-                let page = &mut PageCanvas { canvas, marks };
-                self.draw_rows(header, &header_rows, &header_role, origin, tagging, page)
-            })?;
+        let is_artifact = matches!(self.tagging, Tagging::Artifact);
+        if self.repeats_header && !is_artifact && !header.rows.is_empty() {
+            let header = TableSection {
+                tagging: Tagging::Artifact,
+                ..header
+            };
+            page.artifact(|page| header.draw(origin, page))?;
         } else {
-            self.draw_rows(header, &header_rows, &header_role, origin, tagging, page)?;
+            header.draw(origin, page)?;
         }
-        let body_origin = Point::new(origin.x, origin.y - header.height());
-        let body = &self.table.body;
-        let body_role = StructureRole::TableData;
-        self.draw_rows(body, self.rows, &body_role, body_origin, tagging, page)?;
+        let body_origin = Point::new(origin.x, origin.y - self.table.header.height());
+        body.draw(body_origin, page)?;
 
-        if is_artifact {
+        if is_artifact || self.table.border.is_none() {
             self.draw_rules(origin, page.canvas);
-            return Ok(());
-        }
-        if self.table.border.is_none() {
             return Ok(());
         }
         page.canvas.artifact(|canvas| {
             self.draw_rules(origin, canvas);
             Ok(())
         })
-    }
-
-    /// Draws the content of `rows` of `section`, whose cells have the role `role`.
-    fn draw_rows(
-        &self,
-        section: &MeasuredRows<'_>,
-        rows: &Range<usize>,
-        role: &StructureRole,
-        origin: Point,
-        tagging: Tagging,
-        page: &mut PageCanvas<'_, '_>,
-    ) -> WriteResult<()> {
-        let padding = self.table.padding;
-        let mut top = origin.y;
-        for row in rows.clone() {
-            let row_element = StructureElement::new(StructureRole::TableRow);
-            let row_element = BlockElement::new(tagging.add(row_element, page.canvas));
-            for cell in section.row_cells(row) {
-                let mut element = StructureElement::new(role.clone());
-                element.cell_span = cell.span;
-                let element = row_element.contents().add(element, page.canvas);
-                let origin = Point::new(origin.x + cell.left + padding, top - padding);
-                let tagging = BlockElement::new(element).contents();
-                ContentDrawing::new(&cell.content, tagging).draw_whole(origin, page)?;
-            }
-            top -= section.rows_height(&(row..row.saturating_add(1)));
-        }
-        Ok(())
     }
 
     /// Draws the rules around and between the cells.
@@ -127,8 +136,8 @@ impl TableDrawing<'_> {
             }
         }
         let paint = PathPaint {
-            fill: None,
             stroke: Some(border.clone()),
+            ..PathPaint::default()
         };
         canvas.draw_path(&path, &paint);
     }

@@ -14,14 +14,14 @@ use crate::{
 };
 
 /// Writes operators after their operands: the inverse of [`PdfOperatorVariant::read`].
-pub struct OperatorEncoder<'a> {
+pub(crate) struct OperatorEncoder<'a> {
     /// Writes the operands.
     serializer: ObjectSerializer<'a>,
 }
 
 impl<'a> OperatorEncoder<'a> {
     /// Creates an encoder appending to `output`.
-    pub fn new(output: &'a mut Vec<u8>) -> Self {
+    pub(crate) fn new(output: &'a mut Vec<u8>) -> Self {
         Self {
             serializer: ObjectSerializer::new(output),
         }
@@ -31,7 +31,7 @@ impl<'a> OperatorEncoder<'a> {
     ///
     /// # Errors
     /// Fails when an operand is not finite, and for inline images.
-    pub fn write(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
+    pub(crate) fn write(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
         use PdfOperatorVariant as Operator;
         match operator {
             Operator::MoveTo { x, y } => self.numeric(&[*x, *y], "m"),

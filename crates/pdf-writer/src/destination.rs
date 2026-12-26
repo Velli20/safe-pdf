@@ -18,7 +18,7 @@ use crate::{
 
 /// A destination that links refer to by name, so they need not know its page yet.
 #[derive(Debug, Clone, PartialEq)]
-pub struct NamedDestination(pub ExplicitDestination);
+pub(crate) struct NamedDestination(pub ExplicitDestination);
 
 impl From<ObjectRef<Page>> for DestinationTarget {
     fn from(page: ObjectRef<Page>) -> Self {

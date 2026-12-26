@@ -58,7 +58,7 @@
 //!         language: Some("en-US".to_owned()),
 //!         ..DocumentMetadata::default()
 //!     });
-//!     let font = document.embed_font(font)?;
+//!     let font = document.assets().embed_font(font)?;
 //!
 //!     // Placed by hand.
 //!     document.draw_page(PageSetup::new(Size::A4), |canvas| {
@@ -126,6 +126,7 @@
 //! }
 //! ```
 #![deny(missing_docs)]
+#![warn(unreachable_pub)]
 
 mod action;
 mod annotation_appearance;
@@ -133,7 +134,10 @@ mod annotation_baseline;
 mod annotation_builder;
 mod annotation_editor;
 mod annotation_entries;
+mod annotation_index;
 mod annotation_object;
+mod annotation_remover;
+mod annotation_store;
 mod annotation_style;
 mod appearance_box;
 mod appearance_frame;
@@ -144,6 +148,8 @@ mod button_states;
 mod catalog;
 mod color;
 mod conformance;
+mod conformance_actions;
+mod conformance_annotations;
 mod conformance_check;
 mod conformance_color;
 mod conformance_content;
@@ -161,7 +167,8 @@ mod document_editor;
 mod drawn_content;
 mod edited_annotation;
 mod edited_annotation_list;
-mod edited_catalog;
+mod edited_annotations;
+mod edited_document;
 mod edited_field;
 mod edited_form;
 mod edited_objects;
@@ -171,6 +178,7 @@ mod edited_structure;
 mod entry_changes;
 mod error;
 mod existing_content;
+mod field_editor;
 mod field_object;
 mod field_tree;
 mod file_body;
@@ -231,6 +239,7 @@ mod pattern;
 mod pdf_date;
 mod resource_builder;
 mod revision_trailer;
+mod role_map;
 mod save_options;
 mod search_tree;
 mod shaped_text;
@@ -240,6 +249,7 @@ mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
 mod structure_role;
+mod structure_root;
 mod structure_tree;
 mod structure_writer;
 mod text_operators;

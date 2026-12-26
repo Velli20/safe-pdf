@@ -15,7 +15,7 @@ use crate::{
 
 /// The information dictionary of an existing document.
 #[derive(Debug, Clone, Default)]
-pub struct InformationDictionary {
+pub(crate) struct InformationDictionary {
     /// The entries, including those [`DocumentMetadata`] does not represent.
     entries: Dictionary,
 }

@@ -1,5 +1,7 @@
 //! The objects of a file revision, followed by the section that locates them.
 
+use std::collections::BTreeMap;
+
 use pdf_document::document_origin::DocumentOrigin;
 use pdf_encryption::{DocumentEncryptor, EncryptionSettings, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
@@ -9,6 +11,7 @@ use crate::{
     cross_reference_writer::CrossReferenceWriter,
     error::{WriteError, WriteResult},
     file_output::FileOutput,
+    file_writer::{DocumentRoots, Signing},
     object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
@@ -78,11 +81,33 @@ impl<'a> FileBody<'a> {
         }
     }
 
+    /// Writes `objects`, with room for a signature in the object `signing` names. Returns
+    /// where in the file the signature goes.
+    ///
+    /// # Errors
+    /// Fails when an object cannot be written.
+    pub(crate) fn write_all(
+        &mut self,
+        mut objects: BTreeMap<ObjectId, ObjectVariant>,
+        roots: DocumentRoots,
+        signing: Option<Signing<'_>>,
+    ) -> WriteResult<Option<SignaturePlaceholder>> {
+        let mut placeholder = None;
+        if let Some(Signing { object, signer }) = signing
+            && let Some(dictionary) = objects.remove(&object)
+        {
+            let reserved_len = signer.max_signature_len();
+            placeholder = Some(self.write_signature(object, dictionary, reserved_len)?);
+        }
+        self.write_objects(objects, roots.catalog.id())?;
+        Ok(placeholder)
+    }
+
     /// Writes `objects`, packing those that can be when the layout is compact.
     ///
     /// The object `catalog` of an encrypted file is not packed, because object streams are
     /// encrypted and some viewers look for the catalog before they have the key.
-    pub(crate) fn write_objects(
+    fn write_objects(
         &mut self,
         objects: impl IntoIterator<Item = (ObjectId, ObjectVariant)>,
         catalog: ObjectId,
@@ -120,7 +145,7 @@ impl<'a> FileBody<'a> {
     ///
     /// It is never packed, since the signature has to be found in the file as it is. The
     /// signature is not encrypted, unlike the other entries.
-    pub(crate) fn write_signature(
+    fn write_signature(
         &mut self,
         id: ObjectId,
         dictionary: ObjectVariant,

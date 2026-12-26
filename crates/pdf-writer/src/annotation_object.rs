@@ -196,7 +196,7 @@ impl AnnotationObject {
             dictionary.entry(b"AP", appearance)?;
             dictionary.optional(b"AS", appearance.state())?;
         }
-        dictionary.optional(b"Popup", self.popup.as_ref())?;
+        dictionary.optional(b"Popup", self.popup)?;
         Ok(dictionary.into_dictionary())
     }
 
@@ -210,8 +210,7 @@ impl AnnotationObject {
             | AnnotationKind::Polygon(_)
             | AnnotationKind::PolyLine(_) => {
                 dictionary.entry(b"C", &AnnotationColor(style.color))?;
-                let interior = style.background.map(AnnotationColor);
-                dictionary.optional(b"IC", interior.as_ref())?;
+                dictionary.optional(b"IC", style.background.map(AnnotationColor))?;
                 dictionary.entry(b"BS", &BorderStyleDictionary(style))
             }
             AnnotationKind::Ink(_) => {
@@ -220,8 +219,7 @@ impl AnnotationObject {
             }
             // The text color is part of the default appearance.
             AnnotationKind::FreeText(_) => {
-                let background = style.background.map(AnnotationColor);
-                dictionary.optional(b"C", background.as_ref())?;
+                dictionary.optional(b"C", style.background.map(AnnotationColor))?;
                 dictionary.entry(b"Border", &BorderArray(style))
             }
             AnnotationKind::Widget(_) => dictionary.entry(b"BS", &BorderStyleDictionary(style)),
@@ -268,9 +266,7 @@ impl AnnotationObject {
             }
             AnnotationKind::Caret(caret) => caret.describe(dictionary),
             AnnotationKind::Popup { open, .. } => {
-                if let Some(parent) = self.parent {
-                    dictionary.object(b"Parent", ObjectVariant::Reference(parent));
-                }
+                dictionary.optional(b"Parent", self.parent)?;
                 dictionary.entry(b"Open", open)
             }
             _ => Ok(()),
@@ -342,11 +338,9 @@ struct AppearanceCharacteristics<'a> {
 impl ToPdfObject for AppearanceCharacteristics<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
-        let border = self.style.border_color.map(AnnotationColor);
-        dictionary.optional(b"BC", border.as_ref())?;
-        let background = self.style.background.map(AnnotationColor);
-        dictionary.optional(b"BG", background.as_ref())?;
-        dictionary.optional(b"CA", self.caption.map(TextString).as_ref())?;
+        dictionary.optional(b"BC", self.style.border_color.map(AnnotationColor))?;
+        dictionary.optional(b"BG", self.style.background.map(AnnotationColor))?;
+        dictionary.optional(b"CA", self.caption.map(TextString))?;
         Ok(dictionary.finish())
     }
 }

@@ -14,7 +14,7 @@ use crate::{
 
 /// A subdictionary of a resource dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ResourceCategory {
+pub(crate) enum ResourceCategory {
     /// `/ColorSpace`
     ColorSpace,
     /// `/ExtGState`
@@ -71,14 +71,14 @@ impl ResourceCategory {
 }
 
 /// An object content streams use by name.
-pub trait Resource {
+pub(crate) trait Resource {
     /// The subdictionary that names objects of this type.
     const CATEGORY: ResourceCategory;
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.
 #[derive(Debug, Default)]
-pub struct ResourceBuilder {
+pub(crate) struct ResourceBuilder {
     /// The named resources of each category.
     categories: BTreeMap<ResourceCategory, Dictionary>,
     /// Entries of an existing dictionary that name no resources, such as `/ProcSet`.
@@ -87,7 +87,7 @@ pub struct ResourceBuilder {
 
 impl ResourceBuilder {
     /// The name of `resource`, assigned on first use. Names already taken are kept.
-    pub fn name<T: Resource>(&mut self, resource: ObjectRef<T>) -> PdfName {
+    pub(crate) fn name<T: Resource>(&mut self, resource: ObjectRef<T>) -> PdfName {
         let object = ObjectVariant::Reference(resource.id());
         let named = self.categories.entry(T::CATEGORY).or_default();
         if let Some((known, _)) = named.iter().find(|(_, known)| **known == object) {

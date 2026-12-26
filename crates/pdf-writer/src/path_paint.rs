@@ -15,6 +15,30 @@ pub struct PathPaint {
 }
 
 impl PathPaint {
+    /// Fills the interior, by the nonzero winding rule.
+    #[must_use]
+    pub fn filled(color: impl Into<ColorSpec>) -> Self {
+        Self {
+            fill: Some(PathFill {
+                color: color.into(),
+                rule: PathFillType::Winding,
+            }),
+            stroke: None,
+        }
+    }
+
+    /// Strokes the outline with a line of the style `line`.
+    #[must_use]
+    pub fn stroked(color: impl Into<ColorSpec>, line: LineStyle) -> Self {
+        Self {
+            fill: None,
+            stroke: Some(PathStroke {
+                color: color.into(),
+                line,
+            }),
+        }
+    }
+
     /// The operator that paints the current path, or `None` when nothing is drawn.
     pub(crate) fn operator(&self) -> Option<PdfOperatorVariant> {
         let Some(fill) = &self.fill else {

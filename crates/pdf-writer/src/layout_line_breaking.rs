@@ -7,15 +7,12 @@ use unicode_linebreak::{BreakOpportunity, linebreaks};
 use crate::{
     error::WriteResult,
     font::FontSet,
+    layout_area::TOLERANCE,
     layout_character::{LayoutCharacter, SOFT_HYPHEN},
     layout_line::{Line, LineBuilder, LineSpan},
     layout_paragraph::Paragraph,
     layout_paragraph_text::ParagraphText,
 };
-
-/// How far a line may exceed its width, in points, since rounding makes the sum of advances
-/// inexact.
-pub(crate) const TOLERANCE: f32 = 0.01;
 
 /// Divides paragraphs into lines.
 ///

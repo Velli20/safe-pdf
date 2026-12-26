@@ -33,15 +33,22 @@ pub struct OutlineItem {
 
 impl Outline {
     /// Writes the bookmarks, each as an object linked to its neighbors, and returns the
-    /// object above them.
+    /// object above them; `None` when there are none.
     ///
     /// # Errors
     /// Fails when a destination cannot be written or no object numbers are left.
-    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<ObjectRef<Self>> {
+    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<ObjectRef<Self>>> {
+        if self.items.is_empty() {
+            return Ok(None);
+        }
         let root = objects.reserve()?;
-        let siblings = OutlineSiblings::write(&self.items, root.id(), objects)?;
-        objects.fill(root, &OutlineRoot { siblings })?;
-        Ok(ObjectRef::from_id(root.id()))
+        let siblings = OutlineLevel {
+            items: &self.items,
+            parent: root.id(),
+        }
+        .write(objects)?;
+        objects.define(root.id(), &OutlineRoot { siblings })?;
+        Ok(Some(root))
     }
 }
 
@@ -68,45 +75,55 @@ struct OutlineSiblings {
     shown: i64,
 }
 
-impl OutlineSiblings {
-    /// Writes `items` and everything below them as children of `parent`; `None` when there
-    /// are none.
-    fn write(
-        items: &[OutlineItem],
-        parent: ObjectId,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<Option<Self>> {
-        let references = items
+/// Bookmarks with the same parent.
+struct OutlineLevel<'a> {
+    /// The bookmarks.
+    items: &'a [OutlineItem],
+    /// The object above them.
+    parent: ObjectId,
+}
+
+impl OutlineLevel<'_> {
+    /// Writes the bookmarks and everything below them; `None` when there are none.
+    fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<OutlineSiblings>> {
+        let references = self
+            .items
             .iter()
-            .map(|_| objects.reserve::<LinkedItem<'_>>())
+            .map(|_| objects.allocate())
             .collect::<WriteResult<Vec<_>>>()?;
-        for (index, (item, reference)) in items.iter().zip(&references).enumerate() {
+        for (index, (item, reference)) in self.items.iter().zip(&references).enumerate() {
             let previous = index.checked_sub(1).and_then(|index| references.get(index));
             let next = references.get(index.saturating_add(1));
-            let children = Self::write(&item.children, reference.id(), objects)?;
+            let children = OutlineLevel {
+                items: &item.children,
+                parent: *reference,
+            }
+            .write(objects)?;
             let linked = LinkedItem {
                 item,
-                parent,
+                parent: self.parent,
                 previous: previous.copied(),
                 next: next.copied(),
                 children,
             };
-            objects.fill(*reference, &linked)?;
+            objects.define(*reference, &linked)?;
         }
         let (Some(first), Some(last)) = (references.first(), references.last()) else {
             return Ok(None);
         };
-        Ok(Some(Self {
-            first: first.id(),
-            last: last.id(),
-            shown: items.iter().map(OutlineItem::shown).sum(),
+        Ok(Some(OutlineSiblings {
+            first: *first,
+            last: *last,
+            shown: self.items.iter().map(OutlineItem::shown).sum(),
         }))
     }
+}
 
+impl OutlineSiblings {
     /// Adds the entries that lead to the list to those of its parent.
-    fn link(&self, parent: &mut DictionaryEncoder<'_>) {
-        parent.object(b"First", ObjectVariant::Reference(self.first));
-        parent.object(b"Last", ObjectVariant::Reference(self.last));
+    fn link(&self, parent: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+        parent.entry(b"First", &self.first)?;
+        parent.entry(b"Last", &self.last)
     }
 }
 
@@ -121,7 +138,7 @@ impl ToPdfObject for OutlineRoot {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Outlines");
         if let Some(siblings) = &self.siblings {
-            siblings.link(&mut dictionary);
+            siblings.link(&mut dictionary)?;
             dictionary.entry(b"Count", &siblings.shown)?;
         }
         Ok(dictionary.finish())
@@ -135,9 +152,9 @@ struct LinkedItem<'a> {
     /// The bookmark above, or the root.
     parent: ObjectId,
     /// The bookmark before it with the same parent.
-    previous: Option<ObjectRef<Self>>,
+    previous: Option<ObjectId>,
     /// The bookmark after it with the same parent.
-    next: Option<ObjectRef<Self>>,
+    next: Option<ObjectId>,
     /// The bookmarks below it.
     children: Option<OutlineSiblings>,
 }
@@ -146,12 +163,12 @@ impl ToPdfObject for LinkedItem<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"Title", &TextString(&self.item.title))?;
-        dictionary.object(b"Parent", ObjectVariant::Reference(self.parent));
-        dictionary.optional(b"Prev", self.previous.as_ref())?;
-        dictionary.optional(b"Next", self.next.as_ref())?;
+        dictionary.entry(b"Parent", &self.parent)?;
+        dictionary.optional(b"Prev", self.previous)?;
+        dictionary.optional(b"Next", self.next)?;
         dictionary.entry(b"Dest", &self.item.destination)?;
         if let Some(children) = &self.children {
-            children.link(&mut dictionary);
+            children.link(&mut dictionary)?;
             // A negative count marks the bookmark as collapsed.
             let sign = if self.item.expanded { 1 } else { -1 };
             dictionary.entry(b"Count", &children.shown.saturating_mul(sign))?;

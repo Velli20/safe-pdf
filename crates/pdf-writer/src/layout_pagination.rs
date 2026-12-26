@@ -4,10 +4,10 @@ use std::{mem, ops::Range};
 
 use crate::{
     error::{WriteError, WriteResult},
+    layout_area::TOLERANCE,
     layout_block::{MeasuredBlock, MeasuredBlockKind, MeasuredParagraph},
     layout_flow::Figure,
     layout_line::Line,
-    layout_line_breaking::TOLERANCE,
     layout_paragraph::Paragraph,
     layout_table_measure::MeasuredTable,
 };

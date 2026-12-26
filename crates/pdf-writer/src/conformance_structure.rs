@@ -9,7 +9,7 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    conformance::{Conformance, ConformanceReport, ConformanceViolation},
+    conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
     object_store::ObjectStore,
     structure_role::{ListNumbering, StructureRole},
     structure_tree::{
@@ -84,19 +84,20 @@ impl StructureRules<'_> {
     /// Adds what is wrong with the structure to `report`.
     pub(crate) fn check(&self, report: &mut ConformanceReport) {
         for (element, object) in self.tree.elements().iter().zip(self.elements) {
-            self.check_text(element, *object, report);
-            self.check_children(element, *object, report);
-            self.check_name(element, *object, report);
+            let mut report = report.of(*object);
+            element.check_text(&mut report);
+            self.check_children(element, &mut report);
+            element.check_name(&mut report);
         }
         for root in self.tree.roots() {
-            let element = self.tree.element(*root).ok();
-            let is_allowed =
-                element.is_some_and(|it| StructureRole::Document.allows_child(it.role.standard()));
-            report.require(
-                is_allowed,
-                ConformanceViolation::MisplacedElement,
-                root.select(self.elements).copied(),
-            );
+            let Some(object) = root.select(self.elements) else {
+                continue;
+            };
+            let role = self.standard_role(*root);
+            let is_allowed = role.is_some_and(|role| StructureRole::Document.allows_child(role));
+            report
+                .of(*object)
+                .require(is_allowed, ConformanceViolation::MisplacedElement);
         }
         // PDF/UA-2 leaves the levels to the author.
         if report.conformance == Conformance::PdfUa1 {
@@ -105,32 +106,8 @@ impl StructureRules<'_> {
         self.check_annotations(report);
     }
 
-    /// Checks that a figure or formula can be read out.
-    fn check_text(
-        &self,
-        element: &StructureElement,
-        object: ObjectId,
-        report: &mut ConformanceReport,
-    ) {
-        let needs_text = match element.role.standard() {
-            StructureRole::Figure => true,
-            StructureRole::Formula => report.conformance == Conformance::PdfUa1,
-            _ => false,
-        };
-        report.require(
-            !needs_text || element.has_alternative_text() || element.actual_text.is_some(),
-            ConformanceViolation::MissingAlternativeText,
-            Some(object),
-        );
-    }
-
     /// Checks the elements and other content of `element`.
-    fn check_children(
-        &self,
-        element: &StructureElement,
-        object: ObjectId,
-        report: &mut ConformanceReport,
-    ) {
+    fn check_children(&self, element: &StructureElement, report: &mut ObjectReport<'_>) {
         let role = element.role.standard();
         for content in element.content() {
             let is_allowed = match content {
@@ -139,18 +116,13 @@ impl StructureRules<'_> {
                     .is_some_and(|child| role.allows_child(child)),
                 _ => role.allows_content(),
             };
-            report.require(
-                is_allowed,
-                ConformanceViolation::MisplacedElement,
-                Some(object),
-            );
+            report.require(is_allowed, ConformanceViolation::MisplacedElement);
         }
         match role {
             StructureRole::Table => {
                 report.require(
                     self.is_regular_table(element),
                     ConformanceViolation::IrregularTable,
-                    Some(object),
                 );
             }
             StructureRole::List(ListNumbering::None) => {
@@ -158,11 +130,7 @@ impl StructureRules<'_> {
                     .children(element)
                     .flat_map(|item| self.children(item))
                     .any(|child| *child.role.standard() == StructureRole::ListLabel);
-                report.require(
-                    !has_labels,
-                    ConformanceViolation::MissingListNumbering,
-                    Some(object),
-                );
+                report.require(!has_labels, ConformanceViolation::MissingListNumbering);
             }
             _ => {}
         }
@@ -195,24 +163,6 @@ impl StructureRules<'_> {
             .all(|(row, next)| row == next)
     }
 
-    /// Checks that a type of the document's own does not replace a standard one.
-    fn check_name(
-        &self,
-        element: &StructureElement,
-        object: ObjectId,
-        report: &mut ConformanceReport,
-    ) {
-        let mut role = &element.role;
-        while let StructureRole::Custom { name, standard } = role {
-            report.require(
-                !STANDARD_TYPES.contains(&name.as_bytes()),
-                ConformanceViolation::RemappedStandardType,
-                Some(object),
-            );
-            role = standard;
-        }
-    }
-
     /// Checks that each heading is at most one level below the one before it.
     fn check_headings(&self, report: &mut ConformanceReport) {
         let mut previous = 0_u8;
@@ -228,11 +178,12 @@ impl StructureRules<'_> {
             if let StructureRole::Heading(level) = role
                 && role.mapped_to().is_none()
             {
-                report.require(
-                    *level <= previous.saturating_add(1),
-                    ConformanceViolation::SkippedHeadingLevel,
-                    id.select(self.elements).copied(),
-                );
+                if let Some(object) = id.select(self.elements) {
+                    report.of(*object).require(
+                        *level <= previous.saturating_add(1),
+                        ConformanceViolation::SkippedHeadingLevel,
+                    );
+                }
                 previous = *level;
             }
             pending.extend(
@@ -262,11 +213,11 @@ impl StructureRules<'_> {
             let ObjectVariant::Dictionary(annotation) = object else {
                 continue;
             };
-            let kind = self.name(annotation, b"Type");
+            let kind: Option<PdfName> = self.reader.lenient(annotation, b"Type");
             if kind.is_none_or(|kind| kind.as_bytes() != b"Annot") {
                 continue;
             }
-            self.check_annotation(annotation, parents.get(&id).copied(), id, report);
+            self.check_annotation(annotation, parents.get(&id).copied(), &mut report.of(id));
         }
     }
 
@@ -275,19 +226,18 @@ impl StructureRules<'_> {
         &self,
         annotation: &Dictionary,
         parent: Option<&StructureElement>,
-        object: ObjectId,
-        report: &mut ConformanceReport,
+        report: &mut ObjectReport<'_>,
     ) {
-        let subtype = self.name(annotation, b"Subtype");
-        let subtype = subtype.as_ref().map_or(b"".as_slice(), PdfName::as_bytes);
-        let flags: Option<i32> = self.reader.optional(annotation, b"F").ok().flatten();
+        let subtype: Option<PdfName> = self.reader.lenient(annotation, b"Subtype");
+        let subtype = subtype.as_deref().unwrap_or_default();
+        let flags: Option<i32> = self.reader.lenient(annotation, b"F");
         let flags = AnnotationFlags::from_bits_retain(flags.unwrap_or_default());
         if subtype == b"Popup" || flags.contains(AnnotationFlags::HIDDEN) {
             return;
         }
 
         let is_placed = parent.is_some_and(|parent| {
-            let is_alone = match report.conformance {
+            let is_alone = match report.conformance() {
                 Conformance::PdfUa1 => parent.content().len() == 1,
                 _ => parent.annotation_count() == 1,
             };
@@ -298,16 +248,12 @@ impl StructureRules<'_> {
                 (_, role) => *role == StructureRole::Annotation,
             }
         });
-        report.require(
-            is_placed,
-            ConformanceViolation::MisplacedAnnotation,
-            Some(object),
-        );
+        report.require(is_placed, ConformanceViolation::MisplacedAnnotation);
 
         let has_contents = self.has_text(annotation, b"Contents");
         let has_alternative_text = parent.is_some_and(StructureElement::has_alternative_text);
-        let field: Option<Dictionary> = self.reader.optional(annotation, b"Parent").ok().flatten();
-        let is_described = match (report.conformance, subtype) {
+        let field: Option<Dictionary> = self.reader.lenient(annotation, b"Parent");
+        let is_described = match (report.conformance(), subtype) {
             (_, b"Widget") => {
                 // A widget can be its own field.
                 let field = field.as_ref().unwrap_or(annotation);
@@ -320,11 +266,7 @@ impl StructureRules<'_> {
             (_, b"Stamp") => has_contents || annotation.get(b"Name").is_some(),
             _ => true,
         };
-        report.require(
-            is_described,
-            ConformanceViolation::MissingAlternativeText,
-            Some(object),
-        );
+        report.require(is_described, ConformanceViolation::MissingAlternativeText);
     }
 
     /// The child elements of `element`.
@@ -353,14 +295,34 @@ impl StructureRules<'_> {
             _ => false,
         }
     }
-
-    /// The name in the entry `key`.
-    fn name(&self, dictionary: &Dictionary, key: &[u8]) -> Option<PdfName> {
-        self.reader.optional(dictionary, key).ok().flatten()
-    }
 }
 
 impl StructureElement {
+    /// Checks that a figure or formula can be read out.
+    fn check_text(&self, report: &mut ObjectReport<'_>) {
+        let needs_text = match self.role.standard() {
+            StructureRole::Figure => true,
+            StructureRole::Formula => report.conformance() == Conformance::PdfUa1,
+            _ => false,
+        };
+        report.require(
+            !needs_text || self.has_alternative_text() || self.actual_text.is_some(),
+            ConformanceViolation::MissingAlternativeText,
+        );
+    }
+
+    /// Checks that a type of the document's own does not replace a standard one.
+    fn check_name(&self, report: &mut ObjectReport<'_>) {
+        let mut role = &self.role;
+        while let StructureRole::Custom { name, standard } = role {
+            report.require(
+                !STANDARD_TYPES.contains(&name.as_bytes()),
+                ConformanceViolation::RemappedStandardType,
+            );
+            role = standard;
+        }
+    }
+
     /// Whether there is a description to read out.
     fn has_alternative_text(&self) -> bool {
         self.alternative_text

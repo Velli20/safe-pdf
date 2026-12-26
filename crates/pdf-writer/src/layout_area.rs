@@ -8,6 +8,9 @@ use crate::{
     page::PageSetup,
 };
 
+/// How far content may exceed the space it has, in points, since sums of its sizes are inexact.
+pub(crate) const TOLERANCE: f32 = 0.01;
+
 /// The part of a page between its margins, as the page is displayed.
 pub(crate) struct ContentArea {
     /// The size.

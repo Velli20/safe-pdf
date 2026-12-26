@@ -1,16 +1,32 @@
 //! Changes to the list of annotations of an existing page.
 
 use pdf_annotation_core::SourceAnnotation;
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
-    ObjectReader, ObjectSource, dictionary::Dictionary, object_id::ObjectId,
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_id::ObjectId,
     object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 
 use crate::{
-    annotation_object::AnnotationObject, edited_objects::EditedObjects, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore, page::Page,
+    annotation_object::AnnotationObject, edited_document::EditedDocument, error::WriteResult,
+    object_ref::ObjectRef, page::Page,
 };
+
+/// The elements of the `/Annots` of a page. As when the document is opened, a page whose entry
+/// is not an array has none.
+#[derive(Default)]
+struct ListedAnnotations {
+    /// The elements.
+    elements: PdfArray,
+}
+
+impl FromPdfObject for ListedAnnotations {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut page = context.dictionary()?;
+        Ok(Self {
+            elements: page.lenient(b"Annots").unwrap_or_default(),
+        })
+    }
+}
 
 /// The annotations of a page.
 pub(crate) struct EditedAnnotationList {
@@ -30,18 +46,14 @@ pub(crate) struct EditedAnnotationList {
 impl EditedAnnotationList {
     /// Reads the annotations of `page`. Those of a removed page are read as well, since they
     /// may display fields the document keeps.
-    pub(crate) fn load(
-        page: ObjectId,
-        has_page: bool,
-        document: &PdfDocument,
-        objects: &ObjectStore,
-    ) -> Self {
-        let elements = if has_page {
-            Self::read_elements(page, &EditedObjects::new(document, objects).reader())
+    pub(crate) fn load(page: ObjectId, has_page: bool, document: &EditedDocument) -> Self {
+        let reader = document.reader();
+        let listed: ReadResult<ListedAnnotations> = if has_page {
+            reader.read_indirect(page)
         } else {
-            Self::read_elements(page, document.objects())
+            document.source.objects().read_indirect(page)
         };
-        let reader = EditedObjects::new(document, objects).reader();
+        let elements = listed.unwrap_or_default().elements;
         // The positions of annotations count the ones that were readable when the document
         // was opened.
         let readable = elements
@@ -59,50 +71,24 @@ impl EditedAnnotationList {
         }
     }
 
-    /// The elements of `/Annots`. As when the document is opened, a page whose entry is not
-    /// an array has no annotations.
-    fn read_elements(
-        page: ObjectId,
-        reader: &ObjectReader<impl ObjectSource>,
-    ) -> Vec<ObjectVariant> {
-        reader
-            .read_indirect::<Dictionary>(page)
-            .and_then(|page| reader.optional::<PdfArray>(&page, b"Annots"))
-            .ok()
-            .flatten()
-            .map(|elements| elements.into_iter().collect())
-            .unwrap_or_default()
-    }
-
     /// The page.
     pub(crate) fn page(&self) -> ObjectRef<Page> {
         ObjectRef::from_id(self.page)
     }
 
-    /// The object of the readable annotation at `position`. One stored in the list itself
-    /// becomes an object.
-    ///
-    /// # Errors
-    /// Fails when no object numbers are left.
-    pub(crate) fn object_at(
-        &mut self,
-        position: usize,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<Option<ObjectId>> {
+    /// The element that is the readable annotation at `position`, unless it was removed.
+    pub(crate) fn element_at(&self, position: usize) -> Option<&ObjectVariant> {
+        let index = self.readable.get(position)?;
+        self.elements.get(*index)?.as_ref()
+    }
+
+    /// Lists the object `id` in the place of the readable annotation at `position`.
+    pub(crate) fn refer_to(&mut self, position: usize, id: ObjectId) {
         let index = self.readable.get(position);
-        let Some(element) = index.and_then(|index| self.elements.get_mut(*index)) else {
-            return Ok(None);
-        };
-        let value = match element {
-            Some(ObjectVariant::Reference(id)) => return Ok(Some(*id)),
-            Some(value) => value,
-            None => return Ok(None),
-        };
-        let id = objects.allocate()?;
-        objects.replace(id, value.clone());
-        *value = ObjectVariant::Reference(id);
-        self.changed = true;
-        Ok(Some(id))
+        if let Some(element) = index.and_then(|index| self.elements.get_mut(*index)) {
+            *element = Some(ObjectVariant::Reference(id));
+            self.changed = true;
+        }
     }
 
     /// Lists `annotation` above the others.
@@ -136,16 +122,12 @@ impl EditedAnnotationList {
     ///
     /// # Errors
     /// Fails when the page is not a dictionary.
-    pub(crate) fn write(
-        self,
-        document: &PdfDocument,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<()> {
+    pub(crate) fn write(self, document: &mut EditedDocument) -> WriteResult<()> {
         if !self.changed || !self.has_page {
             return Ok(());
         }
         let elements: PdfArray = self.elements.into_iter().flatten().collect();
-        objects.edit_dictionary(document, self.page, |page| {
+        document.edit_dictionary(self.page, |page| {
             if elements.is_empty() {
                 page.take(b"Annots");
             } else {

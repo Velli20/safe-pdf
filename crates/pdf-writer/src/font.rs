@@ -171,7 +171,7 @@ impl FontSet {
     /// Fails when a program cannot be subset.
     pub(crate) fn finish(&self, objects: &mut ObjectStore) -> WriteResult<()> {
         for (id, font) in &self.fonts {
-            objects.fill(ObjectRef::from_id(*id), font)?;
+            objects.define(*id, font)?;
         }
         Ok(())
     }

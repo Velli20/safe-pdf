@@ -6,10 +6,10 @@ use crate::{
     content_canvas::PageArtifact,
     error::{WriteError, WriteResult},
     layout_area::ContentArea,
+    layout_area::TOLERANCE,
     layout_block::{BlockMeasurer, MeasuredContent},
     layout_drawing::{ContentDrawing, PageCanvas, Tagging},
     layout_flow::Block,
-    layout_line_breaking::TOLERANCE,
 };
 
 /// The place of a page among those of a flow.

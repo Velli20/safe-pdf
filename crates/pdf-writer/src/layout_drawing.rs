@@ -26,49 +26,39 @@ pub(crate) struct PageCanvas<'a, 'd> {
     pub(crate) marks: &'a mut PageMarks,
 }
 
+impl PageCanvas<'_, '_> {
+    /// Runs `draw` with its output marked as an artifact.
+    ///
+    /// # Errors
+    /// Fails when `draw` does.
+    pub(crate) fn artifact(
+        &mut self,
+        draw: impl FnOnce(&mut PageCanvas<'_, '_>) -> WriteResult<()>,
+    ) -> WriteResult<()> {
+        let marks = &mut *self.marks;
+        self.canvas
+            .artifact(|canvas| draw(&mut PageCanvas { canvas, marks }))
+    }
+}
+
 /// How drawn content relates to the logical structure.
 #[derive(Clone, Copy)]
 pub(crate) enum Tagging {
-    /// New elements are added below this one, or at the top level.
+    /// It belongs to this element. Without one, new elements are added at the top level.
     Below(Option<StructureElementId>),
-    /// The content is part of an artifact.
+    /// It is part of an artifact.
     Artifact,
 }
 
 impl Tagging {
-    /// Adds `element` where the tagging says, unless that is an artifact.
-    pub(crate) fn add(
-        self,
-        element: StructureElement,
-        canvas: &mut ContentCanvas<'_>,
-    ) -> Option<StructureElementId> {
+    /// Adds `element` where the tagging says, unless that is an artifact, and returns the
+    /// tagging of its content.
+    pub(crate) fn add(self, element: StructureElement, canvas: &mut ContentCanvas<'_>) -> Self {
         match self {
-            Self::Below(parent) => Some(canvas.assets().structure.add(parent, element)),
-            Self::Artifact => None,
-        }
-    }
-}
-
-/// What a block is tagged as.
-#[derive(Clone, Copy)]
-pub(crate) enum BlockElement {
-    /// This element.
-    Known(StructureElementId),
-    /// Nothing, since the block is part of an artifact.
-    Artifact,
-}
-
-impl BlockElement {
-    /// The element, unless the block is part of an artifact.
-    pub(crate) fn new(element: Option<StructureElementId>) -> Self {
-        element.map_or(Self::Artifact, Self::Known)
-    }
-
-    /// The tagging of what the block contains.
-    pub(crate) fn contents(self) -> Tagging {
-        match self {
-            Self::Known(element) => Tagging::Below(Some(element)),
-            Self::Artifact => Tagging::Artifact,
+            Self::Below(parent) => {
+                Self::Below(Some(canvas.assets().structure.add(parent, element)))
+            }
+            Self::Artifact => Self::Artifact,
         }
     }
 
@@ -79,8 +69,8 @@ impl BlockElement {
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
         match self {
-            Self::Known(element) => canvas.tagged(element, draw),
-            Self::Artifact => draw(canvas),
+            Self::Below(Some(element)) => canvas.tagged(element, draw),
+            Self::Below(None) | Self::Artifact => draw(canvas),
         }
     }
 }
@@ -88,8 +78,8 @@ impl BlockElement {
 /// What a block that is being drawn is tagged as, which it keeps on the next page.
 #[derive(Default)]
 struct BlockTags {
-    /// The element of the block, once a part of it was drawn.
-    element: Option<BlockElement>,
+    /// The tagging of the block's content, once a part of it was drawn.
+    content: Option<Tagging>,
     /// The elements of its links, by the position of the first run of each.
     links: BTreeMap<usize, StructureElementId>,
 }
@@ -102,8 +92,8 @@ pub(crate) struct ContentDrawing<'a> {
     tagging: Tagging,
     /// The tags of each block.
     blocks: Vec<BlockTags>,
-    /// The element of each container something was drawn in.
-    containers: Vec<Option<BlockElement>>,
+    /// The tagging of what is in each container something was drawn in.
+    containers: Vec<Option<Tagging>>,
 }
 
 impl<'a> ContentDrawing<'a> {
@@ -171,9 +161,9 @@ impl<'a> ContentDrawing<'a> {
             return Ok(());
         };
         let block_origin = Point::new(origin.x + block.left, origin.y);
-        let known = self.blocks.get(index).and_then(|tags| tags.element);
-        let element = match known {
-            Some(element) => element,
+        let known = self.blocks.get(index).and_then(|tags| tags.content);
+        let tagging = match known {
+            Some(tagging) => tagging,
             None => {
                 let baseline = part.first_baseline();
                 for label in &block.labels {
@@ -182,17 +172,17 @@ impl<'a> ContentDrawing<'a> {
                 let Some(element) = part.structure_element() else {
                     return Ok(());
                 };
-                let tagging = self.container_tagging(block.container, page.canvas);
-                let element = BlockElement::new(tagging.add(element, page.canvas));
-                part.mark_destination(block_origin, element, page.marks);
-                element
+                let container = self.container_tagging(block.container, page.canvas);
+                let tagging = container.add(element, page.canvas);
+                part.mark_destination(block_origin, tagging, page.marks);
+                tagging
             }
         };
         let Some(tags) = self.blocks.get_mut(index) else {
             return Ok(());
         };
-        tags.element = Some(element);
-        part.draw(block_origin, element, &mut tags.links, page)
+        tags.content = Some(tagging);
+        part.draw(block_origin, tagging, &mut tags.links, page)
     }
 
     /// Draws `label` with the first line of its item, whose baseline is `baseline` below
@@ -204,12 +194,12 @@ impl<'a> ContentDrawing<'a> {
         origin: Point,
         page: &mut PageCanvas<'_, '_>,
     ) -> WriteResult<()> {
-        let tagging = self.container_tagging(Some(label.item), page.canvas);
+        let item = self.container_tagging(Some(label.item), page.canvas);
         let element = StructureElement::new(StructureRole::ListLabel);
-        let element = BlockElement::new(tagging.add(element, page.canvas));
+        let tagging = item.add(element, page.canvas);
         let baseline = baseline.unwrap_or_else(|| label.line.baseline());
         let origin = Point::new(origin.x + label.left, origin.y - baseline);
-        element.tag(page.canvas, |canvas| label.line.draw(origin, canvas))
+        tagging.tag(page.canvas, |canvas| label.line.draw(origin, canvas))
     }
 
     /// The tagging of what is directly in `container`, whose element is added when it has
@@ -222,19 +212,19 @@ impl<'a> ContentDrawing<'a> {
         let Some(position) = container else {
             return self.tagging;
         };
-        if let Some(element) = self.containers.get(position).copied().flatten() {
-            return element.contents();
+        if let Some(tagging) = self.containers.get(position).copied().flatten() {
+            return tagging;
         }
         let Some(container) = self.content.containers.get(position) else {
             return self.tagging;
         };
         let parent = self.container_tagging(container.parent, canvas);
         let element = StructureElement::new(container.role.clone());
-        let element = BlockElement::new(parent.add(element, canvas));
+        let tagging = parent.add(element, canvas);
         if let Some(slot) = self.containers.get_mut(position) {
-            *slot = Some(element);
+            *slot = Some(tagging);
         }
-        element.contents()
+        tagging
     }
 }
 
@@ -266,11 +256,11 @@ impl BlockPart<'_> {
 
     /// Adds the name of a paragraph that starts at `origin` to `marks`. An artifact can be
     /// repeated, so its names are left out.
-    fn mark_destination(&self, origin: Point, element: BlockElement, marks: &mut PageMarks) {
+    fn mark_destination(&self, origin: Point, tagging: Tagging, marks: &mut PageMarks) {
         let Self::Lines { paragraph, .. } = self else {
             return;
         };
-        if matches!(element, BlockElement::Artifact) {
+        if matches!(tagging, Tagging::Artifact) {
             return;
         }
         if let Some(name) = &paragraph.destination {
@@ -286,7 +276,7 @@ impl BlockPart<'_> {
     fn draw(
         &self,
         origin: Point,
-        element: BlockElement,
+        tagging: Tagging,
         links: &mut BTreeMap<usize, StructureElementId>,
         page: &mut PageCanvas<'_, '_>,
     ) -> WriteResult<()> {
@@ -296,8 +286,8 @@ impl BlockPart<'_> {
                 lines,
                 origin,
             }
-            .draw(element, links, page),
-            Self::Figure(figure) => element.tag(page.canvas, |canvas| {
+            .draw(tagging, links, page),
+            Self::Figure(figure) => tagging.tag(page.canvas, |canvas| {
                 canvas.draw_image(figure.image, &figure.bounds(origin));
                 Ok(())
             }),
@@ -309,7 +299,7 @@ impl BlockPart<'_> {
                 table,
                 rows,
                 repeats_header: *repeats_header,
-                element,
+                tagging,
             }
             .draw(origin, page),
             Self::LabelOnly => Ok(()),

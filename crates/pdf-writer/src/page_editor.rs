@@ -2,16 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
     content_canvas::ContentCanvas,
-    document_assets::DocumentAssets,
     drawn_content::DrawnContent,
-    edited_objects::EditedObjects,
+    edited_document::EditedDocument,
     edited_page_tree::{EditedPageTree, KidPosition},
     error::{WriteError, WriteResult},
     existing_content::ExistingContent,
@@ -24,10 +22,8 @@ use crate::{
 
 /// Changes pages, by their index in the document as edited so far.
 pub(crate) struct PageEditor<'a> {
-    /// The document as it was read.
-    pub(crate) document: &'a PdfDocument,
-    /// The added and changed objects.
-    pub(crate) assets: &'a mut DocumentAssets,
+    /// The document.
+    pub(crate) document: &'a mut EditedDocument,
     /// The current page tree.
     pub(crate) tree: &'a mut EditedPageTree,
 }
@@ -40,7 +36,7 @@ impl PageEditor<'_> {
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
         let ListedPage { position, object } = self.find(index)?;
-        let reader = EditedObjects::new(self.document, &self.assets.objects).reader();
+        let reader = self.document.reader();
         let mut page: Dictionary = reader.read_indirect(object)?;
         let mut resources: ResourceBuilder =
             reader.optional(&page, b"Resources")?.unwrap_or_default();
@@ -55,8 +51,9 @@ impl PageEditor<'_> {
 
         let used = existing.marked_content.clone();
         let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
-        let drawn = DrawnContent::draw_on_page(marked_page, resources, self.assets, draw)?;
-        let objects = &mut self.assets.objects;
+        let drawn =
+            DrawnContent::draw_on_page(marked_page, resources, &mut self.document.assets, draw)?;
+        let objects = &mut self.document.assets.objects;
         let contents = existing.followed_by(&drawn.operators, objects)?;
         page.insert(b"Contents", contents);
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
@@ -81,17 +78,18 @@ impl PageEditor<'_> {
             .ok_or(WriteError::PageOutOfRange(index))?;
         // Without a crop box of its own, the page would inherit that of its neighbors.
         setup.crop_box.get_or_insert(setup.media_box);
-        let page = ObjectRef::from_id(self.assets.objects.allocate()?);
+        let page = ObjectRef::from_id(self.document.assets.objects.allocate()?);
         let marked_page = MarkedPage::new(page, BTreeSet::new());
         let resources = ResourceBuilder::default();
-        let content = DrawnContent::draw_on_page(marked_page, resources, self.assets, draw)?;
+        let content =
+            DrawnContent::draw_on_page(marked_page, resources, &mut self.document.assets, draw)?;
         let inserted = Page {
             setup,
             parent,
             content,
             annotations: Vec::new(),
         };
-        self.assets.objects.fill(page, &inserted)?;
+        self.document.assets.objects.fill(page, &inserted)?;
         self.tree.insert(position, page);
         Ok(page)
     }
@@ -102,9 +100,12 @@ impl PageEditor<'_> {
         self.tree.remove(position);
         if !self.tree.lists(object) {
             // Links and bookmarks may still refer to the page.
-            self.assets.objects.replace(object, ObjectVariant::Null);
+            self.document
+                .assets
+                .objects
+                .replace(object, ObjectVariant::Null);
             let page = ObjectRef::from_id(object);
-            self.assets.structure.forget_page(page);
+            self.document.assets.structure.forget_page(page);
         }
         Ok(())
     }

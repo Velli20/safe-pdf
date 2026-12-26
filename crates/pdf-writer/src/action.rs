@@ -58,12 +58,12 @@ impl ActionStep<'_> {
                 dictionary.name(b"S", b"GoToR");
                 dictionary.entry(b"F", file_specification)?;
                 dictionary.optional(b"D", destination.as_ref())?;
-                dictionary.optional(b"NewWindow", new_window.as_ref())
+                dictionary.optional(b"NewWindow", *new_window)
             }
             AnnotationAction::Uri { uri, is_map } => {
                 dictionary.name(b"S", b"URI");
                 dictionary.entry(b"URI", &ByteString(uri))?;
-                dictionary.optional(b"IsMap", is_map.as_ref())
+                dictionary.optional(b"IsMap", *is_map)
             }
             AnnotationAction::Launch { file_specification } => {
                 dictionary.name(b"S", b"Launch");
@@ -81,13 +81,13 @@ impl ActionStep<'_> {
             } => {
                 dictionary.name(b"S", b"SubmitForm");
                 dictionary.optional(b"F", file_specification.as_ref())?;
-                dictionary.optional(b"Fields", fields.as_deref().map(FieldNames).as_ref())?;
-                dictionary.optional(b"Flags", flags.map(i64::from).as_ref())
+                dictionary.optional(b"Fields", fields.as_deref().map(FieldNames))?;
+                dictionary.optional(b"Flags", flags.map(i64::from))
             }
             AnnotationAction::ResetForm { fields, flags } => {
                 dictionary.name(b"S", b"ResetForm");
-                dictionary.optional(b"Fields", fields.as_deref().map(FieldNames).as_ref())?;
-                dictionary.optional(b"Flags", flags.map(i64::from).as_ref())
+                dictionary.optional(b"Fields", fields.as_deref().map(FieldNames))?;
+                dictionary.optional(b"Flags", flags.map(i64::from))
             }
             AnnotationAction::ImportData { file_specification } => {
                 dictionary.name(b"S", b"ImportData");
@@ -100,7 +100,7 @@ impl ActionStep<'_> {
             AnnotationAction::SetOCGState { state, preserve_rb } => {
                 dictionary.name(b"S", b"SetOCGState");
                 dictionary.entry(b"State", state)?;
-                dictionary.optional(b"PreserveRB", preserve_rb.as_ref())
+                dictionary.optional(b"PreserveRB", *preserve_rb)
             }
             AnnotationAction::Hide { targets, hide } => {
                 dictionary.name(b"S", b"Hide");
@@ -203,12 +203,12 @@ impl ToPdfObject for FileSpecificationDictionary {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Filespec");
         dictionary.optional_name(b"FS", self.file_system.as_deref());
-        dictionary.optional_bytes(b"F", self.file_name.as_deref())?;
-        dictionary.optional_bytes(b"UF", self.unicode_file_name.as_deref())?;
-        dictionary.optional_bytes(b"Mac", self.mac_file_name.as_deref())?;
-        dictionary.optional_bytes(b"DOS", self.dos_file_name.as_deref())?;
-        dictionary.optional_bytes(b"Unix", self.unix_file_name.as_deref())?;
-        dictionary.optional(b"V", self.volatile.as_ref())?;
+        dictionary.optional(b"F", self.file_name.as_deref().map(ByteString))?;
+        dictionary.optional(b"UF", self.unicode_file_name.as_deref().map(ByteString))?;
+        dictionary.optional(b"Mac", self.mac_file_name.as_deref().map(ByteString))?;
+        dictionary.optional(b"DOS", self.dos_file_name.as_deref().map(ByteString))?;
+        dictionary.optional(b"Unix", self.unix_file_name.as_deref().map(ByteString))?;
+        dictionary.optional(b"V", self.volatile)?;
         Ok(dictionary.finish())
     }
 }

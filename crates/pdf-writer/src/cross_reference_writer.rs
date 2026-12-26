@@ -104,7 +104,7 @@ struct Subsection<'a> {
 
 /// Collects where each object was written and writes the section that locates them.
 #[derive(Debug, Default)]
-pub struct CrossReferenceWriter {
+pub(crate) struct CrossReferenceWriter {
     /// The entries of this section by object number.
     entries: BTreeMap<u32, WrittenEntry>,
 }
@@ -113,14 +113,14 @@ impl CrossReferenceWriter {
     /// Creates the writer of a file's first section, which also lists the object 0. Sections
     /// of later revisions start from [`Self::default`].
     #[must_use]
-    pub fn for_complete_file() -> Self {
+    pub(crate) fn for_complete_file() -> Self {
         Self {
             entries: BTreeMap::from([(0, WrittenEntry::FreeListHead)]),
         }
     }
 
     /// Records an object written at `byte_offset`.
-    pub fn record(&mut self, id: ObjectId, byte_offset: usize) {
+    pub(crate) fn record(&mut self, id: ObjectId, byte_offset: usize) {
         self.entries.insert(
             id.number,
             WrittenEntry::Direct {
@@ -131,7 +131,7 @@ impl CrossReferenceWriter {
     }
 
     /// Records an object packed into the object stream `stream` at `index`.
-    pub fn record_compressed(&mut self, id: ObjectId, stream: ObjectId, index: u32) {
+    pub(crate) fn record_compressed(&mut self, id: ObjectId, stream: ObjectId, index: u32) {
         self.entries.insert(
             id.number,
             WrittenEntry::Packed {
@@ -146,7 +146,11 @@ impl CrossReferenceWriter {
     /// # Errors
     /// Fails when `trailer` cannot be written, or an object is out of a table's reach: too far
     /// into the file, or in an object stream.
-    pub fn write_table(&self, trailer: &Dictionary, output: &mut Vec<u8>) -> WriteResult<()> {
+    pub(crate) fn write_table(
+        &self,
+        trailer: &Dictionary,
+        output: &mut Vec<u8>,
+    ) -> WriteResult<()> {
         output.extend_from_slice(b"xref\n");
         for subsection in self.subsections() {
             writeln!(output, "{} {}", subsection.first, subsection.entries.len())?;
@@ -181,7 +185,11 @@ impl CrossReferenceWriter {
     ///
     /// # Errors
     /// Fails when an object is too far into the file.
-    pub fn to_stream(&self, id: ObjectId, mut trailer: Dictionary) -> WriteResult<StreamObject> {
+    pub(crate) fn to_stream(
+        &self,
+        id: ObjectId,
+        mut trailer: Dictionary,
+    ) -> WriteResult<StreamObject> {
         let rows = self
             .entries
             .values()
