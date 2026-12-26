@@ -1,31 +1,47 @@
 //! The logical structure of tagged PDF.
 
-use pdf_object_reader::object_variant::ObjectVariant;
+use std::collections::BTreeSet;
+
+use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
-    annotation_object::AnnotationObject, error::WriteResult, object_ref::ObjectRef,
-    object_store::ObjectStore, page::Page, structure_role::StructureRole,
-    to_pdf_object::ToPdfObject,
+    annotation_object::AnnotationObject,
+    error::{WriteError, WriteResult},
+    marked_page::MarkedContent,
+    object_ref::ObjectRef,
+    page::Page,
+    structure_role::StructureRole,
 };
 
 /// Identifies an element of a [`StructureTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StructureElementId(usize);
 
-/// What belongs to a structure element besides its child elements.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StructureContent {
+/// What belongs to a structure element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StructureContent {
     /// Content drawn on a page.
-    Marked {
-        /// The page.
-        page: ObjectRef<Page>,
-        /// The marked-content identifier on that page.
-        marked_content: u32,
-    },
+    Marked(MarkedContent),
     /// An annotation, such as a link.
-    Annotation(ObjectRef<AnnotationObject>),
+    Annotation {
+        /// The annotation.
+        annotation: ObjectRef<AnnotationObject>,
+        /// The page it is on.
+        page: ObjectRef<Page>,
+    },
     /// A child element.
     Element(StructureElementId),
+}
+
+impl StructureContent {
+    /// The page the content is on; `None` for an element.
+    pub(crate) fn page(&self) -> Option<ObjectRef<Page>> {
+        match self {
+            Self::Marked(marked) => Some(marked.page),
+            Self::Annotation { page, .. } => Some(*page),
+            Self::Element(_) => None,
+        }
+    }
 }
 
 /// An element of the logical structure.
@@ -55,16 +71,25 @@ impl StructureElement {
             content: Vec::new(),
         }
     }
+
+    /// The content, in reading order.
+    pub(crate) fn content(&self) -> &[StructureContent] {
+        &self.content
+    }
 }
 
 /// The logical structure of a document. A document with no elements is left untagged.
+///
+/// Elements are told apart by their position only, so using one of another document may go
+/// unnoticed.
 #[derive(Debug, Clone, Default)]
 pub struct StructureTree {
     /// Every element, indexed by its identity.
     elements: Vec<StructureElement>,
     /// The top-level elements.
-    #[expect(dead_code, reason = "not implemented yet")]
     roots: Vec<StructureElementId>,
+    /// An element that was used but is not in the tree, which is reported on saving.
+    unknown: Option<StructureElementId>,
 }
 
 impl StructureTree {
@@ -75,25 +100,114 @@ impl StructureTree {
     }
 
     /// Appends `element` below `parent`, or at the top level.
-    #[expect(unused_variables, reason = "not implemented yet")]
+    ///
+    /// A `parent` that is not in this tree makes saving the document fail.
     pub fn add(
         &mut self,
         parent: Option<StructureElementId>,
         element: StructureElement,
     ) -> StructureElementId {
-        todo!("store the element and link it to its parent")
+        let id = StructureElementId(self.elements.len());
+        self.elements.push(element);
+        match parent {
+            // An element cannot be its own parent.
+            Some(parent) if parent == id => self.unknown = Some(parent),
+            Some(parent) => self.attach(parent, StructureContent::Element(id)),
+            None => self.roots.push(id),
+        }
+        id
+    }
+
+    /// Appends `annotation`, which is on `page`, to the content of `element`.
+    ///
+    /// An `element` that is not in this tree makes saving the document fail.
+    pub fn attach_annotation(
+        &mut self,
+        element: StructureElementId,
+        annotation: ObjectRef<AnnotationObject>,
+        page: ObjectRef<Page>,
+    ) {
+        self.attach(element, StructureContent::Annotation { annotation, page });
     }
 
     /// Appends content to `element`, in reading order.
-    #[expect(unused_variables, reason = "not implemented yet")]
-    pub fn attach(&mut self, element: StructureElementId, content: StructureContent) {
-        todo!("append the content to the element")
+    pub(crate) fn attach(&mut self, element: StructureElementId, content: StructureContent) {
+        match self.elements.get_mut(element.0) {
+            Some(element) => element.content.push(content),
+            None => self.unknown = Some(element),
+        }
+    }
+
+    /// The element with the identity `id`.
+    ///
+    /// # Errors
+    /// Fails when there is none.
+    pub(crate) fn element(&self, id: StructureElementId) -> WriteResult<&StructureElement> {
+        self.elements
+            .get(id.0)
+            .ok_or(WriteError::UnknownStructureElement(id))
+    }
+
+    /// Every element, in the order they were added, so that parents precede their children.
+    pub(crate) fn elements(&self) -> &[StructureElement] {
+        &self.elements
+    }
+
+    /// The top-level elements.
+    pub(crate) fn roots(&self) -> &[StructureElementId] {
+        &self.roots
+    }
+
+    /// Fails when an element that is not in the tree was used.
+    pub(crate) fn check_elements(&self) -> WriteResult<()> {
+        match self.unknown {
+            Some(id) => Err(WriteError::UnknownStructureElement(id)),
+            None => Ok(()),
+        }
+    }
+
+    /// The pages and annotations that belong to elements.
+    pub(crate) fn tagged_objects(&self) -> BTreeSet<ObjectId> {
+        self.elements
+            .iter()
+            .flat_map(|element| &element.content)
+            .filter_map(|content| match content {
+                StructureContent::Marked(marked) => Some(marked.page.id()),
+                StructureContent::Annotation { annotation, .. } => Some(annotation.id()),
+                StructureContent::Element(_) => None,
+            })
+            .collect()
+    }
+
+    /// Removes the content on `page`, which is no longer in the document.
+    pub(crate) fn forget_page(&mut self, page: ObjectRef<Page>) {
+        self.retain_content(|content| content.page() != Some(page));
+    }
+
+    /// Removes marked content that was not drawn after all.
+    pub(crate) fn forget_marked(&mut self, discarded: &[MarkedContent]) {
+        self.retain_content(|content| match content {
+            StructureContent::Marked(marked) => !discarded.contains(marked),
+            _ => true,
+        });
+    }
+
+    /// Keeps only the content for which `keep` returns `true`.
+    fn retain_content(&mut self, keep: impl Fn(&StructureContent) -> bool) {
+        for element in &mut self.elements {
+            element.content.retain(&keep);
+        }
     }
 }
 
-impl ToPdfObject for StructureTree {
-    #[expect(unused_variables, reason = "not implemented yet")]
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write the elements, the role map and the parent tree")
+impl StructureElementId {
+    /// The item of `items` that belongs to the element, when there is one for each element.
+    pub(crate) fn select<T>(self, items: &[T]) -> Option<&T> {
+        items.get(self.0)
+    }
+
+    /// The item of `items` that belongs to the element, to change it.
+    pub(crate) fn select_mut<T>(self, items: &mut [T]) -> Option<&mut T> {
+        items.get_mut(self.0)
     }
 }

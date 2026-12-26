@@ -6,7 +6,7 @@ use std::slice;
 use std::sync::Arc;
 
 /// Stores an immutable ordered sequence of PDF objects.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PdfArray(Arc<Vec<ObjectVariant>>);
 
 impl Deref for PdfArray {

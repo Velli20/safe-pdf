@@ -10,11 +10,11 @@ use pdf_filter::error::FilterError;
 use pdf_font_subset::FontSubsetError;
 use pdf_graphics::{BlendMode, ImageError, dash_pattern::DashPatternError};
 use pdf_object_reader::{
-    BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind,
+    BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
 };
 use thiserror::Error;
 
-use crate::conformance::ConformanceIssue;
+use crate::{conformance::ConformanceIssue, structure_tree::StructureElementId};
 
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
@@ -55,7 +55,7 @@ pub enum WriteError {
         /// The expected format.
         format: &'static str,
     },
-    /// An ICC profile has no header, or is for a kind of color PDF cannot use it for.
+    /// An ICC profile has no header, or is for a kind of color or device PDF cannot use it for.
     #[error("malformed or unsupported ICC profile")]
     MalformedProfile,
     /// A gradient cannot be written as a shading.
@@ -78,6 +78,9 @@ pub enum WriteError {
     /// The document breaks a standard it was to be saved as; nothing was written.
     #[error("the document breaks {} conformance requirements", .0.len())]
     Conformance(Vec<ConformanceIssue>),
+    /// An existing document was to be saved as a standard, which its original content may break.
+    #[error("conformance of an existing document cannot be verified")]
+    UnverifiableConformance,
     /// An action or destination lacks what a viewer needs to follow it, which happens when it
     /// was read from a document and is of a kind that is not retained in full.
     #[error("{0} cannot be written")]
@@ -124,6 +127,22 @@ pub enum WriteError {
     /// A reference names no font of this document.
     #[error("object {0:?} is not a font of this document")]
     UnknownFont(ObjectId),
+    /// Content was tagged in a form, pattern or annotation appearance, which can be drawn more
+    /// than once. Drawing the form can be tagged instead.
+    #[error("only content drawn directly on a page can be tagged")]
+    TaggedOutsidePage,
+    /// A structure element is not one of this document.
+    #[error("{0:?} is not in the structure tree of this document")]
+    UnknownStructureElement(StructureElementId),
+    /// Something tagged is not a page or annotation of this document.
+    #[error("object {0:?} is tagged but is not a page or annotation of this document")]
+    UnknownTaggedObject(ObjectId),
+    /// Heading levels start at 1.
+    #[error("a heading cannot have level 0")]
+    InvalidHeadingLevel,
+    /// Two structure types have the same name but stand for different standard ones.
+    #[error("the structure type {0:?} is already mapped to another one")]
+    RoleMappedTwice(PdfName),
     /// The page index is past the end of the document.
     #[error("the document has no page at index {0}")]
     PageOutOfRange(usize),

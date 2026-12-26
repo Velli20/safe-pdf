@@ -145,11 +145,16 @@ impl FontSet {
             .ok_or(WriteError::UnknownFont(reference.id()))
     }
 
+    /// The fonts with the object each is written as.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &EmbeddedFont)> {
+        self.fonts.iter().map(|(id, font)| (*id, font))
+    }
+
     /// Writes every font, subset to the glyphs used.
     ///
     /// # Errors
     /// Fails when a program cannot be subset.
-    pub(crate) fn finish(self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub(crate) fn finish(&self, objects: &mut ObjectStore) -> WriteResult<()> {
         for (id, font) in &self.fonts {
             objects.fill(ObjectRef::from_id(*id), font)?;
         }

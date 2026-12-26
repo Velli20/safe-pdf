@@ -1,8 +1,16 @@
 //! Standard structure types.
 
-use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
+use std::borrow::Cow;
 
-use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
+use pdf_object_reader::pdf_name::PdfName;
+
+use crate::{
+    error::{WriteError, WriteResult},
+    save_options::PdfVersion,
+};
+
+/// The deepest heading PDF 1.7 has a type for.
+const DEEPEST_1_7_HEADING: u8 = 6;
 
 /// What a structure element is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,8 +29,10 @@ pub enum StructureRole {
     Span,
     /// A link.
     Link,
+    /// An annotation other than a link or a form field.
+    Annotation,
     /// A list.
-    List,
+    List(ListNumbering),
     /// An item of a list.
     ListItem,
     /// The bullet or number of a list item.
@@ -34,7 +44,7 @@ pub enum StructureRole {
     /// A row of a table.
     TableRow,
     /// A header cell of a table.
-    TableHeader,
+    TableHeader(HeaderScope),
     /// A data cell of a table.
     TableData,
     /// A figure.
@@ -56,9 +66,121 @@ pub enum StructureRole {
     },
 }
 
-impl ToPdfObject for StructureRole {
-    #[expect(unused_variables, reason = "not implemented yet")]
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        todo!("write the structure type name")
+/// How the items of a list are labeled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ListNumbering {
+    /// The items have no labels.
+    #[default]
+    None,
+    /// Solid circular bullets.
+    Disc,
+    /// Open circular bullets.
+    Circle,
+    /// Solid square bullets.
+    Square,
+    /// Decimal numbers.
+    Decimal,
+    /// Uppercase Roman numerals.
+    UpperRoman,
+    /// Lowercase Roman numerals.
+    LowerRoman,
+    /// Uppercase letters.
+    UpperAlpha,
+    /// Lowercase letters.
+    LowerAlpha,
+}
+
+/// The cells a table header describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderScope {
+    /// Those in its row.
+    Row,
+    /// Those in its column.
+    Column,
+    /// Those in its row and its column.
+    Both,
+}
+
+impl ListNumbering {
+    /// The name PDF gives the numbering.
+    pub(crate) fn pdf_name(self) -> &'static [u8] {
+        match self {
+            Self::None => b"None",
+            Self::Disc => b"Disc",
+            Self::Circle => b"Circle",
+            Self::Square => b"Square",
+            Self::Decimal => b"Decimal",
+            Self::UpperRoman => b"UpperRoman",
+            Self::LowerRoman => b"LowerRoman",
+            Self::UpperAlpha => b"UpperAlpha",
+            Self::LowerAlpha => b"LowerAlpha",
+        }
+    }
+}
+
+impl HeaderScope {
+    /// The name PDF gives the scope.
+    pub(crate) fn pdf_name(self) -> &'static [u8] {
+        match self {
+            Self::Row => b"Row",
+            Self::Column => b"Column",
+            Self::Both => b"Both",
+        }
+    }
+}
+
+impl StructureRole {
+    /// The name of the type among those of `version`.
+    ///
+    /// # Errors
+    /// Fails for a heading of level 0.
+    pub(crate) fn name(&self, version: PdfVersion) -> WriteResult<Cow<'_, [u8]>> {
+        let name: &[u8] = match self {
+            Self::Document => b"Document",
+            Self::Section => b"Sect",
+            Self::Title => b"Title",
+            Self::Heading(0) => return Err(WriteError::InvalidHeadingLevel),
+            Self::Heading(level) => return Ok(format!("H{level}").into_bytes().into()),
+            Self::Paragraph => b"P",
+            Self::Span => b"Span",
+            Self::Link => b"Link",
+            Self::Annotation => b"Annot",
+            Self::List(_) => b"L",
+            Self::ListItem => b"LI",
+            Self::ListLabel => b"Lbl",
+            Self::ListBody => b"LBody",
+            Self::Table => b"Table",
+            Self::TableRow => b"TR",
+            Self::TableHeader(_) => b"TH",
+            Self::TableData => b"TD",
+            Self::Figure => b"Figure",
+            Self::Caption => b"Caption",
+            Self::Formula => b"Formula",
+            Self::Form => b"Form",
+            Self::Note => match version {
+                PdfVersion::V1_7 => b"Note",
+                PdfVersion::V2_0 => b"FENote",
+            },
+            Self::Custom { name, .. } => name.as_bytes(),
+        };
+        Ok(name.into())
+    }
+
+    /// The type this one has to be mapped to, since PDF 1.7 does not define it.
+    pub(crate) fn mapped_to(&self) -> Option<&StructureRole> {
+        match self {
+            Self::Custom { standard, .. } => Some(standard),
+            Self::Title => Some(&Self::Paragraph),
+            Self::Heading(level) if *level > DEEPEST_1_7_HEADING => Some(&Self::Paragraph),
+            _ => None,
+        }
+    }
+
+    /// The type itself, or the standard one a type of the document's own is mapped to.
+    pub(crate) fn standard(&self) -> &StructureRole {
+        match self {
+            Self::Custom { standard, .. } => standard.standard(),
+            _ => self,
+        }
     }
 }

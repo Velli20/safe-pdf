@@ -1,12 +1,12 @@
 //! The indirect objects of a document being written.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, convert::Infallible};
 
 use bytes::Bytes;
 use pdf_document::document::PdfDocument;
 use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    stream::StreamObject,
+    ObjectSource, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_object::PdfObject, stream::StreamObject,
 };
 
 use crate::{
@@ -108,6 +108,25 @@ impl ObjectStore {
         Ok(())
     }
 
+    /// Adds an entry to the dictionary `id`, which this store holds.
+    ///
+    /// # Errors
+    /// Fails when it does not, or `id` is not a dictionary.
+    pub(crate) fn insert_entry(
+        &mut self,
+        id: ObjectId,
+        key: &[u8],
+        value: ObjectVariant,
+    ) -> WriteResult<()> {
+        match self.objects.get_mut(&id) {
+            Some(Some(ObjectVariant::Dictionary(dictionary))) => {
+                dictionary.insert(key, value);
+                Ok(())
+            }
+            _ => Err(WriteError::UnknownTaggedObject(id)),
+        }
+    }
+
     /// Allocates an object number for a value passed to [`Self::replace`] later.
     ///
     /// # Errors
@@ -121,6 +140,13 @@ impl ObjectStore {
         let generations = ObjectId::new(number, 0)..=ObjectId::new(number, u16::MAX);
         let (_, object) = self.objects.range(generations).next_back()?;
         object.as_ref()
+    }
+
+    /// The objects that have a value, in object-number order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
+        self.objects
+            .iter()
+            .filter_map(|(id, object)| Some((*id, object.as_ref()?)))
     }
 
     /// The object numbers in use, by this store or the document being edited.
@@ -137,5 +163,14 @@ impl ObjectStore {
             .into_iter()
             .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))
             .collect()
+    }
+}
+
+/// Reads the objects of a new document back.
+impl ObjectSource for ObjectStore {
+    type Error = Infallible;
+
+    fn read_object(&self, id: ObjectId) -> Result<Option<PdfObject>, Self::Error> {
+        Ok(self.get(id.number).cloned().map(PdfObject::new))
     }
 }

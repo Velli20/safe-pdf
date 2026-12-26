@@ -11,6 +11,9 @@ use crate::{
     to_pdf_object::{TextString, ToPdfObject},
 };
 
+/// The name of the only configuration, which PDF/A requires.
+const CONFIGURATION_NAME: &str = "Default";
+
 /// A layer the reader can show or hide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layer {
@@ -27,6 +30,9 @@ pub struct Layer {
 pub struct OptionalContent {
     /// The layers.
     layers: Vec<ListedLayer>,
+    /// Whether to leave out what makes viewers print layers by their print state, when that
+    /// is the same as what is shown.
+    pub(crate) omits_print_states: bool,
 }
 
 /// A layer of a document.
@@ -36,6 +42,8 @@ struct ListedLayer {
     reference: ObjectRef<Layer>,
     /// Whether the layer is shown when the document opens.
     visible: bool,
+    /// Whether the layer is printed.
+    printed: bool,
 }
 
 impl OptionalContent {
@@ -52,6 +60,7 @@ impl OptionalContent {
         self.layers.push(ListedLayer {
             reference,
             visible: layer.visible,
+            printed: layer.printed,
         });
         Ok(reference)
     }
@@ -81,10 +90,18 @@ impl ToPdfObject for OptionalContent {
         printing.entry(b"OCGs", all.as_slice())?;
         let printing = printing.finish();
 
+        let prints_as_shown = self
+            .layers
+            .iter()
+            .all(|layer| layer.visible == layer.printed);
+
         let mut configuration = DictionaryEncoder::new(objects);
+        configuration.entry(b"Name", &TextString(CONFIGURATION_NAME))?;
         configuration.entry(b"Order", all.as_slice())?;
         configuration.entry(b"OFF", hidden.as_slice())?;
-        configuration.object(b"AS", ObjectVariant::Array(vec![printing].into()));
+        if !(self.omits_print_states && prints_as_shown) {
+            configuration.object(b"AS", ObjectVariant::Array(vec![printing].into()));
+        }
         let configuration = configuration.finish();
 
         let mut dictionary = DictionaryEncoder::new(objects);

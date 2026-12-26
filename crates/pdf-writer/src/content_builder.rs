@@ -9,19 +9,30 @@ use pdf_graphics::{
     point::Point,
 };
 
-use crate::{error::WriteResult, operator_encoder::OperatorEncoder};
+use crate::{
+    error::{WriteError, WriteResult},
+    marked_page::{MarkedContent, MarkedPage},
+    operator_encoder::OperatorEncoder,
+};
 
 /// The operators of a content stream under construction.
 #[derive(Debug, Default)]
 pub struct ContentBuilder {
     /// The operators, in drawing order.
     operators: Vec<PdfOperatorVariant>,
-    /// The next unused marked-content identifier of the stream.
-    #[expect(dead_code, reason = "not implemented yet")]
-    next_marked_content: u32,
+    /// The page drawn on; `None` for content that can be drawn more than once.
+    marked_page: Option<MarkedPage>,
 }
 
 impl ContentBuilder {
+    /// Creates empty content, of the page `marked_page` unless it can be drawn more than once.
+    pub(crate) fn new(marked_page: Option<MarkedPage>) -> Self {
+        Self {
+            operators: Vec::new(),
+            marked_page,
+        }
+    }
+
     /// Appends an operator.
     pub fn push(&mut self, operator: PdfOperatorVariant) {
         self.operators.push(operator);
@@ -88,10 +99,20 @@ impl ContentBuilder {
         }
     }
 
-    /// Allocates a marked-content identifier, unique within the stream.
-    #[expect(dead_code, reason = "not implemented yet")]
-    pub fn allocate_marked_content(&mut self) -> WriteResult<u32> {
-        todo!("return the next identifier")
+    /// Allocates a marked-content identifier, unique within the page.
+    ///
+    /// # Errors
+    /// Fails when the content is not that of a page.
+    pub(crate) fn mark(&mut self) -> WriteResult<MarkedContent> {
+        self.marked_page
+            .as_mut()
+            .ok_or(WriteError::TaggedOutsidePage)?
+            .mark()
+    }
+
+    /// What was marked so far.
+    pub(crate) fn marked(&self) -> &[MarkedContent] {
+        self.marked_page.as_ref().map_or(&[], |page| &page.added)
     }
 
     /// Writes the operators as content-stream bytes.
