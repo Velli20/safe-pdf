@@ -1,6 +1,9 @@
 //! Creation of new documents.
 
-use std::{collections::BTreeMap, io, mem};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io, mem,
+};
 
 use num_traits::ToPrimitive;
 use pdf_annotation_core::{
@@ -11,7 +14,7 @@ use pdf_annotation_core::{
 use pdf_encryption::EntropySource;
 use pdf_font::FontSource;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
-use pdf_object_reader::{object_id::ObjectId, text_string};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
@@ -30,6 +33,7 @@ use crate::{
     form_xobject::FormXObject,
     interactive_form::InteractiveFormBuilder,
     layer::{Layer, OptionalContent},
+    marked_page::MarkedPage,
     metadata::DocumentMetadata,
     name_tree::NameTree,
     object_ref::ObjectRef,
@@ -38,8 +42,10 @@ use crate::{
     page::{Page, PageSetup},
     page_tree::PageTree,
     pattern::TilingPattern,
+    resource_builder::ResourceBuilder,
     save_options::SaveOptions,
     signature::SignatureRequest,
+    structure_writer::StructureWriter,
     xmp_packet::XmpPacket,
 };
 
@@ -112,10 +118,12 @@ impl DocumentBuilder {
         setup: PageSetup,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<Page>> {
-        let content = DrawnContent::draw(&mut self.assets, draw)?;
+        // Not reserved: after a failed drawing nothing would fill it.
+        let reference = ObjectRef::from_id(self.assets.objects.allocate()?);
+        let marked_page = MarkedPage::new(reference, BTreeSet::new());
+        let resources = ResourceBuilder::default();
+        let content = DrawnContent::draw_on_page(marked_page, resources, &mut self.assets, draw)?;
         let parent = self.reserve_page_tree()?;
-        // Reserved last: after a failed drawing nothing would fill it.
-        let reference = self.assets.objects.reserve()?;
         self.pages.push(BuiltPage {
             reference,
             page: Page {
@@ -303,6 +311,11 @@ impl DocumentBuilder {
         }
         for built in &self.pages {
             objects.fill(built.reference, &built.page)?;
+            if !self.assets.structure.is_empty() {
+                // Makes the tab key follow the logical structure.
+                let order = ObjectVariant::name_from_bytes(b"S");
+                objects.insert_entry(built.reference.id(), b"Tabs", order)?;
+            }
         }
         let page_tree = PageTree {
             pages: self.pages.iter().map(|built| built.reference).collect(),
@@ -319,7 +332,7 @@ impl DocumentBuilder {
             .then(|| self.outline.write(objects))
             .transpose()?;
         let structure = (!self.assets.structure.is_empty())
-            .then(|| objects.add(&self.assets.structure))
+            .then(|| StructureWriter::new(&self.assets.structure, options.version).write(objects))
             .transpose()?;
         let form = (!self.form.is_empty())
             .then(|| self.form.write(objects))

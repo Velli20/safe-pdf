@@ -108,6 +108,25 @@ impl ObjectStore {
         Ok(())
     }
 
+    /// Adds an entry to the dictionary `id`, which this store holds.
+    ///
+    /// # Errors
+    /// Fails when it does not, or `id` is not a dictionary.
+    pub(crate) fn insert_entry(
+        &mut self,
+        id: ObjectId,
+        key: &[u8],
+        value: ObjectVariant,
+    ) -> WriteResult<()> {
+        match self.objects.get_mut(&id) {
+            Some(Some(ObjectVariant::Dictionary(dictionary))) => {
+                dictionary.insert(key, value);
+                Ok(())
+            }
+            _ => Err(WriteError::UnknownTaggedObject(id)),
+        }
+    }
+
     /// Allocates an object number for a value passed to [`Self::replace`] later.
     ///
     /// # Errors

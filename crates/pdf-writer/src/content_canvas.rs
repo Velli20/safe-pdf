@@ -7,7 +7,7 @@ use pdf_content_stream_operators::{
 use pdf_graphics::{
     LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
 };
-use pdf_object_reader::pdf_name::PdfName;
+use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 
 use crate::{
     color::ColorSpec,
@@ -22,8 +22,9 @@ use crate::{
     path_paint::PathPaint,
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},
+    save_options::PdfVersion,
     shaped_text::ShapedText,
-    structure_tree::StructureElementId,
+    structure_tree::{StructureContent, StructureElementId},
     text_operators::TextOperators,
 };
 
@@ -205,14 +206,35 @@ impl<'a> ContentCanvas<'a> {
     /// Runs `draw` with its output as content of a structure element, for tagged PDF.
     ///
     /// # Errors
-    /// Propagates the failure of `draw`.
-    #[expect(unused_variables, reason = "not implemented yet")]
+    /// Propagates the failure of `draw`. Fails when `element` is not one of this document, or
+    /// the canvas is not that of a page: forms and patterns can be drawn more than once, so
+    /// drawing them is tagged instead of their content.
     pub fn tagged(
         &mut self,
         element: StructureElementId,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        todo!("allocate an MCID, attach it to the element and wrap draw in BDC and EMC")
+        let tag = PdfName::from_bytes(
+            self.assets
+                .structure
+                .element(element)?
+                .role
+                .name(PdfVersion::V1_7)?,
+        );
+        let marked = self.content.mark()?;
+        self.assets
+            .structure
+            .attach(element, StructureContent::Marked(marked));
+        let identifier = ObjectVariant::Integer(i64::from(marked.identifier));
+        let properties = Dictionary::from_entries([(b"MCID", identifier)]);
+        self.enclosed(
+            PdfOperatorVariant::BeginMarkedContentWithProps(BeginMarkedContentWithProps::new(
+                tag,
+                Some(MarkedContentProperties::Inline(properties)),
+            )),
+            PdfOperatorVariant::EndMarkedContent,
+            draw,
+        )
     }
 
     /// Runs `draw` with its output marked as decoration that is not part of the document's

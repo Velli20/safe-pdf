@@ -174,6 +174,7 @@ mod layout_paragraph;
 mod layout_style;
 mod layout_table;
 mod linear_function;
+mod marked_page;
 mod metadata;
 mod name_tree;
 mod object_copier;
@@ -188,18 +189,21 @@ mod output_intent;
 mod page;
 mod page_editor;
 mod page_tree;
+mod parent_tree;
 mod path_paint;
 mod pattern;
 mod pdf_date;
 mod resource_builder;
 mod revision_trailer;
 mod save_options;
+mod search_tree;
 mod shaped_text;
 mod signature;
 mod signature_placeholder;
 mod source_page_tree;
 mod structure_role;
 mod structure_tree;
+mod structure_writer;
 mod text_operators;
 mod to_pdf_object;
 mod to_unicode_writer;
@@ -247,8 +251,8 @@ pub use attachment::{Attachment, AttachmentRelationship};
 pub use outline::{Outline, OutlineItem};
 
 // Logical structure.
-pub use structure_role::StructureRole;
-pub use structure_tree::{StructureContent, StructureElement, StructureElementId, StructureTree};
+pub use structure_role::{HeaderScope, ListNumbering, StructureRole};
+pub use structure_tree::{StructureElement, StructureElementId, StructureTree};
 
 // Annotations and signatures.
 pub use annotation_object::AnnotationObject;
