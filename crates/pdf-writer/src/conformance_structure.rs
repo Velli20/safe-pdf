@@ -285,7 +285,9 @@ impl StructureRules<'_> {
         let field: Option<Dictionary> = self.reader.optional(annotation, b"Parent").ok().flatten();
         let is_described = match (report.conformance, subtype) {
             (_, b"Widget") => {
-                let is_labeled = field.is_some_and(|field| self.has_text(&field, b"TU"));
+                // A widget can be its own field.
+                let field = field.as_ref().unwrap_or(annotation);
+                let is_labeled = self.has_text(annotation, b"TU") || self.has_text(field, b"TU");
                 is_labeled || has_contents || has_alternative_text
             }
             (Conformance::PdfUa1, b"Link") => has_contents,

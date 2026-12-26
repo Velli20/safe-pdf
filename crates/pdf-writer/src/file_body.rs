@@ -7,13 +7,14 @@ use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stre
 
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
-    error::WriteResult,
+    error::{WriteError, WriteResult},
     file_output::FileOutput,
     object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
     revision_trailer::RevisionTrailer,
     save_options::{FileLayout, SaveOptions},
+    signature_placeholder::SignaturePlaceholder,
 };
 
 /// Serializes the objects of one revision and keeps track of where each one is.
@@ -112,6 +113,29 @@ impl<'a> FileBody<'a> {
             self.write_object_stream(stream)?;
         }
         Ok(())
+    }
+
+    /// Writes the signature dictionary `dictionary` with room for a signature of
+    /// `reserved_len` bytes.
+    ///
+    /// It is never packed, since the signature has to be found in the file as it is. The
+    /// signature is not encrypted, unlike the other entries.
+    pub(crate) fn write_signature(
+        &mut self,
+        id: ObjectId,
+        dictionary: ObjectVariant,
+        reserved_len: usize,
+    ) -> WriteResult<SignaturePlaceholder> {
+        let object = match &self.encryptor {
+            Some(encryptor) => encryptor.encrypt_object(id, dictionary, self.entropy)?,
+            None => dictionary,
+        };
+        let ObjectVariant::Dictionary(dictionary) = &object else {
+            return Err(WriteError::UnfilledObject(id));
+        };
+        let byte_offset = self.output.position()?;
+        self.cross_references.record(id, byte_offset);
+        self.output.write_signature(id, dictionary, reserved_len)
     }
 
     /// Writes the encryption dictionary, which is not encrypted itself, and returns its

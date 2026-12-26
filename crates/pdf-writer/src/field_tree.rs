@@ -2,10 +2,13 @@
 
 use pdf_annotation_core::fields::FieldId;
 
-use crate::error::{WriteError, WriteResult};
+use crate::{
+    error::{WriteError, WriteResult},
+    signature_field::SignatureField,
+};
 
 /// The character between the parts of a field's full name.
-const NAME_SEPARATOR: char = '.';
+pub(crate) const NAME_SEPARATOR: char = '.';
 
 /// A field, or a group of fields whose names start alike.
 #[derive(Debug)]
@@ -21,6 +24,8 @@ pub(crate) struct FieldNode {
 pub(crate) enum FieldNodeContent {
     /// A field.
     Field(FieldId),
+    /// The field of the signature added on saving.
+    Signature(SignatureField),
     /// The fields and groups below the name.
     Group(FieldTree),
 }
@@ -33,11 +38,11 @@ pub(crate) struct FieldTree {
 }
 
 impl FieldTree {
-    /// Adds the field `id` under its full name `name`.
+    /// Adds `content` under its full name `name`.
     ///
     /// # Errors
     /// Fails when a part of the name is empty, or a field or group already has the name.
-    pub(crate) fn insert(&mut self, name: &str, id: FieldId) -> WriteResult<()> {
+    pub(crate) fn insert(&mut self, name: &str, content: FieldNodeContent) -> WriteResult<()> {
         if name.split(NAME_SEPARATOR).any(str::is_empty) {
             return Err(WriteError::InvalidFieldName(name.to_owned()));
         }
@@ -53,7 +58,7 @@ impl FieldTree {
         }
         tree.nodes.push(FieldNode {
             name: name_in_group.to_owned(),
-            content: FieldNodeContent::Field(id),
+            content,
         });
         Ok(())
     }
@@ -70,7 +75,7 @@ impl FieldTree {
         }
         match &mut self.nodes.get_mut(index)?.content {
             FieldNodeContent::Group(tree) => Some(tree),
-            FieldNodeContent::Field(_) => None,
+            FieldNodeContent::Field(_) | FieldNodeContent::Signature(_) => None,
         }
     }
 }

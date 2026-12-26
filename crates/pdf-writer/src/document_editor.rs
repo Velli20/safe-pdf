@@ -28,6 +28,7 @@ use crate::{
     page_editor::PageEditor,
     save_options::SaveOptions,
     signature::SignatureRequest,
+    signature_editor::SignatureEditor,
     to_pdf_object::{TextString, ToPdfObject},
     xmp_packet::XmpPacket,
 };
@@ -203,15 +204,24 @@ impl DocumentEditor {
     /// Writes the original file followed by the changes and a signature over all of it.
     ///
     /// # Errors
-    /// Fails as [`Self::save_incremental`] does, or when the signer does.
-    #[expect(unused_variables, reason = "not implemented yet")]
+    /// Fails as [`Self::save_incremental`] does, or when the signer does. Also fails when the
+    /// field to sign holds a signature or is of another type, when a certifying signature
+    /// would not be the first, or when a new field is needed and the document has no pages.
     pub fn save_incremental_signed(
-        self,
+        mut self,
         request: &SignatureRequest<'_>,
         entropy: &mut dyn EntropySource,
         output: impl io::Write,
     ) -> WriteResult<()> {
-        todo!("add the signature field to the document's form and write a signed update")
+        let signature = SignatureEditor::new(self.pages()?)?.add(request)?;
+        let roots = self.finish()?;
+        FileWriter::new(FileRevision::Update(self.document.origin()), entropy).write_signed(
+            self.assets.objects,
+            roots,
+            signature,
+            request.signer,
+            output,
+        )
     }
 
     /// Writes a new file with the changes merged in and unreachable objects left out.

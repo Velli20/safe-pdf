@@ -75,6 +75,12 @@ pub enum WriteError {
         /// Bytes the signer returned.
         actual: usize,
     },
+    /// The field to sign holds a signature.
+    #[error("the field {0:?} is already signed")]
+    FieldAlreadySigned(String),
+    /// A certifying signature was to be added to a document that is signed already.
+    #[error("a certifying signature must be the first one of the document")]
+    CertificationNotFirst,
     /// The document breaks a standard it was to be saved as; nothing was written.
     #[error("the document breaks {} conformance requirements", .0.len())]
     Conformance(Vec<ConformanceIssue>),

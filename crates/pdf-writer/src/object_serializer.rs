@@ -1,6 +1,6 @@
 //! PDF syntax for objects.
 
-use std::{fmt, io::Write};
+use std::{fmt, io::Write, ops::Range};
 
 use num_traits::Float;
 use pdf_object_reader::{
@@ -9,7 +9,10 @@ use pdf_object_reader::{
 };
 use pdf_tokenizer::character_class::is_pdf_regular_character;
 
-use crate::error::{WriteError, WriteResult};
+use crate::{
+    error::{WriteError, WriteResult},
+    signature_placeholder::{BYTE_RANGE_LEN, SignaturePlaceholder},
+};
 
 /// Writes objects in PDF syntax: the inverse of the parser.
 pub struct ObjectSerializer<'a> {
@@ -36,6 +39,44 @@ impl<'a> ObjectSerializer<'a> {
         self.write_object(object)?;
         self.output.extend_from_slice(b"\nendobj\n");
         Ok(())
+    }
+
+    /// Writes the signature dictionary `dictionary` as an indirect object, and adds
+    /// `/ByteRange` and a `/Contents` of `reserved_len` zero bytes. Returns where in the
+    /// output they are.
+    ///
+    /// # Errors
+    /// Fails for a value PDF cannot represent.
+    pub(crate) fn write_signature(
+        &mut self,
+        id: ObjectId,
+        dictionary: &Dictionary,
+        reserved_len: usize,
+    ) -> WriteResult<SignaturePlaceholder> {
+        writeln!(self.output, "{} {} obj", id.number, id.generation)?;
+        self.output.extend_from_slice(b"<<");
+        for (key, value) in dictionary.iter() {
+            self.write_name(key)?;
+            self.write_object(value)?;
+        }
+        self.write_name(b"ByteRange")?;
+        let byte_range = self.fill(b' ', BYTE_RANGE_LEN)?;
+        self.write_name(b"Contents")?;
+        self.output.push(b'<');
+        let digits_len = reserved_len
+            .checked_mul(2)
+            .ok_or(WriteError::FileTooLarge)?;
+        let digits = self.fill(b'0', digits_len)?;
+        self.output.extend_from_slice(b">>>\nendobj\n");
+        Ok(SignaturePlaceholder { byte_range, digits })
+    }
+
+    /// Writes `len` times `byte` and returns where.
+    fn fill(&mut self, byte: u8, len: usize) -> WriteResult<Range<usize>> {
+        let start = self.output.len();
+        let end = start.checked_add(len).ok_or(WriteError::FileTooLarge)?;
+        self.output.resize(end, byte);
+        Ok(start..end)
     }
 
     /// Writes a direct object, separated from the preceding token where syntax needs it.

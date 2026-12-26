@@ -67,6 +67,8 @@ pub struct DocumentBuilder {
     annotations: BTreeMap<ObjectId, AnnotationObject>,
     /// The form.
     form: InteractiveFormBuilder,
+    /// The signature that restricts later changes.
+    certification: Option<ObjectId>,
     /// The destinations links can name.
     destinations: NameTree<NamedDestination>,
     /// The embedded files.
@@ -288,7 +290,8 @@ impl DocumentBuilder {
     /// Writes the document to `output`, signed.
     ///
     /// # Errors
-    /// Fails as [`Self::save`] does, or when the signer does.
+    /// Fails as [`Self::save`] does, when the signer does, when the document has no pages, or
+    /// when another field has the name of the signature field.
     pub fn save_signed(
         mut self,
         options: &SaveOptions,
@@ -296,13 +299,23 @@ impl DocumentBuilder {
         entropy: &mut dyn EntropySource,
         output: impl io::Write,
     ) -> WriteResult<()> {
-        let signature = self.form.add_signature(request, &mut self.assets.objects)?;
+        let first = self
+            .pages
+            .first_mut()
+            .ok_or(WriteError::PageOutOfRange(0))?;
+        let objects = &mut self.assets.objects;
+        let field = self.form.add_signature(request, first.reference, objects)?;
+        first.page.annotations.push(field.widget);
+        if !self.assets.structure.is_empty() {
+            field.tag(&mut self.assets.structure);
+        }
+        self.certification = request.certification.map(|_| field.signature);
         let roots = self.finish(options)?;
         FileWriter::new(FileRevision::Complete(options), entropy).write_signed(
             self.assets.objects,
             roots,
-            signature.id(),
-            request,
+            field.signature,
+            request.signer,
             output,
         )
     }
@@ -337,11 +350,12 @@ impl DocumentBuilder {
         let outline = (!self.outline.items.is_empty())
             .then(|| self.outline.write(objects))
             .transpose()?;
-        let structure = (!self.assets.structure.is_empty())
-            .then(|| StructureWriter::new(&self.assets.structure, options.version).write(objects))
-            .transpose()?;
+        // Before the structure, which adds an entry to the widget of the signature.
         let form = (!self.form.is_empty())
             .then(|| self.form.write(objects))
+            .transpose()?;
+        let structure = (!self.assets.structure.is_empty())
+            .then(|| StructureWriter::new(&self.assets.structure, options.version).write(objects))
             .transpose()?;
         self.layers.omits_print_states = !options.conformance.is_empty();
         let catalog = objects.add(&Catalog {
@@ -352,6 +366,7 @@ impl DocumentBuilder {
             structure: structure.as_ref().map(|structure| structure.root),
             shows_title: options.conformance.iter().any(|it| it.is_accessible()),
             form,
+            certification: self.certification,
             destinations: mem::take(&mut self.destinations),
             attachments: mem::take(&mut self.attachments),
             layers: mem::take(&mut self.layers),

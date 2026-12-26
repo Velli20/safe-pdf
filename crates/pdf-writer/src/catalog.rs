@@ -1,6 +1,8 @@
 //! The root object of a document.
 
-use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
+use pdf_object_reader::{
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+};
 
 use crate::{
     attachment::Attachment,
@@ -37,6 +39,8 @@ pub struct Catalog {
     pub shows_title: bool,
     /// The form.
     pub form: Option<ObjectRef<InteractiveFormBuilder>>,
+    /// The signature that restricts later changes.
+    pub certification: Option<ObjectId>,
     /// The destinations links can name.
     pub destinations: NameTree<NamedDestination>,
     /// The embedded files.
@@ -70,6 +74,11 @@ impl ToPdfObject for Catalog {
         }
         dictionary.optional(b"Outlines", self.outline.as_ref())?;
         dictionary.optional(b"AcroForm", self.form.as_ref())?;
+        if let Some(signature) = self.certification {
+            let permissions =
+                Dictionary::from_entries([(b"DocMDP", ObjectVariant::Reference(signature))]);
+            dictionary.object(b"Perms", ObjectVariant::Dictionary(permissions));
+        }
         if let Some(structure) = &self.structure {
             dictionary.entry(b"StructTreeRoot", structure)?;
             let marked = Dictionary::from_entries([(b"Marked", ObjectVariant::Boolean(true))]);
