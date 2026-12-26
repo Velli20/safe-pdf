@@ -8,7 +8,7 @@ use pdf_object_reader::{
 
 use crate::{
     annotation_object::AnnotationObject, edited_document::EditedDocument, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore, page::Page,
+    object_ref::ObjectRef, page::Page,
 };
 
 /// The annotations of a page.
@@ -73,30 +73,19 @@ impl EditedAnnotationList {
         ObjectRef::from_id(self.page)
     }
 
-    /// The object of the readable annotation at `position`. One stored in the list itself
-    /// becomes an object.
-    ///
-    /// # Errors
-    /// Fails when no object numbers are left.
-    pub(crate) fn object_at(
-        &mut self,
-        position: usize,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<Option<ObjectId>> {
+    /// The element that is the readable annotation at `position`, unless it was removed.
+    pub(crate) fn element_at(&self, position: usize) -> Option<&ObjectVariant> {
+        let index = self.readable.get(position)?;
+        self.elements.get(*index)?.as_ref()
+    }
+
+    /// Lists the object `id` in the place of the readable annotation at `position`.
+    pub(crate) fn refer_to(&mut self, position: usize, id: ObjectId) {
         let index = self.readable.get(position);
-        let Some(element) = index.and_then(|index| self.elements.get_mut(*index)) else {
-            return Ok(None);
-        };
-        let value = match element {
-            Some(ObjectVariant::Reference(id)) => return Ok(Some(*id)),
-            Some(value) => value,
-            None => return Ok(None),
-        };
-        let id = objects.allocate()?;
-        objects.replace(id, value.clone());
-        *value = ObjectVariant::Reference(id);
-        self.changed = true;
-        Ok(Some(id))
+        if let Some(element) = index.and_then(|index| self.elements.get_mut(*index)) {
+            *element = Some(ObjectVariant::Reference(id));
+            self.changed = true;
+        }
     }
 
     /// Lists `annotation` above the others.

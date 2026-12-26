@@ -12,6 +12,7 @@ use crate::{
     annotation_editor::AnnotationEditor,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
+    edited_annotations::EditedAnnotations,
     edited_document::EditedDocument,
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
@@ -132,10 +133,10 @@ impl DocumentEditor {
             return Err(WriteError::AnnotationsAlreadyApplied);
         }
         let baseline = AnnotationBaseline::read(&self.document.source)?;
-        baseline.check_origin(snapshot.data())?;
+        let edits = EditedAnnotations::new(&baseline, snapshot.data())?;
         self.has_applied_annotations = true;
         let PageEditor { document, tree } = self.pages()?;
-        AnnotationEditor::new(document, tree, font, &baseline, snapshot.data())?.apply()
+        AnnotationEditor::new(document, tree, font, &edits)?.apply()
     }
 
     /// Replaces the document's metadata. Without a language in `metadata`, the document keeps
