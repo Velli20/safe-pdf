@@ -126,7 +126,10 @@ impl<'a> EditedForm<'a> {
                 .find(|existing| existing.name.as_deref() == Some(&*node.name));
             drop(reader);
             match (named, &node.content) {
-                (None, _) => members.push(added.write_node(node, group, objects)?),
+                (None, _) => {
+                    let object = added.write_node(node, group, objects)?;
+                    members.push(ObjectVariant::Reference(object));
+                }
                 (
                     Some(ExistingNode {
                         group: Some(group), ..

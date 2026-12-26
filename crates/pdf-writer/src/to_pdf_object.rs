@@ -2,8 +2,8 @@
 
 use pdf_graphics::{BlendMode, rect::Rect, transform::Transform};
 use pdf_object_reader::{
-    object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject,
-    string_kind::StringKind, text_string,
+    object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
+    stream::StreamObject, string_kind::StringKind, text_string,
 };
 
 use crate::{
@@ -101,6 +101,19 @@ impl ToPdfObject for PdfName {
 impl ToPdfObject for StreamObject {
     fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
         Ok(ObjectVariant::Stream(self.clone()))
+    }
+}
+
+impl<T: ToPdfObject + ?Sized> ToPdfObject for &T {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        (**self).to_pdf_object(objects)
+    }
+}
+
+/// A reference to the object.
+impl ToPdfObject for ObjectId {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+        Ok(ObjectVariant::Reference(*self))
     }
 }
 

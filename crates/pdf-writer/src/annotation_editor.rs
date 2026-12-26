@@ -538,7 +538,7 @@ impl<'a> AnnotationEditor<'a> {
         self.form.add_fonts(&self.fonts, objects)?;
         self.form.write(objects)?;
         for (object, annotation) in &self.created {
-            objects.fill(ObjectRef::from_id(*object), annotation)?;
+            objects.define(*object, annotation)?;
         }
         for list in self.lists.into_values() {
             list.write(self.document, objects)?;

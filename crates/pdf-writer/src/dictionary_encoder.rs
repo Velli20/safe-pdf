@@ -5,11 +5,7 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
 };
 
-use crate::{
-    error::WriteResult,
-    object_store::ObjectStore,
-    to_pdf_object::{ByteString, ToPdfObject},
-};
+use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
 
 /// Collects the entries of a dictionary, encoding their values.
 pub(crate) struct DictionaryEncoder<'a> {
@@ -40,11 +36,6 @@ impl<'a> DictionaryEncoder<'a> {
         }
     }
 
-    /// Adds a string of bytes in no particular encoding, if there is one.
-    pub(crate) fn optional_bytes(&mut self, key: &[u8], bytes: Option<&[u8]>) -> WriteResult<()> {
-        self.optional(key, bytes.map(ByteString).as_ref())
-    }
-
     /// Adds an object.
     pub(crate) fn object(&mut self, key: &[u8], object: ObjectVariant) {
         self.dictionary.insert(key, object);
@@ -68,13 +59,13 @@ impl<'a> DictionaryEncoder<'a> {
     }
 
     /// Encodes and adds `value`, if there is one.
-    pub(crate) fn optional<T: ToPdfObject>(
+    pub(crate) fn optional(
         &mut self,
         key: &[u8],
-        value: Option<&T>,
+        value: Option<impl ToPdfObject>,
     ) -> WriteResult<()> {
         match value {
-            Some(value) => self.entry(key, value),
+            Some(value) => self.entry(key, &value),
             None => Ok(()),
         }
     }

@@ -65,15 +65,15 @@ impl ToPdfObject for Catalog {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Catalog");
         dictionary.entry(b"Pages", &self.pages)?;
-        dictionary.optional(b"Metadata", self.metadata.as_ref())?;
-        dictionary.optional(b"Lang", self.language.as_deref().map(TextString).as_ref())?;
+        dictionary.optional(b"Metadata", self.metadata)?;
+        dictionary.optional(b"Lang", self.language.as_deref().map(TextString))?;
         if self.shows_title {
             let preferences =
                 Dictionary::from_entries([(b"DisplayDocTitle", ObjectVariant::Boolean(true))]);
             dictionary.object(b"ViewerPreferences", ObjectVariant::Dictionary(preferences));
         }
-        dictionary.optional(b"Outlines", self.outline.as_ref())?;
-        dictionary.optional(b"AcroForm", self.form.as_ref())?;
+        dictionary.optional(b"Outlines", self.outline)?;
+        dictionary.optional(b"AcroForm", self.form)?;
         if let Some(signature) = self.certification {
             let permissions =
                 Dictionary::from_entries([(b"DocMDP", ObjectVariant::Reference(signature))]);

@@ -59,10 +59,7 @@ impl ToPdfObject for Attachment {
         dictionary.entry(b"UF", &file_name)?;
         dictionary.object(b"EF", files);
         dictionary.name(b"AFRelationship", self.relationship.pdf_name());
-        dictionary.optional(
-            b"Desc",
-            self.description.as_deref().map(TextString).as_ref(),
-        )?;
+        dictionary.optional(b"Desc", self.description.as_deref().map(TextString))?;
         Ok(dictionary.finish())
     }
 }
@@ -89,7 +86,7 @@ impl ToPdfObject for EmbeddedFile<'_> {
         let modified = attachment.modified.map(PdfDate::to_pdf_date);
         let mut parameters = DictionaryEncoder::new(objects);
         parameters.entry(b"Size", &i64::try_from(attachment.data.len())?)?;
-        parameters.optional(b"ModDate", modified.as_deref().map(TextString).as_ref())?;
+        parameters.optional(b"ModDate", modified.as_deref().map(TextString))?;
         let parameters = parameters.finish();
 
         let mut dictionary = DictionaryEncoder::new(objects);

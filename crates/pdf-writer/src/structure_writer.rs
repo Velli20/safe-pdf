@@ -124,7 +124,7 @@ impl<'a> StructureWriter<'a> {
                     identifier: None,
                     kids: top_level,
                 };
-                objects.fill(ObjectRef::from_id(document), &element)?;
+                objects.define(document, &element)?;
                 vec![ObjectVariant::Reference(document)]
             }
             None => top_level,
@@ -216,7 +216,7 @@ impl<'a> StructureWriter<'a> {
                 }
                 .kids(),
             };
-            objects.fill(ObjectRef::from_id(*object), &element)?;
+            objects.define(*object, &element)?;
         }
         let top_level = self
             .tree
@@ -334,21 +334,18 @@ impl ToPdfObject for ElementObject<'_> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"StructElem");
         dictionary.name(b"S", &element.role.name(self.version)?);
-        dictionary.object(b"P", ObjectVariant::Reference(self.parent));
-        if let Some(namespace) = self.namespace {
-            dictionary.object(b"NS", ObjectVariant::Reference(namespace));
-        }
-        dictionary.optional(b"Pg", element.page().as_ref())?;
+        dictionary.entry(b"P", &self.parent)?;
+        dictionary.optional(b"NS", self.namespace)?;
+        dictionary.optional(b"Pg", element.page())?;
         if !self.kids.is_empty() {
             dictionary.object(b"K", ObjectVariant::Array(self.kids.clone().into()));
         }
-        dictionary.optional_bytes(b"ID", self.identifier.as_deref())?;
-        let alternative_text = element.alternative_text.as_deref().map(TextString);
-        dictionary.optional(b"Alt", alternative_text.as_ref())?;
-        let actual_text = element.actual_text.as_deref().map(TextString);
-        dictionary.optional(b"ActualText", actual_text.as_ref())?;
-        let language = element.language.as_deref().map(TextString);
-        dictionary.optional(b"Lang", language.as_ref())?;
+        dictionary.optional(b"ID", self.identifier.as_deref().map(ByteString))?;
+        let alternative_text = element.alternative_text.as_deref();
+        dictionary.optional(b"Alt", alternative_text.map(TextString))?;
+        let actual_text = element.actual_text.as_deref();
+        dictionary.optional(b"ActualText", actual_text.map(TextString))?;
+        dictionary.optional(b"Lang", element.language.as_deref().map(TextString))?;
         if let Some(attributes) = element.attributes()? {
             dictionary.object(b"A", ObjectVariant::Dictionary(attributes));
         }

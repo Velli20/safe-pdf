@@ -22,10 +22,10 @@ pub(crate) trait AnnotationEntries {
 
 impl AnnotationEntries for TextAnnotation {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
-        dictionary.optional(b"Open", self.open.as_ref())?;
+        dictionary.optional(b"Open", self.open)?;
         dictionary.optional_name(b"Name", self.name.as_deref());
-        dictionary.optional_bytes(b"State", self.state.as_deref())?;
-        dictionary.optional_bytes(b"StateModel", self.state_model.as_deref())?;
+        dictionary.optional(b"State", self.state.as_deref().map(ByteString))?;
+        dictionary.optional(b"StateModel", self.state_model.as_deref().map(ByteString))?;
         dictionary.optional_name(b"IT", self.intent.as_deref());
         Ok(())
     }
@@ -34,10 +34,7 @@ impl AnnotationEntries for TextAnnotation {
 /// The destination is left out when there is an action, since only one of them may be given.
 impl AnnotationEntries for LinkInteraction {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
-        dictionary.optional(
-            b"QuadPoints",
-            self.quads.as_deref().map(QuadPoints).as_ref(),
-        )?;
+        dictionary.optional(b"QuadPoints", self.quads.as_deref().map(QuadPoints))?;
         dictionary.optional(b"H", self.highlight_mode.as_ref())?;
         match &self.action {
             Some(action) => dictionary.entry(b"A", action),
@@ -58,10 +55,7 @@ impl AnnotationEntries for PathGeometry {
 
 impl AnnotationEntries for FreeTextDecoration {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
-        dictionary.optional(
-            b"RC",
-            self.rich_contents.as_deref().map(ByteString).as_ref(),
-        )?;
+        dictionary.optional(b"RC", self.rich_contents.as_deref().map(ByteString))?;
         if let Some(callout) = &self.callout {
             dictionary.name(b"IT", b"FreeTextCallout");
             dictionary.entry(b"CL", &PointList(&callout.points))?;
@@ -72,7 +66,7 @@ impl AnnotationEntries for FreeTextDecoration {
 
 impl AnnotationEntries for CaretAnnotation {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
-        dictionary.optional(b"RD", self.difference_rect.map(EdgeInsets).as_ref())?;
+        dictionary.optional(b"RD", self.difference_rect.map(EdgeInsets))?;
         dictionary.optional(b"Sy", self.style.as_ref())
     }
 }

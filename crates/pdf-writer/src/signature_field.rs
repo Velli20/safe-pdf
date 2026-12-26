@@ -57,10 +57,8 @@ impl ToPdfObject for PlacedSignatureField<'_> {
         dictionary.name(b"FT", b"Sig");
         dictionary.entry(b"T", &TextString(self.name))?;
         dictionary.entry(b"TU", &TextString(&self.field.name))?;
-        if let Some(group) = self.group {
-            dictionary.object(b"Parent", ObjectVariant::Reference(group));
-        }
-        dictionary.object(b"V", ObjectVariant::Reference(self.field.signature));
+        dictionary.optional(b"Parent", self.group)?;
+        dictionary.entry(b"V", &self.field.signature)?;
         dictionary.entry(b"P", &self.field.page)?;
         dictionary.entry(b"Rect", &Rect::new(0.0, 0.0))?;
         dictionary.entry(b"F", &i64::from(flags.bits()))?;

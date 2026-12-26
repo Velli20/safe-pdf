@@ -80,11 +80,8 @@ impl ToPdfObject for SignatureRequest<'_> {
         dictionary.name(b"Filter", b"Adobe.PPKLite");
         dictionary.name(b"SubFilter", self.format.name());
         dictionary.entry(b"M", &TextString(&self.signed_at.to_pdf_date()))?;
-        dictionary.optional(b"Reason", self.reason.as_deref().map(TextString).as_ref())?;
-        dictionary.optional(
-            b"Location",
-            self.location.as_deref().map(TextString).as_ref(),
-        )?;
+        dictionary.optional(b"Reason", self.reason.as_deref().map(TextString))?;
+        dictionary.optional(b"Location", self.location.as_deref().map(TextString))?;
         if let Some(certification) = &self.certification {
             dictionary.entry(b"Reference", slice::from_ref(certification))?;
         }

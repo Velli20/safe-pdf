@@ -124,7 +124,7 @@ impl FieldObject {
         match &self.field.definition.content {
             FieldKind::Text(text) => {
                 dictionary.name(b"FT", b"Tx");
-                dictionary.optional(b"MaxLen", text.max_length.map(i64::from).as_ref())?;
+                dictionary.optional(b"MaxLen", text.max_length.map(i64::from))?;
                 // Anyone could read a password from the file.
                 if text.mode == TextMode::Password || text.value.is_empty() {
                     return Ok(());
@@ -133,7 +133,7 @@ impl FieldObject {
             }
             FieldKind::Checkbox(_) | FieldKind::CheckboxGroup(_) | FieldKind::Radio(_) => {
                 dictionary.name(b"FT", b"Btn");
-                dictionary.optional(b"V", self.states.current().as_ref())?;
+                dictionary.optional(b"V", self.states.current())?;
                 let Some(values) = &self.states.export_values else {
                     return Ok(());
                 };
@@ -282,9 +282,7 @@ impl ToPdfObject for PlacedField<'_> {
         if !definition.label.is_empty() && definition.label != definition.name {
             dictionary.entry(b"TU", &TextString(&definition.label))?;
         }
-        if let Some(group) = self.group {
-            dictionary.object(b"Parent", ObjectVariant::Reference(group));
-        }
+        dictionary.optional(b"Parent", self.group)?;
         let flags = self.object.flags();
         if !flags.is_empty() {
             dictionary.entry(b"Ff", &i64::from(flags.bits()))?;

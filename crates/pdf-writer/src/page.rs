@@ -60,9 +60,9 @@ impl ToPdfObject for Page {
         dictionary.name(b"Type", b"Page");
         dictionary.entry(b"Parent", &self.parent)?;
         dictionary.entry(b"MediaBox", &setup.media_box)?;
-        dictionary.optional(b"CropBox", setup.crop_box.as_ref())?;
-        dictionary.optional(b"TrimBox", setup.trim_box.as_ref())?;
-        dictionary.optional(b"BleedBox", setup.bleed_box.as_ref())?;
+        dictionary.optional(b"CropBox", setup.crop_box)?;
+        dictionary.optional(b"TrimBox", setup.trim_box)?;
+        dictionary.optional(b"BleedBox", setup.bleed_box)?;
         // Written even when upright, since the page would inherit another rotation.
         dictionary.entry(b"Rotate", &i64::from(setup.rotation.degrees()))?;
         dictionary.entry(b"Resources", &self.content.resources)?;

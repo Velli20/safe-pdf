@@ -55,8 +55,16 @@ impl ObjectStore {
     /// # Errors
     /// Propagates the failure to encode `value`.
     pub fn fill<T: ToPdfObject>(&mut self, target: ObjectRef<T>, value: &T) -> WriteResult<()> {
+        self.define(target.id(), value)
+    }
+
+    /// Makes `value` the object `id`, which was allocated or reserved before.
+    ///
+    /// # Errors
+    /// Propagates the failure to encode `value`.
+    pub(crate) fn define(&mut self, id: ObjectId, value: &impl ToPdfObject) -> WriteResult<()> {
         let object = value.to_pdf_object(self)?;
-        self.replace(target.id(), object);
+        self.replace(id, object);
         Ok(())
     }
 

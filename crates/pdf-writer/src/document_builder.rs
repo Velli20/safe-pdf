@@ -331,7 +331,7 @@ impl DocumentBuilder {
         let pages = self.reserve_page_tree()?;
         let objects = &mut self.assets.objects;
         for (reference, annotation) in &self.annotations {
-            objects.fill(ObjectRef::from_id(*reference), annotation)?;
+            objects.define(*reference, annotation)?;
         }
         for built in &self.pages {
             objects.fill(built.reference, &built.page)?;

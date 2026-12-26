@@ -223,7 +223,7 @@ impl ToPdfObject for SampledImage {
         if self.interpolate {
             dictionary.entry(b"Interpolate", &true)?;
         }
-        dictionary.optional(b"SMask", self.soft_mask.as_ref())?;
+        dictionary.optional(b"SMask", self.soft_mask)?;
         Ok(dictionary.finish_stream(self.samples.clone()))
     }
 }
