@@ -42,7 +42,11 @@ impl Outline {
             return Ok(None);
         }
         let root = objects.reserve()?;
-        let siblings = OutlineSiblings::write(&self.items, root.id(), objects)?;
+        let siblings = OutlineLevel {
+            items: &self.items,
+            parent: root.id(),
+        }
+        .write(objects)?;
         objects.define(root.id(), &OutlineRoot { siblings })?;
         Ok(Some(root))
     }
@@ -71,25 +75,33 @@ struct OutlineSiblings {
     shown: i64,
 }
 
-impl OutlineSiblings {
-    /// Writes `items` and everything below them as children of `parent`; `None` when there
-    /// are none.
-    fn write(
-        items: &[OutlineItem],
-        parent: ObjectId,
-        objects: &mut ObjectStore,
-    ) -> WriteResult<Option<Self>> {
-        let references = items
+/// Bookmarks with the same parent.
+struct OutlineLevel<'a> {
+    /// The bookmarks.
+    items: &'a [OutlineItem],
+    /// The object above them.
+    parent: ObjectId,
+}
+
+impl OutlineLevel<'_> {
+    /// Writes the bookmarks and everything below them; `None` when there are none.
+    fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<OutlineSiblings>> {
+        let references = self
+            .items
             .iter()
             .map(|_| objects.allocate())
             .collect::<WriteResult<Vec<_>>>()?;
-        for (index, (item, reference)) in items.iter().zip(&references).enumerate() {
+        for (index, (item, reference)) in self.items.iter().zip(&references).enumerate() {
             let previous = index.checked_sub(1).and_then(|index| references.get(index));
             let next = references.get(index.saturating_add(1));
-            let children = Self::write(&item.children, *reference, objects)?;
+            let children = OutlineLevel {
+                items: &item.children,
+                parent: *reference,
+            }
+            .write(objects)?;
             let linked = LinkedItem {
                 item,
-                parent,
+                parent: self.parent,
                 previous: previous.copied(),
                 next: next.copied(),
                 children,
@@ -99,13 +111,15 @@ impl OutlineSiblings {
         let (Some(first), Some(last)) = (references.first(), references.last()) else {
             return Ok(None);
         };
-        Ok(Some(Self {
+        Ok(Some(OutlineSiblings {
             first: *first,
             last: *last,
-            shown: items.iter().map(OutlineItem::shown).sum(),
+            shown: self.items.iter().map(OutlineItem::shown).sum(),
         }))
     }
+}
 
+impl OutlineSiblings {
     /// Adds the entries that lead to the list to those of its parent.
     fn link(&self, parent: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
         parent.entry(b"First", &self.first)?;

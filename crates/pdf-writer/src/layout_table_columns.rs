@@ -4,8 +4,8 @@ use std::iter;
 
 use crate::{
     error::{WriteError, WriteResult},
+    layout_area::TOLERANCE,
     layout_block::BlockMeasurer,
-    layout_line_breaking::TOLERANCE,
     layout_table::{ColumnWidth, Table},
     layout_table_grid::TableGrid,
 };

@@ -45,41 +45,17 @@ impl ButtonStates {
                 }],
                 export_values: None,
             },
-            FieldKind::CheckboxGroup(group) => Self::of_options(&group.options, group.selected),
-            FieldKind::Radio(radio) => Self::of_options(&radio.options, radio.selected),
+            FieldKind::CheckboxGroup(group) => ButtonOptions {
+                options: &group.options,
+                selected: group.selected,
+            }
+            .states(),
+            FieldKind::Radio(radio) => ButtonOptions {
+                options: &radio.options,
+                selected: radio.selected,
+            }
+            .states(),
             _ => Self::default(),
-        }
-    }
-
-    /// One state for each of `options`, named after its export value. If one of those cannot
-    /// be a name of its own, all states are numbered instead.
-    fn of_options(options: &[ChoiceOption], selected: Option<OptionId>) -> Self {
-        let mut names = BTreeSet::new();
-        let named_by_value = options.iter().all(|option| {
-            let value = option.export_value.as_bytes();
-            let is_plain = !value.is_empty() && value.iter().all(u8::is_ascii_graphic);
-            is_plain && value != OFF_STATE && names.insert(value)
-        });
-        let states = options
-            .iter()
-            .enumerate()
-            .map(|(index, option)| ButtonState {
-                option: Some(option.id),
-                name: if named_by_value {
-                    PdfName::from_bytes(&option.export_value)
-                } else {
-                    PdfName::from_bytes(index.to_string())
-                },
-                selected: selected == Some(option.id),
-            })
-            .collect();
-        let export_values = (!named_by_value).then(|| {
-            let values = options.iter().map(|option| option.export_value.clone());
-            values.collect()
-        });
-        Self {
-            states,
-            export_values,
         }
     }
 
@@ -117,5 +93,51 @@ impl ButtonStates {
             || PdfName::from_bytes(OFF_STATE),
             |state| state.name.clone(),
         ))
+    }
+}
+
+/// The options of a field, each of which has a button.
+struct ButtonOptions<'a> {
+    /// The options.
+    options: &'a [ChoiceOption],
+    /// The selected one.
+    selected: Option<OptionId>,
+}
+
+impl ButtonOptions<'_> {
+    /// One state for each option, named after its export value. If one of those cannot
+    /// be a name of its own, all states are numbered instead.
+    fn states(&self) -> ButtonStates {
+        let mut names = BTreeSet::new();
+        let named_by_value = self.options.iter().all(|option| {
+            let value = option.export_value.as_bytes();
+            let is_plain = !value.is_empty() && value.iter().all(u8::is_ascii_graphic);
+            is_plain && value != OFF_STATE && names.insert(value)
+        });
+        let states = self
+            .options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| ButtonState {
+                option: Some(option.id),
+                name: if named_by_value {
+                    PdfName::from_bytes(&option.export_value)
+                } else {
+                    PdfName::from_bytes(index.to_string())
+                },
+                selected: self.selected == Some(option.id),
+            })
+            .collect();
+        let export_values = (!named_by_value).then(|| {
+            let values = self
+                .options
+                .iter()
+                .map(|option| option.export_value.clone());
+            values.collect()
+        });
+        ButtonStates {
+            states,
+            export_values,
+        }
     }
 }
