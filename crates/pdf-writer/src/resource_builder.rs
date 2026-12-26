@@ -105,6 +105,11 @@ impl ResourceBuilder {
         name
     }
 
+    /// The resource of `category` called `name`.
+    pub(crate) fn get(&self, category: ResourceCategory, name: &PdfName) -> Option<&ObjectVariant> {
+        self.categories.get(&category)?.get(name.as_bytes())
+    }
+
     /// Adds the resources of `ancestor`, a node above the page in the page tree, under the
     /// names that are not taken.
     pub(crate) fn inherit(&mut self, ancestor: Self) {

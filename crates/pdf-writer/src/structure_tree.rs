@@ -1,5 +1,9 @@
 //! The logical structure of tagged PDF.
 
+use std::collections::BTreeSet;
+
+use pdf_object_reader::object_id::ObjectId;
+
 use crate::{
     annotation_object::AnnotationObject,
     error::{WriteError, WriteResult},
@@ -160,6 +164,24 @@ impl StructureTree {
             Some(id) => Err(WriteError::UnknownStructureElement(id)),
             None => Ok(()),
         }
+    }
+
+    /// The pages and annotations that belong to elements.
+    pub(crate) fn tagged_objects(&self) -> BTreeSet<ObjectId> {
+        self.elements
+            .iter()
+            .flat_map(|element| &element.content)
+            .filter_map(|content| match content {
+                StructureContent::Marked(marked) => Some(marked.page.id()),
+                StructureContent::Annotation { annotation, .. } => Some(annotation.id()),
+                StructureContent::Element(_) => None,
+            })
+            .collect()
+    }
+
+    /// Removes the content on `page`, which is no longer in the document.
+    pub(crate) fn forget_page(&mut self, page: ObjectRef<Page>) {
+        self.retain_content(|content| content.page() != Some(page));
     }
 
     /// Removes marked content that was not drawn after all.

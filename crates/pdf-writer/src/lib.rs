@@ -148,6 +148,7 @@ mod edited_form;
 mod edited_objects;
 mod edited_page_tree;
 mod edited_page_tree_loader;
+mod edited_structure;
 mod entry_changes;
 mod error;
 mod existing_content;

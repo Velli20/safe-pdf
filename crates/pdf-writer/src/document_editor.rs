@@ -15,6 +15,7 @@ use crate::{
     edited_catalog::EditedCatalog,
     edited_objects::EditedObjects,
     edited_page_tree::EditedPageTree,
+    edited_structure::EditedStructure,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter},
     font::EmbeddedFont,
@@ -267,7 +268,7 @@ impl DocumentEditor {
         }
         mem::take(&mut self.assets.fonts).finish(objects)?;
         if !self.assets.structure.is_empty() {
-            todo!("merge the added elements into the document's structure tree");
+            EditedStructure::new(&self.document, &self.assets.structure, objects).write()?;
         }
         Ok(DocumentRoots {
             catalog: ObjectRef::from_id(EditedCatalog::locate(&self.document)?),

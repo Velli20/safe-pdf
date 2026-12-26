@@ -40,7 +40,8 @@ impl RoleMap {
             let name = role.name(PdfVersion::V1_7)?;
             let target = ObjectVariant::name_from_bytes(&standard.name(PdfVersion::V1_7)?);
             match self.entries.get(&name) {
-                Some(known) if *known != target => {
+                // The document may map types it shares with a later version in its own way.
+                Some(known) if *known != target && matches!(role, StructureRole::Custom { .. }) => {
                     return Err(WriteError::RoleMappedTwice(PdfName::from_bytes(&*name)));
                 }
                 Some(_) => {}
