@@ -2938,11 +2938,18 @@ checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 name = "safe-pdf"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "num-traits",
  "pdf-canvas",
  "pdf-document",
+ "pdf-font",
+ "pdf-graphics",
  "pdf-graphics-skia",
+ "pdf-object-reader",
+ "pdf-page-content",
  "pdf-renderer",
+ "pdf-text-engine",
+ "pdf-writer",
  "skia-safe",
  "thiserror 2.0.12",
 ]

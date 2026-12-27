@@ -22,6 +22,13 @@ cargo install --path crates/safe-pdf --features skia
 safe-pdf info   file.pdf                         # page count and page sizes
 safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
 safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
+
+safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
+safe-pdf objects       file.pdf --page 1                         # what can be edited
+safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5
+safe-pdf style-object  file.pdf out.pdf --object 12 --fill 0050a0
+safe-pdf replace-image file.pdf out.pdf new.jpg --object 7
+safe-pdf delete-object file.pdf out.pdf --object 12
 ```
 
 ### Library
@@ -39,6 +46,15 @@ for page in document.pages() {
 // With the `skia` feature: rasterize on the CPU.
 let raster = document.page(0)?.rasterize(2.0)?;
 std::fs::write("page.png", raster.png()?)?;
+```
+
+Pages can be edited and saved. Text is replaced in place, without laying the page out again:
+
+```rust
+let mut editor = document.edit();
+editor.replace_text(0, "Draft", "Final", None)?;
+let mode = editor.default_save_mode();
+editor.save(mode, std::fs::File::create("edited.pdf")?)?;
 ```
 
 `Page::render` draws onto any `CanvasBackend`, and `Document::renderer` exposes the lower-level

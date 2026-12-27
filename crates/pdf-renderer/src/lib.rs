@@ -117,6 +117,11 @@ impl PdfRenderer {
         }
     }
 
+    /// Returns the fonts and text layout shared by the pages.
+    pub fn font_system(&self) -> &Arc<FontSystem> {
+        &self.font_system
+    }
+
     /// Returns the owned document by reference.
     pub fn document(&self) -> &PdfDocument {
         &self.document

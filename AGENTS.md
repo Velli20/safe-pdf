@@ -63,8 +63,9 @@ Key architectural traits:
 - **`CanvasBackend`** (in `pdf-canvas`): Abstracts rendering. Implemented by the Skia, FemtoVG and web (Canvas 2D) backends, and by `RecordingCanvas` in `pdf-canvas`.
 - **`PdfOperatorVariant`** (in `pdf-content-stream-operators`): A closed enum of parsed content stream operators. Consumers (the canvas, analyzers, exporters) match on it directly; `PdfCanvas::apply_operator` dispatches it for rendering.
 
-The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Raster`)
-over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`).
+The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
+`Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
+`objects`, and commands that edit pages).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
 created, edited (including the content of pages) and saved, with annotations, forms, tags,
