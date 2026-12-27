@@ -192,8 +192,7 @@ fn content_stream_read_rejects_non_stream_array_entries() {
 
     let err = reader
         .read::<ContentStream>(&contents)
-        .err()
-        .expect("non-stream array entries should fail");
+        .expect_err("non-stream array entries should fail");
 
     assert!(matches!(
     err,

@@ -2,6 +2,7 @@
 //!
 #![deny(missing_docs)]
 
+mod drawable_text;
 pub mod error;
 mod pdf_glyph_placement;
 mod pdf_glyph_resolver;
@@ -11,6 +12,7 @@ mod pdf_text_host_font;
 mod pdf_text_layout;
 pub mod system;
 pub mod text;
+pub mod text_position;
 pub mod text_style;
 
 pub use error::TextError;

@@ -1,0 +1,99 @@
+//! The objects of a page.
+
+use std::ops::Range;
+
+use pdf_graphics::{rect::Rect, transform::Transform};
+
+use crate::{graphics_state::ColorSource, text_object::TextObject};
+
+/// Identifies an object by its position in the drawing order of the page.
+///
+/// It is only valid for the content it was read from: changing the page can renumber objects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PageObjectId(pub usize);
+
+/// Something a page paints.
+#[derive(Clone)]
+pub struct PageObject {
+    /// The identity.
+    pub id: PageObjectId,
+    /// What is painted.
+    pub kind: PageObjectKind,
+    /// The operators that paint it. Text is one operator, a path those that construct and
+    /// paint it.
+    pub operators: Range<usize>,
+    /// The visible part in page space, as far as rectangles tell; `None` when nothing of it can
+    /// be seen or its extent is unknown.
+    pub bounds: Option<Rect>,
+    /// Maps the user space it is painted in to page space.
+    pub transform: Transform,
+    /// The group that holds nothing else, if there is one.
+    pub scope: Option<ObjectScope>,
+    /// What set the color it is filled with.
+    pub fill: ColorSource,
+    /// What set the color it is stroked with.
+    pub stroke: ColorSource,
+}
+
+impl PageObject {
+    /// The size its text appears at on the page, in points; `None` for other objects.
+    #[must_use]
+    pub fn font_size(&self) -> Option<f32> {
+        let PageObjectKind::Text(text) = &self.kind else {
+            return None;
+        };
+        let mut text_to_page = text.start.matrix;
+        text_to_page.concat(&self.transform);
+        Some(text.style.font_size.abs() * text_to_page.axis_scales().height)
+    }
+}
+
+/// What an object is.
+#[derive(Clone)]
+pub enum PageObjectKind {
+    /// Text shown by one operator.
+    Text(Box<TextObject>),
+    /// A path that is filled or stroked.
+    Path(PathObject),
+    /// An image XObject or an inline image.
+    Image,
+    /// A form XObject.
+    Form,
+    /// A shading painted over the current clip.
+    Shading,
+}
+
+impl PageObjectKind {
+    /// A lower-case word for the kind.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Text(_) => "text",
+            Self::Path(_) => "path",
+            Self::Image => "image",
+            Self::Form => "form",
+            Self::Shading => "shading",
+        }
+    }
+}
+
+/// How a path is used.
+#[derive(Debug, Clone, Copy)]
+pub struct PathObject {
+    /// Whether its interior is painted.
+    pub is_filled: bool,
+    /// Whether its outline is painted.
+    pub is_stroked: bool,
+    /// Whether it also restricts what is painted after it.
+    pub clips: bool,
+}
+
+/// The outermost pair of `q` and `Q` around an object that holds no other one. What is set up in
+/// it, such as a clip, belongs to the object alone.
+#[derive(Debug, Clone, Copy)]
+pub struct ObjectScope {
+    /// The operator that saves the graphics state.
+    pub save: usize,
+    /// Maps user space at that operator to page space.
+    pub transform: Transform,
+}

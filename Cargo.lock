@@ -2381,6 +2381,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-page-content"
+version = "0.1.0"
+dependencies = [
+ "pdf-cmap",
+ "pdf-content-stream",
+ "pdf-content-stream-operators",
+ "pdf-font",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "pdf-resources",
+ "pdf-text-engine",
+]
+
+[[package]]
 name = "pdf-parser"
 version = "0.1.0"
 dependencies = [

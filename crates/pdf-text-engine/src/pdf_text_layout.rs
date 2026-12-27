@@ -98,6 +98,9 @@ where
                 fit.width_scale,
             ),
             bounds: metrics.glyph_bounds(self.style, origin, advance, self.writing_mode),
+            code: decoded.source_code,
+            pen: self.pen,
+            advance,
             unicode: decoded.unicode,
         };
         (self.visitor)(resolved.face_arc(font), glyph)?;

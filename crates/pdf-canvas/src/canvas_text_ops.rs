@@ -16,7 +16,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Handles `T*`: moves to the start of the next line.
     pub(crate) fn move_to_start_of_next_line(&mut self) -> Result<(), PdfCanvasError> {
         // T*: Move to start of next line using current leading: Tlm = Tlm * T(0, -Tl); Tm = Tlm.
-        self.state.text_state.move_to_next_line();
+        self.state.text_state.position.move_to_next_line();
         Ok(())
     }
 
@@ -232,7 +232,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         };
 
         let style = state.text_state.style;
-        let mut base_transform = state.text_state.matrix;
+        let mut base_transform = state.text_state.position.matrix;
         base_transform.concat(&state.transform);
         let font_system = Arc::clone(&self.font_system);
         let glyph_paint = self.prepare_glyph_paint(font.spec().is_type3())?;
@@ -250,7 +250,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 Ok::<(), PdfCanvasError>(())
             },
         )?;
-        self.state.text_state.advance(advance);
+        self.state.text_state.position.advance(advance);
         Ok(())
     }
 }
