@@ -3,7 +3,7 @@
 use std::{io, mem, sync::Arc};
 
 use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
-use pdf_document::document::PdfDocument;
+use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_page_content::PageContent;
@@ -43,6 +43,10 @@ use crate::{
 ///
 /// Pages are given by their index in the document as edited so far, so removing the first page
 /// twice removes the first two.
+///
+/// A clone shares the document and its objects, so it costs little and can keep a state to
+/// return to. [`EditHistory`](crate::EditHistory) does so to undo changes.
+#[derive(Clone)]
 pub struct DocumentEditor {
     /// The document as edited so far, without the changes to its page tree.
     document: EditedDocument,
@@ -61,7 +65,8 @@ pub struct DocumentEditor {
 impl DocumentEditor {
     /// Starts editing `document`.
     #[must_use]
-    pub fn new(document: PdfDocument) -> Self {
+    pub fn new(document: impl Into<Arc<PdfDocument>>) -> Self {
+        let document = document.into();
         let information = match document.origin().trailer().dictionary.get(b"Info") {
             Some(ObjectVariant::Reference(id)) => Some(ObjectRef::from_id(*id)),
             _ => None,
@@ -124,6 +129,16 @@ impl DocumentEditor {
     pub fn page_content(&mut self, index: usize) -> WriteResult<PageContent> {
         let fonts = Arc::clone(&self.font_system);
         self.pages()?.content(index, &fonts)
+    }
+
+    /// The page at `index` as edited so far, for drawing it without writing the document.
+    ///
+    /// Later changes do not affect it.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn revised_page(&mut self, index: usize) -> WriteResult<RevisedPage> {
+        self.pages()?.revised_page(index)
     }
 
     /// Changes the objects that the page at `index` draws, and returns what `edit` does. The
@@ -320,7 +335,7 @@ impl DocumentEditor {
         entropy: &mut dyn EntropySource,
         output: impl io::Write,
     ) -> WriteResult<()> {
-        let EditedDocument { source, assets } = self.document;
+        let EditedDocument { source, assets, .. } = self.document;
         FileWriter::new(FileRevision::Update(source.origin()), entropy).write(
             assets.objects,
             roots,

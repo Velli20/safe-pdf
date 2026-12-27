@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_content_stream::ContentStream;
+use pdf_document::revised_page::RevisedPage;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -29,6 +30,9 @@ use crate::{
     text_rewriter::RewriteContext,
     to_pdf_object::ToPdfObject,
 };
+
+/// The entries besides `/Resources` that a page takes from the nodes above it.
+const INHERITED_GEOMETRY: [&[u8]; 3] = [b"MediaBox", b"CropBox", b"Rotate"];
 
 /// Changes pages, by their index in the document as edited so far.
 pub(crate) struct PageEditor<'a> {
@@ -102,14 +106,36 @@ impl PageEditor<'_> {
             fonts,
         };
         let rewritten = ContentRewriter::new(&content, context).apply(&edits)?;
-        let objects = &mut assets.objects;
         // Other pages can share the streams and resources, so the page gets its own.
-        let contents = objects.add_stream(rewritten)?;
         let mut entries = page.entries;
-        entries.insert(b"Contents", ObjectVariant::Reference(contents.id()));
+        self.document
+            .rewrite_contents(page.object, &mut entries, rewritten)?;
         entries.insert(b"Resources", page.resources.dictionary());
-        objects.replace(page.object, ObjectVariant::Dictionary(entries));
+        let entries = ObjectVariant::Dictionary(entries);
+        self.document.assets.objects.replace(page.object, entries);
         Ok(result)
+    }
+
+    /// Reads the page at `index` for drawing it.
+    pub(crate) fn revised_page(&self, index: usize) -> WriteResult<RevisedPage> {
+        let parent = self.find(index)?.position.parent;
+        let PageEntries {
+            object,
+            mut entries,
+            resources,
+        } = self.entries(index)?;
+        entries.insert(b"Resources", resources.dictionary());
+        for ancestor in self.tree.ancestry(parent) {
+            for key in INHERITED_GEOMETRY {
+                if entries.get(key).is_none()
+                    && let Some(inherited) = ancestor.get(key)
+                {
+                    entries.insert(key, inherited.clone());
+                }
+            }
+        }
+        let objects = self.document.revised_objects()?;
+        Ok(RevisedPage::read(object, entries, objects)?)
     }
 
     /// Reads the entries of the page at `index`, with the resources it inherits.

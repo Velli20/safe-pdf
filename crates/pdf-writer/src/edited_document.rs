@@ -1,31 +1,38 @@
 //! An existing document together with the changes made to it.
 
-use pdf_document::document::PdfDocument;
+use std::{collections::BTreeMap, sync::Arc};
+
+use pdf_document::{document::PdfDocument, revised_page::RevisedObjects};
 use pdf_object_reader::{
     ObjectReadError, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
-    object_kind::ObjectKind, object_variant::ObjectVariant,
+    object_kind::ObjectKind, object_variant::ObjectVariant, stream::StreamObject,
 };
 
 use crate::{
     document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult,
-    object_store::ObjectStore,
+    object_ref::ObjectRef, object_store::ObjectStore,
 };
 
 /// A document as edited so far.
+#[derive(Clone)]
 pub(crate) struct EditedDocument {
     /// The document as it was read.
-    pub(crate) source: PdfDocument,
+    pub(crate) source: Arc<PdfDocument>,
     /// The added and changed objects, and the fonts and structure of added content.
     pub(crate) assets: DocumentAssets,
+    /// The streams that hold the rewritten content of pages, by the object of the page. Only
+    /// that page uses them.
+    pub(crate) rewritten_contents: BTreeMap<ObjectId, ObjectRef<StreamObject>>,
 }
 
 impl EditedDocument {
     /// Starts without changes to `source`.
-    pub(crate) fn new(source: PdfDocument) -> Self {
+    pub(crate) fn new(source: Arc<PdfDocument>) -> Self {
         let objects = ObjectStore::numbered_above(source.origin().highest_object_number());
         Self {
             source,
             assets: DocumentAssets::new(objects),
+            rewritten_contents: BTreeMap::new(),
         }
     }
 
@@ -50,6 +57,47 @@ impl EditedDocument {
             self.assets.fonts.finish(&mut pending)?;
         }
         Ok(pending)
+    }
+
+    /// The current objects, including the embedded fonts as they would be written now, for
+    /// reading that outlasts later changes.
+    ///
+    /// # Errors
+    /// Fails when a font cannot be subset.
+    pub(crate) fn revised_objects(&self) -> WriteResult<RevisedObjects> {
+        let pending = self.pending_fonts()?;
+        let changed = self.assets.objects.shared().chain(pending.shared());
+        let changed = changed
+            .map(|(id, object)| (id.number, object.clone()))
+            .collect();
+        Ok(RevisedObjects::new(Arc::clone(&self.source), changed))
+    }
+
+    /// Makes `content` the content of the page `page` alone, whose entries are `entries`.
+    ///
+    /// The stream of an earlier rewrite is replaced, so that streams no longer used do not
+    /// collect.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn rewrite_contents(
+        &mut self,
+        page: ObjectId,
+        entries: &mut Dictionary,
+        content: Vec<u8>,
+    ) -> WriteResult<()> {
+        let objects = &mut self.assets.objects;
+        let earlier = self.rewritten_contents.get(&page).filter(|earlier| {
+            entries.get(b"Contents") == Some(&ObjectVariant::Reference(earlier.id()))
+        });
+        if let Some(earlier) = earlier {
+            let content = StreamObject::new(0, 0, Dictionary::default(), content);
+            return objects.fill(*earlier, &content);
+        }
+        let added = objects.add_stream(content)?;
+        entries.insert(b"Contents", ObjectVariant::Reference(added.id()));
+        self.rewritten_contents.insert(page, added);
+        Ok(())
     }
 
     /// Changes the entries of the dictionary `id`.

@@ -7,7 +7,7 @@ use crate::{
     error::{WebError as Error, WebResult},
 };
 use pdf_annotation_core::{PaintedAppearance, models::AnnotationId};
-use pdf_document::document::PdfDocument;
+use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_graphics::size::Size;
 use pdf_graphics_web::WebCanvasBackend;
 use pdf_page_content::PageContent;
@@ -50,17 +50,27 @@ impl WebPageRenderer {
         Self { renderer }
     }
 
-    /// Returns the document whose pages this renderer draws.
+    /// Returns the document whose pages this renderer draws, as it was read.
     pub fn document(&self) -> &PdfDocument {
         self.renderer.document()
     }
 
-    /// Draws the pages of `document` from now on, with the same fonts, and returns the
-    /// document drawn before.
-    pub fn replace_document(&mut self, document: PdfDocument) -> PdfDocument {
-        let fonts = Arc::clone(self.renderer.font_system());
-        let next = PdfRenderer::new_with_font_system(document, fonts);
-        std::mem::replace(&mut self.renderer, next).into_document()
+    /// Returns page `page_index` as it is drawn.
+    ///
+    /// # Errors
+    /// Fails when there is no such page.
+    pub fn page(&self, page_index: u32) -> WebResult<&PdfPage> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        Ok(self.renderer.page(index)?)
+    }
+
+    /// Draws `page` instead of page `page_index` from now on.
+    ///
+    /// # Errors
+    /// Fails when there is no such page.
+    pub fn revise_page(&mut self, page_index: u32, page: RevisedPage) -> WebResult<()> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        Ok(self.renderer.revise_page(index, page)?)
     }
 
     /// Returns what can be changed on page `page_index`, placed in `viewport`.
@@ -74,7 +84,7 @@ impl WebPageRenderer {
     ) -> WebResult<Vec<ContentItem>> {
         let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
         let page = self.renderer.page(index)?;
-        let stream = self.document().content_stream(page)?.unwrap_or_default();
+        let stream = self.renderer.content_stream(index)?.unwrap_or_default();
         let resources = page.resources.clone().unwrap_or_default();
         let content = PageContent::read(stream, &resources, self.renderer.font_system());
         Ok(ContentItem::list(

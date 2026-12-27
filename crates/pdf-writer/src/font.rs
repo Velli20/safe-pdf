@@ -1,6 +1,9 @@
 //! Embedded fonts.
 
-use std::collections::{BTreeMap, HashMap, btree_map::Entry};
+use std::{
+    collections::{BTreeMap, HashMap, btree_map::Entry},
+    sync::Arc,
+};
 
 use pdf_cmap::UnicodeSequence;
 use pdf_font::{FontSource, GlyphId, Standard14Font};
@@ -28,9 +31,10 @@ use crate::{
 
 /// A font embedded in the document as a Type 0 font, which can show every glyph of the
 /// program.
+#[derive(Clone)]
 pub struct EmbeddedFont {
     /// The font program.
-    program: FontProgram,
+    program: Arc<FontProgram>,
     /// The glyphs drawn so far.
     usage: GlyphUsage,
 }
@@ -79,7 +83,7 @@ impl EmbeddedFont {
 }
 
 /// The fonts of a document.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FontSet {
     /// The fonts by the object each will be written as.
     fonts: BTreeMap<ObjectId, EmbeddedFont>,
@@ -98,7 +102,7 @@ impl FontSet {
         source: FontSource,
         objects: &mut ObjectStore,
     ) -> WriteResult<ObjectRef<EmbeddedFont>> {
-        let program = FontProgram::load(source)?;
+        let program = Arc::new(FontProgram::load(source)?);
         let reference = objects.reserve()?;
         self.fonts.insert(
             reference.id(),

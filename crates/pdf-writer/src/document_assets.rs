@@ -19,7 +19,7 @@ use crate::{
 
 /// The objects, fonts and logical structure of a document under construction, whether it is
 /// new or edited.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct DocumentAssets {
     /// The indirect objects.
     pub objects: ObjectStore,

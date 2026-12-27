@@ -18,6 +18,11 @@ impl PdfObject {
         &self.0
     }
 
+    /// Returns the value, copying it only when other handles share it.
+    pub fn into_value(self) -> ObjectVariant {
+        Arc::unwrap_or_clone(self.0)
+    }
+
     /// Returns the runtime kind of this object.
     pub fn kind(&self) -> ObjectKind {
         self.value().kind()

@@ -19,10 +19,12 @@ use crate::{
 ///
 /// For a new document that is every object. For an edited one it is the objects added or
 /// changed; the rest stay in the source document.
-#[derive(Debug, Default)]
+///
+/// A clone shares the objects, so it costs little.
+#[derive(Debug, Clone, Default)]
 pub struct ObjectStore {
     /// The objects to write; `None` marks one reserved but not filled yet.
-    objects: BTreeMap<ObjectId, Option<ObjectVariant>>,
+    objects: BTreeMap<ObjectId, Option<PdfObject>>,
     /// The object numbers in use.
     numbers: ObjectNumbers,
 }
@@ -99,7 +101,7 @@ impl ObjectStore {
     pub fn replace(&mut self, id: ObjectId, mut object: ObjectVariant) {
         object.assign_identity(id);
         self.numbers.include(id.number);
-        self.objects.insert(id, Some(object));
+        self.objects.insert(id, Some(PdfObject::new(object)));
     }
 
     /// Adds an entry to the dictionary `id`, which this store holds.
@@ -112,13 +114,14 @@ impl ObjectStore {
         key: &[u8],
         value: ObjectVariant,
     ) -> WriteResult<()> {
-        match self.objects.get_mut(&id) {
-            Some(Some(ObjectVariant::Dictionary(dictionary))) => {
-                dictionary.insert(key, value);
-                Ok(())
-            }
-            _ => Err(WriteError::UnknownTaggedObject(id)),
-        }
+        let object = self.objects.get(&id).and_then(Option::as_ref);
+        let Some(ObjectVariant::Dictionary(dictionary)) = object.map(PdfObject::value) else {
+            return Err(WriteError::UnknownTaggedObject(id));
+        };
+        let mut dictionary = dictionary.clone();
+        dictionary.insert(key, value);
+        self.replace(id, ObjectVariant::Dictionary(dictionary));
+        Ok(())
     }
 
     /// Allocates an object number for a value passed to [`Self::replace`] later.
@@ -131,6 +134,11 @@ impl ObjectStore {
 
     /// The object `number`, if this store holds it.
     pub(crate) fn get(&self, number: u32) -> Option<&ObjectVariant> {
+        self.object(number).map(PdfObject::value)
+    }
+
+    /// A shared handle of the object `number`, if this store holds it.
+    fn object(&self, number: u32) -> Option<&PdfObject> {
         let generations = ObjectId::new(number, 0)..=ObjectId::new(number, u16::MAX);
         let (_, object) = self.objects.range(generations).next_back()?;
         object.as_ref()
@@ -138,6 +146,11 @@ impl ObjectStore {
 
     /// The objects that have a value, in object-number order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
+        self.shared().map(|(id, object)| (id, object.value()))
+    }
+
+    /// Shared handles of the objects that have a value, in object-number order.
+    pub(crate) fn shared(&self) -> impl Iterator<Item = (ObjectId, &PdfObject)> {
         self.objects
             .iter()
             .filter_map(|(id, object)| Some((*id, object.as_ref()?)))
@@ -155,7 +168,10 @@ impl ObjectStore {
     pub(crate) fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
         self.objects
             .into_iter()
-            .map(|(id, object)| Ok((id, object.ok_or(WriteError::UnfilledObject(id))?)))
+            .map(|(id, object)| {
+                let object = object.ok_or(WriteError::UnfilledObject(id))?;
+                Ok((id, object.into_value()))
+            })
             .collect()
     }
 }
@@ -165,6 +181,6 @@ impl ObjectSource for ObjectStore {
     type Error = Infallible;
 
     fn read_object(&self, id: ObjectId) -> Result<Option<PdfObject>, Self::Error> {
-        Ok(self.get(id.number).cloned().map(PdfObject::new))
+        Ok(self.object(id.number).cloned())
     }
 }

@@ -13,3 +13,4 @@ pub mod page_contents;
 pub mod page_tree;
 pub mod reader;
 pub mod report;
+pub mod revised_page;
