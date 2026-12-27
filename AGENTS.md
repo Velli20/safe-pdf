@@ -32,7 +32,7 @@ cargo xtask web-canvas --profile debug --serve --port 8080
 ```
 
 The build compiles for `wasm32-unknown-unknown`, writes browser bindings to
-`examples/web-canvas/pkg/`, and copies the annotation layer's JS and CSS from
+`examples/web-canvas/pkg/`, and copies the JS and CSS of the annotation layer and content editor from
 `crates/pdf-web/js/` there. The server serves `examples/web-canvas/` at
 `http://127.0.0.1:8080`; rerun the command after Rust changes to rebuild. It requires
 the `wasm-bindgen-cli` version pinned by the workspace (`wasm-bindgen --version`).
@@ -78,7 +78,7 @@ Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
-- `pdf-page-content`: Read-only model of what a page draws (objects, text lines), which `pdf-writer` edits through
+- `pdf-page-content`: Read-only model of what a page draws (objects, text lines), which `pdf-writer` and `pdf-web` edit through
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-writer`
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: PostScript calculator for Type 4 functions, used by `pdf-function`; not a full PostScript engine

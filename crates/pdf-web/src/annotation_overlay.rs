@@ -1,5 +1,6 @@
 //! Browser adapter around Core's backend-neutral annotation overlay.
 use crate::{WebViewport, annotation_entry::WebAnnotationEntry, error::WebResult};
+use pdf_annotation_core::engine::{Snapshot, Unsaved};
 use pdf_annotation_core::{
     ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
     PaintedAppearance, PreparedAnnotations, PresentationState, models::AnnotationId,
@@ -105,6 +106,11 @@ impl WebAnnotationOverlay {
     /// Returns the current document revision, independent of mounted pages.
     pub fn revision(&self) -> u32 {
         self.overlay.revision().0
+    }
+
+    /// Copies the annotations and fields as edited, for saving them.
+    pub fn snapshot(&self) -> Snapshot<Unsaved> {
+        self.overlay.snapshot()
     }
 
     /// Projects a complete page into the supplied browser viewport.

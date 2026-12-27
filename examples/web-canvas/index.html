@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Safe-PDF · Canvas 2D</title>
     <link rel="stylesheet" href="./pkg/annotation_layer.css">
+    <link rel="stylesheet" href="./pkg/content_editor.css">
     <style>
       :root {
         font: 15px system-ui, sans-serif;
@@ -44,6 +45,10 @@
 
       button:disabled { cursor: default; opacity: 0.6; }
       :focus-visible { outline: 2px solid #167baf; outline-offset: 2px; }
+      button[aria-pressed="true"] { background: #167baf; border-color: #167baf; color: #fff; }
+      .edit-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+      .edit-tools[hidden] { display: none; }
+      #size { width: 5em; }
       #status { color: #52636d; font-size: 13px; }
       .reports { margin-left: auto; color: #167baf; }
       #error { margin: 12px 24px; color: #a31515; white-space: pre-wrap; }
@@ -78,6 +83,7 @@
       .content { z-index: 0; }
       .annotations { z-index: 1; pointer-events: none; }
       .selection { z-index: 2; pointer-events: none; }
+      .content-editor { z-index: 3; }
 
       .highlight {
         position: absolute;
@@ -107,6 +113,18 @@
       </label>
       <button id="rotate" type="button" aria-label="Rotate clockwise 90 degrees" disabled>Rotate</button>
       <button id="copy" type="button" disabled>Copy selection</button>
+      <button id="edit" type="button" aria-pressed="false" disabled>Edit</button>
+      <button id="undo" type="button" disabled>Undo</button>
+      <button id="redo" type="button" disabled>Redo</button>
+      <button id="download" type="button" disabled>Download</button>
+      <div id="tools" class="edit-tools" role="group" aria-label="Selected object" hidden>
+        <label for="color">Color <input id="color" type="color" disabled></label>
+        <label for="size">Size <input id="size" type="number" min="1" max="500" step="0.5" disabled></label>
+        <label for="image">Replace image
+          <input id="image" type="file" accept="image/jpeg,image/jp2,.jp2,.jpx" disabled>
+        </label>
+        <button id="remove" type="button" disabled>Delete</button>
+      </div>
       <span id="status" role="status">Loading…</span>
       <a class="reports" href="https://velli20.github.io/pdf-conformance/">Conformance reports</a>
     </header>
