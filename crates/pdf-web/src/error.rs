@@ -21,6 +21,18 @@ pub enum WebError {
     /// PDF interpretation failed.
     #[error(transparent)]
     Canvas(#[from] pdf_canvas::error::PdfCanvasError),
+    /// The PDF file could not be read.
+    #[error(transparent)]
+    Read(#[from] pdf_document::error::PdfReaderError),
+    /// An object of the PDF file could not be decoded.
+    #[error(transparent)]
+    Object(#[from] pdf_object_reader::ObjectReadError),
+    /// The document could not be edited or saved.
+    #[error(transparent)]
+    Write(#[from] pdf_writer::WriteError),
+    /// A font for new text could not be prepared.
+    #[error(transparent)]
+    Text(#[from] pdf_text_engine::TextError),
     /// Shared viewport validation failed.
     #[error(transparent)]
     Viewport(#[from] pdf_canvas::ViewportError),

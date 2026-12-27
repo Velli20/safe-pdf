@@ -3,12 +3,14 @@
 use crate::{
     WebViewport,
     annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay},
+    content_command::ContentItem,
     error::{WebError as Error, WebResult},
 };
 use pdf_annotation_core::{PaintedAppearance, models::AnnotationId};
 use pdf_document::document::PdfDocument;
 use pdf_graphics::size::Size;
 use pdf_graphics_web::WebCanvasBackend;
+use pdf_page_content::PageContent;
 use pdf_renderer::{PageTextLayout, PdfRenderer};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -51,6 +53,34 @@ impl WebPageRenderer {
     /// Returns the document whose pages this renderer draws.
     pub fn document(&self) -> &PdfDocument {
         self.renderer.document()
+    }
+
+    /// Draws the pages of `document` from now on, with the same fonts, and returns the
+    /// document drawn before.
+    pub fn replace_document(&mut self, document: PdfDocument) -> PdfDocument {
+        let fonts = Arc::clone(self.renderer.font_system());
+        let next = PdfRenderer::new_with_font_system(document, fonts);
+        std::mem::replace(&mut self.renderer, next).into_document()
+    }
+
+    /// Returns what can be changed on page `page_index`, placed in `viewport`.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn content_items(
+        &self,
+        page_index: u32,
+        viewport: &WebViewport,
+    ) -> WebResult<Vec<ContentItem>> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        let page = self.renderer.page(index)?;
+        let stream = self.document().content_stream(page)?.unwrap_or_default();
+        let resources = page.resources.clone().unwrap_or_default();
+        let content = PageContent::read(stream, &resources, self.renderer.font_system());
+        Ok(ContentItem::list(
+            &content,
+            viewport.page().page_to_device(),
+        ))
     }
 
     /// Renders page content via PdfRenderer, collects its existing TextGlyph output,

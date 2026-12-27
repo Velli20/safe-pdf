@@ -2501,6 +2501,7 @@ dependencies = [
 name = "pdf-web"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "num-traits",
  "pdf-annotation-core",
  "pdf-canvas",
@@ -2508,8 +2509,12 @@ dependencies = [
  "pdf-font",
  "pdf-graphics",
  "pdf-graphics-web",
+ "pdf-object-reader",
  "pdf-optional-content",
+ "pdf-page-content",
  "pdf-renderer",
+ "pdf-text-engine",
+ "pdf-writer",
  "serde",
  "serde_json",
  "thiserror 2.0.12",
@@ -3775,6 +3780,7 @@ dependencies = [
 name = "web-canvas-example"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "num-traits",
  "pdf-annotation-core",
  "pdf-canvas",

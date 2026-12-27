@@ -143,7 +143,7 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-graphics-skia`: Skia backend (CPU raster or GPU).
 - `pdf-graphics-femtovg`: FemtoVG backend (prototype).
 - `pdf-graphics-web`: browser Canvas 2D backend.
-- `pdf-web`: browser page orchestration, annotation overlays and interaction.
+- `pdf-web`: browser page orchestration, annotation overlays, content editing and interaction.
 
 ## Workspace Layout
 
@@ -166,7 +166,8 @@ The `examples` workspace member contains the currently supported demos.
 - `cargo run --example skia --features skia -- file.pdf`
   Opens the native Skia viewer.
 - `cargo xtask web-canvas --profile debug --serve --port 8080`
-  Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>.
+  Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>. Its edit mode
+  changes page content, and Download saves that along with annotations and form fields.
 - `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`
