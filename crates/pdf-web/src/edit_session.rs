@@ -2,35 +2,37 @@
 
 use std::sync::Arc;
 
+use pdf_annotation_core::{
+    ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationReceipt, models::AnnotationId,
+};
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_font::{
     FontSource, PdfFontSpec, Standard14Font, font::FontProgramFormat,
     simple_font_spec::SimpleFontSpec,
 };
-use pdf_graphics::transform::Transform;
+use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    DocumentChange, DocumentEditor, EditHistory, EmbeddedFont, ImageFit, ImageXObject, ObjectRef,
-    SaveOptions, WriteError, WriteResult,
+    ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont, ImageFit,
+    ImageXObject, ObjectRef, SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{
     annotation_overlay::WebAnnotationOverlay, browser_entropy::BrowserEntropy,
-    content_command::WebContentCommand, error::WebResult,
+    content_command::WebContentCommand, error::WebResult, viewport::WebViewport,
 };
 
-/// Remembers the changes to the pages of a document.
+/// Remembers the changes to the pages, annotations and fields of a document in one order.
 ///
-/// They are made to one live document, of which only the changed page is read again. A file is
-/// written only when saving.
+/// Pages are changed in one live document, of which only the changed ones are read again.
+/// Annotations and fields are kept in a [`WebAnnotationOverlay`], which has to be the same one in
+/// every call. A file is written only when saving.
 pub struct EditSession {
     /// The document and the changes.
     history: EditHistory<PageEdit>,
     /// Loads the fonts of the document.
     fonts: Arc<FontSystem>,
-    /// The revision of annotations and fields as they were read.
-    annotation_revision: u32,
 }
 
 /// A change to one page.
@@ -56,6 +58,14 @@ enum PageChange {
     },
 }
 
+/// The pages that undoing a step or making it again changed.
+pub struct EditedPages {
+    /// Those that draw something else.
+    pub content: Vec<EditedPage>,
+    /// The indices of those with other annotations or field values.
+    pub annotations: Vec<u32>,
+}
+
 /// A page after a change to it was made or undone.
 pub struct EditedPage {
     /// The index of the page.
@@ -65,17 +75,12 @@ pub struct EditedPage {
 }
 
 impl EditSession {
-    /// Starts without changes to `document`, whose annotations `overlay` has just read.
-    pub fn new(
-        document: Arc<PdfDocument>,
-        fonts: Arc<FontSystem>,
-        overlay: &WebAnnotationOverlay,
-    ) -> Self {
+    /// Starts without changes to `document`.
+    pub fn new(document: Arc<PdfDocument>, fonts: Arc<FontSystem>) -> Self {
         let editor = DocumentEditor::new(document).with_font_system(Arc::clone(&fonts));
         Self {
             history: EditHistory::new(editor),
             fonts,
-            annotation_revision: overlay.revision(),
         }
     }
 
@@ -93,8 +98,7 @@ impl EditSession {
             command,
             page_to_device: *page_to_device,
         };
-        self.history
-            .apply(PageEdit { page, change }, EditedPage::read)
+        self.change_page(PageEdit { page, change })
     }
 
     /// Draws the JPEG or JPEG 2000 `file` in the place of the image `object` on `page`.
@@ -109,34 +113,89 @@ impl EditSession {
     ) -> WebResult<EditedPage> {
         let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
         let change = PageChange::Image { object, image };
-        self.history
-            .apply(PageEdit { page, change }, EditedPage::read)
+        self.change_page(PageEdit { page, change })
     }
 
-    /// Whether there is a change to undo.
+    /// Makes `edit`, and reads the page it changes.
+    fn change_page(&mut self, edit: PageEdit) -> WebResult<EditedPage> {
+        let index = edit.page;
+        self.history
+            .apply(edit, |editor, _| EditedPage::read(editor, index))
+    }
+
+    /// Makes one edit of an annotation or field in `overlay`. One from a control on a page needs
+    /// the `viewport` that page is mounted in, and one that drags needs its `page_bounds`, which
+    /// it is kept in.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the request is outdated or the edit not possible.
+    pub fn edit_annotation(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        request: AnnotationCommandRequest,
+        viewport: Option<&WebViewport>,
+        page_bounds: Option<Rect>,
+    ) -> WebResult<AnnotationReceipt> {
+        let viewport_revision = viewport.map(WebViewport::revision);
+        self.history
+            .edit_annotations(overlay.core_mut(), |annotations| {
+                Ok(annotations.accept_event(request, viewport_revision, page_bounds)?)
+            })
+    }
+
+    /// Runs the action that `trigger` selects on the annotation `id` of `overlay`. The
+    /// annotations it hides or shows are one step to undo. The visibility of optional content is
+    /// not part of the document, so changing that is none.
+    ///
+    /// # Errors
+    /// Fails when there is no such annotation or it cannot be hidden or shown.
+    pub fn perform_action(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        id: AnnotationId,
+        trigger: ActionTrigger,
+    ) -> WebResult<ActionReceipt> {
+        self.history
+            .edit_annotations(overlay.core_mut(), |annotations| {
+                Ok(annotations.perform_action(id, trigger)?)
+            })
+    }
+
+    /// Makes the changes from now on one step to undo, until [`Self::end_group`], or a step is
+    /// undone or made again.
+    pub fn begin_group(&mut self) {
+        self.history.begin_group();
+    }
+
+    /// Makes each change from now on a step of its own again.
+    pub fn end_group(&mut self) {
+        self.history.end_group();
+    }
+
+    /// Whether there is a step to undo.
     pub fn can_undo(&self) -> bool {
         self.history.can_undo()
     }
 
-    /// Whether there is an undone change.
+    /// Whether there is an undone step.
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
     }
 
-    /// Undoes the last change; `None` when there is none.
+    /// Undoes the last step; `None` when there is none.
     ///
     /// # Errors
-    /// Fails without undoing it when the page cannot be read.
-    pub fn undo(&mut self) -> WebResult<Option<EditedPage>> {
-        self.history.undo(EditedPage::read)
+    /// Fails without undoing it when a page cannot be read.
+    pub fn undo(&mut self, overlay: &mut WebAnnotationOverlay) -> WebResult<Option<EditedPages>> {
+        self.history.undo(overlay.core_mut(), EditedPages::read)
     }
 
-    /// Makes the change again that was undone last; `None` when there is none.
+    /// Makes the step again that was undone last; `None` when there is none.
     ///
     /// # Errors
-    /// Fails without changing anything when the page cannot be read.
-    pub fn redo(&mut self) -> WebResult<Option<EditedPage>> {
-        self.history.redo(EditedPage::read)
+    /// Fails without changing anything when a page cannot be read.
+    pub fn redo(&mut self, overlay: &mut WebAnnotationOverlay) -> WebResult<Option<EditedPages>> {
+        self.history.redo(overlay.core_mut(), EditedPages::read)
     }
 
     /// Writes the document with its changes and the annotations and field values of `overlay`.
@@ -146,7 +205,7 @@ impl EditSession {
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
         let mut editor = self.history.editor().clone();
-        if overlay.revision() != self.annotation_revision {
+        if self.history.has_annotation_changes() {
             let font = self.annotation_font(&mut editor)?;
             editor.apply_annotations(&overlay.snapshot(), font)?;
         }
@@ -194,14 +253,26 @@ pub struct SavedDocument {
     pub keeps_removed_content: bool,
 }
 
-impl EditedPage {
-    /// Reads the page that `edit` changes from the document of `editor`.
-    fn read(editor: &mut DocumentEditor, edit: &PageEdit) -> WebResult<Self> {
-        let page = editor.revised_page(edit.page_index()?)?;
+impl EditedPages {
+    /// Reads the `changed` pages from the document of `editor`. No [`PageEdit`] moves pages.
+    fn read(editor: &mut DocumentEditor, changed: &ChangedPages) -> WebResult<Self> {
+        let content = changed.changed_content().map(|index| {
+            let index = u32::try_from(index).map_err(WriteError::from)?;
+            EditedPage::read(editor, index)
+        });
         Ok(Self {
-            index: edit.page,
-            page,
+            content: content.collect::<WebResult<_>>()?,
+            annotations: changed.changed_annotations().collect(),
         })
+    }
+}
+
+impl EditedPage {
+    /// Reads the page at `index` from the document of `editor`.
+    fn read(editor: &mut DocumentEditor, index: u32) -> WebResult<Self> {
+        let position = usize::try_from(index).map_err(WriteError::from)?;
+        let page = editor.revised_page(position)?;
+        Ok(Self { index, page })
     }
 }
 
@@ -227,5 +298,12 @@ impl DocumentChange for PageEdit {
                 })
             }
         }
+    }
+
+    fn changed_pages(&self) -> ChangedPages {
+        // An index that is out of range fails to be changed.
+        self.page_index()
+            .map(ChangedPages::content)
+            .unwrap_or_default()
     }
 }

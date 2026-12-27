@@ -1,7 +1,10 @@
 //! Changes to a document that can be undone.
 
+use pdf_annotation_core::AnnotationOverlay;
+
 use crate::{
     document_editor::DocumentEditor,
+    edit_step::{ChangedPages, EditStep},
     error::{WriteError, WriteResult},
 };
 
@@ -16,26 +19,55 @@ pub trait DocumentChange {
     /// # Errors
     /// Fails when the change is not possible. What it did to `editor` until then is discarded.
     fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<()>;
+
+    /// The pages that making or undoing the change affects.
+    fn changed_pages(&self) -> ChangedPages;
 }
 
-/// The changes made to a document, which can be undone and made again.
+/// Which step the next change belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grouping {
+    /// One of its own.
+    Separate,
+    /// One of its own, which later changes join.
+    First,
+    /// The last one.
+    Join,
+}
+
+/// The changes made to a document, its annotations and its form fields, which can be undone and
+/// made again in one order.
 ///
 /// Changes are made to a live [`DocumentEditor`], so one takes as long whatever came before.
 /// Undoing starts from a state kept a few changes earlier.
 ///
-/// Every step ends with a function of the caller that reads what it needs from the new state,
-/// such as the [`DocumentEditor::revised_page`] to draw. When the change or that function
-/// fails, nothing changes.
+/// Annotations and field values are edited in an [`AnnotationOverlay`], which the caller keeps
+/// and draws from. Every call has to be given the same one, and it must only be edited through
+/// [`Self::edit_annotations`]. [`DocumentEditor::apply_annotations`] writes them to a clone of
+/// [`Self::editor`] when saving. Until then the annotations of a removed page stay in the
+/// overlay, and are there again once the removal is undone.
+///
+/// Each change is one step to undo, unless [`Self::begin_group`] was called.
+///
+/// Changes to the document, undoing and making again end with a function of the caller that
+/// reads what it needs from the new state, such as the [`DocumentEditor::revised_page`] to
+/// draw. When the change or that function fails, nothing changes.
 pub struct EditHistory<C> {
     /// The document with the changes that are not undone.
     editor: DocumentEditor,
     /// The document before the first change and after every [`CHECKPOINT_INTERVAL`] ones, up to
     /// the current state.
     checkpoints: Vec<DocumentEditor>,
-    /// The changes, including undone ones at the end.
+    /// The changes to the document, including undone ones at the end.
     changes: Vec<C>,
-    /// The number of changes that are not undone.
+    /// The number of `changes` that are not undone.
     applied: usize,
+    /// What is undone at once, including undone steps at the end.
+    steps: Vec<EditStep>,
+    /// The number of `steps` that are not undone.
+    applied_steps: usize,
+    /// Which step the next change belongs to.
+    grouping: Grouping,
 }
 
 impl<C: DocumentChange> EditHistory<C> {
@@ -47,25 +79,49 @@ impl<C: DocumentChange> EditHistory<C> {
             editor,
             changes: Vec::new(),
             applied: 0,
+            steps: Vec::new(),
+            applied_steps: 0,
+            grouping: Grouping::Separate,
         }
     }
 
-    /// The document with the changes that are not undone. A clone of it can be saved.
+    /// The document with the changes that are not undone, except those to annotations and
+    /// fields. A clone of it can be saved.
     #[must_use]
     pub fn editor(&self) -> &DocumentEditor {
         &self.editor
     }
 
-    /// Whether there is a change to undo.
+    /// Whether there is a step to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.applied > 0
+        self.applied_steps > 0
     }
 
-    /// Whether there is an undone change.
+    /// Whether there is an undone step.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.applied < self.changes.len()
+        self.applied_steps < self.steps.len()
+    }
+
+    /// Whether annotations or fields were changed by steps that are not undone.
+    #[must_use]
+    pub fn has_annotation_changes(&self) -> bool {
+        let mut applied = self.steps.iter().take(self.applied_steps);
+        applied.any(|step| !step.annotations.is_empty())
+    }
+
+    /// Makes the changes from now on one step, until [`Self::end_group`], [`Self::undo`] or
+    /// [`Self::redo`]. Has no effect in a group.
+    pub fn begin_group(&mut self) {
+        if self.grouping == Grouping::Separate {
+            self.grouping = Grouping::First;
+        }
+    }
+
+    /// Makes each change from now on a step of its own again.
+    pub fn end_group(&mut self) {
+        self.grouping = Grouping::Separate;
     }
 
     /// Makes `change` in the place of undone ones, and returns what `read` does.
@@ -75,81 +131,150 @@ impl<C: DocumentChange> EditHistory<C> {
     pub fn apply<T, E: From<WriteError>>(
         &mut self,
         change: C,
-        read: impl FnOnce(&mut DocumentEditor, &C) -> Result<T, E>,
+        read: impl FnOnce(&mut DocumentEditor, &ChangedPages) -> Result<T, E>,
     ) -> Result<T, E> {
-        let (editor, result) = self.advanced(&change, read)?;
-        self.changes.truncate(self.applied);
-        self.changes.push(change);
-        self.advance_to(editor);
-        Ok(result)
-    }
-
-    /// Makes the change again that was undone last, and returns what `read` does with it;
-    /// `None` when there is none.
-    ///
-    /// # Errors
-    /// Fails without changing anything when the change or `read` does.
-    pub fn redo<T, E: From<WriteError>>(
-        &mut self,
-        read: impl FnOnce(&mut DocumentEditor, &C) -> Result<T, E>,
-    ) -> Result<Option<T>, E> {
-        let Some(change) = self.changes.get(self.applied) else {
-            return Ok(None);
-        };
-        let (editor, result) = self.advanced(change, read)?;
-        self.advance_to(editor);
-        Ok(Some(result))
-    }
-
-    /// Undoes the last change, and returns what `read` does with it; `None` when there is none.
-    ///
-    /// # Errors
-    /// Fails without undoing it when `read` does or an earlier change cannot be made again.
-    pub fn undo<T, E: From<WriteError>>(
-        &mut self,
-        read: impl FnOnce(&mut DocumentEditor, &C) -> Result<T, E>,
-    ) -> Result<Option<T>, E> {
-        let Some(applied) = self.applied.checked_sub(1) else {
-            return Ok(None);
-        };
-        let Some(undone) = self.changes.get(applied) else {
-            return Ok(None);
-        };
-        let kept = applied / CHECKPOINT_INTERVAL;
-        let Some(checkpoint) = self.checkpoints.get(kept) else {
-            return Ok(None);
-        };
-        let mut editor = checkpoint.clone();
-        let repeated = kept.saturating_mul(CHECKPOINT_INTERVAL)..applied;
-        for change in self.changes.get(repeated).unwrap_or_default() {
-            change.apply(&mut editor)?;
-        }
-        let result = read(&mut editor, undone)?;
-
-        self.editor = editor;
-        self.applied = applied;
-        self.checkpoints.truncate(kept.saturating_add(1));
-        Ok(Some(result))
-    }
-
-    /// The document after `change` to the current state, with what `read` returns for it.
-    fn advanced<T, E: From<WriteError>>(
-        &self,
-        change: &C,
-        read: impl FnOnce(&mut DocumentEditor, &C) -> Result<T, E>,
-    ) -> Result<(DocumentEditor, T), E> {
+        let pages = change.changed_pages();
         let mut editor = self.editor.clone();
         change.apply(&mut editor)?;
-        let result = read(&mut editor, change)?;
-        Ok((editor, result))
-    }
+        let result = read(&mut editor, &pages)?;
 
-    /// Makes `editor`, which has one more change, the current state.
-    fn advance_to(&mut self, editor: DocumentEditor) {
+        self.record(EditStep {
+            changes: 1,
+            pages,
+            ..EditStep::default()
+        });
+        self.changes.push(change);
         self.applied = self.applied.saturating_add(1);
         if self.applied.is_multiple_of(CHECKPOINT_INTERVAL) {
             self.checkpoints.push(editor.clone());
         }
         self.editor = editor;
+        Ok(result)
+    }
+
+    /// Edits `annotations` in the place of undone changes, and returns what `edit` does. An
+    /// edit that leaves all annotations and fields as they were is not a step.
+    ///
+    /// # Errors
+    /// Fails without changing an annotation or field when `edit` does.
+    pub fn edit_annotations<T, E: From<WriteError>>(
+        &mut self,
+        annotations: &mut AnnotationOverlay,
+        edit: impl FnOnce(&mut AnnotationOverlay) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let result = edit(annotations);
+        let mut edited = annotations.take_edit();
+        if edited.is_empty() {
+            return result;
+        }
+        if result.is_err() {
+            annotations
+                .exchange(&mut edited)
+                .map_err(WriteError::from)?;
+            return result;
+        }
+        self.record(EditStep {
+            pages: ChangedPages::annotations(annotations.edited_pages(&edited)),
+            annotations: edited,
+            ..EditStep::default()
+        });
+        result
+    }
+
+    /// Makes the step again that was undone last, and returns what `read` does with the pages
+    /// it affects; `None` when there is none.
+    ///
+    /// # Errors
+    /// Fails without changing anything when a change or `read` does.
+    pub fn redo<T, E: From<WriteError>>(
+        &mut self,
+        annotations: &mut AnnotationOverlay,
+        read: impl FnOnce(&mut DocumentEditor, &ChangedPages) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let Some(step) = self.steps.get_mut(self.applied_steps) else {
+            return Ok(None);
+        };
+        let mut editor = self.editor.clone();
+        let mut applied = self.applied;
+        let mut checkpoints = Vec::new();
+        for change in self.changes.iter().skip(applied).take(step.changes) {
+            change.apply(&mut editor)?;
+            applied = applied.saturating_add(1);
+            if applied.is_multiple_of(CHECKPOINT_INTERVAL) {
+                checkpoints.push(editor.clone());
+            }
+        }
+        let result = read(&mut editor, &step.pages)?;
+        annotations
+            .exchange(&mut step.annotations)
+            .map_err(WriteError::from)?;
+
+        self.editor = editor;
+        self.applied = applied;
+        self.checkpoints.append(&mut checkpoints);
+        self.applied_steps = self.applied_steps.saturating_add(1);
+        self.end_group();
+        Ok(Some(result))
+    }
+
+    /// Undoes the last step, and returns what `read` does with the pages it affects; `None`
+    /// when there is none.
+    ///
+    /// # Errors
+    /// Fails without undoing it when `read` does or an earlier change cannot be made again.
+    pub fn undo<T, E: From<WriteError>>(
+        &mut self,
+        annotations: &mut AnnotationOverlay,
+        read: impl FnOnce(&mut DocumentEditor, &ChangedPages) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let Some(applied_steps) = self.applied_steps.checked_sub(1) else {
+            return Ok(None);
+        };
+        let Some(step) = self.steps.get_mut(applied_steps) else {
+            return Ok(None);
+        };
+        let applied = self.applied.saturating_sub(step.changes);
+        let kept = applied / CHECKPOINT_INTERVAL;
+        let mut editor = if step.changes == 0 {
+            self.editor.clone()
+        } else {
+            let Some(checkpoint) = self.checkpoints.get(kept) else {
+                return Ok(None);
+            };
+            let mut editor = checkpoint.clone();
+            let repeated = kept.saturating_mul(CHECKPOINT_INTERVAL)..applied;
+            for change in self.changes.get(repeated).unwrap_or_default() {
+                change.apply(&mut editor)?;
+            }
+            editor
+        };
+        let result = read(&mut editor, &step.pages)?;
+        annotations
+            .exchange(&mut step.annotations)
+            .map_err(WriteError::from)?;
+
+        self.editor = editor;
+        self.applied = applied;
+        self.checkpoints.truncate(kept.saturating_add(1));
+        self.applied_steps = applied_steps;
+        self.end_group();
+        Ok(Some(result))
+    }
+
+    /// Adds `step`, which was just made, in the place of undone ones.
+    fn record(&mut self, step: EditStep) {
+        self.changes.truncate(self.applied);
+        self.steps.truncate(self.applied_steps);
+        if self.grouping == Grouping::Join
+            && let Some(last) = self.steps.last_mut()
+        {
+            last.append(step);
+            return;
+        }
+        self.steps.push(step);
+        self.applied_steps = self.steps.len();
+        if self.grouping == Grouping::First {
+            self.grouping = Grouping::Join;
+        }
     }
 }

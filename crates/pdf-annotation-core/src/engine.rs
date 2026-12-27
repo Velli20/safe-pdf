@@ -1,5 +1,6 @@
 use std::marker::PhantomData;
 
+use crate::annotation_edit::AnnotationEdit;
 use crate::commands::{AnnotationCommand, Operation};
 use crate::error::{CoreError, ValidationError};
 use crate::events::{Change, Event};
@@ -130,6 +131,8 @@ pub struct AnnotationEngine<S: AnnotationStore> {
     store: S,
     data: DocumentData,
     last_saved_revision: Option<Revision>,
+    /// What accepted commands changed since it was last taken.
+    edit: AnnotationEdit,
 }
 
 impl<S: AnnotationStore> AnnotationEngine<S> {
@@ -158,6 +161,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
                 annotations: Vec::new(),
             },
             last_saved_revision: None,
+            edit: AnnotationEdit::default(),
         })
     }
 
@@ -200,6 +204,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         data.validate()?;
         self.last_saved_revision = Some(data.revision);
         self.data = data;
+        self.edit = AnnotationEdit::default();
         Ok(())
     }
 
@@ -231,6 +236,8 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
             });
         }
         let revision = Revision(next_counter(self.data.revision.0)?);
+        let mut edit = AnnotationEdit::default();
+        edit.keep_targets(&command.operation, &self.data);
         let change = match command.operation {
             Operation::Create { annotation } => self.create_annotation(annotation)?,
             Operation::SetFreeTextText { id, text } => self.set_free_text_text(id, text)?,
@@ -249,7 +256,36 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         };
         // Equivalent edits also commit: hosts use this revision, not changed-value counts.
         self.data.revision = revision;
+        self.edit.append(edit);
         Ok(Event { revision, change })
+    }
+
+    /// Takes what accepted commands changed since this was last called, so that it can be
+    /// undone with [`Self::exchange`]. Annotations and fields that are as they were then are
+    /// left out.
+    pub fn take_edit(&mut self) -> AnnotationEdit {
+        let mut edit = std::mem::take(&mut self.edit);
+        edit.drop_unchanged(&self.data);
+        edit
+    }
+
+    /// Forgets what was changed until now, which can then not be undone.
+    pub(crate) fn forget_edit(&mut self) {
+        self.edit = AnnotationEdit::default();
+    }
+
+    /// Undoes `edit`, or makes it again if it was undone, and returns the new revision.
+    ///
+    /// Later edits have to be undone before. The revision advances either way, and identities
+    /// of undone creations are not given to other annotations or fields.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::CounterExhausted`] without changing anything when there are no
+    /// revisions left.
+    pub fn exchange(&mut self, edit: &mut AnnotationEdit) -> Result<Revision, CoreError<S::Error>> {
+        self.data.revision = Revision(next_counter(self.data.revision.0)?);
+        edit.exchange(&mut self.data);
+        Ok(self.data.revision)
     }
 
     /// Runs `create`, restoring the document if it fails, so a group of creations is

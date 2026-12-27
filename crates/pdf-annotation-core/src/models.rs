@@ -18,7 +18,7 @@ pub const SCHEMA_VERSION: u32 = 10;
 pub struct DocumentId(pub String);
 
 /// Engine-allocated identity, unique within a document and never reused there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct AnnotationId(pub u32);

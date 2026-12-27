@@ -54,6 +54,8 @@ mod source_style;
 /// Triggers that run annotation actions.
 pub mod actions;
 mod annotation_display;
+/// Edits of annotations and fields that can be undone and made again.
+pub mod annotation_edit;
 mod annotation_source;
 /// Source appearances hosts paint on the page canvas.
 pub mod appearance_paint;
@@ -90,6 +92,7 @@ pub mod variable_text;
 mod widget_control;
 
 pub use actions::ActionTrigger;
+pub use annotation_edit::AnnotationEdit;
 pub use appearance_paint::{PaintedAppearance, PresentationState};
 pub use entry::{AnnotationEntry, ControlContent, WidgetControl};
 pub use layer_error::{AnnotationLayerError, AnnotationLayerResult};

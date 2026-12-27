@@ -4,12 +4,13 @@
 use std::{error::Error, hint::black_box, sync::Arc};
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
+use pdf_annotation_core::AnnotationOverlay;
 use pdf_document::{document::PdfDocument, reader::PdfReader};
 use pdf_graphics::{Size, pdf_path::PdfPath, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
 use pdf_writer::{
-    ColorSpec, DocumentBuilder, DocumentChange, DocumentEditor, DocumentMetadata, EditHistory,
-    EntropySource, PageSetup, PathPaint, SaveOptions, WriteError, WriteResult,
+    ChangedPages, ColorSpec, DocumentBuilder, DocumentChange, DocumentEditor, DocumentMetadata,
+    EditHistory, EntropySource, PageSetup, PathPaint, SaveOptions, WriteError, WriteResult,
 };
 
 /// The page counts of the documents.
@@ -44,11 +45,17 @@ impl DocumentChange for Move {
             page.transform(PageObjectId(0), &Transform::from_translate(1.0, 1.0))
         })
     }
+
+    fn changed_pages(&self) -> ChangedPages {
+        ChangedPages::content(self.page)
+    }
 }
 
-/// Reads the changed page, as a host does to draw it.
-fn read_page(editor: &mut DocumentEditor, change: &Move) -> Result<(), WriteError> {
-    black_box(editor.revised_page(change.page)?);
+/// Reads the changed pages, as a host does to draw it.
+fn read_pages(editor: &mut DocumentEditor, changed: &ChangedPages) -> Result<(), WriteError> {
+    for page in changed.changed_content() {
+        black_box(editor.revised_page(page)?);
+    }
     Ok(())
 }
 
@@ -94,7 +101,7 @@ fn history(document: &Arc<PdfDocument>, count: usize) -> EditHistory<Move> {
     let mut history = EditHistory::new(DocumentEditor::new(Arc::clone(document)));
     for _ in 0..count {
         history
-            .apply(Move { page: 0 }, read_page)
+            .apply(Move { page: 0 }, read_pages)
             .expect("change should be made");
     }
     history
@@ -111,6 +118,8 @@ fn page_edit(criterion: &mut Criterion) {
     for page_count in PAGE_COUNTS {
         let file = file(page_count);
         let document = open(&file);
+        let mut annotations =
+            AnnotationOverlay::new([], None, None).expect("annotations should be read");
         let mut group = criterion.benchmark_group(format!("page_edit/{page_count}-pages"));
         group.sample_size(10);
         for earlier in EARLIER_CHANGES {
@@ -118,14 +127,14 @@ fn page_edit(criterion: &mut Criterion) {
             group.bench_function(name("apply"), |bencher| {
                 bencher.iter_batched_ref(
                     || history(&document, earlier),
-                    |history| history.apply(last_page(&document), read_page),
+                    |history| history.apply(last_page(&document), read_pages),
                     BatchSize::PerIteration,
                 );
             });
             group.bench_function(name("undo"), |bencher| {
                 bencher.iter_batched_ref(
                     || history(&document, earlier.saturating_add(UNDONE_CHANGE)),
-                    |history| history.undo(read_page),
+                    |history| history.undo(&mut annotations, read_pages),
                     BatchSize::PerIteration,
                 );
             });

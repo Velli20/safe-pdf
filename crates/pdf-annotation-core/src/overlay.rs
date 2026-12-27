@@ -1,6 +1,7 @@
 //! Document-owned Core editing and disposable per-viewport annotation entries.
 use crate::{
     actions::ActionTrigger,
+    annotation_edit::AnnotationEdit,
     appearance_paint::{PaintedAppearance, PresentationState},
     commands::{AnnotationCommand, Operation},
     engine::{DocumentView, Snapshot, Unsaved},
@@ -90,7 +91,8 @@ impl AnnotationOverlay {
         optional_content: Option<&OptionalContentProperties>,
         form_appearance: Option<&[u8]>,
     ) -> AnnotationLayerResult<Self> {
-        let document = import::import(pages, form_appearance)?;
+        let mut document = import::import(pages, form_appearance)?;
+        document.engine.forget_edit();
         let imported = document.engine.view().data().revision;
         Ok(Self {
             document,
@@ -128,6 +130,7 @@ impl AnnotationOverlay {
     /// Returns the position of the imported annotation `id` among its page's source
     /// annotations; `None` for one created or deleted since.
     pub fn source_position(&self, id: AnnotationId) -> Option<usize> {
+        self.annotation(id)?;
         self.document.order.get(&id.0).copied()
     }
 
@@ -301,6 +304,44 @@ impl AnnotationOverlay {
             pages: pages.into_iter().collect(),
             host_actions,
         })
+    }
+
+    /// Takes what was edited since this was last called, so that it can be undone with
+    /// [`Self::exchange`]. Optional content visibility is not part of it.
+    pub fn take_edit(&mut self) -> AnnotationEdit {
+        self.document.engine.take_edit()
+    }
+
+    /// Returns the pages whose annotation presentation changes when `edit` is undone or made
+    /// again.
+    pub fn edited_pages(&self, edit: &AnnotationEdit) -> BTreeSet<u32> {
+        let view = self.document.engine.view();
+        let live = view.data().annotations.iter();
+        live.filter(|annotation| edit.affects(annotation))
+            .chain(edit.replaced_annotations())
+            .map(|annotation| annotation.page.0)
+            .collect()
+    }
+
+    /// Undoes `edit`, or makes it again if it was undone. Later edits have to be undone before.
+    /// The revision only advances when `edit` has something to change.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there are no revisions left.
+    pub fn exchange(&mut self, edit: &mut AnnotationEdit) -> AnnotationLayerResult<()> {
+        if edit.is_empty() {
+            return Ok(());
+        }
+        let pages = self.edited_pages(edit);
+        let revision = self.document.engine.exchange(edit)?;
+        let view = self.document.engine.view();
+        let live = view.data().annotations.iter();
+        self.modified.extend(
+            live.filter(|annotation| edit.affects(annotation))
+                .map(|annotation| (annotation.id.0, revision)),
+        );
+        self.invalidate(&pages, revision);
+        Ok(())
     }
 
     /// Records `hide` for every annotation a hide step names, replacing the state an
@@ -540,7 +581,6 @@ impl AnnotationOverlay {
             }
             Change::Deleted(id) => {
                 pages.extend(deleted_page);
-                self.document.order.remove(&id.0);
                 self.modified.remove(&id.0);
             }
             Change::FieldUpdated { widgets: ids, .. }
