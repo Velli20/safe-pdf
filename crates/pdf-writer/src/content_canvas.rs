@@ -10,7 +10,7 @@ use pdf_graphics::{
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 
 use crate::{
-    color::ColorSpec,
+    color::{ColorSpec, ColorUse},
     content_builder::ContentBuilder,
     document_assets::DocumentAssets,
     error::WriteResult,
@@ -133,11 +133,8 @@ impl<'a> ContentCanvas<'a> {
             self.set_fill_color(&fill.color);
         }
         if let Some(stroke) = &paint.stroke {
-            let color = stroke.color.select(self.resources);
             self.content
-                .push(PdfOperatorVariant::SetStrokeColorSpace { name: color.space });
-            self.content
-                .push(PdfOperatorVariant::SetStrokingColor(color.operands));
+                .select_color(&stroke.color, ColorUse::Stroke, self.resources);
             self.set_line_style(&stroke.line);
         }
         self.content.append_path(path);
@@ -326,11 +323,8 @@ impl<'a> ContentCanvas<'a> {
 
     /// Selects the color of fills and text.
     fn set_fill_color(&mut self, color: &ColorSpec) {
-        let color = color.select(self.resources);
         self.content
-            .push(PdfOperatorVariant::SetNonStrokingColorSpace { name: color.space });
-        self.content
-            .push(PdfOperatorVariant::SetNonStrokingColor(color.operands));
+            .select_color(color, ColorUse::Fill, self.resources);
     }
 
     /// Sets the line parameters that differ from the initial ones, which are in effect

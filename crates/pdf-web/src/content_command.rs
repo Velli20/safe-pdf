@@ -1,11 +1,11 @@
 //! Changes that the browser host requests to the content of a page.
 
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::{PaintMode, rect::Rect, transform::Transform};
 use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind, TextLine, TextSpan};
 use pdf_writer::{ColorSpec, ObjectStyle, PageContentEditor, WriteError, WriteResult};
 use serde::{Deserialize, Serialize};
 
-use crate::error::{WebError, WebResult};
+use crate::error::WebResult;
 
 /// Something on a page that can be selected: a line of text, or another object.
 ///
@@ -108,63 +108,12 @@ impl WebContentCommand {
         Ok(serde_json::from_str(json)?)
     }
 
-    /// The change to a page that `page_to_device` places in device coordinates.
-    pub(crate) fn into_edit(self, page_to_device: &Transform) -> WebResult<ContentEdit> {
-        Ok(match self {
-            Self::ReplaceLine { line, text } => ContentEdit::ReplaceLine { line, text },
-            Self::Delete { objects } => ContentEdit::Delete { objects },
-            Self::Restyle {
-                objects,
-                color,
-                font_size,
-            } => ContentEdit::Restyle {
-                objects,
-                color: color.map(ColorSpec::Rgb),
-                font_size,
-            },
-            Self::Place { objects, from, to } => {
-                let rect = |[left, top, right, bottom]: [f32; 4]| Rect {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                };
-                let placement = rect(from)
-                    .transform_onto(&rect(to))
-                    .ok_or(WebError::InvalidInput("object placement"))?;
-                let mut matrix = *page_to_device;
-                matrix
-                    .concat(&placement)
-                    .concat(&page_to_device.try_inverse()?);
-                ContentEdit::Transform { objects, matrix }
-            }
-        })
-    }
-}
-
-/// A change to the content of a page, independent of how the page is displayed.
-#[derive(Debug, Clone)]
-pub(crate) enum ContentEdit {
-    /// Changes the text of a line.
-    ReplaceLine { line: usize, text: String },
-    /// Maps objects through a matrix in page space.
-    Transform {
-        objects: Vec<usize>,
-        matrix: Transform,
-    },
-    /// Removes objects.
-    Delete { objects: Vec<usize> },
-    /// Changes the look of text and paths.
-    Restyle {
-        objects: Vec<usize>,
-        color: Option<ColorSpec>,
-        font_size: Option<f32>,
-    },
-}
-
-impl ContentEdit {
-    /// Makes the change to `page`.
-    pub(crate) fn apply(&self, page: &mut PageContentEditor<'_>) -> WriteResult<()> {
+    /// Makes the change to `page`, which `page_to_device` places in device coordinates.
+    pub(crate) fn apply(
+        &self,
+        page: &mut PageContentEditor<'_>,
+        page_to_device: &Transform,
+    ) -> WriteResult<()> {
         match self {
             Self::ReplaceLine { line, text } => {
                 let lines = &page.content().lines;
@@ -175,9 +124,13 @@ impl ContentEdit {
                 };
                 page.replace_text(&span, text, None)
             }
-            Self::Transform { objects, matrix } => objects
-                .iter()
-                .try_for_each(|id| page.transform(PageObjectId(*id), matrix)),
+            Self::Place { objects, from, to } => {
+                let matrix =
+                    placement(*from, *to, page_to_device).ok_or(WriteError::UnusableTransform)?;
+                objects
+                    .iter()
+                    .try_for_each(|id| page.transform(PageObjectId(*id), &matrix))
+            }
             Self::Delete { objects } => objects
                 .iter()
                 .try_for_each(|id| page.delete(PageObjectId(*id))),
@@ -189,9 +142,15 @@ impl ContentEdit {
                 let id = PageObjectId(*id);
                 let object = page.content().object(id);
                 let is_outline = object.is_some_and(is_only_stroked);
+                let color = color.map(ColorSpec::Rgb);
+                let (fill, stroke) = if is_outline {
+                    (None, color)
+                } else {
+                    (color, None)
+                };
                 let style = ObjectStyle {
-                    fill: color.clone().filter(|_| !is_outline),
-                    stroke: color.clone().filter(|_| is_outline),
+                    fill,
+                    stroke,
                     font_size: *font_size,
                 };
                 page.restyle(id, style)
@@ -200,10 +159,27 @@ impl ContentEdit {
     }
 }
 
-/// Whether `object` is a path without a painted interior.
+/// The matrix in page space that maps the rectangle with the edges `from` in device coordinates
+/// onto the one with the edges `to`, or `None` when there is none.
+fn placement(from: [f32; 4], to: [f32; 4], page_to_device: &Transform) -> Option<Transform> {
+    let rect = |[left, top, right, bottom]: [f32; 4]| Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let mut matrix = *page_to_device;
+    matrix
+        .concat(&rect(from).transform_onto(&rect(to))?)
+        .concat(&page_to_device.try_inverse().ok()?);
+    Some(matrix)
+}
+
+/// Whether `object` is a path or text without a painted interior.
 fn is_only_stroked(object: &PageObject) -> bool {
     match &object.kind {
         PageObjectKind::Path(path) => !path.is_filled,
+        PageObjectKind::Text(text) => text.rendering_mode.paint_mode() == Some(PaintMode::Stroke),
         _ => false,
     }
 }

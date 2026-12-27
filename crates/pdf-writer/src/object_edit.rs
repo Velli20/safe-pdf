@@ -5,7 +5,13 @@ use std::ops::Range;
 use pdf_graphics::{point::Point, transform::Transform};
 use pdf_page_content::TextObject;
 
-use crate::{color::ColorSpec, font::EmbeddedFont, image::ImageXObject, object_ref::ObjectRef};
+use crate::{
+    color::ColorSpec,
+    error::{WriteError, WriteResult},
+    font::EmbeddedFont,
+    image::ImageXObject,
+    object_ref::ObjectRef,
+};
 
 /// The look of an object. What is `None` stays as it is.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -41,6 +47,25 @@ pub(crate) struct ObjectEdit {
     pub(crate) text: Vec<TextEdit>,
     /// The image drawn instead.
     pub(crate) image: Option<ImageReplacement>,
+}
+
+impl ObjectEdit {
+    /// The matrix that moves the object when it is applied to a user space that `to_page` maps
+    /// to page space, or `None` when the object is not moved.
+    ///
+    /// # Errors
+    /// Fails when `to_page` has no inverse.
+    pub(crate) fn transform_within(&self, to_page: &Transform) -> WriteResult<Option<Transform>> {
+        let Some(transform) = &self.transform else {
+            return Ok(None);
+        };
+        let from_page = to_page
+            .try_inverse()
+            .map_err(|_| WriteError::UnusableTransform)?;
+        let mut matrix = *to_page;
+        matrix.concat(transform).concat(&from_page);
+        Ok(Some(matrix))
+    }
 }
 
 /// An image that replaces another one.

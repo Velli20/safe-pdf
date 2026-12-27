@@ -64,6 +64,18 @@ impl TextStyle {
             WritingMode::Vertical => Point::new(0.0, adjustment),
         }
     }
+
+    /// The `TJ` adjustment that moves the pen by `distance` along the writing direction, or
+    /// `None` when none does because the text has no size.
+    #[must_use]
+    pub fn adjustment_for(&self, distance: Point, mode: WritingMode) -> Option<f32> {
+        let (distance, unit) = match mode {
+            WritingMode::Horizontal => (distance.x, self.font_size * self.horizontal_scale),
+            WritingMode::Vertical => (distance.y, self.font_size),
+        };
+        let adjustment = -distance * PDF_GLYPH_SPACE_UNITS_PER_EM / unit;
+        adjustment.is_finite().then_some(adjustment)
+    }
 }
 
 #[cfg(test)]

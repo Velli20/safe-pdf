@@ -6,16 +6,10 @@ use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_page_content::ColorSource;
 
-use crate::{color::ColorSpec, content_builder::ContentBuilder, resource_builder::ResourceBuilder};
-
-/// What a color is used for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ColorUse {
-    /// Filling interiors.
-    Fill,
-    /// Stroking outlines.
-    Stroke,
-}
+use crate::{
+    color::ColorUse, content_builder::ContentBuilder, object_edit::ObjectStyle,
+    resource_builder::ResourceBuilder,
+};
 
 /// Collects the operators that replace some of `source`.
 pub(crate) struct ContentPatch<'a> {
@@ -44,49 +38,39 @@ impl<'a> ContentPatch<'a> {
         self.content.push(operator);
     }
 
+    /// Appends the operator `index` of the existing content.
+    pub(crate) fn repeat_one(&mut self, index: usize) {
+        self.repeat(index..index.saturating_add(1));
+    }
+
     /// Appends existing operators.
     pub(crate) fn repeat(&mut self, operators: Range<usize>) {
         let repeated = self.source.operators.get(operators).unwrap_or_default();
         self.content.extend_from_slice(repeated);
     }
 
-    /// Selects `color`.
-    pub(crate) fn select_color(
-        &mut self,
-        color: &ColorSpec,
-        usage: ColorUse,
-        resources: &mut ResourceBuilder,
-    ) {
-        let selected = color.select(resources);
-        let (space, color) = match usage {
-            ColorUse::Fill => (
-                PdfOperatorVariant::SetNonStrokingColorSpace {
-                    name: selected.space,
-                },
-                PdfOperatorVariant::SetNonStrokingColor(selected.operands),
-            ),
-            ColorUse::Stroke => (
-                PdfOperatorVariant::SetStrokeColorSpace {
-                    name: selected.space,
-                },
-                PdfOperatorVariant::SetStrokingColor(selected.operands),
-            ),
-        };
-        self.push(space);
-        self.push(color);
+    /// Selects the colors that `style` has.
+    pub(crate) fn select_colors(&mut self, style: &ObjectStyle, resources: &mut ResourceBuilder) {
+        if let Some(fill) = &style.fill {
+            self.content.select_color(fill, ColorUse::Fill, resources);
+        }
+        if let Some(stroke) = &style.stroke {
+            self.content
+                .select_color(stroke, ColorUse::Stroke, resources);
+        }
     }
 
     /// Selects the color again that `source` set.
     pub(crate) fn restore_color(&mut self, source: ColorSource, usage: ColorUse) {
         match (source.space, usage) {
-            (Some(space), _) => self.repeat(space..space.saturating_add(1)),
+            (Some(space), _) => self.repeat_one(space),
             (None, ColorUse::Fill) => self.push(PdfOperatorVariant::SetGrayFill { gray: 0.0 }),
             (None, ColorUse::Stroke) => {
                 self.push(PdfOperatorVariant::SetGrayStroke { gray: 0.0 });
             }
         }
         if let Some(color) = source.color {
-            self.repeat(color..color.saturating_add(1));
+            self.repeat_one(color);
         }
     }
 }

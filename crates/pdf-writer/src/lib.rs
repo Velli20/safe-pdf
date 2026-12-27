@@ -6,9 +6,8 @@
 //! over as many pages as it needs, with links, page headers and footers.
 //! Existing documents can be drawn over, have what their pages draw changed, be given other
 //! pages and metadata, have their annotations and form fields edited, and be saved as an update
-//! or a new file. A flow can be
-//! laid out on pages inserted between theirs. Files can be encrypted, and signed by a [`Signer`]
-//! of the host.
+//! or a new file. A flow can be laid out on pages inserted between theirs. Files can be
+//! encrypted, and signed by a [`Signer`] of the host.
 //!
 //! Content can be tagged with its logical structure, in new and existing documents. New ones
 //! can be saved as PDF/A and PDF/UA, which fails with a list of [`ConformanceIssue`]s when they
@@ -37,7 +36,6 @@
 //!   and named places are added to each page once it is drawn. `FlowTarget` hides whether the
 //!   pages go into a new or an existing document.
 //!   [`LineBreaker`] can also be used on its own.
-//!
 //! - [`PageContentEditor`] collects changes to the objects of a
 //!   [`PageContent`](pdf_page_content::PageContent), which are then applied together. The
 //!   operators of other objects are kept, but all are written anew: comments and operators that

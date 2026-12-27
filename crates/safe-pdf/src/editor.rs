@@ -29,23 +29,18 @@ pub enum SaveMode {
 /// Pages are given by their zero-based index.
 pub struct Editor {
     editor: DocumentEditor,
-    is_encrypted: bool,
-    page_count: usize,
 }
 
 impl Editor {
     /// Starts to change `document`, whose text is read with `font_system`.
     pub(crate) fn new(document: PdfDocument, font_system: Arc<FontSystem>) -> Self {
         Self {
-            is_encrypted: document.origin().decryptor().is_some(),
-            page_count: document.page_count(),
             editor: DocumentEditor::new(document).with_font_system(font_system),
         }
     }
 
     /// The objects and lines of text on the page at `index`, as edited so far.
     pub fn page_content(&mut self, index: usize) -> Result<PageContent, Error> {
-        self.check_page(index)?;
         Ok(self.editor.page_content(index)?)
     }
 
@@ -56,7 +51,6 @@ impl Editor {
         index: usize,
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> Result<T, Error> {
-        self.check_page(index)?;
         Ok(self.editor.edit_page_content(index, edit)?)
     }
 
@@ -69,7 +63,6 @@ impl Editor {
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> Result<usize, Error> {
-        self.check_page(index)?;
         let replaced = self
             .editor
             .replace_text(index, text, replacement, fallback)?;
@@ -100,7 +93,7 @@ impl Editor {
     /// The mode that keeps an encrypted document encrypted, and otherwise the one that really
     /// removes content.
     pub fn default_save_mode(&self) -> SaveMode {
-        if self.is_encrypted {
+        if self.editor.is_encrypted() {
             SaveMode::Incremental
         } else {
             SaveMode::Rewritten
@@ -116,15 +109,6 @@ impl Editor {
                     .save_rewritten(&SaveOptions::default(), entropy, output)?;
             }
             SaveMode::Incremental => self.editor.save_incremental(entropy, output)?,
-        }
-        Ok(())
-    }
-
-    /// Fails when there is no page at `index`.
-    fn check_page(&self, index: usize) -> Result<(), Error> {
-        let count = self.page_count;
-        if index >= count {
-            return Err(Error::PageOutOfRange { index, count });
         }
         Ok(())
     }

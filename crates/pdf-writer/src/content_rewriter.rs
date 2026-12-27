@@ -12,7 +12,7 @@ use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind};
 
 use crate::{
     content_builder::ContentBuilder,
-    content_patch::{ColorUse, ContentPatch},
+    content_patch::ContentPatch,
     error::{WriteError, WriteResult},
     image::ImageXObject,
     object_edit::{ImageFit, ImageReplacement, ObjectEdit},
@@ -79,16 +79,16 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
 
     /// Transforms everything in the scope of `object`, if it has one.
     fn transform_scope(&mut self, object: &PageObject, edit: &ObjectEdit) -> WriteResult<()> {
-        let (Some(scope), Some(transform)) = (object.scope, &edit.transform) else {
+        let Some(scope) = object.scope else {
+            return Ok(());
+        };
+        let Some(matrix) = edit.transform_within(&scope.transform)? else {
             return Ok(());
         };
         let mut patch = ContentPatch::new(&self.content.stream);
-        let operators = scope.save..scope.save.saturating_add(1);
-        patch.repeat(operators.clone());
-        patch.push(PdfOperatorVariant::ConcatMatrix {
-            matrix: in_user_space(transform, &scope.transform)?,
-        });
-        self.replace(operators, patch);
+        patch.repeat_one(scope.save);
+        patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
+        self.replace(scope.save..scope.save.saturating_add(1), patch);
         Ok(())
     }
 
@@ -125,17 +125,12 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
     ) -> WriteResult<()> {
         if !edit.is_deleted {
             patch.push(PdfOperatorVariant::SaveGraphicsState);
-            if let (None, Some(transform)) = (object.scope, &edit.transform) {
-                patch.push(PdfOperatorVariant::ConcatMatrix {
-                    matrix: in_user_space(transform, &object.transform)?,
-                });
+            if object.scope.is_none()
+                && let Some(matrix) = edit.transform_within(&object.transform)?
+            {
+                patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
             }
-            if let Some(fill) = &edit.style.fill {
-                patch.select_color(fill, ColorUse::Fill, self.context.resources);
-            }
-            if let Some(stroke) = &edit.style.stroke {
-                patch.select_color(stroke, ColorUse::Stroke, self.context.resources);
-            }
+            patch.select_colors(&edit.style, self.context.resources);
             match edit.image {
                 Some(replacement) => self.draw_image(patch, object, replacement),
                 None => patch.repeat(object.operators.clone()),
@@ -212,17 +207,6 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
     }
 }
 
-/// The matrix that has the effect of `transform`, which works in page space, when it is applied
-/// to a user space that `to_page` maps to page space.
-fn in_user_space(transform: &Transform, to_page: &Transform) -> WriteResult<Transform> {
-    let from_page = to_page
-        .try_inverse()
-        .map_err(|_| WriteError::UnusableTransform)?;
-    let mut matrix = *to_page;
-    matrix.concat(transform).concat(&from_page);
-    Ok(matrix)
-}
-
 /// Writes the effects a removed path has on what follows: its clip, and any operators between
 /// those that construct it.
 fn leave_state(patch: &mut ContentPatch<'_>, object: &PageObject, clips: bool) {
@@ -236,25 +220,11 @@ fn leave_state(patch: &mut ContentPatch<'_>, object: &PageObject, clips: bool) {
     for index in construction {
         let is_state = patch
             .existing(index)
-            .is_some_and(|operator| !constructs_path(operator));
+            .is_some_and(|operator| !operator.constructs_path());
         if is_state {
-            patch.repeat(index..index.saturating_add(1));
+            patch.repeat_one(index);
         }
     }
-}
-
-/// Whether `operator` adds to the current path.
-fn constructs_path(operator: &PdfOperatorVariant) -> bool {
-    matches!(
-        operator,
-        PdfOperatorVariant::MoveTo { .. }
-            | PdfOperatorVariant::LineTo { .. }
-            | PdfOperatorVariant::CurveTo { .. }
-            | PdfOperatorVariant::CurveToV { .. }
-            | PdfOperatorVariant::CurveToY { .. }
-            | PdfOperatorVariant::Rectangle { .. }
-            | PdfOperatorVariant::ClosePath
-    )
 }
 
 /// The matrix that shrinks the unit square, which `to_page` maps to the place of an image, so

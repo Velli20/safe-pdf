@@ -8,7 +8,7 @@ use pdf_content_stream_operators::{
     variants::PdfOperatorVariant as Operator,
 };
 use pdf_font::{PdfFontSpec, pdf_font_handle::PdfFontHandle};
-use pdf_graphics::{pdf_path::PdfPath, rect::Rect, transform::Transform};
+use pdf_graphics::{PaintMode, pdf_path::PdfPath, rect::Rect, transform::Transform};
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_resources::{
     external_graphics_state::ExternalGraphicsState, font_selection::FontSelection,
@@ -69,33 +69,6 @@ struct PathInProgress {
     start: Option<usize>,
     /// Whether it will restrict the clip.
     clips: bool,
-}
-
-/// What a path-painting operator does.
-#[derive(Clone, Copy, Default)]
-struct PathPainting {
-    /// Fills the interior.
-    fills: bool,
-    /// Strokes the outline.
-    strokes: bool,
-}
-
-impl PathPainting {
-    /// Only fills.
-    const FILL: Self = Self {
-        fills: true,
-        strokes: false,
-    };
-    /// Only strokes.
-    const STROKE: Self = Self {
-        fills: false,
-        strokes: true,
-    };
-    /// Fills and strokes.
-    const BOTH: Self = Self {
-        fills: true,
-        strokes: true,
-    };
 }
 
 impl<'a> ContentInterpreter<'a> {
@@ -164,25 +137,25 @@ impl<'a> ContentInterpreter<'a> {
 
     /// Handles operators that end a path. Returns whether `operator` is one.
     fn paint_path(&mut self, index: usize, operator: &Operator) -> bool {
-        let painting = match operator {
-            Operator::EndPath => PathPainting::default(),
-            Operator::StrokePath | Operator::CloseStrokePath => PathPainting::STROKE,
-            Operator::FillPathNonZero | Operator::FillPathEvenOdd => PathPainting::FILL,
+        let paint_mode = match operator {
+            Operator::EndPath => None,
+            Operator::StrokePath | Operator::CloseStrokePath => Some(PaintMode::Stroke),
+            Operator::FillPathNonZero | Operator::FillPathEvenOdd => Some(PaintMode::Fill),
             Operator::FillAndStrokePathNonZero
             | Operator::FillAndStrokePathEvenOdd
             | Operator::CloseFillAndStrokePathNonZero
-            | Operator::CloseFillAndStrokePathEvenOdd => PathPainting::BOTH,
+            | Operator::CloseFillAndStrokePathEvenOdd => Some(PaintMode::FillAndStroke),
             _ => return false,
         };
         let PathInProgress { path, start, clips } = mem::take(&mut self.path);
         let bounds = path.bounds(&self.state.transform).ok().flatten();
-        if let (Some(start), true) = (start, painting.fills || painting.strokes) {
+        if let (Some(start), Some(mode)) = (start, paint_mode) {
             let kind = PageObjectKind::Path(PathObject {
-                is_filled: painting.fills,
-                is_stroked: painting.strokes,
+                is_filled: mode.fills(),
+                is_stroked: mode.strokes(),
                 clips,
             });
-            let painted = bounds.map(|bounds| bounds.inset(-self.line_reach(painting)));
+            let painted = bounds.map(|bounds| bounds.inset(-self.line_reach(mode)));
             self.add_object(kind, start..index.saturating_add(1), painted);
         }
         if clips {
@@ -193,9 +166,9 @@ impl<'a> ContentInterpreter<'a> {
 
     /// How far what is painted reaches beyond the points of a path, at least the hairline that
     /// even a path without an interior is drawn as.
-    fn line_reach(&self, painting: PathPainting) -> f32 {
+    fn line_reach(&self, mode: PaintMode) -> f32 {
         const HAIRLINE_REACH: f32 = 0.25;
-        if !painting.strokes {
+        if !mode.strokes() {
             return HAIRLINE_REACH;
         }
         let reach = self.state.line_width * self.state.transform.max_scale() / 2.0;
@@ -396,8 +369,10 @@ impl<'a> ContentInterpreter<'a> {
     /// Positions the glyphs of `items` and moves past them. Text that cannot be laid out has no
     /// glyphs and leaves the position where it is, as when it is drawn.
     fn lay_out(&mut self, font: &PdfFontHandle, items: &[PdfTextItem]) -> Vec<TextGlyph> {
-        let mut text_to_page = self.state.position.matrix;
-        text_to_page.concat(&self.state.transform);
+        let text_to_page = self
+            .state
+            .transform
+            .post_concatenated(&self.state.position.matrix);
         let mut glyphs = Vec::new();
         let mut codes = CodeCursor::new(items);
         let run = PdfTextRun {
