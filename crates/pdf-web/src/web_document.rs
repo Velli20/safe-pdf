@@ -1,46 +1,26 @@
-//! A small document owner demonstrating the browser crate's host-facing APIs.
+//! The document a browser host opens, renders, edits and saves.
+
+use crate::{
+    annotation_overlay::WebAnnotationOverlay,
+    content_command::WebContentCommand,
+    edit_session::{EditSession, EditedVersion},
+    interop::{
+        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
+        WebSelectionBatch, WebSelectionController,
+    },
+    page_renderer::WebPageRenderer,
+    viewport::WebViewport,
+};
 use bytes::Bytes;
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId};
 use pdf_document::{document::PdfDocument, reader::PdfReader};
 use pdf_graphics::{size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
-use pdf_web::{
-    EditSession, FieldFont, WebAnnotationOverlay, WebContentCommand, WebPageRenderer, WebViewport,
-    edit_session::{EditedVersion, SavedDocument},
-    interop::{
-        WebAnnotationEvent, WebAnnotationSnapshot, WebSelectionBatch, WebSelectionController,
-    },
-};
 use std::{collections::BTreeMap, sync::Arc};
 use wasm_bindgen::prelude::*;
 
-/// The font a text entry's value is edited in, registered by the host as a `FontFace`.
-#[wasm_bindgen]
-pub struct WebFieldFont(FieldFont);
-
-#[wasm_bindgen]
-impl WebFieldFont {
-    /// A family name unique to the program; entries sharing it share one face.
-    #[wasm_bindgen(getter)]
-    pub fn family(&self) -> String {
-        self.0.family.clone()
-    }
-
-    /// The font program bytes.
-    #[wasm_bindgen(getter)]
-    pub fn data(&self) -> Vec<u8> {
-        self.0.data.clone()
-    }
-
-    /// The distance between baselines, in ems, the value is painted with.
-    #[wasm_bindgen(getter)]
-    pub fn line_height(&self) -> f32 {
-        self.0.line_height
-    }
-}
-
-/// Browser example's renderer-owned document, layouts and overlay resources.
+/// An open document with its mounted pages, annotations, text selection and changes.
 #[wasm_bindgen]
 pub struct WebDocument {
     renderer: WebPageRenderer,
@@ -53,25 +33,6 @@ pub struct WebDocument {
     /// The document as it was opened, once another version is shown. The annotations keep using
     /// its resources.
     original: Option<PdfDocument>,
-}
-
-/// A document written to memory.
-#[wasm_bindgen]
-pub struct WebSavedDocument(SavedDocument);
-
-#[wasm_bindgen]
-impl WebSavedDocument {
-    /// Takes the bytes of the file.
-    pub fn take_file(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.0.file)
-    }
-
-    /// Whether removed content can be recovered from the file, as it can when an encrypted
-    /// document is updated.
-    #[wasm_bindgen(getter)]
-    pub fn keeps_removed_content(&self) -> bool {
-        self.0.keeps_removed_content
-    }
 }
 
 #[wasm_bindgen]
@@ -172,7 +133,7 @@ impl WebDocument {
             .renderer
             .field_font(&self.overlay, page_index, id)
             .map_err(error)?
-            .map(WebFieldFont))
+            .map(WebFieldFont::from_font))
     }
 
     /// Marks the text entry `annotation` (a Core id) as being edited, or ends
@@ -404,7 +365,7 @@ impl WebDocument {
     pub fn save(&self) -> Result<WebSavedDocument, JsValue> {
         self.edits
             .save(&self.overlay)
-            .map(WebSavedDocument)
+            .map(WebSavedDocument::from_saved)
             .map_err(error)
     }
 

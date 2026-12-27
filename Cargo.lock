@@ -3780,21 +3780,7 @@ dependencies = [
 name = "web-canvas-example"
 version = "0.1.0"
 dependencies = [
- "bytes",
- "num-traits",
- "pdf-annotation-core",
- "pdf-canvas",
- "pdf-document",
- "pdf-font",
- "pdf-graphics",
- "pdf-graphics-web",
- "pdf-renderer",
- "pdf-shading",
- "pdf-text-engine",
  "pdf-web",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

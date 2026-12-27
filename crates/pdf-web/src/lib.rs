@@ -20,6 +20,8 @@ pub mod interop;
 pub mod page_renderer;
 /// CSS layout around shared page and canvas viewports.
 pub mod viewport;
+/// The document that a browser host opens, renders, edits and saves.
+pub mod web_document;
 
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
@@ -28,3 +30,4 @@ pub use edit_session::EditSession;
 pub use error::WebError;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use viewport::WebViewport;
+pub use web_document::WebDocument;
