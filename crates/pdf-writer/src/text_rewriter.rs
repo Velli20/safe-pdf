@@ -82,7 +82,8 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         self.prepare_state(operator);
         let items = operator.shown_text().unwrap_or_default();
         if self.edit.is_deleted {
-            self.move_by(self.shown_distance());
+            // The font keeps its size, since nothing is shown in a new one.
+            self.push_adjustment(self.shown_distance(), self.text.style.font_size);
             self.flush();
             return Ok(());
         }

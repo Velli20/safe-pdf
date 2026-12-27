@@ -1,6 +1,6 @@
 //! Changes that the browser host requests to the content of a page.
 
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::{PaintMode, rect::Rect, transform::Transform};
 use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind, TextLine, TextSpan};
 use pdf_writer::{ColorSpec, ObjectStyle, PageContentEditor, WriteError, WriteResult};
 use serde::{Deserialize, Serialize};
@@ -200,10 +200,11 @@ impl ContentEdit {
     }
 }
 
-/// Whether `object` is a path without a painted interior.
+/// Whether `object` is a path or text without a painted interior.
 fn is_only_stroked(object: &PageObject) -> bool {
     match &object.kind {
         PageObjectKind::Path(path) => !path.is_filled,
+        PageObjectKind::Text(text) => text.rendering_mode.paint_mode() == Some(PaintMode::Stroke),
         _ => false,
     }
 }

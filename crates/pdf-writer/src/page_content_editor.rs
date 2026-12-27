@@ -205,6 +205,10 @@ impl<'a> PageContentEditor<'a> {
         }
 
         let runs = glyph_runs(line, &span)?;
+        // All are checked first, so that a failure leaves no part of the change behind.
+        for run in &runs {
+            self.check_text_edit(run)?;
+        }
         let split = SplitGlyphs::new(line, &span);
         let last = runs.len().saturating_sub(1);
         for (index, run) in runs.into_iter().enumerate() {
@@ -228,33 +232,29 @@ impl<'a> PageContentEditor<'a> {
                 fallback,
                 holds_position: !is_first,
             };
-            self.add_text_edit(run.object, edit)?;
+            let edits = &mut self.edit(run.object).text;
+            let index = edits.partition_point(|other| other.glyphs.start < edit.glyphs.start);
+            edits.insert(index, edit);
         }
         Ok(())
     }
 
-    /// Records a change to the text of `id`.
-    fn add_text_edit(&mut self, id: PageObjectId, edit: TextEdit) -> WriteResult<()> {
-        let PageObjectKind::Text(text) = &self.object(id)?.kind else {
+    /// Fails when the glyphs of `run` cannot be replaced, or already are.
+    fn check_text_edit(&self, run: &GlyphRun) -> WriteResult<()> {
+        let PageObjectKind::Text(text) = &self.object(run.object)?.kind else {
             return Err(WriteError::UnknownText);
         };
         if !text.is_horizontal() {
             return Err(WriteError::UneditableObject("its text runs top to bottom"));
         }
-        let edits = &mut self.edit(id).text;
-        let index = edits.partition_point(|other| other.glyphs.start < edit.glyphs.start);
-        let previous = index
-            .checked_sub(1)
-            .and_then(|previous| edits.get(previous));
-        let overlaps_previous =
-            previous.is_some_and(|previous| previous.glyphs.end > edit.glyphs.start);
-        let overlaps_next = edits.get(index).is_some_and(|next| {
-            next.glyphs.start < edit.glyphs.end || next.glyphs.start == edit.glyphs.start
-        });
-        if overlaps_previous || overlaps_next {
+        let Range { start, end } = run.glyphs;
+        let overlaps = |other: &TextEdit| {
+            other.glyphs.start == start || (other.glyphs.start < end && start < other.glyphs.end)
+        };
+        let edited = self.edits.get(&run.object);
+        if edited.is_some_and(|edited| edited.text.iter().any(overlaps)) {
             return Err(WriteError::OverlappingTextEdits);
         }
-        edits.insert(index, edit);
         Ok(())
     }
 
