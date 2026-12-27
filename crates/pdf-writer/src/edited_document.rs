@@ -39,6 +39,19 @@ impl EditedDocument {
         self.objects().reader()
     }
 
+    /// The embedded fonts as they would be written now. They are written once editing ends, so
+    /// until then content that uses them has to be read with these.
+    ///
+    /// # Errors
+    /// Fails when a font cannot be subset.
+    pub(crate) fn pending_fonts(&self) -> WriteResult<ObjectStore> {
+        let mut pending = self.assets.objects.scratch();
+        if !self.assets.fonts.is_empty() {
+            self.assets.fonts.finish(&mut pending)?;
+        }
+        Ok(pending)
+    }
+
     /// Changes the entries of the dictionary `id`.
     ///
     /// # Errors

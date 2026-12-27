@@ -160,7 +160,8 @@ impl PdfFontSpec {
     }
 
     /// Returns the Standard 14 identity whose bundled face substitutes for this font.
-    pub(crate) fn substitute_standard14(&self) -> Standard14Font {
+    #[must_use]
+    pub fn substitute_standard14(&self) -> Standard14Font {
         match self {
             Self::Simple(font) => font
                 .standard14

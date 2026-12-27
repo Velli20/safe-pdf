@@ -1,11 +1,13 @@
 //! A small document owner demonstrating the browser crate's host-facing APIs.
+use bytes::Bytes;
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId};
 use pdf_document::{document::PdfDocument, reader::PdfReader};
 use pdf_graphics::{size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
 use pdf_web::{
-    FieldFont, WebAnnotationOverlay, WebPageRenderer, WebViewport,
+    EditSession, FieldFont, WebAnnotationOverlay, WebContentCommand, WebPageRenderer, WebViewport,
+    edit_session::{EditedVersion, SavedDocument},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebSelectionBatch, WebSelectionController,
     },
@@ -47,6 +49,29 @@ pub struct WebDocument {
     viewports: BTreeMap<u32, WebViewport>,
     content_revision: u32,
     viewport_revision: u32,
+    edits: EditSession,
+    /// The document as it was opened, once another version is shown. The annotations keep using
+    /// its resources.
+    original: Option<PdfDocument>,
+}
+
+/// A document written to memory.
+#[wasm_bindgen]
+pub struct WebSavedDocument(SavedDocument);
+
+#[wasm_bindgen]
+impl WebSavedDocument {
+    /// Takes the bytes of the file.
+    pub fn take_file(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.file)
+    }
+
+    /// Whether removed content can be recovered from the file, as it can when an encrypted
+    /// document is updated.
+    #[wasm_bindgen(getter)]
+    pub fn keeps_removed_content(&self) -> bool {
+        self.0.keeps_removed_content
+    }
 }
 
 #[wasm_bindgen]
@@ -55,16 +80,18 @@ impl WebDocument {
     /// `password` when given.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: Vec<u8>, password: Option<String>) -> Result<WebDocument, JsValue> {
+        let bytes = Bytes::from(bytes);
+        let password = password.map(String::into_bytes);
         let document = PdfReader
-            .read_from_bytes(bytes, password.as_deref().map(str::as_bytes))
+            .read_from_bytes(bytes.clone(), password.as_deref())
             .map_err(error)?;
         let count = u32::try_from(document.pages.len()).map_err(error)?;
         let overlay = WebAnnotationOverlay::new(&document).map_err(error)?;
+        let fonts = pdf_text_engine::FontSystem::bundled();
         Ok(Self {
-            renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(
-                document,
-                pdf_text_engine::FontSystem::bundled(),
-            )),
+            edits: EditSession::new(bytes, password, Arc::clone(&fonts), &overlay),
+            original: None,
+            renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(document, fonts)),
             overlay,
             selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
             viewports: BTreeMap::new(),
@@ -312,6 +339,75 @@ impl WebDocument {
         self.overlay.revision()
     }
 
+    /// Returns what can be changed on a mounted page as a JSON array of `ContentItem` values,
+    /// placed in device coordinates. They are valid until the page changes.
+    pub fn content_items(&self, page_index: u32) -> Result<String, JsValue> {
+        let viewport = self.viewport(page_index)?;
+        let items = self
+            .renderer
+            .content_items(page_index, viewport)
+            .map_err(error)?;
+        serde_json::to_string(&items).map_err(error)
+    }
+
+    /// Changes the content of a mounted page as the JSON `WebContentCommand` says. The host
+    /// renders the page again afterwards. A failed change has no effect.
+    pub fn change_content(&mut self, page_index: u32, command: &str) -> Result<(), JsValue> {
+        let command = WebContentCommand::from_json(command).map_err(error)?;
+        let page_to_device = *self.viewport(page_index)?.page().page_to_device();
+        let version = self
+            .edits
+            .apply(page_index, command, &page_to_device)
+            .map_err(error)?;
+        self.show(version)?;
+        Ok(())
+    }
+
+    /// Draws a JPEG or JPEG 2000 file in the place of an image, given by its object identity.
+    pub fn replace_image(
+        &mut self,
+        page_index: u32,
+        object: usize,
+        file: Vec<u8>,
+    ) -> Result<(), JsValue> {
+        let version = self
+            .edits
+            .replace_image(page_index, object, file)
+            .map_err(error)?;
+        self.show(version)?;
+        Ok(())
+    }
+
+    /// Whether a change to page content can be undone.
+    pub fn can_undo(&self) -> bool {
+        self.edits.can_undo()
+    }
+
+    /// Whether an undone change can be made again.
+    pub fn can_redo(&self) -> bool {
+        self.edits.can_redo()
+    }
+
+    /// Undoes the last change to page content, and returns the page that changed.
+    pub fn undo(&mut self) -> Result<Option<u32>, JsValue> {
+        let version = self.edits.undo().map_err(error)?;
+        version.map(|version| self.show(version)).transpose()
+    }
+
+    /// Makes the change again that was undone last, and returns the page that changed.
+    pub fn redo(&mut self) -> Result<Option<u32>, JsValue> {
+        let version = self.edits.redo().map_err(error)?;
+        version.map(|version| self.show(version)).transpose()
+    }
+
+    /// Writes the document with all changes, including those to annotations and fields.
+    pub fn save(&self) -> Result<WebSavedDocument, JsValue> {
+        self.edits
+            .save(&self.overlay)
+            .map(WebSavedDocument)
+            .map_err(error)
+    }
+
     /// Evicts a page's browser assets and extracted layout.
     pub fn evict_page(&mut self, page: u32) -> Result<(), JsValue> {
         self.overlay.remove_page(page);
@@ -322,6 +418,24 @@ impl WebDocument {
 }
 
 impl WebDocument {
+    /// Shows another version of the document, and returns the page that differs.
+    fn show(&mut self, version: EditedVersion) -> Result<u32, JsValue> {
+        self.content_revision = self
+            .content_revision
+            .checked_add(1)
+            .ok_or_else(|| error("content revision overflow"))?;
+        let previous = self.renderer.replace_document(version.document);
+        self.original.get_or_insert(previous);
+        Ok(version.page)
+    }
+
+    /// The viewport of a mounted page.
+    fn viewport(&self, page_index: u32) -> Result<&WebViewport, JsValue> {
+        self.viewports
+            .get(&page_index)
+            .ok_or_else(|| error("unmounted page"))
+    }
+
     /// Advances the viewport revision that tags annotation snapshots.
     fn next_viewport_revision(&mut self) -> Result<u32, JsValue> {
         self.viewport_revision = self

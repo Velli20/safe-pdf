@@ -19,12 +19,26 @@ pub(crate) struct EditedObjects<'a> {
     document: &'a PdfDocument,
     /// The added and changed objects.
     changed: &'a ObjectStore,
+    /// Objects that are only written once editing ends, as they would be written now.
+    pending: Option<&'a ObjectStore>,
 }
 
 impl<'a> EditedObjects<'a> {
     /// Combines `document` with the objects in `changed`.
     pub(crate) fn new(document: &'a PdfDocument, changed: &'a ObjectStore) -> Self {
-        Self { document, changed }
+        Self {
+            document,
+            changed,
+            pending: None,
+        }
+    }
+
+    /// Also looks in `pending`, before anywhere else.
+    pub(crate) fn with_pending(self, pending: &'a ObjectStore) -> Self {
+        Self {
+            pending: Some(pending),
+            ..self
+        }
     }
 
     /// A reader of the document's current state. It caches what it reads, so it must not be
@@ -35,8 +49,9 @@ impl<'a> EditedObjects<'a> {
 
     /// The object `number`, or `None` when there is none.
     pub(crate) fn get(self, number: u32) -> Option<&'a ObjectVariant> {
-        self.changed
-            .get(number)
+        self.pending
+            .and_then(|pending| pending.get(number))
+            .or_else(|| self.changed.get(number))
             .or_else(|| self.document.objects().source().get(number))
     }
 }

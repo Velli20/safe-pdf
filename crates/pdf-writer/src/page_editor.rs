@@ -3,13 +3,18 @@
 use std::collections::BTreeSet;
 
 use pdf_annotation_core::{Validate, models::NewAnnotation};
+use pdf_content_stream::ContentStream;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_page_content::PageContent;
+use pdf_resources::resources::Resources;
+use pdf_text_engine::FontSystem;
 
 use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
+    content_rewriter::ContentRewriter,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
     edited_document::EditedDocument,
@@ -19,7 +24,9 @@ use crate::{
     marked_page::MarkedPage,
     object_ref::ObjectRef,
     page::{Page, PageSetup},
+    page_content_editor::PageContentEditor,
     resource_builder::ResourceBuilder,
+    text_rewriter::RewriteContext,
     to_pdf_object::ToPdfObject,
 };
 
@@ -38,19 +45,12 @@ impl PageEditor<'_> {
         index: usize,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        let ListedPage { position, object } = self.find(index)?;
-        let reader = self.document.reader();
-        let mut page: Dictionary = reader.read_indirect(object)?;
-        let mut resources: ResourceBuilder =
-            reader.optional(&page, b"Resources")?.unwrap_or_default();
-        for ancestor in self.tree.ancestry(position.parent) {
-            if let Some(inherited) = reader.optional(ancestor, b"Resources")? {
-                resources.inherit(inherited);
-            }
-        }
-
-        let existing = ExistingContent::read(&page, &resources, &reader)?;
-        drop(reader);
+        let PageEntries {
+            object,
+            entries: mut page,
+            resources,
+        } = self.entries(index)?;
+        let existing = ExistingContent::read(&page, &resources, &self.document.reader())?;
 
         let used = existing.marked_content.clone();
         let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
@@ -62,6 +62,73 @@ impl PageEditor<'_> {
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
         objects.replace(object, ObjectVariant::Dictionary(page));
         Ok(())
+    }
+
+    /// Reads the objects that the page at `index` draws.
+    pub(crate) fn content(&self, index: usize, fonts: &FontSystem) -> WriteResult<PageContent> {
+        self.read_content(&self.entries(index)?, fonts)
+    }
+
+    /// Reads the objects that `page` draws.
+    fn read_content(&self, page: &PageEntries, fonts: &FontSystem) -> WriteResult<PageContent> {
+        let pending = self.document.pending_fonts()?;
+        let reader = self.document.objects().with_pending(&pending).reader();
+        let stream: Option<ContentStream> = reader.optional(&page.entries, b"Contents")?;
+        let resources: Resources = reader.read(&page.resources.dictionary())?;
+        let stream = stream.unwrap_or_default();
+        Ok(PageContent::read(stream, &resources, fonts))
+    }
+
+    /// Changes what the page at `index` draws.
+    pub(crate) fn edit_content<T>(
+        self,
+        index: usize,
+        fonts: &FontSystem,
+        edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
+    ) -> WriteResult<T> {
+        let mut page = self.entries(index)?;
+        let content = self.read_content(&page, fonts)?;
+        let assets = &mut self.document.assets;
+        let mut editor = PageContentEditor::new(&content, assets);
+        let result = edit(&mut editor)?;
+        let edits = editor.into_edits();
+        if edits.is_empty() {
+            return Ok(result);
+        }
+
+        let context = RewriteContext {
+            assets,
+            resources: &mut page.resources,
+            fonts,
+        };
+        let rewritten = ContentRewriter::new(&content, context).apply(&edits)?;
+        let objects = &mut assets.objects;
+        // Other pages can share the streams and resources, so the page gets its own.
+        let contents = objects.add_stream(rewritten)?;
+        let mut entries = page.entries;
+        entries.insert(b"Contents", ObjectVariant::Reference(contents.id()));
+        entries.insert(b"Resources", page.resources.dictionary());
+        objects.replace(page.object, ObjectVariant::Dictionary(entries));
+        Ok(result)
+    }
+
+    /// Reads the entries of the page at `index`, with the resources it inherits.
+    fn entries(&self, index: usize) -> WriteResult<PageEntries> {
+        let ListedPage { position, object } = self.find(index)?;
+        let reader = self.document.reader();
+        let entries: Dictionary = reader.read_indirect(object)?;
+        let mut resources: ResourceBuilder =
+            reader.optional(&entries, b"Resources")?.unwrap_or_default();
+        for ancestor in self.tree.ancestry(position.parent) {
+            if let Some(inherited) = reader.optional(ancestor, b"Resources")? {
+                resources.inherit(inherited);
+            }
+        }
+        Ok(PageEntries {
+            object,
+            entries,
+            resources,
+        })
     }
 
     /// Inserts a page before the one at `index`, or at the end.
@@ -153,6 +220,16 @@ impl PageEditor<'_> {
             .ok_or(WriteError::PageOutOfRange(index))?;
         Ok(ListedPage { position, object })
     }
+}
+
+/// What the object of a page holds.
+struct PageEntries {
+    /// The object.
+    object: ObjectId,
+    /// Its entries.
+    entries: Dictionary,
+    /// Its resources, including inherited ones.
+    resources: ResourceBuilder,
 }
 
 /// A page of the edited document.

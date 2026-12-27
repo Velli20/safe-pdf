@@ -27,11 +27,12 @@ pub enum FileLayout {
 }
 
 /// The layout an update to the file that ends with the trailer has to use, which is told by the
-/// kind of cross-reference section the trailer belongs to.
+/// kind of cross-reference section the trailer belongs to. Only the dictionary of a stream has
+/// field widths; some writers leave its `/Type` in the trailer of a table.
 impl From<&Trailer> for FileLayout {
     fn from(trailer: &Trailer) -> Self {
-        match trailer.dictionary.get(b"Type") {
-            Some(ObjectVariant::String(name)) if name.as_bytes() == b"XRef" => Self::Compact,
+        match trailer.dictionary.get(b"W") {
+            Some(ObjectVariant::Array(_)) => Self::Compact,
             _ => Self::Classic,
         }
     }

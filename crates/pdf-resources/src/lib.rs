@@ -1,5 +1,6 @@
 pub mod error;
 pub mod external_graphics_state;
+pub mod font_selection;
 pub mod form;
 pub mod image_xobject;
 pub mod pattern;

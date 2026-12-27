@@ -508,6 +508,8 @@ fn build_web_canvas(profile: BuildProfile) -> Result<()> {
         "annotation_sessions.js",
         "annotation_notes.js",
         "annotation_visuals.js",
+        "content_editor.js",
+        "content_editor.css",
     ] {
         std::fs::copy(
             root.join("crates/pdf-web/js").join(asset),

@@ -22,6 +22,13 @@ cargo install --path crates/safe-pdf --features skia
 safe-pdf info   file.pdf                         # page count and page sizes
 safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
 safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
+
+safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
+safe-pdf objects       file.pdf --page 1                         # what can be edited
+safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5
+safe-pdf style-object  file.pdf out.pdf --object 12 --fill 0050a0
+safe-pdf replace-image file.pdf out.pdf new.jpg --object 7
+safe-pdf delete-object file.pdf out.pdf --object 12
 ```
 
 ### Library
@@ -39,6 +46,15 @@ for page in document.pages() {
 // With the `skia` feature: rasterize on the CPU.
 let raster = document.page(0)?.rasterize(2.0)?;
 std::fs::write("page.png", raster.png()?)?;
+```
+
+Pages can be edited and saved. Text is replaced in place, without laying the page out again:
+
+```rust
+let mut editor = document.edit();
+editor.replace_text(0, "Draft", "Final", None)?;
+let mode = editor.default_save_mode();
+editor.save(mode, std::fs::File::create("edited.pdf")?)?;
 ```
 
 `Page::render` draws onto any `CanvasBackend`, and `Document::renderer` exposes the lower-level
@@ -88,8 +104,9 @@ Two design points matter most if you are evaluating the repo:
 
 **Writing**
 
-- `pdf-writer`: creation and editing of documents, with layout of text, lists and tables,
-  annotations, forms, tagging, encryption, signatures, PDF/A and PDF/UA.
+- `pdf-page-content`: the text, paths and images a page draws, for finding and editing them.
+- `pdf-writer`: creation and editing of documents and of what their pages draw, with layout of
+  text, lists and tables, annotations, forms, tagging, encryption, signatures, PDF/A and PDF/UA.
 
 **Content and rendering**
 
@@ -126,7 +143,7 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-graphics-skia`: Skia backend (CPU raster or GPU).
 - `pdf-graphics-femtovg`: FemtoVG backend (prototype).
 - `pdf-graphics-web`: browser Canvas 2D backend.
-- `pdf-web`: browser page orchestration, annotation overlays and interaction.
+- `pdf-web`: browser page orchestration, annotation overlays, content editing and interaction.
 
 ## Workspace Layout
 
@@ -149,7 +166,8 @@ The `examples` workspace member contains the currently supported demos.
 - `cargo run --example skia --features skia -- file.pdf`
   Opens the native Skia viewer.
 - `cargo xtask web-canvas --profile debug --serve --port 8080`
-  Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>.
+  Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>. Its edit mode
+  changes page content, and Download saves that along with annotations and form fields.
 - `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`

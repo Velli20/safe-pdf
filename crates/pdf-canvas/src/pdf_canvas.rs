@@ -3,7 +3,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::canvas_paint_ops::ScaledDashKey;
 use crate::canvas_pattern_ops::{PatternKey, TilingCellKey};
-use crate::font_selection::FontSelection;
 use crate::last_entry_cache::LastEntryCache;
 use crate::prepared_paint::PatternShader;
 use crate::{
@@ -27,6 +26,7 @@ use pdf_optional_content::OptionalContentState;
 
 use crate::image_cache::ImageCache;
 use crate::optional_content_filter::{MarkedContentScope, OptionalContentFilter};
+use pdf_resources::font_selection::FontSelection;
 use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
@@ -984,6 +984,9 @@ mod tests {
             ])
             .expect("text without a font should be skipped");
 
-        assert_eq!(canvas.state.text_state.matrix, Transform::identity());
+        assert_eq!(
+            canvas.state.text_state.position.matrix,
+            Transform::identity()
+        );
     }
 }

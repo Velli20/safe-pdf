@@ -2,6 +2,7 @@
 
 use pdf_document::error::PdfReaderError;
 use pdf_renderer::PdfRendererError;
+use pdf_writer::WriteError;
 use thiserror::Error;
 
 /// An error from opening, inspecting, or rendering a document.
@@ -13,6 +14,9 @@ pub enum Error {
     /// The page content could not be interpreted or drawn.
     #[error("cannot render page: {0}")]
     Render(#[from] PdfRendererError),
+    /// The document could not be changed or saved.
+    #[error("cannot edit document: {0}")]
+    Edit(#[from] WriteError),
     /// The requested page index is past the end of the document.
     #[error("page index {index} is out of range; the document has {count} pages")]
     PageOutOfRange {

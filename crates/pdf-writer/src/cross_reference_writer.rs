@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// The largest offset the ten digits of a table row can hold.
-const MAX_TABLE_OFFSET: usize = 9_999_999_999;
+const MAX_TABLE_OFFSET: u64 = 9_999_999_999;
 
 /// Where one object is.
 #[derive(Debug, Clone, Copy)]
@@ -162,7 +162,9 @@ impl CrossReferenceWriter {
                     WrittenEntry::Direct {
                         byte_offset,
                         generation,
-                    } if byte_offset <= MAX_TABLE_OFFSET => {
+                    } if u64::try_from(byte_offset)
+                        .is_ok_and(|offset| offset <= MAX_TABLE_OFFSET) =>
+                    {
                         write!(output, "{byte_offset:010} {generation:05} n\r\n")?;
                     }
                     WrittenEntry::Direct { .. } => return Err(WriteError::FileTooLarge),

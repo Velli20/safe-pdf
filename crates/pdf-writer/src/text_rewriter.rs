@@ -1,0 +1,398 @@
+//! New operators for text that was changed.
+
+use std::{mem, sync::Arc};
+
+use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
+use pdf_font::{GlyphId, Standard14Font, pdf_font_handle::PdfFontHandle};
+use pdf_graphics::{point::Point, transform::Transform};
+use pdf_object_reader::{inline_bytes::InlineBytes, pdf_name::PdfName};
+use pdf_page_content::{PageObject, TextFont, TextObject};
+use pdf_text_engine::FontSystem;
+
+use crate::{
+    content_patch::{ColorUse, ContentPatch},
+    document_assets::DocumentAssets,
+    error::{WriteError, WriteResult},
+    font::EmbeddedFont,
+    font_program::GLYPH_SPACE_UNITS,
+    object_edit::{CodeBoundary, ObjectEdit, TextEdit},
+    object_ref::ObjectRef,
+    resource_builder::ResourceBuilder,
+    standard_font::StandardFont,
+    text_operators::TextOperators,
+};
+
+/// The width of a space shown as a gap, in thousandths of the font size, for fonts without a
+/// glyph for it.
+const SPACE_WIDTH: f32 = 280.0;
+
+/// What new content uses.
+pub(crate) struct RewriteContext<'a> {
+    /// The objects and embedded fonts of the document.
+    pub(crate) assets: &'a mut DocumentAssets,
+    /// The resources of the page.
+    pub(crate) resources: &'a mut ResourceBuilder,
+    /// Loads fonts and tells what they can draw.
+    pub(crate) fonts: &'a FontSystem,
+}
+
+/// Writes the operators that show one text object with its changes.
+pub(crate) struct TextRewriter<'a, 'patch, 'context> {
+    /// Receives the operators.
+    patch: &'patch mut ContentPatch<'a>,
+    /// What they use.
+    context: &'patch mut RewriteContext<'context>,
+    /// The object.
+    object: &'a PageObject,
+    /// Its text.
+    text: &'a TextObject,
+    /// The changes.
+    edit: &'a ObjectEdit,
+    /// The strings and adjustments not written yet.
+    items: Vec<PdfTextItem>,
+}
+
+impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
+    /// Prepares to apply `edit` to `object`, which shows `text`.
+    pub(crate) fn new(
+        patch: &'patch mut ContentPatch<'a>,
+        context: &'patch mut RewriteContext<'context>,
+        object: &'a PageObject,
+        text: &'a TextObject,
+        edit: &'a ObjectEdit,
+    ) -> Self {
+        Self {
+            patch,
+            context,
+            object,
+            text,
+            edit,
+            items: Vec::new(),
+        }
+    }
+
+    /// Writes the operators. What follows is shown in the state it was shown in before.
+    ///
+    /// # Errors
+    /// Fails when no font can draw the new text or an operand cannot be written.
+    pub(crate) fn rewrite(mut self) -> WriteResult<()> {
+        let Some(operator) = self.patch.existing(self.object.operators.start) else {
+            return Ok(());
+        };
+        self.prepare_state(operator);
+        let items = operator.shown_text().unwrap_or_default();
+        if self.edit.is_deleted {
+            self.move_by(self.shown_distance());
+            self.flush();
+            return Ok(());
+        }
+
+        // A transform of the whole scope moves the text along with its clip.
+        let own_transform = self.edit.transform.filter(|_| self.object.scope.is_none());
+        if let Some(transform) = own_transform {
+            self.start_at(&transform)?;
+        }
+        let style = &self.edit.style;
+        if let Some(fill) = &style.fill {
+            let resources = &mut *self.context.resources;
+            self.patch.select_color(fill, ColorUse::Fill, resources);
+        }
+        if let Some(stroke) = &style.stroke {
+            let resources = &mut *self.context.resources;
+            self.patch.select_color(stroke, ColorUse::Stroke, resources);
+        }
+        if style.font_size.is_some() {
+            self.select_own_font()?;
+        }
+
+        self.show(items)?;
+
+        if style.fill.is_some() {
+            self.patch.restore_color(self.object.fill, ColorUse::Fill);
+        }
+        if style.stroke.is_some() {
+            self.patch
+                .restore_color(self.object.stroke, ColorUse::Stroke);
+        }
+        if let (Some(_), Some(font)) = (style.font_size, &self.text.font) {
+            self.patch
+                .repeat(font.operator..font.operator.saturating_add(1));
+        }
+        if own_transform.is_some() {
+            self.return_to_end()?;
+        }
+        Ok(())
+    }
+
+    /// Writes what `operator` does before it shows text.
+    fn prepare_state(&mut self, operator: &PdfOperatorVariant) {
+        match operator {
+            PdfOperatorVariant::MoveNextLineShowText { .. } => {
+                self.patch.push(PdfOperatorVariant::MoveToNextLine);
+            }
+            PdfOperatorVariant::SetSpacingMoveShowText {
+                word_spacing,
+                char_spacing,
+                ..
+            } => {
+                self.patch.push(PdfOperatorVariant::SetWordSpacing {
+                    spacing: *word_spacing,
+                });
+                self.patch.push(PdfOperatorVariant::SetCharacterSpacing {
+                    spacing: *char_spacing,
+                });
+                self.patch.push(PdfOperatorVariant::MoveToNextLine);
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows `items` with the changes to them.
+    fn show(&mut self, items: &[PdfTextItem]) -> WriteResult<()> {
+        let mut position = CodeBoundary::START;
+        for edit in &self.edit.text {
+            let cut = edit.cut(self.text).ok_or(WriteError::UnknownText)?;
+            self.keep(items, position, cut.start.boundary);
+            self.show_replacement(edit)?;
+            if edit.holds_position && edit.replacement.is_empty() {
+                self.move_by(Point::new(
+                    cut.end.offset.x - cut.start.offset.x,
+                    cut.end.offset.y - cut.start.offset.y,
+                ));
+            }
+            position = cut.end.boundary;
+        }
+        self.keep(items, position, CodeBoundary::END);
+        self.flush();
+        Ok(())
+    }
+
+    /// Keeps the part of `items` from `start` to `end`.
+    fn keep(&mut self, items: &[PdfTextItem], start: CodeBoundary, end: CodeBoundary) {
+        for (index, item) in items.iter().enumerate() {
+            match item {
+                PdfTextItem::Adjustment(_) => {
+                    let position = CodeBoundary {
+                        item: index,
+                        byte: 0,
+                    };
+                    if (start..end).contains(&position) {
+                        self.items.push(item.clone());
+                    }
+                }
+                PdfTextItem::Text(codes) => {
+                    if index < start.item || index > end.item {
+                        continue;
+                    }
+                    let first = if index == start.item { start.byte } else { 0 };
+                    let last = if index == end.item {
+                        end.byte
+                    } else {
+                        codes.len()
+                    };
+                    let kept = codes.get(first..last).unwrap_or_default();
+                    if !kept.is_empty() {
+                        let kept = InlineBytes::from_bytes(kept);
+                        self.items.push(PdfTextItem::Text(kept));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Shows the new text of `edit` in the first font that has all its characters.
+    fn show_replacement(&mut self, edit: &TextEdit) -> WriteResult<()> {
+        let text = edit.replacement.replace(char::is_whitespace, " ");
+        if text.is_empty() {
+            return Ok(());
+        }
+        let own = self.own_font()?;
+        if let Some(items) = self.context.fonts.show_in(&own.handle, &text)? {
+            self.items.extend(items);
+            return Ok(());
+        }
+        if let Some(fallback) = edit.fallback
+            && self.show_embedded(fallback, &text)?
+        {
+            return self.select_own_font();
+        }
+        self.show_standard(&own.handle, &text)?;
+        self.select_own_font()
+    }
+
+    /// Shows `text` in the embedded font `font`, unless it lacks a character.
+    fn show_embedded(&mut self, font: ObjectRef<EmbeddedFont>, text: &str) -> WriteResult<bool> {
+        let shaped = self.context.assets.shape(font, self.font_size(), text)?;
+        if shaped.glyphs.iter().any(|glyph| glyph.glyph == GlyphId(0)) {
+            return Ok(false);
+        }
+        self.flush();
+        self.context.assets.fonts.record_usage(&shaped)?;
+        let name = self.context.resources.name(font);
+        self.select_font(name);
+        let program = self.context.assets.fonts.get(font)?;
+        TextOperators::new(&mut self.patch.content, program, shaped.size).show(&shaped)?;
+        // Shaping can raise glyphs, as for marks above letters.
+        let rise = self.text.style.rise;
+        self.patch.push(PdfOperatorVariant::SetTextRise { rise });
+        Ok(true)
+    }
+
+    /// Shows `text` in the standard font that looks most like `own`.
+    fn show_standard(&mut self, own: &PdfFontHandle, text: &str) -> WriteResult<()> {
+        let font = match own.spec().substitute_standard14() {
+            // They have no letters.
+            Standard14Font::Symbol | Standard14Font::ZapfDingbats => Standard14Font::Helvetica,
+            font => font,
+        };
+        let spec = Arc::new(StandardFont(font).spec()?);
+        let handle = self.context.fonts.load_pdf_font(spec)?;
+        let Some(items) = self.context.fonts.show_in(&handle, text)? else {
+            return Err(self.undrawable(&handle, text));
+        };
+        self.flush();
+        let assets = &mut *self.context.assets;
+        let font = assets.fonts.standard(font, &mut assets.objects)?;
+        let name = self.context.resources.name(font);
+        self.select_font(name);
+        self.items.extend(items);
+        self.flush();
+        Ok(())
+    }
+
+    /// The error for `text`, naming the characters that `font`, tried last, lacks.
+    fn undrawable(&self, font: &PdfFontHandle, text: &str) -> WriteError {
+        let lacks = |character: &char| {
+            let encoded = self
+                .context
+                .fonts
+                .encode_drawable(font, character.encode_utf8(&mut [0; 4]));
+            !matches!(encoded, Ok(Some(_)))
+        };
+        WriteError::UndrawableText(text.chars().filter(lacks).collect())
+    }
+
+    /// The font the text is shown in.
+    fn own_font(&self) -> WriteResult<&'a TextFont> {
+        self.text.font.as_ref().ok_or(WriteError::UnknownText)
+    }
+
+    /// Selects the font of the text, at its new size if it has one.
+    fn select_own_font(&mut self) -> WriteResult<()> {
+        let operator = self.own_font()?.operator;
+        match self.patch.existing(operator) {
+            Some(PdfOperatorVariant::SetFont { name, .. }) => self.select_font(name.clone()),
+            _ => self.patch.repeat(operator..operator.saturating_add(1)),
+        }
+        Ok(())
+    }
+
+    /// Selects the font resource `name`.
+    fn select_font(&mut self, name: PdfName) {
+        let size = self.font_size();
+        self.patch.push(PdfOperatorVariant::SetFont { name, size });
+    }
+
+    /// The font size, after the changes.
+    fn font_size(&self) -> f32 {
+        let size = self.edit.style.font_size;
+        size.unwrap_or(self.text.style.font_size)
+    }
+
+    /// Starts showing text where `transform`, in page space, moves it.
+    fn start_at(&mut self, transform: &Transform) -> WriteResult<()> {
+        let to_page = &self.object.transform;
+        let from_page = to_page
+            .try_inverse()
+            .map_err(|_| WriteError::UnusableTransform)?;
+        let mut matrix = self.text.start.matrix;
+        matrix.concat(to_page).concat(transform).concat(&from_page);
+        self.patch
+            .push(PdfOperatorVariant::SetTextMatrix { matrix });
+        Ok(())
+    }
+
+    /// Continues where the text ended before it was moved, on the same line as before.
+    fn return_to_end(&mut self) -> WriteResult<()> {
+        let line = self.text.end.line_matrix;
+        let to_line = line
+            .try_inverse()
+            .map_err(|_| WriteError::UnusableTransform)?;
+        self.patch
+            .push(PdfOperatorVariant::SetTextMatrix { matrix: line });
+        let mut from_line_start = self.text.end.matrix;
+        from_line_start.concat(&to_line);
+        let distance = Point::new(from_line_start.tx, from_line_start.ty);
+        // The original size is selected again by now.
+        self.push_adjustment(distance, self.text.style.font_size);
+        self.flush();
+        Ok(())
+    }
+
+    /// The distance from the start of the text to its end, in text space.
+    fn shown_distance(&self) -> Point {
+        let Ok(to_start) = self.text.start.matrix.try_inverse() else {
+            return Point::default();
+        };
+        let mut relative = self.text.end.matrix;
+        relative.concat(&to_start);
+        Point::new(relative.tx, relative.ty)
+    }
+
+    /// Moves what is shown next by `distance`, in text space.
+    fn move_by(&mut self, distance: Point) {
+        self.push_adjustment(distance, self.font_size());
+    }
+
+    /// Appends the adjustment that moves by `distance` at the font size `size`.
+    fn push_adjustment(&mut self, distance: Point, size: f32) {
+        let (distance, unit) = if self.text.is_horizontal() {
+            (distance.x, size * self.text.style.horizontal_scale)
+        } else {
+            (distance.y, size)
+        };
+        let adjustment = -distance * GLYPH_SPACE_UNITS / unit;
+        if adjustment.is_finite() && adjustment != 0.0 {
+            self.items.push(PdfTextItem::Adjustment(adjustment));
+        }
+    }
+
+    /// Writes the collected strings and adjustments.
+    fn flush(&mut self) {
+        if self.items.is_empty() {
+            return;
+        }
+        let elements = mem::take(&mut self.items);
+        self.patch
+            .push(PdfOperatorVariant::ShowTextArray { elements });
+    }
+}
+
+/// Showing new text in fonts of the document.
+trait ShowText {
+    /// The strings that show `text` in `font`, or `None` when it lacks a character. Spaces it
+    /// has no glyph for become gaps, as many documents show them.
+    fn show_in(&self, font: &PdfFontHandle, text: &str) -> WriteResult<Option<Vec<PdfTextItem>>>;
+}
+
+impl ShowText for FontSystem {
+    fn show_in(&self, font: &PdfFontHandle, text: &str) -> WriteResult<Option<Vec<PdfTextItem>>> {
+        let string = |codes: Vec<u8>| PdfTextItem::Text(codes.into());
+        if let Some(codes) = self.encode_drawable(font, text)? {
+            return Ok(Some(vec![string(codes)]));
+        }
+        let mut items = Vec::new();
+        for (index, word) in text.split(' ').enumerate() {
+            if index > 0 {
+                items.push(PdfTextItem::Adjustment(-SPACE_WIDTH));
+            }
+            let Some(codes) = self.encode_drawable(font, word)? else {
+                return Ok(None);
+            };
+            if !codes.is_empty() {
+                items.push(string(codes));
+            }
+        }
+        Ok(Some(items))
+    }
+}

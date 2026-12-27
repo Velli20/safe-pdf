@@ -1,4 +1,5 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
+import { ContentEditor } from './pkg/content_editor.js';
 import init, {
   WebAnnotationEvent,
   WebDocument,
@@ -45,6 +46,7 @@ function createPage(index) {
   return {
     element, canvas, annotations, selection,
     nativeLayer: undefined,
+    editor: undefined,
     highlights: new Map(),
     snapshot: undefined,
   };
@@ -75,7 +77,10 @@ function describeAction(action) {
 class PdfViewer {
   constructor() {
     this.elements = Object.fromEntries(
-      ['pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy'].map(id => {
+      [
+        'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'edit', 'undo', 'redo',
+        'download', 'tools', 'color', 'size', 'image', 'remove',
+      ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
         return [id, element];
@@ -90,6 +95,10 @@ class PdfViewer {
     this.fullSelection = true;
     this.drag = undefined;
     this.loadRequest = 0;
+    this.isEditing = false;
+    // The page and the item that the editing tools change.
+    this.editTarget = undefined;
+    this.fileName = 'document.pdf';
     this.observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const index = Number(entry.target.dataset.page);
@@ -117,14 +126,16 @@ class PdfViewer {
   }
 
   setDocumentControlsEnabled(enabled) {
-    for (const name of ['zoom', 'rotate', 'copy']) this.elements[name].disabled = !enabled;
+    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download']) this.elements[name].disabled = !enabled;
   }
 
   bindEvents() {
     const { pages, file, zoom, rotate, copy } = this.elements;
     file.addEventListener('change', this.handle(async () => {
       const selected = file.files.item(0);
-      if (selected) await this.loadBytes(() => selected.arrayBuffer());
+      if (!selected) return;
+      await this.loadBytes(() => selected.arrayBuffer());
+      this.fileName = selected.name;
     }));
     zoom.addEventListener('change', this.handle(() => this.renderPages()));
     rotate.addEventListener('click', this.handle(() => {
@@ -137,6 +148,7 @@ class PdfViewer {
       await navigator.clipboard.writeText(text);
       this.elements.status.textContent = `Copied ${text.length} characters`;
     }));
+    this.bindEditingEvents();
     pages.addEventListener('pointerdown', this.handle(event => this.startSelection(event)));
     window.addEventListener('pointermove', this.handle(event => this.extendSelection(event), { clearError: false }));
     const endSelection = event => {
@@ -154,6 +166,119 @@ class PdfViewer {
     }, { clearError: false }));
   }
 
+  bindEditingEvents() {
+    const { edit, undo, redo, download, color, size, image, remove } = this.elements;
+    edit.addEventListener('click', this.handle(() => this.setEditing(!this.isEditing)));
+    undo.addEventListener('click', this.handle(() => this.travel(this.pdf.undo())));
+    redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
+    download.addEventListener('click', this.handle(() => this.download()));
+    color.addEventListener('change', this.handle(() => {
+      const components = [1, 3, 5].map(start => parseInt(color.value.slice(start, start + 2), 16) / 255);
+      this.editTarget?.page.editor?.restyle({ color: components });
+    }));
+    size.addEventListener('change', this.handle(() => {
+      if (size.value) this.editTarget?.page.editor?.restyle({ font_size: Number(size.value) });
+    }));
+    image.addEventListener('change', this.handle(async () => {
+      const selected = image.files.item(0);
+      const target = this.editTarget;
+      if (!selected || !target) return;
+      const bytes = new Uint8Array(await selected.arrayBuffer());
+      image.value = '';
+      // The page may have changed while the file was read.
+      if (target !== this.editTarget) return;
+      this.pdf.replace_image(target.index, target.item.objects[0], bytes);
+      this.showEditedPage(target.index);
+    }));
+    remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
+  }
+
+  // Editing content replaces selecting text and using annotations.
+  setEditing(isEditing) {
+    this.isEditing = isEditing;
+    this.elements.edit.setAttribute('aria-pressed', String(isEditing));
+    this.elements.tools.hidden = !isEditing;
+    if (isEditing && this.pdf) {
+      this.pdf.select([]);
+      this.scheduleSelection();
+    }
+    for (const index of this.pages.keys()) this.updateEditor(index);
+    this.updateEditingControls();
+  }
+
+  // Shows or removes the outlines of what can be changed on a page.
+  updateEditor(index) {
+    const page = this.pages.get(index);
+    page.annotations.inert = this.isEditing;
+    if (!this.isEditing) {
+      page.editor?.dispose();
+      page.editor = undefined;
+      return;
+    }
+    page.editor ??= new ContentEditor(page.element, {
+      onSelect: item => {
+        if (!item && this.editTarget?.page !== page) return;
+        this.editTarget = item && { index, page, item };
+        this.updateEditingControls();
+      },
+      onCommand: command => {
+        try {
+          this.elements.error.textContent = '';
+          this.pdf.change_content(index, JSON.stringify(command));
+        } catch (error) {
+          this.showError(error);
+        }
+        this.showEditedPage(index);
+      },
+    });
+    page.editor.show(
+      JSON.parse(this.pdf.content_items(index)), this.pdf.page_size(index), page.snapshot.device_to_css(),
+    );
+  }
+
+  updateEditingControls() {
+    const { undo, redo, color, size, image, remove } = this.elements;
+    undo.disabled = !this.pdf?.can_undo();
+    redo.disabled = !this.pdf?.can_redo();
+    const item = this.editTarget?.item;
+    color.disabled = item?.kind !== 'text' && item?.kind !== 'path';
+    size.disabled = item?.kind !== 'text';
+    size.value = item?.font_size ? String(Math.round(item.font_size * 10) / 10) : '';
+    image.disabled = item?.kind !== 'image';
+    remove.disabled = !item;
+  }
+
+  showEditedPage(index) {
+    // Its text layout is replaced, which ends a selection in it.
+    this.pdf.select([]);
+    this.refreshAnnotations([index]);
+    this.updateEditor(index);
+    this.updateEditingControls();
+    this.scheduleSelection(true);
+  }
+
+  // Shows the page that undoing or redoing changed.
+  travel(index) {
+    if (index === undefined) return;
+    this.pages.get(index).editor?.select(undefined);
+    this.showEditedPage(index);
+  }
+
+  download() {
+    const saved = this.pdf.save();
+    const keepsRemovedContent = saved.keeps_removed_content;
+    const url = URL.createObjectURL(new Blob([saved.take_file()], { type: 'application/pdf' }));
+    saved.free();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = this.fileName;
+    link.click();
+    URL.revokeObjectURL(url);
+    this.elements.status.textContent = keepsRemovedContent
+      ? 'Saved. The file stays encrypted, but removed content can be recovered from it.'
+      : 'Saved.';
+  }
+
   disposeDocument() {
     this.observer.disconnect();
     this.visiblePages.clear();
@@ -166,7 +291,9 @@ class PdfViewer {
       page.snapshot?.free();
       releaseCanvas(page.canvas);
       page.nativeLayer?.dispose();
+      page.editor?.dispose();
     }
+    this.editTarget = undefined;
     this.pages.clear();
     this.elements.pages.replaceChildren();
     this.pdf?.free();
@@ -217,7 +344,9 @@ class PdfViewer {
         Object.assign(layer.style, { width: `${width}px`, height: `${height}px`, transform });
       }
       this.updateAnnotations(page);
+      this.updateEditor(index);
     }
+    this.updateEditingControls();
     this.scheduleSelection(true);
   }
 
@@ -336,6 +465,7 @@ class PdfViewer {
   }
 
   startSelection(event) {
+    if (this.isEditing) return;
     if (event.button !== 0 || !event.isPrimary || event.target.closest('.annotation')) return;
     const anchor = this.hitTest(event);
     if (!anchor) return;
