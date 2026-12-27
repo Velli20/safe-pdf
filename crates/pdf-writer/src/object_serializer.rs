@@ -208,11 +208,34 @@ impl<'a> ObjectSerializer<'a> {
     /// Writes a string as hexadecimal digits between angle brackets.
     fn write_hexadecimal_string(&mut self, bytes: &[u8]) -> WriteResult<()> {
         self.output.push(b'<');
+        self.write_hexadecimal_data(bytes)
+    }
+
+    /// Writes `bytes` as hexadecimal digits, through the `>` that ends them.
+    fn write_hexadecimal_data(&mut self, bytes: &[u8]) -> WriteResult<()> {
         for byte in bytes {
             write!(self.output, "{byte:02X}")?;
         }
         self.output.push(b'>');
         Ok(())
+    }
+
+    /// Writes an inline image, from `BI` through `EI`. `data` is what remains to be encoded
+    /// with `ASCIIHexDecode`, the first filter that `dictionary` names.
+    ///
+    /// Hexadecimal digits cannot be mistaken for the `EI` that ends the image.
+    pub(crate) fn write_inline_image(
+        &mut self,
+        dictionary: &Dictionary,
+        data: &[u8],
+    ) -> WriteResult<()> {
+        self.write_token(format_args!("BI"))?;
+        self.write_entries(dictionary.iter())?;
+        self.write_token(format_args!("ID"))?;
+        self.end_line();
+        self.write_hexadecimal_data(data)?;
+        self.end_line();
+        self.write_token(format_args!("EI"))
     }
 
     /// Writes a stream.

@@ -21,6 +21,11 @@ impl DecodeRange {
         Ok(Self { min, max })
     }
 
+    /// Returns the minimum and maximum values.
+    pub fn bounds(&self) -> [f32; 2] {
+        [self.min, self.max]
+    }
+
     /// Returns the identity decode range.
     pub fn identity() -> Self {
         Self { min: 0.0, max: 1.0 }

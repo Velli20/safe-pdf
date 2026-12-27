@@ -2521,6 +2521,7 @@ dependencies = [
  "pdf-font",
  "pdf-font-subset",
  "pdf-graphics",
+ "pdf-image",
  "pdf-jpeg2000",
  "pdf-object-reader",
  "pdf-optional-content",

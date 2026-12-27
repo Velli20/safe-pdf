@@ -34,6 +34,11 @@ impl ColorKeyMask {
         Some(self)
     }
 
+    /// Returns the values of the `/Mask` array that describes this mask.
+    pub(crate) fn values(&self) -> impl Iterator<Item = f32> {
+        self.ranges.iter().flatten().copied()
+    }
+
     /// Builds the coverage of an image's filtered `samples`: a gray raster that is 0 where
     /// a pixel's color matches the key and 255 elsewhere.
     ///

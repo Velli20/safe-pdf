@@ -23,6 +23,8 @@ pub enum PdfImageError {
     JpxImageTooLarge { pixels: usize, channels: usize },
     #[error("inline images may not use the JPXDecode filter")]
     InlineJpxFilter,
+    #[error("an inline image with a color-key mask cannot be converted to another color space")]
+    InlineColorKeyConversion,
     #[error("unsupported /SMaskInData value: {value} (supported: 0, 1, 2)")]
     UnsupportedSMaskInData { value: i64 },
     #[error("{0}")]

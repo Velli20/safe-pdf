@@ -18,6 +18,7 @@ pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }
 pdf-font-subset = { path = "../pdf-font-subset" }
 pdf-graphics = { path = "../pdf-graphics" }
+pdf-image = { path = "../pdf-image" }
 pdf-jpeg2000 = { path = "../pdf-jpeg2000" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-optional-content = { path = "../pdf-optional-content" }

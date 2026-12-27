@@ -9,6 +9,7 @@ use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font_subset::FontSubsetError;
 use pdf_graphics::{BlendMode, ImageError, dash_pattern::DashPatternError};
+use pdf_image::PdfImageError;
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
 };
@@ -176,10 +177,9 @@ pub enum WriteError {
     /// The soft mask mode was not recognized when it was read.
     #[error("unknown soft mask mode")]
     UnsupportedMaskMode,
-    /// Inline images are decoded when they are read, so their source data is gone. Images are
-    /// written as external objects instead.
-    #[error("inline images cannot be written")]
-    InlineImage,
+    /// An inline image cannot be written so that it looks the same.
+    #[error("an inline image cannot be written: {0}")]
+    InlineImage(#[from] PdfImageError),
     /// A cross-reference table cannot locate objects packed into object streams.
     #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
     PackedObjectInTable(u32),
