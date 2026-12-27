@@ -92,7 +92,8 @@ impl EditedDocument {
         });
         if let Some(earlier) = earlier {
             let content = StreamObject::new(0, 0, Dictionary::default(), content);
-            return objects.fill(*earlier, &content);
+            objects.fill(*earlier, &content)?;
+            return Ok(());
         }
         let added = objects.add_stream(content)?;
         entries.insert(b"Contents", ObjectVariant::Reference(added.id()));

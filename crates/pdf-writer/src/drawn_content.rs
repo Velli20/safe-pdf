@@ -6,7 +6,8 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use crate::{
     content_builder::ContentBuilder, content_canvas::ContentCanvas,
     dictionary_encoder::DictionaryEncoder, document_assets::DocumentAssets, error::WriteResult,
-    marked_page::MarkedPage, resource_builder::ResourceBuilder,
+    marked_page::MarkedPage, object_write_error::ObjectWriteResult,
+    resource_builder::ResourceBuilder,
 };
 
 /// What a page, form XObject or tiling pattern draws, with the resources it names.
@@ -56,7 +57,7 @@ impl DrawnContent {
     pub(crate) fn to_stream(
         &self,
         mut dictionary: DictionaryEncoder<'_>,
-    ) -> WriteResult<ObjectVariant> {
+    ) -> ObjectWriteResult<ObjectVariant> {
         dictionary.entry(b"Resources", &self.resources)?;
         Ok(dictionary.finish_stream(self.operators.clone()))
     }

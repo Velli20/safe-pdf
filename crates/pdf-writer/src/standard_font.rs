@@ -8,6 +8,7 @@ use pdf_object_reader::{
 use crate::{
     error::WriteResult,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
     to_pdf_object::ToPdfObject,
 };
@@ -47,7 +48,7 @@ impl Resource for StandardFont {
 }
 
 impl ToPdfObject for StandardFont {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(self.dictionary())
     }
 }

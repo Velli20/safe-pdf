@@ -8,8 +8,8 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder, edited_objects::EditedObjects, error::WriteResult,
-    object_store::ObjectStore, to_pdf_object::ToPdfObject,
+    dictionary_encoder::DictionaryEncoder, edited_objects::EditedObjects,
+    object_store::ObjectStore, object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
 };
 
 /// The most values or kids of one node, so that a viewer looking up a key reads little.
@@ -84,7 +84,7 @@ impl<K: SearchKey> NodeContent<'_, K> {
     }
 
     /// Writes the content as a node below the root.
-    fn store(self, objects: &mut ObjectStore) -> WriteResult<Option<StoredNode<K>>> {
+    fn store(self, objects: &mut ObjectStore) -> ObjectWriteResult<Option<StoredNode<K>>> {
         let Some(limits) = self.limits() else {
             return Ok(None);
         };
@@ -100,7 +100,7 @@ impl<K: SearchKey> NodeContent<'_, K> {
 }
 
 impl<K: SearchKey> ToPdfObject for TreeNode<'_, K> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         if let Some(KeyLimits { least, greatest }) = self.limits {
             dictionary.entry(b"Limits", [least, greatest].as_slice())?;
@@ -122,7 +122,7 @@ impl<K: SearchKey> ToPdfObject for TreeNode<'_, K> {
 struct KeyValuePairs<'a, K>(&'a [KeyedValue<K>]);
 
 impl<K: SearchKey> ToPdfObject for KeyValuePairs<'_, K> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut array = Vec::new();
         for keyed in self.0 {
             array.push(keyed.key.to_pdf_object(objects)?);
@@ -133,7 +133,7 @@ impl<K: SearchKey> ToPdfObject for KeyValuePairs<'_, K> {
 }
 
 impl<K: SearchKey> ToPdfObject for SearchTree<K> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         if self.values.len() <= NODE_CAPACITY {
             return TreeNode {
                 limits: None,

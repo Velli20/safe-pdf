@@ -9,10 +9,9 @@ use pdf_annotation_core::pdf_data::{
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 
 use crate::{
-    error::{WriteError, WriteResult},
-    object_ref::ObjectRef,
+    incomplete_action::IncompleteActionError,
     object_store::ObjectStore,
-    page::Page,
+    object_write_error::ObjectWriteResult,
     to_pdf_object::{ByteString, ToPdfObject},
 };
 
@@ -20,23 +19,13 @@ use crate::{
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NamedDestination(pub ExplicitDestination);
 
-impl From<ObjectRef<Page>> for DestinationTarget {
-    fn from(page: ObjectRef<Page>) -> Self {
-        let id = page.id();
-        Self::Reference {
-            number: id.number,
-            generation: id.generation,
-        }
-    }
-}
-
 impl ToPdfObject for DestinationTarget {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match self {
             Self::Null => Ok(ObjectVariant::Null),
-            Self::Dictionary => Err(WriteError::IncompleteAction(
-                "a destination on an unidentified page",
-            )),
+            Self::Dictionary => {
+                Err(IncompleteActionError("a destination on an unidentified page").into())
+            }
             Self::Reference { number, generation } => Ok(ObjectVariant::Reference(ObjectId::new(
                 *number,
                 *generation,
@@ -87,7 +76,7 @@ impl<'a> From<&'a ExplicitDestination> for DestinationArray<'a> {
 }
 
 impl ToPdfObject for ExplicitDestination {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let DestinationArray { page, mode, view } = self.into();
         let mut array = vec![
             page.to_pdf_object(objects)?,
@@ -101,7 +90,7 @@ impl ToPdfObject for ExplicitDestination {
 }
 
 impl ToPdfObject for AnnotationDestination {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match self {
             Self::Named { name } => ByteString(name).to_pdf_object(objects),
             Self::Explicit(destination) => destination.to_pdf_object(objects),
@@ -110,7 +99,7 @@ impl ToPdfObject for AnnotationDestination {
 }
 
 impl ToPdfObject for NamedDestination {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         self.0.to_pdf_object(objects)
     }
 }

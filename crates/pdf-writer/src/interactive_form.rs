@@ -20,6 +20,7 @@ use crate::{
     form_font::FormFont,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::{ObjectWriteError, ObjectWriteResult},
     page::Page,
     signature::SignatureRequest,
     signature_field::{PlacedSignatureField, SignatureField},
@@ -65,7 +66,7 @@ impl InteractiveFormBuilder {
             .to_u32()
             .and_then(|count| count.checked_add(1))
             .map(FieldId)
-            .ok_or(WriteError::TooManyObjects)?;
+            .ok_or(ObjectWriteError::TooManyObjects)?;
         self.insert(Field { id, definition }, objects)?;
         Ok(id)
     }
@@ -242,7 +243,7 @@ struct FieldGroup<'a> {
 }
 
 impl ToPdfObject for FieldGroup<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"T", &TextString(self.name))?;
         dictionary.optional(b"Parent", self.group)?;
@@ -262,7 +263,7 @@ struct FormDictionary {
 }
 
 impl ToPdfObject for FormDictionary {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"Fields", self.fields.as_slice())?;
         dictionary.object(b"DR", self.resources.clone());

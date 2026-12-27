@@ -11,6 +11,7 @@ use pdf_tokenizer::character_class::is_pdf_regular_character;
 
 use crate::{
     error::{WriteError, WriteResult},
+    object_write_error::ObjectWriteError,
     signature_placeholder::{BYTE_RANGE_LEN, SignaturePlaceholder},
 };
 
@@ -128,7 +129,7 @@ impl<'a> ObjectSerializer<'a> {
     /// Writes a real number in its shortest decimal form; PDF has no exponents.
     pub(crate) fn write_real(&mut self, value: impl Float + fmt::Display) -> WriteResult<()> {
         if !value.is_finite() {
-            return Err(WriteError::NonFiniteNumber);
+            return Err(ObjectWriteError::NonFiniteNumber.into());
         }
         // Negative zero equals zero, and is written without its sign.
         if value.is_zero() {

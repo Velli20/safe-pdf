@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder, error::WriteResult, object_store::ObjectStore,
-    to_pdf_object::ToPdfObject,
+    dictionary_encoder::DictionaryEncoder, object_store::ObjectStore,
+    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
 };
 
 /// A function from 0..1 to the values between `start` and `end`, which have equal lengths.
@@ -17,7 +17,7 @@ pub(crate) struct LinearFunction<'a> {
 }
 
 impl ToPdfObject for LinearFunction<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"FunctionType", &2)?;
         dictionary.entry(b"Domain", [0, 1].as_slice())?;

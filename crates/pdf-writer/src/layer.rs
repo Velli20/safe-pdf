@@ -7,6 +7,7 @@ use crate::{
     error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
     to_pdf_object::{TextString, ToPdfObject},
 };
@@ -73,7 +74,7 @@ impl OptionalContent {
 }
 
 impl ToPdfObject for OptionalContent {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let all: Vec<_> = self.layers.iter().map(|layer| layer.reference).collect();
         let hidden: Vec<_> = self
             .layers
@@ -116,7 +117,7 @@ impl Resource for Layer {
 }
 
 impl ToPdfObject for Layer {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut print = DictionaryEncoder::new(objects);
         print.name(b"PrintState", if self.printed { b"ON" } else { b"OFF" });
         let print = print.finish();

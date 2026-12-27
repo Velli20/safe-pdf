@@ -8,8 +8,8 @@ use crate::{
     device_color::DeviceColor,
     dictionary_encoder::DictionaryEncoder,
     drawn_content::DrawnContent,
-    error::WriteResult,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
     to_pdf_object::ToPdfObject,
 };
@@ -31,7 +31,7 @@ impl Resource for FormXObject {
 }
 
 impl ToPdfObject for FormXObject {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"XObject");
         dictionary.name(b"Subtype", b"Form");
@@ -42,7 +42,7 @@ impl ToPdfObject for FormXObject {
 }
 
 impl ToPdfObject for TransparencyGroup {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Group");
         dictionary.name(b"S", b"Transparency");

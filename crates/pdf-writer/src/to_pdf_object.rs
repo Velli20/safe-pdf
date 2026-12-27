@@ -7,9 +7,9 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    error::{WriteError, WriteResult},
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::{ObjectWriteError, ObjectWriteResult},
 };
 
 /// A value that can be written as a PDF object: the counterpart of
@@ -22,7 +22,7 @@ pub trait ToPdfObject {
     ///
     /// # Errors
     /// Fails when the value has no PDF representation or a nested value fails.
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant>;
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant>;
 }
 
 /// Human-readable text, written as PDFDocEncoding when it fits and UTF-16BE otherwise.
@@ -30,7 +30,7 @@ pub trait ToPdfObject {
 pub struct TextString<'a>(pub &'a str);
 
 impl ToPdfObject for TextString<'_> {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(PdfString::from(
             text_string::encode(self.0),
             StringKind::Literal,
@@ -43,27 +43,27 @@ impl ToPdfObject for TextString<'_> {
 pub(crate) struct ByteString<'a>(pub(crate) &'a [u8]);
 
 impl ToPdfObject for ByteString<'_> {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(PdfString::from(self.0, StringKind::Literal))
     }
 }
 
 impl ToPdfObject for bool {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::Boolean(*self))
     }
 }
 
 impl ToPdfObject for i64 {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::Integer(*self))
     }
 }
 
 impl ToPdfObject for f64 {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         if !self.is_finite() {
-            return Err(WriteError::NonFiniteNumber);
+            return Err(ObjectWriteError::NonFiniteNumber);
         }
         Ok(ObjectVariant::Real(*self))
     }
@@ -71,7 +71,7 @@ impl ToPdfObject for f64 {
 
 /// An absent value is null, which keeps the place of the ones after it in an array.
 impl<T: ToPdfObject> ToPdfObject for Option<T> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match self {
             Some(value) => value.to_pdf_object(objects),
             None => Ok(ObjectVariant::Null),
@@ -80,60 +80,60 @@ impl<T: ToPdfObject> ToPdfObject for Option<T> {
 }
 
 impl ToPdfObject for f32 {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         if !self.is_finite() {
-            return Err(WriteError::NonFiniteNumber);
+            return Err(ObjectWriteError::NonFiniteNumber);
         }
         // Widening directly would keep the binary error, turning 0.1 into 0.10000000149.
         self.to_string()
             .parse()
             .map(ObjectVariant::Real)
-            .map_err(|_| WriteError::NonFiniteNumber)
+            .map_err(|_| ObjectWriteError::NonFiniteNumber)
     }
 }
 
 impl ToPdfObject for PdfName {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::name_from_bytes(self.as_bytes()))
     }
 }
 
 impl ToPdfObject for StreamObject {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::Stream(self.clone()))
     }
 }
 
 impl<T: ToPdfObject + ?Sized> ToPdfObject for &T {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         (**self).to_pdf_object(objects)
     }
 }
 
 /// A reference to the object.
 impl ToPdfObject for ObjectId {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::Reference(*self))
     }
 }
 
 impl<T> ToPdfObject for ObjectRef<T> {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::Reference(self.id()))
     }
 }
 
 impl<T: ToPdfObject> ToPdfObject for [T] {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         self.iter()
             .map(|value| value.to_pdf_object(objects))
-            .collect::<WriteResult<_>>()
+            .collect::<ObjectWriteResult<_>>()
             .map(ObjectVariant::Array)
     }
 }
 
 impl ToPdfObject for Rect {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let Self {
             left,
             top,
@@ -145,15 +145,15 @@ impl ToPdfObject for Rect {
 }
 
 impl ToPdfObject for Transform {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         self.to_row().as_slice().to_pdf_object(objects)
     }
 }
 
 impl ToPdfObject for BlendMode {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         self.pdf_name()
             .map(|name| ObjectVariant::name_from_bytes(name.as_bytes()))
-            .ok_or(WriteError::UnsupportedBlendMode(*self))
+            .ok_or(ObjectWriteError::UnsupportedBlendMode(*self))
     }
 }

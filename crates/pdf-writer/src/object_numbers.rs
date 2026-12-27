@@ -2,7 +2,7 @@
 
 use pdf_object_reader::object_id::ObjectId;
 
-use crate::error::{WriteError, WriteResult};
+use crate::object_write_error::{ObjectWriteError, ObjectWriteResult};
 
 /// Hands out the object numbers above those already in use.
 #[derive(Debug, Clone, Copy, Default)]
@@ -31,11 +31,11 @@ impl ObjectNumbers {
     ///
     /// # Errors
     /// Fails when no numbers are left.
-    pub(crate) fn allocate(&mut self) -> WriteResult<ObjectId> {
+    pub(crate) fn allocate(&mut self) -> ObjectWriteResult<ObjectId> {
         self.highest = self
             .highest
             .checked_add(1)
-            .ok_or(WriteError::TooManyObjects)?;
+            .ok_or(ObjectWriteError::TooManyObjects)?;
         Ok(ObjectId::new(self.highest, 0))
     }
 }

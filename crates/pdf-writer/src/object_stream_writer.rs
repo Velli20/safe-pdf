@@ -8,8 +8,7 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    error::{WriteError, WriteResult},
-    object_serializer::ObjectSerializer,
+    error::WriteResult, object_serializer::ObjectSerializer, object_write_error::ObjectWriteError,
 };
 
 /// The most objects packed into one stream, so that reading one object does not mean
@@ -72,7 +71,9 @@ impl ObjectStreamWriter {
         write!(self.header, "{} {} ", id.number, self.body.len())?;
         ObjectSerializer::new(&mut self.body).write_object(object)?;
         self.body.push(b'\n');
-        self.count = index.checked_add(1).ok_or(WriteError::TooManyObjects)?;
+        self.count = index
+            .checked_add(1)
+            .ok_or(ObjectWriteError::TooManyObjects)?;
         Ok(index)
     }
 

@@ -12,6 +12,7 @@ use crate::{
     name_tree::NameTree,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     parent_tree::{ParentTree, StructureParents},
     role_map::RoleMap,
     save_options::PdfVersion,
@@ -203,7 +204,7 @@ impl StructureRoot {
 struct StandardNamespace;
 
 impl ToPdfObject for StandardNamespace {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Namespace");
         dictionary.entry(b"NS", &ByteString(PDF_2_0_NAMESPACE))?;

@@ -8,7 +8,7 @@ use crate::{
     content_canvas::ContentCanvas, dictionary_encoder::DictionaryEncoder,
     document_assets::DocumentAssets, error::WriteResult, form_xobject::FormXObject,
     graphics_state::GraphicsState, object_ref::ObjectRef, object_store::ObjectStore,
-    to_pdf_object::ToPdfObject,
+    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
 };
 
 /// The state every checkbox and radio button has besides the one that is its own.
@@ -43,7 +43,7 @@ impl AppearanceStreams {
 }
 
 impl ToPdfObject for AppearanceStreams {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let normal = match self {
             Self::Single(form) => form.to_pdf_object(objects)?,
             Self::Button {

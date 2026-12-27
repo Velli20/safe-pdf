@@ -8,7 +8,7 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
+    object_ref::ObjectRef, object_store::ObjectStore, object_write_error::ObjectWriteResult,
     to_pdf_object::ToPdfObject,
 };
 
@@ -158,7 +158,7 @@ impl FromPdfObject for ResourceBuilder {
 }
 
 impl ToPdfObject for ResourceBuilder {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(self.dictionary())
     }
 }

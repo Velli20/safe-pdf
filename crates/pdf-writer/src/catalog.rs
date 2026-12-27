@@ -8,12 +8,12 @@ use crate::{
     attachment::Attachment,
     destination::NamedDestination,
     dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
     interactive_form::InteractiveFormBuilder,
     layer::OptionalContent,
     name_tree::NameTree,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     outline::Outline,
     output_intent::OutputIntent,
     page_tree::PageTree,
@@ -52,7 +52,7 @@ pub(crate) struct Catalog {
 }
 
 impl ToPdfObject for Catalog {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut names = DictionaryEncoder::new(objects);
         if !self.destinations.is_empty() {
             names.entry(b"Dests", &self.destinations)?;

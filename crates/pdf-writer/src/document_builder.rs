@@ -152,8 +152,8 @@ impl DocumentBuilder {
     /// Its flags are written as they are: without
     /// [`PRINT`](pdf_annotation_core::metadata::AnnotationFlags::PRINT), it is not printed.
     /// `font` draws the text of free text, stamps and form fields; other annotations need
-    /// none. A popup names its parent by the reference this returned for it, converted into
-    /// an [`AnnotationId`](pdf_annotation_core::models::AnnotationId).
+    /// none. A popup names its parent by the id of the reference this returned for it,
+    /// converted into an [`AnnotationId`](pdf_annotation_core::models::AnnotationId).
     ///
     /// # Errors
     /// Fails when the annotation is invalid, its page has not been drawn yet, its field or

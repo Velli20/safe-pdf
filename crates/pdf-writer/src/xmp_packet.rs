@@ -3,8 +3,8 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    conformance::Conformance, dictionary_encoder::DictionaryEncoder, error::WriteResult,
-    metadata::DocumentMetadata, object_store::ObjectStore, to_pdf_object::ToPdfObject,
+    conformance::Conformance, dictionary_encoder::DictionaryEncoder, metadata::DocumentMetadata,
+    object_store::ObjectStore, object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
 };
 
 /// The metadata stream of a document.
@@ -173,7 +173,7 @@ impl XmpWriter {
 }
 
 impl ToPdfObject for XmpPacket {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Metadata");
         dictionary.name(b"Subtype", b"XML");

@@ -19,9 +19,11 @@ use crate::{
     error::{WriteError, WriteResult},
     font_descriptor::FontDescriptor,
     font_program::FontProgram,
+    font_subset::FontFile,
     glyph_usage::GlyphUsage,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
     shaped_text::ShapedText,
     standard_font::StandardFont,
@@ -211,14 +213,17 @@ impl Resource for EmbeddedFont {
 }
 
 impl ToPdfObject for EmbeddedFont {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let codes = self.used_codes()?;
         let glyph_codes = codes
             .iter()
             .map(|used| (read_fonts::types::GlyphId::new(used.glyph.0), used.code))
             .collect();
-        let subset = self.program.subset(&glyph_codes)?;
-        let program = objects.add(&subset)?;
+        let subset = self
+            .program
+            .subset(&glyph_codes)
+            .map_err(WriteError::from)?;
+        let program = objects.add(&FontFile(&subset))?;
         let descriptor = objects.add(&FontDescriptor {
             name: &subset.name,
             program: &self.program,
@@ -258,7 +263,7 @@ struct CidFont<'a> {
 }
 
 impl ToPdfObject for CidFont<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let text = |text: &str| PdfString::from(text, StringKind::Literal);
         let system_info = Dictionary::from_entries([
             (b"Registry", text("Adobe")),
@@ -288,7 +293,7 @@ impl ToPdfObject for CidFont<'_> {
 struct CidWidths<'a>(&'a [UsedCode<'a>]);
 
 impl ToPdfObject for CidWidths<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut entries = Vec::new();
         for run in self
             .0

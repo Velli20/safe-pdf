@@ -287,7 +287,8 @@ impl DocumentEditor {
             .unwrap_or_default();
         let objects = &mut self.document.assets.objects;
         information.describe(metadata, objects)?;
-        objects.fill(target, &information)
+        objects.fill(target, &information)?;
+        Ok(())
     }
 
     /// Writes the original file followed by the changes, which keeps existing signatures

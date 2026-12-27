@@ -9,17 +9,18 @@ use pdf_optional_content::{OcgOperation, OcgState, OcgTarget};
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    error::{WriteError, WriteResult},
+    incomplete_action::IncompleteActionError,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     to_pdf_object::{ByteString, ToPdfObject},
 };
 
 /// A sequence is written as its first action, with the others to follow it.
 impl ToPdfObject for AnnotationAction {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut steps = self.steps().iter().map(ActionStep);
         let Some(first) = steps.next() else {
-            return Err(WriteError::IncompleteAction("an empty sequence of actions"));
+            return Err(IncompleteActionError("an empty sequence of actions").into());
         };
         let mut dictionary = DictionaryEncoder::new(objects);
         first.describe(&mut dictionary)?;
@@ -35,7 +36,7 @@ impl ToPdfObject for AnnotationAction {
 struct ActionStep<'a>(&'a AnnotationAction);
 
 impl ToPdfObject for ActionStep<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         self.describe(&mut dictionary)?;
         Ok(dictionary.finish())
@@ -44,7 +45,7 @@ impl ToPdfObject for ActionStep<'_> {
 
 impl ActionStep<'_> {
     /// Adds the entries of the action to `dictionary`.
-    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         match self.0 {
             AnnotationAction::GoTo { destination } => {
                 dictionary.name(b"S", b"GoTo");
@@ -108,17 +109,17 @@ impl ActionStep<'_> {
                 dictionary.entry(b"H", hide)
             }
             AnnotationAction::Rendition { .. } => {
-                Err(WriteError::IncompleteAction("a rendition action"))
+                Err(IncompleteActionError("a rendition action").into())
             }
             AnnotationAction::Trans { .. } => {
-                Err(WriteError::IncompleteAction("a transition action"))
+                Err(IncompleteActionError("a transition action").into())
             }
-            AnnotationAction::GoTo3DView => Err(WriteError::IncompleteAction("a 3D view action")),
+            AnnotationAction::GoTo3DView => Err(IncompleteActionError("a 3D view action").into()),
             AnnotationAction::Sequence(_) => {
-                Err(WriteError::IncompleteAction("a nested sequence of actions"))
+                Err(IncompleteActionError("a nested sequence of actions").into())
             }
             AnnotationAction::Unknown { .. } => {
-                Err(WriteError::IncompleteAction("an action of unknown type"))
+                Err(IncompleteActionError("an action of unknown type").into())
             }
         }
     }
@@ -128,7 +129,7 @@ impl ActionStep<'_> {
 struct FieldNames<'a, T>(&'a [T]);
 
 impl<T: AsRef<[u8]>> ToPdfObject for FieldNames<'_, T> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let names: Vec<_> = self
             .0
             .iter()
@@ -139,20 +140,20 @@ impl<T: AsRef<[u8]>> ToPdfObject for FieldNames<'_, T> {
 }
 
 impl ToPdfObject for HideTarget {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match self {
             Self::FieldName(name) => ByteString(name).to_pdf_object(objects),
             Self::Object { number } => Ok(ObjectVariant::Reference(ObjectId::new(*number, 0))),
-            Self::Unresolved => Err(WriteError::IncompleteAction(
-                "a hide action on an unidentified annotation",
-            )),
+            Self::Unresolved => {
+                Err(IncompleteActionError("a hide action on an unidentified annotation").into())
+            }
         }
     }
 }
 
 /// Each operation is followed by the groups it applies to.
 impl ToPdfObject for OcgState {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut array = Vec::new();
         for change in &self.changes {
             array.push(ObjectVariant::name_from_bytes(match change.operation {
@@ -162,9 +163,7 @@ impl ToPdfObject for OcgState {
             }));
             for group in &change.groups {
                 let OcgTarget::Reference { number, generation } = group else {
-                    return Err(WriteError::IncompleteAction(
-                        "an action on an unidentified layer",
-                    ));
+                    return Err(IncompleteActionError("an action on an unidentified layer").into());
                 };
                 array.push(ObjectVariant::Reference(ObjectId::new(
                     *number,
@@ -177,7 +176,7 @@ impl ToPdfObject for OcgState {
 }
 
 impl ToPdfObject for WidgetAdditionalActions {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.optional(b"E", self.cursor_enter.as_ref())?;
         dictionary.optional(b"X", self.cursor_exit.as_ref())?;
@@ -190,7 +189,7 @@ impl ToPdfObject for WidgetAdditionalActions {
 }
 
 impl ToPdfObject for FileSpecification {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match self {
             Self::Dictionary(specification) => specification.to_pdf_object(objects),
             Self::Path(path) => ByteString(path).to_pdf_object(objects),
@@ -199,7 +198,7 @@ impl ToPdfObject for FileSpecification {
 }
 
 impl ToPdfObject for FileSpecificationDictionary {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Filespec");
         dictionary.optional_name(b"FS", self.file_system.as_deref());

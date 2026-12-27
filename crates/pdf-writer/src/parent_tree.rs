@@ -12,6 +12,7 @@ use crate::{
     edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
     object_store::ObjectStore,
+    object_write_error::{ObjectWriteError, ObjectWriteResult},
     search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
     structure_tree::{StructureContent, StructureTree},
     to_pdf_object::ToPdfObject,
@@ -90,11 +91,15 @@ impl ParentTree {
             }
             let elements = parents.added_to(Vec::new());
             let key = self.add(ObjectVariant::Array(elements))?;
-            objects.insert_entry(*page, b"StructParents", ObjectVariant::Integer(key))?;
+            objects
+                .insert_entry(*page, b"StructParents", ObjectVariant::Integer(key))
+                .map_err(|_| WriteError::UnknownTaggedObject(*page))?;
         }
         for (annotation, element) in &parents.annotations {
             let key = self.add(ObjectVariant::Reference(*element))?;
-            objects.insert_entry(*annotation, b"StructParent", ObjectVariant::Integer(key))?;
+            objects
+                .insert_entry(*annotation, b"StructParent", ObjectVariant::Integer(key))
+                .map_err(|_| WriteError::UnknownTaggedObject(*annotation))?;
         }
         Ok(())
     }
@@ -105,7 +110,7 @@ impl ParentTree {
     /// Fails when no keys are left.
     fn add(&mut self, value: ObjectVariant) -> WriteResult<i64> {
         let key = self.next_key;
-        self.next_key = key.checked_add(1).ok_or(WriteError::TooManyObjects)?;
+        self.next_key = key.checked_add(1).ok_or(ObjectWriteError::TooManyObjects)?;
         self.entries.insert(key, value);
         Ok(key)
     }
@@ -113,7 +118,7 @@ impl ParentTree {
 
 /// The elements of pages are written as objects of their own, so that a node stays small.
 impl ToPdfObject for ParentTree {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut values = Vec::with_capacity(self.entries.len());
         for (key, value) in &self.entries {
             let value = match value {

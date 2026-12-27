@@ -7,15 +7,10 @@ use pdf_encryption::EntropySource;
 use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
-    catalog::Catalog,
-    error::{WriteError, WriteResult},
-    file_body::FileBody,
-    information_dictionary::InformationDictionary,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    revision_trailer::RevisionTrailer,
-    save_options::SaveOptions,
-    signature::Signer,
+    catalog::Catalog, error::WriteResult, file_body::FileBody,
+    information_dictionary::InformationDictionary, object_ref::ObjectRef,
+    object_store::ObjectStore, object_write_error::ObjectWriteError,
+    revision_trailer::RevisionTrailer, save_options::SaveOptions, signature::Signer,
     signature_placeholder::SignaturePlaceholder,
 };
 
@@ -99,7 +94,7 @@ impl<'a> FileWriter<'a> {
             output.flush()?;
             return Ok(());
         };
-        let placeholder = placeholder.ok_or(WriteError::UnfilledObject(object))?;
+        let placeholder = placeholder.ok_or(ObjectWriteError::UnfilledObject(object))?;
         let mut file = match original {
             Some(original) => [original, bytes.as_slice()].concat(),
             None => bytes,

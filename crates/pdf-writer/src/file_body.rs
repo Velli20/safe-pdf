@@ -9,12 +9,13 @@ use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stre
 
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
-    error::{WriteError, WriteResult},
+    error::WriteResult,
     file_output::FileOutput,
     file_writer::{DocumentRoots, Signing},
     object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
+    object_write_error::ObjectWriteError,
     revision_trailer::RevisionTrailer,
     save_options::{FileLayout, SaveOptions},
     signature_placeholder::SignaturePlaceholder,
@@ -156,7 +157,7 @@ impl<'a> FileBody<'a> {
             None => dictionary,
         };
         let ObjectVariant::Dictionary(dictionary) = &object else {
-            return Err(WriteError::UnfilledObject(id));
+            return Err(ObjectWriteError::UnfilledObject(id).into());
         };
         let byte_offset = self.output.position()?;
         self.cross_references.record(id, byte_offset);

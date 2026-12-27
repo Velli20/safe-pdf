@@ -6,9 +6,9 @@ use pdf_object_reader::{ObjectReader, object_variant::ObjectVariant};
 
 use crate::{
     edited_objects::EditedObjects,
-    error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
     to_pdf_object::{ByteString, ToPdfObject},
 };
@@ -59,7 +59,7 @@ impl SearchKey for ByteString<'_> {
 }
 
 impl<T> ToPdfObject for NameTree<T> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let values = self
             .entries
             .iter()

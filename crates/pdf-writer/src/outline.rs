@@ -5,9 +5,9 @@ use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 
 use crate::{
     dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     to_pdf_object::{TextString, ToPdfObject},
 };
 
@@ -37,7 +37,10 @@ impl Outline {
     ///
     /// # Errors
     /// Fails when a destination cannot be written or no object numbers are left.
-    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<ObjectRef<Self>>> {
+    pub(crate) fn write(
+        &self,
+        objects: &mut ObjectStore,
+    ) -> ObjectWriteResult<Option<ObjectRef<Self>>> {
         if self.items.is_empty() {
             return Ok(None);
         }
@@ -85,12 +88,12 @@ struct OutlineLevel<'a> {
 
 impl OutlineLevel<'_> {
     /// Writes the bookmarks and everything below them; `None` when there are none.
-    fn write(&self, objects: &mut ObjectStore) -> WriteResult<Option<OutlineSiblings>> {
+    fn write(&self, objects: &mut ObjectStore) -> ObjectWriteResult<Option<OutlineSiblings>> {
         let references = self
             .items
             .iter()
             .map(|_| objects.allocate())
-            .collect::<WriteResult<Vec<_>>>()?;
+            .collect::<ObjectWriteResult<Vec<_>>>()?;
         for (index, (item, reference)) in self.items.iter().zip(&references).enumerate() {
             let previous = index.checked_sub(1).and_then(|index| references.get(index));
             let next = references.get(index.saturating_add(1));
@@ -121,7 +124,7 @@ impl OutlineLevel<'_> {
 
 impl OutlineSiblings {
     /// Adds the entries that lead to the list to those of its parent.
-    fn link(&self, parent: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn link(&self, parent: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         parent.entry(b"First", &self.first)?;
         parent.entry(b"Last", &self.last)
     }
@@ -134,7 +137,7 @@ struct OutlineRoot {
 }
 
 impl ToPdfObject for OutlineRoot {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Outlines");
         if let Some(siblings) = &self.siblings {
@@ -160,7 +163,7 @@ struct LinkedItem<'a> {
 }
 
 impl ToPdfObject for LinkedItem<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"Title", &TextString(&self.item.title))?;
         dictionary.entry(b"Parent", &self.parent)?;

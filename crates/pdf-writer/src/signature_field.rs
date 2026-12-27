@@ -7,9 +7,9 @@ use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use crate::{
     annotation_object::AnnotationObject,
     dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     page::Page,
     structure_role::StructureRole,
     structure_tree::{StructureElement, StructureTree},
@@ -49,7 +49,7 @@ pub(crate) struct PlacedSignatureField<'a> {
 }
 
 impl ToPdfObject for PlacedSignatureField<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let flags = AnnotationFlags::PRINT | AnnotationFlags::LOCKED;
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Annot");

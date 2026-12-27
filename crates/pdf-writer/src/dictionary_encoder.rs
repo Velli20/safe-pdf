@@ -5,7 +5,9 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
 };
 
-use crate::{error::WriteResult, object_store::ObjectStore, to_pdf_object::ToPdfObject};
+use crate::{
+    object_store::ObjectStore, object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
+};
 
 /// Collects the entries of a dictionary, encoding their values.
 pub(crate) struct DictionaryEncoder<'a> {
@@ -51,14 +53,18 @@ impl<'a> DictionaryEncoder<'a> {
         &mut self,
         key: &[u8],
         value: &T,
-    ) -> WriteResult<()> {
+    ) -> ObjectWriteResult<()> {
         let object = value.to_pdf_object(self.objects)?;
         self.object(key, object);
         Ok(())
     }
 
     /// Adds `value` as an object of its own and refers to it.
-    pub(crate) fn indirect<T: ToPdfObject>(&mut self, key: &[u8], value: &T) -> WriteResult<()> {
+    pub(crate) fn indirect<T: ToPdfObject>(
+        &mut self,
+        key: &[u8],
+        value: &T,
+    ) -> ObjectWriteResult<()> {
         let reference = self.objects.add(value)?;
         self.entry(key, &reference)
     }
@@ -68,7 +74,7 @@ impl<'a> DictionaryEncoder<'a> {
         &mut self,
         key: &[u8],
         value: Option<impl ToPdfObject>,
-    ) -> WriteResult<()> {
+    ) -> ObjectWriteResult<()> {
         match value {
             Some(value) => self.entry(key, &value),
             None => Ok(()),

@@ -9,6 +9,7 @@ use crate::{
     error::WriteResult,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     page::Page,
     save_options::PdfVersion,
     structure_role::{ListNumbering, StructureRole},
@@ -42,7 +43,7 @@ impl StructureWriter<'_> {
             .elements()
             .iter()
             .map(|_| objects.allocate())
-            .collect::<WriteResult<Vec<_>>>()?;
+            .collect::<ObjectWriteResult<Vec<_>>>()?;
         let mut parents = vec![parent; elements.len()];
         for (element, object) in self.tree.elements().iter().zip(&elements) {
             for content in element.content() {
@@ -153,7 +154,7 @@ struct ElementObject<'a> {
 }
 
 impl ToPdfObject for ElementObject<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let element = self.element;
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"StructElem");

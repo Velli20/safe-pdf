@@ -4,19 +4,23 @@ use pdf_font_subset::{FontSubset, SubsetFormat};
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder, error::WriteResult, object_store::ObjectStore,
-    to_pdf_object::ToPdfObject,
+    dictionary_encoder::DictionaryEncoder, object_store::ObjectStore,
+    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
 };
 
-impl ToPdfObject for FontSubset {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+/// A font program as a stream.
+pub(crate) struct FontFile<'a>(pub(crate) &'a FontSubset);
+
+impl ToPdfObject for FontFile<'_> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let Self(subset) = self;
         let mut dictionary = DictionaryEncoder::new(objects);
-        match self.format {
+        match subset.format {
             SubsetFormat::TrueType => {
-                dictionary.entry(b"Length1", &i64::try_from(self.data.len())?)?;
+                dictionary.entry(b"Length1", &i64::try_from(subset.data.len())?)?;
             }
             SubsetFormat::Cff => dictionary.name(b"Subtype", b"CIDFontType0C"),
         }
-        Ok(dictionary.finish_stream(self.data.clone()))
+        Ok(dictionary.finish_stream(subset.data.clone()))
     }
 }

@@ -1,18 +1,15 @@
 //! Font descriptors.
 
 use pdf_font::flags::FontFlags;
-use pdf_font_subset::{FontSubset, SubsetFormat};
+use pdf_font_subset::SubsetFormat;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::object_variant::ObjectVariant;
 use read_fonts::TableProvider;
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    error::{WriteError, WriteResult},
-    font_program::FontProgram,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    to_pdf_object::ToPdfObject,
+    dictionary_encoder::DictionaryEncoder, error::WriteError, font_program::FontProgram,
+    font_subset::FontFile, object_ref::ObjectRef, object_store::ObjectStore,
+    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
 };
 
 /// The weight class of a regular font.
@@ -27,7 +24,7 @@ pub(crate) struct FontDescriptor<'a> {
     /// The format of the embedded program.
     pub(crate) format: SubsetFormat,
     /// The embedded program.
-    pub(crate) file: ObjectRef<FontSubset>,
+    pub(crate) file: ObjectRef<FontFile<'a>>,
 }
 
 impl FontDescriptor<'_> {
@@ -64,7 +61,7 @@ impl FontDescriptor<'_> {
 }
 
 impl ToPdfObject for FontDescriptor<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let tables = &self.program.parsed().tables;
         let malformed = |error: read_fonts::ReadError| WriteError::MalformedFont(error.to_string());
         let head = tables.head().map_err(malformed)?;

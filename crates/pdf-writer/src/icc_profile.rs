@@ -7,8 +7,9 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    error::{WriteError, WriteResult},
+    error::WriteError,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
     to_pdf_object::ToPdfObject,
 };
@@ -126,7 +127,7 @@ impl Resource for IccProfile {
 }
 
 impl ToPdfObject for IccProfile {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let ranges = IccHeader::read(&self.data)
             .ok_or(WriteError::MalformedProfile)?
             .color_space

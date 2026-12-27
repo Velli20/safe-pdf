@@ -68,6 +68,7 @@ mod kind_validation;
 pub mod layer_error;
 /// The icon that stands for a text note.
 pub mod note_icon;
+mod object_identity;
 /// Document-owned Core editing with per-viewport prepared entries.
 pub mod overlay;
 mod projection;

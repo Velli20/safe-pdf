@@ -9,7 +9,7 @@ use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
 use pdf_font_subset::FontSubsetError;
-use pdf_graphics::{BlendMode, ImageError, dash_pattern::DashPatternError};
+use pdf_graphics::{ImageError, dash_pattern::DashPatternError};
 use pdf_image::PdfImageError;
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
@@ -18,7 +18,10 @@ use pdf_page_content::PageObjectId;
 use pdf_text_engine::TextError;
 use thiserror::Error;
 
-use crate::{conformance::ConformanceIssue, structure_tree::StructureElementId};
+use crate::{
+    conformance::ConformanceIssue, object_write_error::ObjectWriteError,
+    structure_tree::StructureElementId,
+};
 
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
@@ -29,6 +32,9 @@ pub enum WriteError {
     /// The output could not be written.
     #[error("failed to write the document: {0}")]
     Io(#[from] io::Error),
+    /// A value could not be encoded as an object.
+    #[error(transparent)]
+    Object(#[from] ObjectWriteError),
     /// An object of the document being edited could not be read.
     #[error(transparent)]
     ObjectRead(#[from] ObjectReadError),
@@ -91,10 +97,6 @@ pub enum WriteError {
     /// An existing document was to be saved as a standard, which its original content may break.
     #[error("conformance of an existing document cannot be verified")]
     UnverifiableConformance,
-    /// An action or destination lacks what a viewer needs to follow it, which happens when it
-    /// was read from a document and is of a kind that is not retained in full.
-    #[error("{0} cannot be written")]
-    IncompleteAction(&'static str),
     /// An annotation or field breaks the rules of the annotation model.
     #[error(transparent)]
     InvalidAnnotation(#[from] ValidationError),
@@ -155,12 +157,6 @@ pub enum WriteError {
     /// A font could not be loaded.
     #[error(transparent)]
     Font(#[from] FontError),
-    /// Every object number is taken.
-    #[error("the document has too many objects")]
-    TooManyObjects,
-    /// A reserved object was never given a value.
-    #[error("object {0:?} was reserved but never filled")]
-    UnfilledObject(ObjectId),
     /// A reference names no font of this document.
     #[error("object {0:?} is not a font of this document")]
     UnknownFont(ObjectId),
@@ -192,15 +188,9 @@ pub enum WriteError {
     /// The page index is past the end of the document.
     #[error("the document has no page at index {0}")]
     PageOutOfRange(usize),
-    /// PDF has no syntax for infinities and NaN.
-    #[error("a number is not finite")]
-    NonFiniteNumber,
     /// A value of the parser that describes file structure was used as an object.
     #[error("{0:?} is file structure, not an object")]
     NotAnObject(ObjectKind),
-    /// The blend mode exists only inside the renderer.
-    #[error("PDF has no blend mode {0:?}")]
-    UnsupportedBlendMode(BlendMode),
     /// The soft mask mode was not recognized when it was read.
     #[error("unknown soft mask mode")]
     UnsupportedMaskMode,
@@ -224,5 +214,15 @@ pub enum WriteError {
 impl From<TryFromIntError> for WriteError {
     fn from(_: TryFromIntError) -> Self {
         Self::FileTooLarge
+    }
+}
+
+/// Lets the encoding of a value use operations that fail for other reasons.
+impl From<WriteError> for ObjectWriteError {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Object(error) => error,
+            error => Self::Encode(Box::new(error)),
+        }
     }
 }

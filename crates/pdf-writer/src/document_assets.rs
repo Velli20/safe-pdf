@@ -74,11 +74,12 @@ impl DocumentAssets {
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<FormXObject>> {
         let content = DrawnContent::draw(self, draw)?;
-        self.objects.add(&FormXObject {
+        let added = self.objects.add(&FormXObject {
             bounds,
             group,
             content,
-        })
+        })?;
+        Ok(added)
     }
 
     /// Creates a pattern repeating the tile `cell` every `step`.
@@ -93,11 +94,12 @@ impl DocumentAssets {
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<TilingPattern>> {
         let content = DrawnContent::draw(self, draw)?;
-        self.objects.add(&TilingPattern {
+        let added = self.objects.add(&TilingPattern {
             cell,
             step,
             matrix,
             content,
-        })
+        })?;
+        Ok(added)
     }
 }

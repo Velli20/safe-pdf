@@ -114,7 +114,7 @@ impl EditedAnnotation<'_> {
         };
         let mut object = AnnotationObject::new(&annotation, self.page, rect);
         object.parent = parent;
-        object.entries(objects).map(EncodedAnnotation)
+        Ok(EncodedAnnotation(object.entries(objects)?))
     }
 
     /// Whether the existing appearance no longer shows the annotation. Viewers fit it into

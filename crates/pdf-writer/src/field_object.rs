@@ -12,9 +12,10 @@ use crate::{
     annotation_object::AnnotationObject,
     button_states::ButtonStates,
     dictionary_encoder::DictionaryEncoder,
-    error::{WriteError, WriteResult},
+    error::WriteError,
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     to_pdf_object::{ByteString, TextString, ToPdfObject},
 };
 
@@ -113,14 +114,14 @@ impl FieldObject {
     ///
     /// # Errors
     /// Fails when the value cannot be written.
-    pub(crate) fn value_entries(&self, objects: &mut ObjectStore) -> WriteResult<Dictionary> {
+    pub(crate) fn value_entries(&self, objects: &mut ObjectStore) -> ObjectWriteResult<Dictionary> {
         let mut dictionary = DictionaryEncoder::new(objects);
         self.describe_value(&mut dictionary)?;
         Ok(dictionary.into_dictionary())
     }
 
     /// Adds the type of the field, its value and what the value is chosen from.
-    fn describe_value(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn describe_value(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         match &self.field.definition.content {
             FieldKind::Text(text) => {
                 dictionary.name(b"FT", b"Tx");
@@ -174,7 +175,7 @@ impl FieldObject {
                 dictionary.name(b"FT", &field.field_type);
                 dictionary.optional(b"V", field.value.as_ref())
             }
-            _ => Err(WriteError::IncompleteFieldValue),
+            _ => Err(WriteError::IncompleteFieldValue.into()),
         }
     }
 }
@@ -217,7 +218,7 @@ impl<'a> Choice<'a> {
 
     /// Adds the options and the positions of the selected ones, which tell apart options with
     /// equal values.
-    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         let options: Vec<_> = self.options.iter().map(OptionEntry).collect();
         dictionary.entry(b"Opt", options.as_slice())?;
         if self.selected.is_empty() {
@@ -236,7 +237,7 @@ impl<'a> Choice<'a> {
 struct OptionEntry<'a>(&'a ChoiceOption);
 
 impl ToPdfObject for OptionEntry<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let value = TextString(&self.0.export_value);
         let label = TextString(&self.0.label);
         if value == label {
@@ -247,12 +248,12 @@ impl ToPdfObject for OptionEntry<'_> {
 }
 
 impl ToPdfObject for WidgetFieldValue {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match self {
             Self::Bytes(bytes) => ByteString(bytes).to_pdf_object(objects),
             Self::Array(values) => values.as_slice().to_pdf_object(objects),
             Self::Null => Ok(ObjectVariant::Null),
-            Self::Dictionary => Err(WriteError::IncompleteFieldValue),
+            Self::Dictionary => Err(WriteError::IncompleteFieldValue.into()),
         }
     }
 }
@@ -268,7 +269,7 @@ pub(crate) struct PlacedField<'a> {
 }
 
 impl ToPdfObject for PlacedField<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let definition = &self.object.field.definition;
         let widgets: Vec<_> = self
             .object

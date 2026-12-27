@@ -3,9 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    error::{WriteError, WriteResult},
-    object_ref::ObjectRef,
-    page::Page,
+    error::WriteResult, object_ref::ObjectRef, object_write_error::ObjectWriteError, page::Page,
 };
 
 /// Content of a page that belongs to a structure element.
@@ -48,7 +46,7 @@ impl MarkedPage {
     pub(crate) fn mark(&mut self) -> WriteResult<MarkedContent> {
         let identifier = (self.next..u32::MAX)
             .find(|identifier| !self.used.contains(identifier))
-            .ok_or(WriteError::TooManyObjects)?;
+            .ok_or(ObjectWriteError::TooManyObjects)?;
         self.next = identifier.saturating_add(1);
         let marked = MarkedContent {
             page: self.page,

@@ -9,6 +9,7 @@ use crate::{
     error::WriteResult,
     metadata::DocumentMetadata,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     pdf_date::PdfDate,
     to_pdf_object::{TextString, ToPdfObject},
 };
@@ -58,7 +59,7 @@ impl FromPdfObject for InformationDictionary {
 }
 
 impl ToPdfObject for InformationDictionary {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(ObjectVariant::Dictionary(self.entries.clone()))
     }
 }

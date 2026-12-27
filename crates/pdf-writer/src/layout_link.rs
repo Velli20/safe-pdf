@@ -189,7 +189,7 @@ impl PageMarks {
         for place in self.places {
             let position = matrix.map_point(place.position);
             let destination = ExplicitDestination::Xyz {
-                page: page.into(),
+                page: page.id().into(),
                 left: Some(position.x.into()),
                 top: Some(position.y.into()),
                 zoom: None,

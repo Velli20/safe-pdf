@@ -8,6 +8,7 @@ use crate::{
     icc_profile::{IccHeader, IccProfile},
     object_ref::ObjectRef,
     object_store::ObjectStore,
+    object_write_error::ObjectWriteResult,
     to_pdf_object::{TextString, ToPdfObject},
 };
 
@@ -40,7 +41,7 @@ impl OutputIntent {
 }
 
 impl ToPdfObject for OutputIntent {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let profile = self.profile_stream(objects)?;
         let condition = TextString(&self.condition);
         let mut dictionary = DictionaryEncoder::new(objects);
