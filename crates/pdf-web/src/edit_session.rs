@@ -18,7 +18,7 @@ use pdf_writer::{
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     browser_entropy::BrowserEntropy,
-    content_command::{ContentEdit, WebContentCommand},
+    content_command::WebContentCommand,
     error::{WebError, WebResult},
 };
 
@@ -51,8 +51,12 @@ struct PageEdit {
 
 /// What is changed on a page.
 enum PageChange {
-    /// Its objects.
-    Content(ContentEdit),
+    /// Its objects, as the host requested.
+    Content {
+        command: WebContentCommand,
+        /// Where the page was displayed then.
+        page_to_device: Transform,
+    },
     /// An image is drawn instead of the one with this identity.
     Image {
         object: usize,
@@ -97,7 +101,10 @@ impl EditSession {
         command: WebContentCommand,
         page_to_device: &Transform,
     ) -> WebResult<EditedVersion> {
-        let change = PageChange::Content(command.into_edit(page_to_device)?);
+        let change = PageChange::Content {
+            command,
+            page_to_device: *page_to_device,
+        };
         self.add(PageEdit { page, change })
     }
 
@@ -210,7 +217,7 @@ impl EditSession {
             let font = self.annotation_font(&mut editor)?;
             editor.apply_annotations(&overlay.snapshot(), font)?;
         }
-        let is_encrypted = editor.document().origin().decryptor().is_some();
+        let is_encrypted = editor.is_encrypted();
         let mut file = Vec::new();
         if is_encrypted {
             editor.save_incremental(&mut BrowserEntropy, &mut file)?;
@@ -259,7 +266,10 @@ impl PageEdit {
     fn apply(&self, editor: &mut DocumentEditor) -> WebResult<()> {
         let page = usize::try_from(self.page).map_err(|_| WebError::ResourceLimit)?;
         let result: WriteResult<()> = match &self.change {
-            PageChange::Content(edit) => editor.edit_page_content(page, |page| edit.apply(page)),
+            PageChange::Content {
+                command,
+                page_to_device,
+            } => editor.edit_page_content(page, |page| command.apply(page, page_to_device)),
             PageChange::Image { object, image } => {
                 let image = editor.assets().objects.add(image.as_ref())?;
                 editor.edit_page_content(page, |page| {

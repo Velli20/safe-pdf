@@ -114,8 +114,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
                 .restore_color(self.object.stroke, ColorUse::Stroke);
         }
         if let (Some(_), Some(font)) = (style.font_size, &self.text.font) {
-            self.patch
-                .repeat(font.operator..font.operator.saturating_add(1));
+            self.patch.repeat_one(font.operator);
         }
         if own_transform.is_some() {
             self.return_to_end()?;
@@ -281,7 +280,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let operator = self.own_font()?.operator;
         match self.patch.existing(operator) {
             Some(PdfOperatorVariant::SetFont { name, .. }) => self.select_font(name.clone()),
-            _ => self.patch.repeat(operator..operator.saturating_add(1)),
+            _ => self.patch.repeat_one(operator),
         }
         Ok(())
     }

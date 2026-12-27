@@ -38,6 +38,11 @@ impl<'a> ContentPatch<'a> {
         self.content.push(operator);
     }
 
+    /// Appends the operator `index` of the existing content.
+    pub(crate) fn repeat_one(&mut self, index: usize) {
+        self.repeat(index..index.saturating_add(1));
+    }
+
     /// Appends existing operators.
     pub(crate) fn repeat(&mut self, operators: Range<usize>) {
         let repeated = self.source.operators.get(operators).unwrap_or_default();
@@ -58,14 +63,14 @@ impl<'a> ContentPatch<'a> {
     /// Selects the color again that `source` set.
     pub(crate) fn restore_color(&mut self, source: ColorSource, usage: ColorUse) {
         match (source.space, usage) {
-            (Some(space), _) => self.repeat(space..space.saturating_add(1)),
+            (Some(space), _) => self.repeat_one(space),
             (None, ColorUse::Fill) => self.push(PdfOperatorVariant::SetGrayFill { gray: 0.0 }),
             (None, ColorUse::Stroke) => {
                 self.push(PdfOperatorVariant::SetGrayStroke { gray: 0.0 });
             }
         }
         if let Some(color) = source.color {
-            self.repeat(color..color.saturating_add(1));
+            self.repeat_one(color);
         }
     }
 }

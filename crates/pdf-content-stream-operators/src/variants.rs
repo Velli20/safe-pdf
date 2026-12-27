@@ -418,6 +418,20 @@ impl PdfOperatorVariant {
         }
     }
 
+    /// Whether the operator adds to the current path.
+    pub fn constructs_path(&self) -> bool {
+        matches!(
+            self,
+            Self::MoveTo { .. }
+                | Self::LineTo { .. }
+                | Self::CurveTo { .. }
+                | Self::CurveToV { .. }
+                | Self::CurveToY { .. }
+                | Self::Rectangle { .. }
+                | Self::ClosePath
+        )
+    }
+
     /// Reads the operator named `name` from the operands collected before it.
     ///
     /// Returns `Ok(None)` for an unknown operator or one given the wrong number

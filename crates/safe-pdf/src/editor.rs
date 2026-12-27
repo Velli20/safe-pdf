@@ -29,14 +29,12 @@ pub enum SaveMode {
 /// Pages are given by their zero-based index.
 pub struct Editor {
     editor: DocumentEditor,
-    is_encrypted: bool,
 }
 
 impl Editor {
     /// Starts to change `document`, whose text is read with `font_system`.
     pub(crate) fn new(document: PdfDocument, font_system: Arc<FontSystem>) -> Self {
         Self {
-            is_encrypted: document.origin().decryptor().is_some(),
             editor: DocumentEditor::new(document).with_font_system(font_system),
         }
     }
@@ -95,7 +93,7 @@ impl Editor {
     /// The mode that keeps an encrypted document encrypted, and otherwise the one that really
     /// removes content.
     pub fn default_save_mode(&self) -> SaveMode {
-        if self.is_encrypted {
+        if self.editor.is_encrypted() {
             SaveMode::Incremental
         } else {
             SaveMode::Rewritten

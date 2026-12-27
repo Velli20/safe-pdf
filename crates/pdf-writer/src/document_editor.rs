@@ -91,6 +91,12 @@ impl DocumentEditor {
         &self.document.source
     }
 
+    /// Whether the document was encrypted when it was read.
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.document().origin().decryptor().is_some()
+    }
+
     /// The added and changed objects, and the fonts and structure of added content.
     pub fn assets(&mut self) -> &mut DocumentAssets {
         &mut self.document.assets

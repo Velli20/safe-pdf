@@ -86,10 +86,9 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
             return Ok(());
         };
         let mut patch = ContentPatch::new(&self.content.stream);
-        let operators = scope.save..scope.save.saturating_add(1);
-        patch.repeat(operators.clone());
+        patch.repeat_one(scope.save);
         patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
-        self.replace(operators, patch);
+        self.replace(scope.save..scope.save.saturating_add(1), patch);
         Ok(())
     }
 
@@ -221,25 +220,11 @@ fn leave_state(patch: &mut ContentPatch<'_>, object: &PageObject, clips: bool) {
     for index in construction {
         let is_state = patch
             .existing(index)
-            .is_some_and(|operator| !constructs_path(operator));
+            .is_some_and(|operator| !operator.constructs_path());
         if is_state {
-            patch.repeat(index..index.saturating_add(1));
+            patch.repeat_one(index);
         }
     }
-}
-
-/// Whether `operator` adds to the current path.
-fn constructs_path(operator: &PdfOperatorVariant) -> bool {
-    matches!(
-        operator,
-        PdfOperatorVariant::MoveTo { .. }
-            | PdfOperatorVariant::LineTo { .. }
-            | PdfOperatorVariant::CurveTo { .. }
-            | PdfOperatorVariant::CurveToV { .. }
-            | PdfOperatorVariant::CurveToY { .. }
-            | PdfOperatorVariant::Rectangle { .. }
-            | PdfOperatorVariant::ClosePath
-    )
 }
 
 /// The matrix that shrinks the unit square, which `to_page` maps to the place of an image, so

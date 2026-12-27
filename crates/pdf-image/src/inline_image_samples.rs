@@ -10,7 +10,8 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    InlineImage, PdfImage, PdfImageError, decoded_samples::dct_pixels, image_metadata::ImageEntries,
+    InlineImage, PdfImage, PdfImageError, color_key_mask::ColorKeyMask,
+    decoded_samples::dct_pixels, image_metadata::ImageEntries,
 };
 
 /// An inline image as unfiltered samples, which draws like the image it was made from.
@@ -81,18 +82,12 @@ impl PdfImage {
 
         let mut dictionary = image_dictionary(&metadata.size, metadata.interpolate)?;
         dictionary.insert(b"BitsPerComponent", integer(metadata.bits_per_component)?);
-        if metadata.image_mask {
-            dictionary.insert(b"ImageMask", ObjectVariant::Boolean(true));
-        }
         if let Some(color_space) = color_space {
             dictionary.insert(b"ColorSpace", color_space);
         }
-        if let Some(decode) = decode {
-            dictionary.insert(b"Decode", numbers(decode.values()));
-        }
-        if let Some(color_key) = &metadata.color_key {
-            dictionary.insert(b"Mask", numbers(color_key.values()));
-        }
+        let decode = decode.map(|decode| numbers(decode.values()));
+        let color_key = metadata.color_key.as_ref();
+        describe_meaning(&mut dictionary, metadata.image_mask, decode, color_key);
         Ok(InlineImageSamples {
             dictionary,
             samples,
@@ -128,15 +123,10 @@ impl ImageEntries {
         if let Some(bits_per_component) = self.bits_per_component {
             dictionary.insert(b"BitsPerComponent", integer(bits_per_component)?);
         }
-        if self.image_mask {
-            dictionary.insert(b"ImageMask", ObjectVariant::Boolean(true));
-        }
-        if let Some(decode) = &self.decode {
-            dictionary.insert(b"Decode", numbers(decode.iter().copied()));
-        }
-        if let Some(color_key) = &self.color_key {
-            dictionary.insert(b"Mask", numbers(color_key.values()));
-        }
+        let decode = self.decode.as_ref();
+        let decode = decode.map(|decode| numbers(decode.iter().copied()));
+        let color_key = self.color_key.as_ref();
+        describe_meaning(&mut dictionary, self.image_mask, decode, color_key);
         Ok(dictionary)
     }
 }
@@ -150,6 +140,24 @@ fn image_dictionary(size: &Rect<usize>, interpolate: bool) -> Result<Dictionary,
         dictionary.insert(b"Interpolate", ObjectVariant::Boolean(true));
     }
     Ok(dictionary)
+}
+
+/// Adds the entries that state how samples are painted, apart from their color space.
+fn describe_meaning(
+    dictionary: &mut Dictionary,
+    image_mask: bool,
+    decode: Option<ObjectVariant>,
+    color_key: Option<&ColorKeyMask>,
+) {
+    if image_mask {
+        dictionary.insert(b"ImageMask", ObjectVariant::Boolean(true));
+    }
+    if let Some(decode) = decode {
+        dictionary.insert(b"Decode", decode);
+    }
+    if let Some(color_key) = color_key {
+        dictionary.insert(b"Mask", numbers(color_key.values()));
+    }
 }
 
 /// Returns the object that names a color space drawing image samples like `color_space` in
