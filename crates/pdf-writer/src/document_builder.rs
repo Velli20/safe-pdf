@@ -12,7 +12,9 @@ use pdf_annotation_core::{
     pdf_data::ExplicitDestination,
 };
 use pdf_encryption::EntropySource;
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
+use pdf_object_writer::{ObjectRef, ObjectStore};
 
 use crate::{
     annotation_builder::AnnotationBuilder,
@@ -26,14 +28,11 @@ use crate::{
     drawn_content::DrawnContent,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
-    font::EmbeddedFont,
     interactive_form::InteractiveFormBuilder,
     layer::{Layer, OptionalContent},
     marked_page::MarkedPage,
     metadata::DocumentMetadata,
     name_tree::NameTree,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     outline::Outline,
     output_intent::OutputIntent,
     page::{Page, PageSetup},
@@ -152,8 +151,8 @@ impl DocumentBuilder {
     /// Its flags are written as they are: without
     /// [`PRINT`](pdf_annotation_core::metadata::AnnotationFlags::PRINT), it is not printed.
     /// `font` draws the text of free text, stamps and form fields; other annotations need
-    /// none. A popup names its parent by the reference this returned for it, converted into
-    /// an [`AnnotationId`](pdf_annotation_core::models::AnnotationId).
+    /// none. A popup names its parent by the id of the reference this returned for it,
+    /// converted into an [`AnnotationId`](pdf_annotation_core::models::AnnotationId).
     ///
     /// # Errors
     /// Fails when the annotation is invalid, its page has not been drawn yet, its field or

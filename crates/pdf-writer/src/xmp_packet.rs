@@ -1,11 +1,9 @@
 //! Metadata streams.
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    conformance::Conformance, dictionary_encoder::DictionaryEncoder, error::WriteResult,
-    metadata::DocumentMetadata, object_store::ObjectStore, to_pdf_object::ToPdfObject,
-};
+use crate::{conformance::Conformance, metadata::DocumentMetadata};
 
 /// The metadata stream of a document.
 #[derive(Debug, Clone)]
@@ -173,7 +171,7 @@ impl XmpWriter {
 }
 
 impl ToPdfObject for XmpPacket {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Metadata");
         dictionary.name(b"Subtype", b"XML");

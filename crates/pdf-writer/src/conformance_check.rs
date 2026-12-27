@@ -1,6 +1,7 @@
 //! Checks of documents against the standards they are saved as.
 
 use pdf_object_reader::{ObjectReader, dictionary::Dictionary, object_id::ObjectId};
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     catalog::Catalog,
@@ -12,7 +13,6 @@ use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     metadata::DocumentMetadata,
-    object_ref::ObjectRef,
     save_options::SaveOptions,
 };
 

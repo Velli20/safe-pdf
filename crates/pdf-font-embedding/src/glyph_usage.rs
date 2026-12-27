@@ -14,10 +14,10 @@ use crate::{
 ///
 /// Subsetting keeps these glyphs, and the text becomes the `/ToUnicode` map.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct GlyphUsage {
+pub struct GlyphUsage {
     /// The text of each used glyph. It is empty for one that so far only stands for text
     /// together with others.
-    pub(crate) glyphs: BTreeMap<GlyphId, UnicodeSequence>,
+    pub glyphs: BTreeMap<GlyphId, UnicodeSequence>,
 }
 
 impl GlyphUsage {
@@ -47,7 +47,7 @@ impl GlyphUsage {
     }
 
     /// Whether the texts recorded for the cluster's glyphs add up to the cluster's text.
-    pub(crate) fn conveys(&self, cluster: &TextCluster<'_>) -> bool {
+    pub fn conveys(&self, cluster: &TextCluster<'_>) -> bool {
         cluster
             .glyphs
             .iter()

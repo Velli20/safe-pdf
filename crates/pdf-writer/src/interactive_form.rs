@@ -10,20 +10,20 @@ use pdf_annotation_core::{
     style::ResolvedStyle,
 };
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, TextString,
+    ToPdfObject,
+};
 
 use crate::{
     annotation_object::AnnotationObject,
-    dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
     field_object::{DisplayingWidget, FieldObject, PlacedField},
     field_tree::{FieldNode, FieldNodeContent, FieldTree},
     form_font::FormFont,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     page::Page,
     signature::SignatureRequest,
     signature_field::{PlacedSignatureField, SignatureField},
-    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// The `/SigFlags` of a form with a signature: there are signatures, and changes may only be
@@ -65,7 +65,7 @@ impl InteractiveFormBuilder {
             .to_u32()
             .and_then(|count| count.checked_add(1))
             .map(FieldId)
-            .ok_or(WriteError::TooManyObjects)?;
+            .ok_or(ObjectWriteError::TooManyObjects)?;
         self.insert(Field { id, definition }, objects)?;
         Ok(id)
     }
@@ -242,7 +242,7 @@ struct FieldGroup<'a> {
 }
 
 impl ToPdfObject for FieldGroup<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"T", &TextString(self.name))?;
         dictionary.optional(b"Parent", self.group)?;
@@ -262,7 +262,7 @@ struct FormDictionary {
 }
 
 impl ToPdfObject for FormDictionary {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"Fields", self.fields.as_slice())?;
         dictionary.object(b"DR", self.resources.clone());

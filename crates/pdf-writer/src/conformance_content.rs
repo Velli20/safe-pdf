@@ -1,5 +1,6 @@
 //! Checks of what content streams draw.
 
+use pdf_color_space::device_color::DeviceColor;
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::{
     PdfTextItem,
@@ -11,7 +12,6 @@ use crate::{
     conformance::{Conformance, ConformanceViolation, ObjectReport},
     conformance_color::OutputProfiles,
     conformance_objects::STRING_LIMIT,
-    device_color::DeviceColor,
 };
 
 /// The most graphics states PDF/A-2 allows to be saved at once.

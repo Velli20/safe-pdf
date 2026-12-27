@@ -1,18 +1,16 @@
 //! Gradients and tiling patterns.
 
+use pdf_function::linear_function::LinearFunction;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 use pdf_shading::{gradient_geometry::GradientGeometry, gradient_shading::Extend};
 
 use crate::{
     color::ColorSpec,
-    dictionary_encoder::DictionaryEncoder,
     drawn_content::DrawnContent,
-    error::{WriteError, WriteResult},
-    linear_function::LinearFunction,
-    object_store::ObjectStore,
+    error::WriteError,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// The color at one position of a gradient.
@@ -57,7 +55,7 @@ impl Resource for TilingPattern {
 }
 
 impl ToPdfObject for Gradient {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let first = self
             .stops
             .first()
@@ -70,9 +68,9 @@ impl ToPdfObject for Gradient {
             if stop.color.space().as_ref() != Some(&space)
                 || stop.color.components().len() != first.color.components().len()
             {
-                return Err(WriteError::InvalidGradient(
-                    "its stops use different color spaces",
-                ));
+                return Err(
+                    WriteError::InvalidGradient("its stops use different color spaces").into(),
+                );
             }
         }
         let function = GradientFunction::new(&self.stops)?;
@@ -112,7 +110,7 @@ struct GradientFunction<'a> {
 impl<'a> GradientFunction<'a> {
     /// Connects `stops`, continuing the first and last colors to the ends of the range.
     /// Stops at the same offset leave no room for a transition, which makes a hard edge.
-    fn new(stops: &'a [GradientStop]) -> WriteResult<Self> {
+    fn new(stops: &'a [GradientStop]) -> ObjectWriteResult<Self> {
         let mut function = Self {
             segments: Vec::new(),
             bounds: Vec::new(),
@@ -123,9 +121,9 @@ impl<'a> GradientFunction<'a> {
             .map_or(&[][..], |stop| stop.color.components());
         for stop in stops {
             if !(offset..=1.0).contains(&stop.offset) {
-                return Err(WriteError::InvalidGradient(
-                    "its offsets do not increase from 0 to 1",
-                ));
+                return Err(
+                    WriteError::InvalidGradient("its offsets do not increase from 0 to 1").into(),
+                );
             }
             let end = stop.color.components();
             if stop.offset > offset {
@@ -151,7 +149,7 @@ impl<'a> GradientFunction<'a> {
 }
 
 impl ToPdfObject for GradientFunction<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         if let [segment] = self.segments.as_slice() {
             return segment.to_pdf_object(objects);
         }
@@ -166,7 +164,7 @@ impl ToPdfObject for GradientFunction<'_> {
 }
 
 impl ToPdfObject for TilingPattern {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Pattern");
         dictionary.entry(b"PatternType", &1)?;

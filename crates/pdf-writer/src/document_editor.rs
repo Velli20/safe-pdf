@@ -5,7 +5,9 @@ use std::{io, mem, sync::Arc};
 use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_encryption::EntropySource;
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
 
@@ -21,18 +23,15 @@ use crate::{
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
-    font::EmbeddedFont,
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
-    object_ref::ObjectRef,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
     save_options::SaveOptions,
     signature::SignatureRequest,
     signature_editor::SignatureEditor,
-    to_pdf_object::{TextString, ToPdfObject},
     xmp_packet::XmpPacket,
 };
 
@@ -287,7 +286,8 @@ impl DocumentEditor {
             .unwrap_or_default();
         let objects = &mut self.document.assets.objects;
         information.describe(metadata, objects)?;
-        objects.fill(target, &information)
+        objects.fill(target, &information)?;
+        Ok(())
     }
 
     /// Writes the original file followed by the changes, which keeps existing signatures

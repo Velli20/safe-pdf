@@ -11,11 +11,9 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     string_kind::StringKind,
 };
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    content_builder::ContentBuilder, dictionary_encoder::DictionaryEncoder, error::WriteResult,
-    object_store::ObjectStore, to_pdf_object::ToPdfObject,
-};
+use crate::content_builder::ContentBuilder;
 
 /// A font every viewer has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -85,7 +83,7 @@ impl FormFont {
 }
 
 impl ToPdfObject for FormFont {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Font");
         dictionary.name(b"Subtype", b"Type1");
@@ -108,7 +106,7 @@ pub(crate) struct DefaultAppearanceString {
 }
 
 impl ToPdfObject for DefaultAppearanceString {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let Color { r, g, b, .. } = self.color;
         let mut content = ContentBuilder::default();
         content.push(PdfOperatorVariant::SetFont {

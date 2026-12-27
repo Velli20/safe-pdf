@@ -4,6 +4,7 @@ use pdf_annotation_core::{
     models::{NewAnnotation, PageIndex},
     pdf_data::ExplicitDestination,
 };
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_object::AnnotationObject,
@@ -12,7 +13,6 @@ use crate::{
     document_builder::DocumentBuilder,
     document_editor::DocumentEditor,
     error::WriteResult,
-    object_ref::ObjectRef,
     page::{Page, PageSetup},
 };
 

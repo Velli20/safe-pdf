@@ -3,11 +3,9 @@
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
 };
+use pdf_object_writer::ObjectStore;
 
-use crate::{
-    conformance::{Conformance, ConformanceViolation, ObjectReport},
-    object_store::ObjectStore,
-};
+use crate::conformance::{Conformance, ConformanceViolation, ObjectReport};
 
 /// Checks the actions of one object.
 pub(crate) struct ActionRules<'a, 'report> {

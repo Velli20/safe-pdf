@@ -3,6 +3,7 @@
 //! visibility state that decides whether they are shown.
 
 mod decode;
+mod encode;
 /// Errors decoding optional content declarations.
 pub mod error;
 /// Optional content group state operations of `SetOCGState` actions.

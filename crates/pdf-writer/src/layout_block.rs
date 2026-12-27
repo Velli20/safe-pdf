@@ -1,8 +1,9 @@
 //! Blocks with known dimensions.
 
+use pdf_font_embedding::FontSet;
+
 use crate::{
     error::{WriteError, WriteResult},
-    font::FontSet,
     layout_area::TOLERANCE,
     layout_flow::{Block, Figure},
     layout_line::Line,

@@ -1,35 +1,34 @@
 //! Annotations.
 
 use pdf_annotation_core::{
+    encode_styles::{
+        AnnotationColor, BorderArray, BorderStyleDictionary, EdgeInsets, PointList, QuadPoints,
+    },
     kind::AnnotationKind,
     metadata::AnnotationMetadata,
-    models::{AnnotationContent, AnnotationId, NewAnnotation},
+    models::{AnnotationContent, NewAnnotation},
     pdf_data::FreeTextDecoration,
     style::ResolvedStyle,
     widgets::WidgetBinding,
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{AlphaConstant, rect::Rect};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
 
 use crate::{
     annotation_appearance::AnnotationAppearance,
     annotation_entries::AnnotationEntries,
-    annotation_style::{
-        AnnotationColor, BorderArray, BorderStyleDictionary, EdgeInsets, PointList, QuadPoints,
-    },
     appearance_frame::AppearanceStreams,
-    dictionary_encoder::DictionaryEncoder,
     document_assets::DocumentAssets,
     error::WriteResult,
     field_object::FieldObject,
-    font::EmbeddedFont,
     form_font::{DefaultAppearanceString, FormFont},
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     page::Page,
-    to_pdf_object::{TextString, ToPdfObject},
     widget_appearance::{WidgetAppearance, WidgetLayout},
 };
 
@@ -53,13 +52,6 @@ pub struct AnnotationObject {
     pub(crate) parent: Option<ObjectId>,
     /// The popup showing the annotation's text.
     pub(crate) popup: Option<ObjectRef<AnnotationObject>>,
-}
-
-/// Lets a popup name the annotation it belongs to.
-impl From<ObjectRef<AnnotationObject>> for AnnotationId {
-    fn from(annotation: ObjectRef<AnnotationObject>) -> Self {
-        Self(annotation.id().number)
-    }
 }
 
 /// What a widget says about the field it displays.
@@ -170,7 +162,7 @@ impl AnnotationObject {
     ///
     /// # Errors
     /// Fails when a value has no PDF representation.
-    pub(crate) fn entries(&self, objects: &mut ObjectStore) -> WriteResult<Dictionary> {
+    pub(crate) fn entries(&self, objects: &mut ObjectStore) -> ObjectWriteResult<Dictionary> {
         let AnnotationContent {
             style,
             text,
@@ -201,7 +193,7 @@ impl AnnotationObject {
     }
 
     /// Adds the colors and border, which each kind of annotation keeps in different entries.
-    fn describe_style(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn describe_style(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         let style = &self.content.style;
         match &self.content.payload {
             AnnotationKind::Square
@@ -236,7 +228,7 @@ impl AnnotationObject {
     }
 
     /// Adds the entries only this kind of annotation has.
-    fn describe_kind(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn describe_kind(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         match &self.content.payload {
             AnnotationKind::Highlight(quads)
             | AnnotationKind::Underline(quads)
@@ -278,7 +270,7 @@ impl AnnotationObject {
         &self,
         decoration: &FreeTextDecoration,
         dictionary: &mut DictionaryEncoder<'_>,
-    ) -> WriteResult<()> {
+    ) -> ObjectWriteResult<()> {
         let style = &self.content.style;
         let appearance = DefaultAppearanceString {
             font: FormFont::of_text(style),
@@ -303,7 +295,7 @@ impl AnnotationObject {
     }
 
     /// Adds the entries of a widget.
-    fn describe_widget(&self, dictionary: &mut DictionaryEncoder<'_>) -> WriteResult<()> {
+    fn describe_widget(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         let Some(field) = &self.field else {
             return Ok(());
         };
@@ -336,7 +328,7 @@ struct AppearanceCharacteristics<'a> {
 }
 
 impl ToPdfObject for AppearanceCharacteristics<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.optional(b"BC", self.style.border_color.map(AnnotationColor))?;
         dictionary.optional(b"BG", self.style.background.map(AnnotationColor))?;
@@ -346,7 +338,7 @@ impl ToPdfObject for AppearanceCharacteristics<'_> {
 }
 
 impl ToPdfObject for AnnotationObject {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         self.entries(objects).map(ObjectVariant::Dictionary)
     }
 }

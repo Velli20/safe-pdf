@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::ObjectStore;
 
 use crate::{
     edited_page_tree::{EditedPageTree, Kid, NodeIndex, TreeNode},
     error::WriteResult,
-    object_store::ObjectStore,
     source_page_tree::SourceKid,
 };
 

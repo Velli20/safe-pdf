@@ -4,20 +4,19 @@ use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
+use pdf_object_writer::{
+    ByteString, DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
     edited_objects::EditedObjects,
     error::WriteResult,
     name_tree::NameTree,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     parent_tree::{ParentTree, StructureParents},
     role_map::RoleMap,
     save_options::PdfVersion,
     structure_tree::{StructureElement, StructureTree},
     structure_writer::StructureWriter,
-    to_pdf_object::{ByteString, ToPdfObject},
 };
 
 /// The namespace of the structure types PDF 2.0 defines.
@@ -203,7 +202,7 @@ impl StructureRoot {
 struct StandardNamespace;
 
 impl ToPdfObject for StandardNamespace {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Namespace");
         dictionary.entry(b"NS", &ByteString(PDF_2_0_NAMESPACE))?;

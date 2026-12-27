@@ -2,15 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use pdf_color_space::{icc_profile::IccProfile, spot_color::SpotColor};
+use pdf_font_embedding::{EmbeddedFont, StandardFont};
+use pdf_image::ImageXObject;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
     object_variant::ObjectVariant, pdf_name::PdfName,
 };
-
-use crate::{
-    error::WriteResult, object_ref::ObjectRef, object_store::ObjectStore,
-    to_pdf_object::ToPdfObject,
-};
+use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 /// A subdictionary of a resource dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,6 +73,26 @@ impl ResourceCategory {
 pub(crate) trait Resource {
     /// The subdictionary that names objects of this type.
     const CATEGORY: ResourceCategory;
+}
+
+impl Resource for IccProfile {
+    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
+}
+
+impl Resource for SpotColor {
+    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
+}
+
+impl Resource for ImageXObject {
+    const CATEGORY: ResourceCategory = ResourceCategory::XObject;
+}
+
+impl Resource for EmbeddedFont {
+    const CATEGORY: ResourceCategory = ResourceCategory::Font;
+}
+
+impl Resource for StandardFont {
+    const CATEGORY: ResourceCategory = ResourceCategory::Font;
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.
@@ -158,7 +177,7 @@ impl FromPdfObject for ResourceBuilder {
 }
 
 impl ToPdfObject for ResourceBuilder {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         Ok(self.dictionary())
     }
 }

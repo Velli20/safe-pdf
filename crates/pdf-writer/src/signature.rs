@@ -3,14 +3,11 @@
 use std::slice;
 
 use pdf_object_reader::{BoxedError, object_variant::ObjectVariant};
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
-    object_store::ObjectStore,
-    pdf_date::PdfDate,
-    to_pdf_object::{TextString, ToPdfObject},
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+
+use crate::pdf_date::PdfDate;
 
 /// Signs with a key this crate never sees, such as one in a hardware token.
 pub trait Signer {
@@ -74,7 +71,7 @@ pub struct SignatureRequest<'a> {
 /// The signature dictionary without `/ByteRange` and `/Contents`, which are written when the
 /// rest of the file is complete.
 impl ToPdfObject for SignatureRequest<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Sig");
         dictionary.name(b"Filter", b"Adobe.PPKLite");
@@ -112,7 +109,7 @@ impl CertificationLevel {
 
 /// A signature reference dictionary, which tells how to detect changes that are not permitted.
 impl ToPdfObject for CertificationLevel {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut parameters = DictionaryEncoder::new(objects);
         parameters.name(b"Type", b"TransformParams");
         parameters.entry(b"P", &self.number())?;

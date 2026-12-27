@@ -2,7 +2,10 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::transform::Transform;
+use pdf_image::ImageXObject;
+use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
     GlyphPosition, LineCharacter, PageContent, PageObject, PageObjectId, PageObjectKind, TextLine,
     TextObject, TextSpan,
@@ -12,10 +15,7 @@ use unicode_bidi::BidiInfo;
 use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
-    image::ImageXObject,
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
-    object_ref::ObjectRef,
 };
 
 /// Changes the objects that a page draws.

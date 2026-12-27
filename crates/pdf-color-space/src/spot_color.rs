@@ -1,15 +1,10 @@
 //! Named printing inks.
 
+use pdf_function::linear_function::LinearFunction;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    device_color::DeviceColor,
-    error::WriteResult,
-    linear_function::LinearFunction,
-    object_store::ObjectStore,
-    resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
-};
+use crate::device_color::DeviceColor;
 
 /// A named printing ink with the color shown where the ink is unavailable.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,12 +15,8 @@ pub struct SpotColor {
     pub fallback: [f32; 4],
 }
 
-impl Resource for SpotColor {
-    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
-}
-
 impl ToPdfObject for SpotColor {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let tint_transform = LinearFunction {
             start: &[0.0; 4],
             end: &self.fallback,

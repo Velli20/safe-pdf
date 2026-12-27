@@ -155,3 +155,17 @@ pub enum ImageRasterError {
     #[error(transparent)]
     Transform(#[from] TransformError),
 }
+
+/// Failures of embedding an image in a document.
+#[derive(Debug, Error)]
+pub enum ImageFileError {
+    /// An image file is not of the format it was added as.
+    #[error("malformed {format} image")]
+    Malformed {
+        /// The expected format.
+        format: &'static str,
+    },
+    /// Pixel data does not match its declared dimensions.
+    #[error(transparent)]
+    Pixels(#[from] ImageError),
+}

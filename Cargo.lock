@@ -2045,6 +2045,7 @@ dependencies = [
  "pdf-font",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-optional-content",
  "pdf-resources",
  "serde",
@@ -2103,6 +2104,7 @@ dependencies = [
  "pdf-function",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-object-writer",
  "thiserror 2.0.12",
 ]
 
@@ -2216,6 +2218,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-font-embedding"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "num-traits",
+ "pdf-cmap",
+ "pdf-font",
+ "pdf-font-subset",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "pdf-object-writer",
+ "read-fonts",
+ "rustybuzz",
+ "self_cell",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-font-script-fallback"
 version = "0.1.0"
 dependencies = [
@@ -2240,6 +2260,7 @@ dependencies = [
  "pdf-decode",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-postscript",
  "thiserror 2.0.12",
 ]
@@ -2311,6 +2332,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-jpeg2000",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-parser",
  "thiserror 2.0.12",
 ]
@@ -2371,10 +2393,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-object-writer"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-optional-content"
 version = "0.1.0"
 dependencies = [
  "pdf-object-reader",
+ "pdf-object-writer",
  "serde",
  "thiserror 2.0.12",
  "ts-rs",
@@ -2451,6 +2484,7 @@ dependencies = [
  "pdf-image",
  "pdf-object-collection",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-optional-content",
  "pdf-shading",
  "thiserror 2.0.12",
@@ -2531,27 +2565,24 @@ dependencies = [
  "criterion",
  "num-traits",
  "pdf-annotation-core",
- "pdf-cmap",
+ "pdf-color-space",
  "pdf-content-stream",
  "pdf-content-stream-operators",
  "pdf-document",
  "pdf-encryption",
  "pdf-filter",
  "pdf-font",
- "pdf-font-subset",
+ "pdf-font-embedding",
+ "pdf-function",
  "pdf-graphics",
  "pdf-image",
- "pdf-jpeg2000",
  "pdf-object-reader",
- "pdf-optional-content",
+ "pdf-object-writer",
  "pdf-page-content",
  "pdf-resources",
  "pdf-shading",
  "pdf-text-engine",
  "pdf-tokenizer",
- "read-fonts",
- "rustybuzz",
- "self_cell",
  "thiserror 2.0.12",
  "unicode-bidi",
  "unicode-linebreak",

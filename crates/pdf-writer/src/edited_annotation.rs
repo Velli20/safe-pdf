@@ -4,16 +4,16 @@ use pdf_annotation_core::{
     kind::AnnotationKind,
     models::{Annotation, AnnotationContent, NewAnnotation},
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{Translate, point::Point};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{ObjectRef, ObjectStore, ToPdfObject};
 
 use crate::{
     annotation_appearance::AnnotationAppearance, annotation_object::AnnotationObject,
-    document_assets::DocumentAssets, entry_changes::EntryChanges, error::WriteResult,
-    font::EmbeddedFont, object_ref::ObjectRef, object_store::ObjectStore, page::Page,
-    to_pdf_object::ToPdfObject,
+    document_assets::DocumentAssets, entry_changes::EntryChanges, error::WriteResult, page::Page,
 };
 
 /// How far apart coordinates may be, in points, to count as equal after a move, which rounds
@@ -114,7 +114,7 @@ impl EditedAnnotation<'_> {
         };
         let mut object = AnnotationObject::new(&annotation, self.page, rect);
         object.parent = parent;
-        object.entries(objects).map(EncodedAnnotation)
+        Ok(EncodedAnnotation(object.entries(objects)?))
     }
 
     /// Whether the existing appearance no longer shows the annotation. Viewers fit it into

@@ -3,17 +3,15 @@
 use pdf_annotation_core::metadata::AnnotationFlags;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 use crate::{
     annotation_object::AnnotationObject,
-    dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     page::Page,
     structure_role::StructureRole,
     structure_tree::{StructureElement, StructureTree},
-    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// A signature field that is also its only widget, which shows nothing.
@@ -49,7 +47,7 @@ pub(crate) struct PlacedSignatureField<'a> {
 }
 
 impl ToPdfObject for PlacedSignatureField<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let flags = AnnotationFlags::PRINT | AnnotationFlags::LOCKED;
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Annot");

@@ -1,11 +1,13 @@
 //! Checks of the objects of a document.
 
+use pdf_color_space::device_color::DeviceColor;
 use pdf_content_stream::ContentStream;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
     string_kind::StringKind,
 };
+use pdf_object_writer::ObjectStore;
 
 use crate::{
     conformance::{Conformance, ConformanceViolation, ObjectReport},
@@ -13,8 +15,6 @@ use crate::{
     conformance_annotations::AnnotationRules,
     conformance_color::OutputProfiles,
     conformance_content::ContentRules,
-    device_color::DeviceColor,
-    object_store::ObjectStore,
 };
 
 /// The most bytes PDF/A-2 allows in a string.

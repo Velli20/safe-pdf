@@ -104,6 +104,7 @@ Two design points matter most if you are evaluating the repo:
 
 **Writing**
 
+- `pdf-object-writer`: encoding of values as PDF objects, and the store that numbers them.
 - `pdf-page-content`: the text, paths and images a page draws, for finding and editing them.
 - `pdf-writer`: creation and editing of documents and of what their pages draw, with layout of
   text, lists and tables, annotations, forms, tagging, encryption, signatures, PDF/A and PDF/UA.
@@ -126,6 +127,8 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-font-script-fallback`: the Noto CJK and Hebrew fallback faces (about 16 MB), behind the
   default `script-fallback` feature. Build without default features to leave them out.
 - `pdf-cmap`: CMap parsing, predefined CJK CMaps, ToUnicode.
+- `pdf-font-embedding`, `pdf-font-subset`: fonts embedded in written documents, text shaped with
+  them, and their reduction to the glyphs used.
 - `pdf-text-engine`: backend-neutral font loading, text positioning and glyph rendering.
 
 **Images and codecs** (pure safe Rust, bounded resource use)

@@ -2,15 +2,14 @@
 
 use pdf_graphics::{AlphaConstant, BlendMode, MaskMode};
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    error::{WriteError, WriteResult},
+    error::WriteError,
     form_xobject::FormXObject,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// Transparency parameters, written as an `ExtGState` dictionary.
@@ -52,7 +51,7 @@ impl Resource for GraphicsState {
 }
 
 impl ToPdfObject for GraphicsState {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"ExtGState");
         dictionary.entry(b"ca", &self.fill_alpha.value())?;
@@ -68,11 +67,11 @@ impl ToPdfObject for GraphicsState {
 }
 
 impl ToPdfObject for SoftMask {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mode: &[u8] = match self.mode {
             MaskMode::Alpha => b"Alpha",
             MaskMode::Luminosity => b"Luminosity",
-            MaskMode::Unknown(_) => return Err(WriteError::UnsupportedMaskMode),
+            MaskMode::Unknown(_) => return Err(WriteError::UnsupportedMaskMode.into()),
         };
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Mask");

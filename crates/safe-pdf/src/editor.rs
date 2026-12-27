@@ -8,7 +8,7 @@ use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     DocumentEditor, EmbeddedFont, EntropySource, ImageXObject, ObjectRef, PageContentEditor,
-    SaveOptions, WriteResult,
+    SaveOptions, WriteError, WriteResult,
 };
 
 use crate::Error;
@@ -81,8 +81,9 @@ impl Editor {
 
     /// Adds a JPEG or JPEG 2000 file to draw on pages.
     pub fn add_image(&mut self, file: Vec<u8>) -> Result<ObjectRef<ImageXObject>, Error> {
-        let image = ImageXObject::from_file(file.into())?;
-        Ok(self.editor.assets().objects.add(&image)?)
+        let image = ImageXObject::from_file(file.into()).map_err(WriteError::from)?;
+        let added = self.editor.assets().objects.add(&image);
+        Ok(added.map_err(WriteError::from)?)
     }
 
     /// The lower-level editor, for changes other than those of page content.

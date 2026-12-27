@@ -2,14 +2,13 @@
 
 use std::slice;
 
+use pdf_color_space::{device_color::DeviceColor, icc_profile::IccProfile, spot_color::SpotColor};
 use pdf_content_stream_operators::color_operators::{ColorComponents, ColorOperands};
 use pdf_graphics::color::Color;
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::ObjectRef;
 
-use crate::{
-    device_color::DeviceColor, icc_profile::IccProfile, object_ref::ObjectRef,
-    pattern::TilingPattern, resource_builder::ResourceBuilder, spot_color::SpotColor,
-};
+use crate::{pattern::TilingPattern, resource_builder::ResourceBuilder};
 
 /// A color to fill or stroke with. Opacity is part of the graphics state instead.
 #[derive(Debug, Clone, PartialEq)]

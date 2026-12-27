@@ -5,10 +5,11 @@ use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_id::ObjectId,
     object_variant::ObjectVariant, pdf_array::PdfArray,
 };
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_object::AnnotationObject, edited_document::EditedDocument, error::WriteResult,
-    object_ref::ObjectRef, page::Page,
+    page::Page,
 };
 
 /// The elements of the `/Annots` of a page. As when the document is opened, a page whose entry

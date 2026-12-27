@@ -4,10 +4,13 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
+use pdf_font_embedding::ShapedText;
 use pdf_graphics::{
     LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
 };
+use pdf_image::ImageXObject;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     color::{ColorSpec, ColorUse},
@@ -16,14 +19,11 @@ use crate::{
     error::WriteResult,
     form_xobject::FormXObject,
     graphics_state::GraphicsState,
-    image::ImageXObject,
     layer::Layer,
-    object_ref::ObjectRef,
     path_paint::PathPaint,
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},
     save_options::PdfVersion,
-    shaped_text::ShapedText,
     structure_tree::{StructureContent, StructureElementId},
     text_operators::TextOperators,
 };

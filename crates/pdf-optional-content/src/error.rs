@@ -20,6 +20,9 @@ pub enum OptionalContentError {
         /// The dictionary key of the missing entry.
         entry: &'static [u8],
     },
+    /// A group was read without its reference, so an action on it cannot be written.
+    #[error("an action on an unidentified layer cannot be written")]
+    UnidentifiedGroup,
 }
 
 impl From<OptionalContentError> for pdf_object_reader::ObjectReadError {
@@ -28,5 +31,11 @@ impl From<OptionalContentError> for pdf_object_reader::ObjectReadError {
             target: "optional content",
             source: Box::new(source),
         }
+    }
+}
+
+impl From<OptionalContentError> for pdf_object_writer::ObjectWriteError {
+    fn from(source: OptionalContentError) -> Self {
+        Self::Encode(Box::new(source))
     }
 }

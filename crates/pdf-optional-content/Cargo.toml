@@ -14,3 +14,4 @@ ts-rs = { version = "12", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
 thiserror = "2.0.12"
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }

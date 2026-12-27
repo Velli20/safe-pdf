@@ -9,29 +9,26 @@ workspace = true
 
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
-pdf-cmap = { path = "../pdf-cmap" }
+pdf-color-space = { path = "../pdf-color-space" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
 pdf-encryption = { path = "../pdf-encryption" }
 pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }
-pdf-font-subset = { path = "../pdf-font-subset" }
+pdf-font-embedding = { path = "../pdf-font-embedding" }
+pdf-function = { path = "../pdf-function" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-image = { path = "../pdf-image" }
-pdf-jpeg2000 = { path = "../pdf-jpeg2000" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
 pdf-page-content = { path = "../pdf-page-content" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
-pdf-optional-content = { path = "../pdf-optional-content" }
 pdf-resources = { path = "../pdf-resources" }
 pdf-shading = { path = "../pdf-shading" }
 pdf-tokenizer = { path = "../pdf-tokenizer" }
 bytes = "1.10.1"
 num-traits = "0.2.19"
-read-fonts = "0.39.2"
-rustybuzz = "0.20.1"
-self_cell = "1.3.0"
 thiserror = "2.0.12"
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"

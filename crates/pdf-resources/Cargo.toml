@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 pdf-optional-content = { path = "../pdf-optional-content" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
 pdf-object-collection = { path = "../pdf-object-collection" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-content-stream = { path = "../pdf-content-stream" }

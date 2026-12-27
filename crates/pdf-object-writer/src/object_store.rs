@@ -9,7 +9,7 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    error::{WriteError, WriteResult},
+    error::{ObjectWriteError, ObjectWriteResult},
     object_numbers::ObjectNumbers,
     object_ref::ObjectRef,
     to_pdf_object::ToPdfObject,
@@ -33,7 +33,7 @@ impl ObjectStore {
     /// Creates a store that numbers new objects above `highest_number`, the highest number
     /// of the document being edited.
     #[must_use]
-    pub(crate) fn numbered_above(highest_number: u32) -> Self {
+    pub fn numbered_above(highest_number: u32) -> Self {
         Self {
             objects: BTreeMap::new(),
             numbers: ObjectNumbers::above(highest_number),
@@ -42,7 +42,7 @@ impl ObjectStore {
 
     /// Creates a store that numbers new objects above those of this one, for objects that are not
     /// kept.
-    pub(crate) fn scratch(&self) -> Self {
+    pub fn scratch(&self) -> Self {
         Self::numbered_above(self.numbers.highest())
     }
 
@@ -50,7 +50,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when the document has no object numbers left.
-    pub fn reserve<T>(&mut self) -> WriteResult<ObjectRef<T>> {
+    pub fn reserve<T>(&mut self) -> ObjectWriteResult<ObjectRef<T>> {
         let id = self.allocate()?;
         self.objects.insert(id, None);
         Ok(ObjectRef::from_id(id))
@@ -60,7 +60,11 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Propagates the failure to encode `value`.
-    pub fn fill<T: ToPdfObject>(&mut self, target: ObjectRef<T>, value: &T) -> WriteResult<()> {
+    pub fn fill<T: ToPdfObject>(
+        &mut self,
+        target: ObjectRef<T>,
+        value: &T,
+    ) -> ObjectWriteResult<()> {
         self.define(target.id(), value)
     }
 
@@ -68,7 +72,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Propagates the failure to encode `value`.
-    pub(crate) fn define(&mut self, id: ObjectId, value: &impl ToPdfObject) -> WriteResult<()> {
+    pub fn define(&mut self, id: ObjectId, value: &impl ToPdfObject) -> ObjectWriteResult<()> {
         let object = value.to_pdf_object(self)?;
         self.replace(id, object);
         Ok(())
@@ -78,7 +82,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when no object numbers are left or `value` cannot be encoded.
-    pub fn add<T: ToPdfObject>(&mut self, value: &T) -> WriteResult<ObjectRef<T>> {
+    pub fn add<T: ToPdfObject>(&mut self, value: &T) -> ObjectWriteResult<ObjectRef<T>> {
         // Encoded first: after a failure nothing would fill the object.
         let object = value.to_pdf_object(self)?;
         let id = self.allocate()?;
@@ -90,10 +94,10 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when no object numbers are left.
-    pub(crate) fn add_stream(
+    pub fn add_stream(
         &mut self,
         data: impl Into<Bytes>,
-    ) -> WriteResult<ObjectRef<StreamObject>> {
+    ) -> ObjectWriteResult<ObjectRef<StreamObject>> {
         self.add(&StreamObject::new(0, 0, Dictionary::default(), data))
     }
 
@@ -108,15 +112,15 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when it does not, or `id` is not a dictionary.
-    pub(crate) fn insert_entry(
+    pub fn insert_entry(
         &mut self,
         id: ObjectId,
         key: &[u8],
         value: ObjectVariant,
-    ) -> WriteResult<()> {
+    ) -> ObjectWriteResult<()> {
         let object = self.objects.get(&id).and_then(Option::as_ref);
         let Some(ObjectVariant::Dictionary(dictionary)) = object.map(PdfObject::value) else {
-            return Err(WriteError::UnknownTaggedObject(id));
+            return Err(ObjectWriteError::NotADictionary(id));
         };
         let mut dictionary = dictionary.clone();
         dictionary.insert(key, value);
@@ -128,12 +132,12 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when the document has no object numbers left.
-    pub(crate) fn allocate(&mut self) -> WriteResult<ObjectId> {
+    pub fn allocate(&mut self) -> ObjectWriteResult<ObjectId> {
         self.numbers.allocate()
     }
 
     /// The object `number`, if this store holds it.
-    pub(crate) fn get(&self, number: u32) -> Option<&ObjectVariant> {
+    pub fn get(&self, number: u32) -> Option<&ObjectVariant> {
         self.object(number).map(PdfObject::value)
     }
 
@@ -145,19 +149,19 @@ impl ObjectStore {
     }
 
     /// The objects that have a value, in object-number order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
+    pub fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
         self.shared().map(|(id, object)| (id, object.value()))
     }
 
     /// Shared handles of the objects that have a value, in object-number order.
-    pub(crate) fn shared(&self) -> impl Iterator<Item = (ObjectId, &PdfObject)> {
+    pub fn shared(&self) -> impl Iterator<Item = (ObjectId, &PdfObject)> {
         self.objects
             .iter()
             .filter_map(|(id, object)| Some((*id, object.as_ref()?)))
     }
 
     /// The object numbers in use, by this store or the document being edited.
-    pub(crate) fn numbers(&self) -> ObjectNumbers {
+    pub fn numbers(&self) -> ObjectNumbers {
         self.numbers
     }
 
@@ -165,11 +169,11 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when a reserved object was never filled.
-    pub(crate) fn into_objects(self) -> WriteResult<BTreeMap<ObjectId, ObjectVariant>> {
+    pub fn into_objects(self) -> ObjectWriteResult<BTreeMap<ObjectId, ObjectVariant>> {
         self.objects
             .into_iter()
             .map(|(id, object)| {
-                let object = object.ok_or(WriteError::UnfilledObject(id))?;
+                let object = object.ok_or(ObjectWriteError::UnfilledObject(id))?;
                 Ok((id, object.into_value()))
             })
             .collect()

@@ -6,11 +6,9 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
+use pdf_object_writer::ObjectWriteError;
 
-use crate::{
-    error::{WriteError, WriteResult},
-    object_serializer::ObjectSerializer,
-};
+use crate::{error::WriteResult, object_serializer::ObjectSerializer};
 
 /// The most objects packed into one stream, so that reading one object does not mean
 /// decompressing the whole document.
@@ -72,7 +70,9 @@ impl ObjectStreamWriter {
         write!(self.header, "{} {} ", id.number, self.body.len())?;
         ObjectSerializer::new(&mut self.body).write_object(object)?;
         self.body.push(b'\n');
-        self.count = index.checked_add(1).ok_or(WriteError::TooManyObjects)?;
+        self.count = index
+            .checked_add(1)
+            .ok_or(ObjectWriteError::TooManyObjects)?;
         Ok(index)
     }
 

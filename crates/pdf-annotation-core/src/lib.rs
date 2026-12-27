@@ -59,6 +59,13 @@ mod annotation_source;
 pub mod appearance_paint;
 mod document_lookup;
 mod document_validation;
+mod encode_actions;
+mod encode_destinations;
+/// Errors of encoding annotations as PDF objects.
+pub mod encode_error;
+mod encode_field_value;
+/// Colors, borders and geometry as annotation dictionaries hold them.
+pub mod encode_styles;
 /// Backend-neutral annotation entries projected into one host viewport.
 pub mod entry;
 mod field_validation;
@@ -68,6 +75,7 @@ mod kind_validation;
 pub mod layer_error;
 /// The icon that stands for a text note.
 pub mod note_icon;
+mod object_identity;
 /// Document-owned Core editing with per-viewport prepared entries.
 pub mod overlay;
 mod projection;

@@ -3,23 +3,15 @@
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 use crate::{
-    attachment::Attachment,
-    destination::NamedDestination,
-    dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
-    interactive_form::InteractiveFormBuilder,
-    layer::OptionalContent,
-    name_tree::NameTree,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    outline::Outline,
-    output_intent::OutputIntent,
-    page_tree::PageTree,
-    structure_tree::StructureTree,
-    to_pdf_object::{TextString, ToPdfObject},
-    xmp_packet::XmpPacket,
+    attachment::Attachment, destination::NamedDestination,
+    interactive_form::InteractiveFormBuilder, layer::OptionalContent, name_tree::NameTree,
+    outline::Outline, output_intent::OutputIntent, page_tree::PageTree,
+    structure_tree::StructureTree, xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.
@@ -52,7 +44,7 @@ pub(crate) struct Catalog {
 }
 
 impl ToPdfObject for Catalog {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut names = DictionaryEncoder::new(objects);
         if !self.destinations.is_empty() {
             names.entry(b"Dests", &self.destinations)?;

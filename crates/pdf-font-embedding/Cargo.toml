@@ -1,0 +1,22 @@
+[package]
+name = "pdf-font-embedding"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.10.1"
+num-traits = "0.2.19"
+pdf-cmap = { path = "../pdf-cmap" }
+pdf-font = { path = "../pdf-font" }
+pdf-font-subset = { path = "../pdf-font-subset" }
+pdf-graphics = { path = "../pdf-graphics" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
+read-fonts = "0.39.2"
+rustybuzz = "0.20.1"
+self_cell = "1.3.0"
+thiserror = "2.0.12"

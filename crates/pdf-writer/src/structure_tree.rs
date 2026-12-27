@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use pdf_object_reader::object_id::ObjectId;
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_object::AnnotationObject,
     error::{WriteError, WriteResult},
     marked_page::MarkedContent,
-    object_ref::ObjectRef,
     page::Page,
     structure_role::StructureRole,
 };

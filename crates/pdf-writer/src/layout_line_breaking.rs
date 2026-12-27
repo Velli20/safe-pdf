@@ -2,11 +2,11 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
+use pdf_font_embedding::FontSet;
 use unicode_linebreak::{BreakOpportunity, linebreaks};
 
 use crate::{
     error::WriteResult,
-    font::FontSet,
     layout_area::TOLERANCE,
     layout_character::{LayoutCharacter, SOFT_HYPHEN},
     layout_line::{Line, LineBuilder, LineSpan},

@@ -2,14 +2,11 @@
 
 use bytes::Bytes;
 use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    error::WriteResult,
-    object_store::ObjectStore,
-    pdf_date::PdfDate,
-    to_pdf_object::{TextString, ToPdfObject},
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+
+use crate::pdf_date::PdfDate;
 
 /// How an embedded file relates to the document, which PDF/A-3 and e-invoices declare.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,7 +42,7 @@ pub struct Attachment {
 }
 
 impl ToPdfObject for Attachment {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let file = objects.add(&EmbeddedFile(self))?;
         let mut files = DictionaryEncoder::new(objects);
         files.entry(b"F", &file)?;
@@ -81,7 +78,7 @@ impl AttachmentRelationship {
 struct EmbeddedFile<'a>(&'a Attachment);
 
 impl ToPdfObject for EmbeddedFile<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let Self(attachment) = self;
         let modified = attachment.modified.map(PdfDate::to_pdf_date);
         let mut parameters = DictionaryEncoder::new(objects);

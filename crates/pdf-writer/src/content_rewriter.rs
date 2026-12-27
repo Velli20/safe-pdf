@@ -7,16 +7,16 @@ use pdf_content_stream_operators::{
     variants::PdfOperatorVariant,
 };
 use pdf_graphics::{Size, transform::Transform};
+use pdf_image::ImageXObject;
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::ObjectRef;
 use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind};
 
 use crate::{
     content_builder::ContentBuilder,
     content_patch::ContentPatch,
     error::{WriteError, WriteResult},
-    image::ImageXObject,
     object_edit::{ImageFit, ImageReplacement, ObjectEdit},
-    object_ref::ObjectRef,
     operator_encoder::OperatorEncoder,
     text_rewriter::{RewriteContext, TextRewriter},
 };

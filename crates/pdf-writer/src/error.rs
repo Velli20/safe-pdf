@@ -8,12 +8,13 @@ use pdf_annotation_core::{
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
-use pdf_font_subset::FontSubsetError;
-use pdf_graphics::{BlendMode, ImageError, dash_pattern::DashPatternError};
-use pdf_image::PdfImageError;
+use pdf_font_embedding::FontEmbeddingError;
+use pdf_graphics::dash_pattern::DashPatternError;
+use pdf_image::{ImageFileError, PdfImageError};
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
 };
+use pdf_object_writer::ObjectWriteError;
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::TextError;
 use thiserror::Error;
@@ -29,39 +30,21 @@ pub enum WriteError {
     /// The output could not be written.
     #[error("failed to write the document: {0}")]
     Io(#[from] io::Error),
+    /// A value could not be encoded as an object.
+    #[error(transparent)]
+    Object(#[from] ObjectWriteError),
     /// An object of the document being edited could not be read.
     #[error(transparent)]
     ObjectRead(#[from] ObjectReadError),
-    /// A font program could not be loaded or measured.
-    #[error("malformed font: {0}")]
-    MalformedFont(String),
-    /// A font program is of a kind that cannot be embedded.
-    #[error("unsupported font: {0}")]
-    UnsupportedFont(&'static str),
-    /// The license bits of a font forbid embedding its outlines.
-    #[error("the font's license does not allow embedding it")]
-    EmbeddingForbidden,
-    /// A font program could not be reduced to the glyphs used.
+    /// A font could not be embedded, or text not be shaped with it.
     #[error(transparent)]
-    FontSubset(#[from] FontSubsetError),
-    /// Positions in the text do not fit in memory.
-    #[error("the text is too long to shape")]
-    TextTooLong,
+    FontEmbedding(#[from] FontEmbeddingError),
     /// Stream data could not be encoded.
     #[error(transparent)]
     Filter(#[from] FilterError),
-    /// Pixel data does not match its declared dimensions.
+    /// An image could not be embedded.
     #[error(transparent)]
-    Image(#[from] ImageError),
-    /// An image file is not of the format it was added as.
-    #[error("malformed {format} image")]
-    MalformedImage {
-        /// The expected format.
-        format: &'static str,
-    },
-    /// An ICC profile has no header, or is for a kind of color or device PDF cannot use it for.
-    #[error("malformed or unsupported ICC profile")]
-    MalformedProfile,
+    Image(#[from] ImageFileError),
     /// A gradient cannot be written as a shading.
     #[error("invalid gradient: {0}")]
     InvalidGradient(&'static str),
@@ -91,10 +74,6 @@ pub enum WriteError {
     /// An existing document was to be saved as a standard, which its original content may break.
     #[error("conformance of an existing document cannot be verified")]
     UnverifiableConformance,
-    /// An action or destination lacks what a viewer needs to follow it, which happens when it
-    /// was read from a document and is of a kind that is not retained in full.
-    #[error("{0} cannot be written")]
-    IncompleteAction(&'static str),
     /// An annotation or field breaks the rules of the annotation model.
     #[error(transparent)]
     InvalidAnnotation(#[from] ValidationError),
@@ -119,9 +98,6 @@ pub enum WriteError {
     /// A place was to be given a name that links to another place of the document use.
     #[error("another destination has the name {0:?}")]
     DestinationNameTaken(String),
-    /// The value of a field was read from a document and is of a kind that is not retained.
-    #[error("the field's value cannot be written")]
-    IncompleteFieldValue,
     /// The annotations of the document being edited could not be read.
     #[error(transparent)]
     AnnotationLayer(#[from] AnnotationLayerError),
@@ -155,15 +131,6 @@ pub enum WriteError {
     /// A font could not be loaded.
     #[error(transparent)]
     Font(#[from] FontError),
-    /// Every object number is taken.
-    #[error("the document has too many objects")]
-    TooManyObjects,
-    /// A reserved object was never given a value.
-    #[error("object {0:?} was reserved but never filled")]
-    UnfilledObject(ObjectId),
-    /// A reference names no font of this document.
-    #[error("object {0:?} is not a font of this document")]
-    UnknownFont(ObjectId),
     /// Content was tagged in a form, pattern or annotation appearance, which can be drawn more
     /// than once. Drawing the form can be tagged instead.
     #[error("only content drawn directly on a page can be tagged")]
@@ -192,15 +159,9 @@ pub enum WriteError {
     /// The page index is past the end of the document.
     #[error("the document has no page at index {0}")]
     PageOutOfRange(usize),
-    /// PDF has no syntax for infinities and NaN.
-    #[error("a number is not finite")]
-    NonFiniteNumber,
     /// A value of the parser that describes file structure was used as an object.
     #[error("{0:?} is file structure, not an object")]
     NotAnObject(ObjectKind),
-    /// The blend mode exists only inside the renderer.
-    #[error("PDF has no blend mode {0:?}")]
-    UnsupportedBlendMode(BlendMode),
     /// The soft mask mode was not recognized when it was read.
     #[error("unknown soft mask mode")]
     UnsupportedMaskMode,
@@ -224,5 +185,15 @@ pub enum WriteError {
 impl From<TryFromIntError> for WriteError {
     fn from(_: TryFromIntError) -> Self {
         Self::FileTooLarge
+    }
+}
+
+/// Lets the encoding of a value use operations that fail for other reasons.
+impl From<WriteError> for ObjectWriteError {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Object(error) => error,
+            error => Self::Encode(Box::new(error)),
+        }
     }
 }

@@ -1,22 +1,18 @@
-//! Images.
+//! Embedding of images.
 
 use bytes::Bytes;
+use pdf_color_space::device_color::DeviceColor;
 use pdf_filter::jpeg_frame::{JpegFrameHeader, JpegProcess};
 use pdf_graphics::{Image, PixelFormat};
 use pdf_jpeg2000::{
     Decoder, DecoderLimits, DecoderOptions, InputFormat, Jpeg2000Error, container::ChannelKind,
 };
 use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    device_color::DeviceColor,
-    dictionary_encoder::DictionaryEncoder,
-    error::{WriteError, WriteResult},
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
+
+use crate::error::ImageFileError;
 
 /// The color of pixels that are only a coverage.
 const BLACK: u8 = 0;
@@ -36,7 +32,7 @@ enum ImageData {
     /// A JPEG 2000 file, embedded without recompressing it.
     Jpeg2000(Jpeg2000Image),
     /// Pixels, compressed losslessly. An alpha channel becomes a soft mask.
-    Pixels(Image),
+    Pixels(PixelImage),
 }
 
 impl ImageXObject {
@@ -44,7 +40,7 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails as [`Self::from_jpeg`] and [`Self::from_jpeg_2000`] do.
-    pub fn from_file(file: Bytes) -> WriteResult<Self> {
+    pub fn from_file(file: Bytes) -> Result<Self, ImageFileError> {
         const JPEG_SIGNATURE: &[u8] = &[0xff, 0xd8];
         if file.starts_with(JPEG_SIGNATURE) {
             Self::from_jpeg(file)
@@ -57,7 +53,7 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails when `file` has no JPEG frame header, or one PDF does not support.
-    pub fn from_jpeg(file: Bytes) -> WriteResult<Self> {
+    pub fn from_jpeg(file: Bytes) -> Result<Self, ImageFileError> {
         JpegImage::new(file).map(|image| Self {
             data: ImageData::Jpeg(image),
         })
@@ -68,7 +64,7 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails when `file` has no JPEG 2000 header.
-    pub fn from_jpeg_2000(file: Bytes) -> WriteResult<Self> {
+    pub fn from_jpeg_2000(file: Bytes) -> Result<Self, ImageFileError> {
         Jpeg2000Image::new(file).map(|image| Self {
             data: ImageData::Jpeg2000(image),
         })
@@ -78,20 +74,16 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails when the pixel data does not match the declared dimensions.
-    pub fn from_pixels(image: Image) -> WriteResult<Self> {
+    pub fn from_pixels(image: Image) -> Result<Self, ImageFileError> {
         image.validate()?;
         Ok(Self {
-            data: ImageData::Pixels(image),
+            data: ImageData::Pixels(PixelImage(image)),
         })
     }
 }
 
-impl Resource for ImageXObject {
-    const CATEGORY: ResourceCategory = ResourceCategory::XObject;
-}
-
 impl ToPdfObject for ImageXObject {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         match &self.data {
             ImageData::Jpeg(image) => image.to_pdf_object(objects),
             ImageData::Jpeg2000(image) => image.to_pdf_object(objects),
@@ -113,7 +105,7 @@ struct JpegImage {
 
 impl JpegImage {
     /// Reads the frame header of `file`.
-    fn new(file: Bytes) -> WriteResult<Self> {
+    fn new(file: Bytes) -> Result<Self, ImageFileError> {
         JpegFrameHeader::find(&file)
             .filter(|frame| {
                 frame.process != JpegProcess::Other
@@ -128,17 +120,17 @@ impl JpegImage {
                     frame,
                 })
             })
-            .ok_or(WriteError::MalformedImage { format: "JPEG" })
+            .ok_or(ImageFileError::Malformed { format: "JPEG" })
     }
 }
 
 impl ToPdfObject for JpegImage {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let mut dictionary = DictionaryEncoder::image(
-            objects,
-            i64::from(self.frame.width),
-            i64::from(self.frame.height),
-        )?;
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut dictionary = ImageDimensions {
+            width: i64::from(self.frame.width),
+            height: i64::from(self.frame.height),
+        }
+        .describe(objects)?;
         dictionary.name(b"ColorSpace", self.color_space.name());
         dictionary.entry(b"BitsPerComponent", &8)?;
         if self.frame.adobe && self.color_space == DeviceColor::Cmyk {
@@ -163,8 +155,8 @@ struct Jpeg2000Image {
 
 impl Jpeg2000Image {
     /// Reads the headers of `file`. It comes from the host, so its size is not limited.
-    fn new(file: Bytes) -> WriteResult<Self> {
-        let malformed = |_: Jpeg2000Error| WriteError::MalformedImage {
+    fn new(file: Bytes) -> Result<Self, ImageFileError> {
+        let malformed = |_: Jpeg2000Error| ImageFileError::Malformed {
             format: "JPEG 2000",
         };
         let options = DecoderOptions {
@@ -182,7 +174,7 @@ impl Jpeg2000Image {
             .map_err(malformed)?;
         let header = decoder.header();
         if header.format() == InputFormat::Codestream {
-            return Err(WriteError::MalformedImage {
+            return Err(ImageFileError::Malformed {
                 format: "JPEG 2000",
             });
         }
@@ -199,9 +191,12 @@ impl Jpeg2000Image {
 
 impl ToPdfObject for Jpeg2000Image {
     /// The file declares its own color space and sample size, so the dictionary has neither.
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let mut dictionary =
-            DictionaryEncoder::image(objects, i64::from(self.width), i64::from(self.height))?;
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut dictionary = ImageDimensions {
+            width: i64::from(self.width),
+            height: i64::from(self.height),
+        }
+        .describe(objects)?;
         match self.opacity {
             Some(ChannelKind::Opacity) => dictionary.entry(b"SMaskInData", &1)?,
             Some(ChannelKind::PremultipliedOpacity) => dictionary.entry(b"SMaskInData", &2)?,
@@ -228,12 +223,12 @@ struct SampledImage {
 }
 
 impl ToPdfObject for SampledImage {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let mut dictionary = DictionaryEncoder::image(
-            objects,
-            i64::try_from(self.width)?,
-            i64::try_from(self.height)?,
-        )?;
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut dictionary = ImageDimensions {
+            width: i64::try_from(self.width)?,
+            height: i64::try_from(self.height)?,
+        }
+        .describe(objects)?;
         dictionary.name(b"ColorSpace", self.color_space.name());
         dictionary.entry(b"BitsPerComponent", &8)?;
         if self.interpolate {
@@ -244,34 +239,40 @@ impl ToPdfObject for SampledImage {
     }
 }
 
-impl ToPdfObject for Image {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let coverage: Option<Bytes> = match self.pixel_format {
+/// Pixels, whose opacity is written as an image of its own.
+#[derive(Debug, Clone)]
+struct PixelImage(Image);
+
+impl ToPdfObject for PixelImage {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let Self(image) = self;
+        let coverage: Option<Bytes> = match image.pixel_format {
             PixelFormat::Gray8 => None,
-            PixelFormat::Alpha8 => Some(self.data.clone()),
+            PixelFormat::Alpha8 => Some(image.data.clone()),
             PixelFormat::RGBA8888 => {
-                let opaque = self.rgba_pixels().all(|[.., alpha]| alpha == u8::MAX);
-                (!opaque).then(|| self.rgba_pixels().map(|[.., alpha]| alpha).collect())
+                let opaque = image.rgba_pixels().all(|[.., alpha]| alpha == u8::MAX);
+                (!opaque).then(|| image.rgba_pixels().map(|[.., alpha]| alpha).collect())
             }
         };
         let gray = |samples| SampledImage {
-            width: self.width,
-            height: self.height,
+            width: image.width,
+            height: image.height,
             color_space: DeviceColor::Gray,
-            interpolate: self.interpolate,
+            interpolate: image.interpolate,
             soft_mask: None,
             samples,
         };
         let soft_mask = coverage
             .map(|coverage| objects.add(&gray(coverage)))
             .transpose()?;
-        let base = match self.pixel_format {
-            PixelFormat::Gray8 => gray(self.data.clone()),
-            PixelFormat::Alpha8 => gray(vec![BLACK; self.data.len()].into()),
+        let base = match image.pixel_format {
+            PixelFormat::Gray8 => gray(image.data.clone()),
+            PixelFormat::Alpha8 => gray(vec![BLACK; image.data.len()].into()),
             PixelFormat::RGBA8888 => SampledImage {
                 color_space: DeviceColor::Rgb,
                 ..gray(
-                    self.rgba_pixels()
+                    image
+                        .rgba_pixels()
                         .flat_map(|[red, green, blue, _]| [red, green, blue])
                         .collect(),
                 )
@@ -281,14 +282,22 @@ impl ToPdfObject for Image {
     }
 }
 
-impl<'a> DictionaryEncoder<'a> {
-    /// Creates an encoder of an image dictionary with its dimensions.
-    fn image(objects: &'a mut ObjectStore, width: i64, height: i64) -> WriteResult<Self> {
-        let mut dictionary = Self::new(objects);
+/// The size of an image in pixels.
+struct ImageDimensions {
+    /// The number of columns.
+    width: i64,
+    /// The number of rows.
+    height: i64,
+}
+
+impl ImageDimensions {
+    /// Creates an encoder of the dictionary of an image of this size.
+    fn describe(self, objects: &mut ObjectStore) -> ObjectWriteResult<DictionaryEncoder<'_>> {
+        let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"XObject");
         dictionary.name(b"Subtype", b"Image");
-        dictionary.entry(b"Width", &width)?;
-        dictionary.entry(b"Height", &height)?;
+        dictionary.entry(b"Width", &self.width)?;
+        dictionary.entry(b"Height", &self.height)?;
         Ok(dictionary)
     }
 }

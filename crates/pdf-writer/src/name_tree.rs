@@ -3,14 +3,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use pdf_object_reader::{ObjectReader, object_variant::ObjectVariant};
+use pdf_object_writer::{ByteString, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     edited_objects::EditedObjects,
-    error::WriteResult,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
-    to_pdf_object::{ByteString, ToPdfObject},
 };
 
 /// Objects by name, in the byte order a name tree requires.
@@ -59,7 +56,7 @@ impl SearchKey for ByteString<'_> {
 }
 
 impl<T> ToPdfObject for NameTree<T> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let values = self
             .entries
             .iter()

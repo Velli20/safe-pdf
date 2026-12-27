@@ -2,14 +2,11 @@
 
 use std::ops::Range;
 
-use rustybuzz::Direction;
+use pdf_font_embedding::{Direction, FontSet, ShapedText};
 use unicode_bidi::BidiInfo;
 use unicode_script::{Script, UnicodeScript};
 
-use crate::{
-    error::WriteResult, font::FontSet, layout_paragraph::TextRun, layout_style::TextStyle,
-    shaped_text::ShapedText,
-};
+use crate::{error::WriteResult, layout_paragraph::TextRun, layout_style::TextStyle};
 
 /// Consecutive text in one style and script.
 struct TextSegment<'a> {
@@ -208,7 +205,7 @@ impl<'a> ParagraphText<'a> {
             direction,
             ..
         } = piece;
-        fonts.shape_run(style.font, style.size, self.slice(range), Some(*direction))
+        Ok(fonts.shape_run(style.font, style.size, self.slice(range), Some(*direction))?)
     }
 }
 

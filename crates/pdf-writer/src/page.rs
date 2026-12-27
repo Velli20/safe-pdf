@@ -2,11 +2,12 @@
 
 use pdf_graphics::{QuarterTurn, Size, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 
 use crate::{
-    annotation_object::AnnotationObject, dictionary_encoder::DictionaryEncoder,
-    drawn_content::DrawnContent, error::WriteResult, object_ref::ObjectRef,
-    object_store::ObjectStore, page_tree::PageTree, to_pdf_object::ToPdfObject,
+    annotation_object::AnnotationObject, drawn_content::DrawnContent, page_tree::PageTree,
 };
 
 /// The dimensions of a page, in points.
@@ -52,7 +53,7 @@ pub struct Page {
 }
 
 impl ToPdfObject for Page {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let contents = objects.add_stream(self.content.operators.clone())?;
 
         let setup = &self.setup;

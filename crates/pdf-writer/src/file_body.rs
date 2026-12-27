@@ -6,13 +6,13 @@ use pdf_document::document_origin::DocumentOrigin;
 use pdf_encryption::{DocumentEncryptor, EncryptionSettings, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stream::StreamObject};
+use pdf_object_writer::{ObjectNumbers, ObjectWriteError};
 
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
-    error::{WriteError, WriteResult},
+    error::WriteResult,
     file_output::FileOutput,
     file_writer::{DocumentRoots, Signing},
-    object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
     revision_trailer::RevisionTrailer,
@@ -156,7 +156,7 @@ impl<'a> FileBody<'a> {
             None => dictionary,
         };
         let ObjectVariant::Dictionary(dictionary) = &object else {
-            return Err(WriteError::UnfilledObject(id));
+            return Err(ObjectWriteError::UnfilledObject(id).into());
         };
         let byte_offset = self.output.position()?;
         self.cross_references.record(id, byte_offset);

@@ -5,13 +5,12 @@ use std::iter;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{ObjectRef, ObjectStore};
 
 use crate::{
     edited_document::EditedDocument,
     edited_page_tree_loader::EditedPageTreeLoader,
     error::WriteResult,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     page::Page,
     page_tree::PageTree,
     source_page_tree::{SourceKid, SourceNode},
