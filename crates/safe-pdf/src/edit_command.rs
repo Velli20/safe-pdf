@@ -2,7 +2,7 @@
 
 use std::{io::Write, path::PathBuf};
 
-use pdf_graphics::transform::Transform;
+use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
 use pdf_writer::{ImageFit, ObjectStyle, WriteError};
 use safe_pdf::{Editor, SaveMode};
@@ -37,6 +37,14 @@ pub(crate) enum PageEdit {
         /// The change.
         change: ObjectChange,
     },
+    /// Moves the page to this index.
+    Move(usize),
+    /// Turns the page clockwise.
+    Rotate(QuarterTurn),
+    /// Shows only this part of the page.
+    Crop(Rect),
+    /// Removes the page.
+    Remove,
 }
 
 /// A change to one object.
@@ -92,6 +100,16 @@ impl EditCommand {
             PageEdit::ChangeObject { object, change } => {
                 change.apply(&mut editor, page.unwrap_or_default(), *object)?;
             }
+            PageEdit::Move(to) if *to >= page_count => {
+                return Err(CliError::NoSuchPage {
+                    index: *to,
+                    count: page_count,
+                });
+            }
+            PageEdit::Move(to) => editor.move_page(page.unwrap_or_default(), *to)?,
+            PageEdit::Rotate(turn) => editor.rotate_page(page.unwrap_or_default(), *turn)?,
+            PageEdit::Crop(bounds) => editor.crop_page(page.unwrap_or_default(), *bounds)?,
+            PageEdit::Remove => editor.remove_page(page.unwrap_or_default())?,
         }
 
         let mode = if self.is_incremental {

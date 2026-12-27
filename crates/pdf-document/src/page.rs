@@ -43,7 +43,7 @@ impl PdfPage {
     pub const KEY: &'static [u8] = b"Page";
 
     /// US Letter bounds in points, used when a page has no usable box.
-    const LETTER: Rect = Rect::new(Size::LETTER.width, Size::LETTER.height);
+    pub const LETTER: Rect = Rect::new(Size::LETTER.width, Size::LETTER.height);
 
     /// Returns the page's displayed width and height in PDF points.
     ///

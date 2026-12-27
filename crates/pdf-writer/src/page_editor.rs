@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 
 use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_content_stream::ContentStream;
-use pdf_document::revised_page::RevisedPage;
+use pdf_document::{page::PdfPage, revised_page::RevisedPage};
+use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
-use pdf_object_writer::{ObjectRef, ToPdfObject};
+use pdf_object_writer::{ObjectRef, ObjectStore, ToPdfObject};
 use pdf_page_content::PageContent;
 use pdf_resources::resources::Resources;
 use pdf_text_engine::FontSystem;
@@ -29,9 +30,6 @@ use crate::{
     resource_builder::ResourceBuilder,
     text_rewriter::RewriteContext,
 };
-
-/// The entries besides `/Resources` that a page takes from the nodes above it.
-const INHERITED_GEOMETRY: [&[u8]; 3] = [b"MediaBox", b"CropBox", b"Rotate"];
 
 /// Changes pages, by their index in the document as edited so far.
 pub(crate) struct PageEditor<'a> {
@@ -124,15 +122,7 @@ impl PageEditor<'_> {
             resources,
         } = self.entries(index)?;
         entries.insert(b"Resources", resources.dictionary());
-        for ancestor in self.tree.ancestry(parent) {
-            for key in INHERITED_GEOMETRY {
-                if entries.get(key).is_none()
-                    && let Some(inherited) = ancestor.get(key)
-                {
-                    entries.insert(key, inherited.clone());
-                }
-            }
-        }
+        self.tree.inherit_geometry(parent, &mut entries);
         let objects = self.document.revised_objects()?;
         Ok(RevisedPage::read(object, entries, objects)?)
     }
@@ -231,6 +221,105 @@ impl PageEditor<'_> {
             self.document.assets.structure.forget_page(page);
         }
         Ok(())
+    }
+
+    /// Moves the page at `from` so that its index becomes `to`.
+    pub(crate) fn relocate(self, from: usize, to: usize) -> WriteResult<()> {
+        let source = self.find(from)?;
+        self.find(to)?;
+        if from == to {
+            return Ok(());
+        }
+        let mut entries = self.standalone_entries(from)?;
+
+        self.tree.remove(source.position);
+        // The other pages are at least `to`, so there is such a place.
+        let target = self
+            .tree
+            .insertion_point(to)
+            .ok_or(WriteError::PageOutOfRange(to))?;
+        self.tree.insert(target, ObjectRef::from_id(source.object));
+        if target.parent == source.position.parent {
+            return Ok(());
+        }
+        let parent = self
+            .tree
+            .object(target.parent)
+            .ok_or(WriteError::PageOutOfRange(to))?;
+        entries.insert(b"Parent", ObjectVariant::Reference(parent.id()));
+        let entries = ObjectVariant::Dictionary(entries);
+        self.document.assets.objects.replace(source.object, entries);
+        Ok(())
+    }
+
+    /// Turns the page at `index` clockwise from how it is displayed now.
+    pub(crate) fn rotate(self, index: usize, turn: QuarterTurn) -> WriteResult<()> {
+        let page = self.find(index)?;
+        let geometry = self.geometry(&page)?;
+        let rotation: Option<QuarterTurn> = self.document.reader().lenient(&geometry, b"Rotate");
+        let degrees = rotation.unwrap_or_default().then(turn).degrees();
+        self.document.edit_dictionary(page.object, |page| {
+            page.insert(b"Rotate", ObjectVariant::Integer(i64::from(degrees)));
+        })
+    }
+
+    /// Shows only `bounds` of the page at `index`.
+    pub(crate) fn crop(self, index: usize, bounds: Rect) -> WriteResult<()> {
+        let page = self.find(index)?;
+        let medium = self.medium(&self.geometry(&page)?);
+        let crop_box = Some(bounds.normalized())
+            .filter(|bounds| bounds.is_valid())
+            .and_then(|bounds| bounds.intersection(&medium))
+            .ok_or(WriteError::InvalidCropBox)?;
+        let crop_box = crop_box.to_pdf_object(&mut self.document.assets.objects)?;
+        self.document.edit_dictionary(page.object, |page| {
+            page.insert(b"CropBox", crop_box);
+        })
+    }
+
+    /// Reads the entries of `page`, with the geometry it inherits.
+    fn geometry(&self, page: &ListedPage) -> WriteResult<Dictionary> {
+        let mut entries = self.document.reader().read_indirect(page.object)?;
+        self.tree
+            .inherit_geometry(page.position.parent, &mut entries);
+        Ok(entries)
+    }
+
+    /// The bounds of the medium of a page with `geometry`. They are those of US Letter when it
+    /// has no usable ones, as when the page is drawn.
+    fn medium(&self, geometry: &Dictionary) -> Rect {
+        let media_box: Option<Rect> = self.document.reader().lenient(geometry, b"MediaBox");
+        media_box
+            .map(|media_box| media_box.normalized())
+            .filter(|bounds| bounds.is_valid())
+            .unwrap_or(PdfPage::LETTER)
+    }
+
+    /// Reads the entries of the page at `index` so that they mean the same below any node.
+    fn standalone_entries(&self, index: usize) -> WriteResult<Dictionary> {
+        let parent = self.find(index)?.position.parent;
+        let PageEntries {
+            mut entries,
+            resources,
+            ..
+        } = self.entries(index)?;
+        entries.insert(b"Resources", resources.dictionary());
+        self.tree.inherit_geometry(parent, &mut entries);
+
+        // What is still missing could be inherited from another node.
+        let medium = self
+            .medium(&entries)
+            .to_pdf_object(&mut ObjectStore::default())?;
+        for (key, default) in [
+            (b"MediaBox".as_slice(), medium.clone()),
+            (b"CropBox", medium),
+            (b"Rotate", ObjectVariant::Integer(0)),
+        ] {
+            if entries.get(key).is_none() {
+                entries.insert(key, default);
+            }
+        }
+        Ok(entries)
     }
 
     /// Finds the page at `index`.

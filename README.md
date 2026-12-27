@@ -29,6 +29,9 @@ safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5
 safe-pdf style-object  file.pdf out.pdf --object 12 --fill 0050a0
 safe-pdf replace-image file.pdf out.pdf new.jpg --object 7
 safe-pdf delete-object file.pdf out.pdf --object 12
+
+safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
+safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
 ```
 
 ### Library

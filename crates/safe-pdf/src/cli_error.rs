@@ -20,6 +20,12 @@ pub(crate) enum CliError {
     Output(#[from] std::io::Error),
     #[error(transparent)]
     Pdf(#[from] safe_pdf::Error),
+    #[error("page {} does not exist; the document has {count} pages", .index.saturating_add(1))]
+    NoSuchPage {
+        /// The zero-based index asked for.
+        index: usize,
+        count: usize,
+    },
     #[error("{0:?} was not found, so nothing was written")]
     TextNotFound(String),
     #[error("object {0} is not visible, so it cannot be scaled")]

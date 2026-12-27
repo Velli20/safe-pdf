@@ -159,6 +159,9 @@ pub enum WriteError {
     /// The page index is past the end of the document.
     #[error("the document has no page at index {0}")]
     PageOutOfRange(usize),
+    /// A page was to be cropped to an area that is empty, not finite or outside its medium.
+    #[error("the page cannot be cropped to an area that shows nothing of it")]
+    InvalidCropBox,
     /// A value of the parser that describes file structure was used as an object.
     #[error("{0:?} is file structure, not an object")]
     NotAnObject(ObjectKind),
