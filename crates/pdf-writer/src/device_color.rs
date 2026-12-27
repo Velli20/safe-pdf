@@ -1,0 +1,43 @@
+//! The color spaces of devices.
+
+/// A color space whose colors depend on the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceColor {
+    /// `/DeviceGray`
+    Gray,
+    /// `/DeviceRGB`
+    Rgb,
+    /// `/DeviceCMYK`
+    Cmyk,
+}
+
+impl DeviceColor {
+    /// The device color space called `name`, if it is one.
+    pub(crate) fn from_name(name: &[u8]) -> Option<Self> {
+        match name {
+            b"DeviceGray" => Some(Self::Gray),
+            b"DeviceRGB" => Some(Self::Rgb),
+            b"DeviceCMYK" => Some(Self::Cmyk),
+            _ => None,
+        }
+    }
+
+    /// The device color space with `count` components, if there is one.
+    pub(crate) const fn from_component_count(count: u8) -> Option<Self> {
+        match count {
+            1 => Some(Self::Gray),
+            3 => Some(Self::Rgb),
+            4 => Some(Self::Cmyk),
+            _ => None,
+        }
+    }
+
+    /// The name of the color space.
+    pub(crate) const fn name(self) -> &'static [u8] {
+        match self {
+            Self::Gray => b"DeviceGray",
+            Self::Rgb => b"DeviceRGB",
+            Self::Cmyk => b"DeviceCMYK",
+        }
+    }
+}

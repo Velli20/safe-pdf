@@ -9,6 +9,7 @@ use pdf_jpeg2000::{
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
+    device_color::DeviceColor,
     dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
     object_ref::ObjectRef,
@@ -106,6 +107,8 @@ struct JpegImage {
     file: Bytes,
     /// The frame header.
     frame: JpegFrameHeader,
+    /// The color space of its samples.
+    color_space: DeviceColor,
 }
 
 impl JpegImage {
@@ -117,9 +120,14 @@ impl JpegImage {
                     && frame.precision == 8
                     && frame.width > 0
                     && frame.height > 0
-                    && matches!(frame.components, 1 | 3 | 4)
             })
-            .map(|frame| Self { file, frame })
+            .and_then(|frame| {
+                Some(Self {
+                    file,
+                    color_space: DeviceColor::from_component_count(frame.components)?,
+                    frame,
+                })
+            })
             .ok_or(WriteError::MalformedImage { format: "JPEG" })
     }
 }
@@ -131,14 +139,9 @@ impl ToPdfObject for JpegImage {
             i64::from(self.frame.width),
             i64::from(self.frame.height),
         )?;
-        let color_space: &[u8] = match self.frame.components {
-            1 => b"DeviceGray",
-            3 => b"DeviceRGB",
-            _ => b"DeviceCMYK",
-        };
-        dictionary.name(b"ColorSpace", color_space);
+        dictionary.name(b"ColorSpace", self.color_space.name());
         dictionary.entry(b"BitsPerComponent", &8)?;
-        if self.frame.adobe && self.frame.components == 4 {
+        if self.frame.adobe && self.color_space == DeviceColor::Cmyk {
             dictionary.entry(b"Decode", [1, 0].repeat(4).as_slice())?;
         }
         Ok(dictionary.finish_encoded_stream(b"DCTDecode", self.file.clone()))
@@ -214,8 +217,8 @@ struct SampledImage {
     width: usize,
     /// The height in pixels.
     height: usize,
-    /// The name of the color space.
-    color_space: &'static [u8],
+    /// The color space.
+    color_space: DeviceColor,
     /// Whether to smooth the image when it is enlarged.
     interpolate: bool,
     /// The opacity of each pixel, unless all are opaque.
@@ -231,7 +234,7 @@ impl ToPdfObject for SampledImage {
             i64::try_from(self.width)?,
             i64::try_from(self.height)?,
         )?;
-        dictionary.name(b"ColorSpace", self.color_space);
+        dictionary.name(b"ColorSpace", self.color_space.name());
         dictionary.entry(b"BitsPerComponent", &8)?;
         if self.interpolate {
             dictionary.entry(b"Interpolate", &true)?;
@@ -254,7 +257,7 @@ impl ToPdfObject for Image {
         let gray = |samples| SampledImage {
             width: self.width,
             height: self.height,
-            color_space: b"DeviceGray",
+            color_space: DeviceColor::Gray,
             interpolate: self.interpolate,
             soft_mask: None,
             samples,
@@ -266,7 +269,7 @@ impl ToPdfObject for Image {
             PixelFormat::Gray8 => gray(self.data.clone()),
             PixelFormat::Alpha8 => gray(vec![BLACK; self.data.len()].into()),
             PixelFormat::RGBA8888 => SampledImage {
-                color_space: b"DeviceRGB",
+                color_space: DeviceColor::Rgb,
                 ..gray(
                     self.rgba_pixels()
                         .flat_map(|[red, green, blue, _]| [red, green, blue])

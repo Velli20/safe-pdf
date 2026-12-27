@@ -231,6 +231,7 @@ mod content_patch;
 mod content_rewriter;
 mod cross_reference_writer;
 mod destination;
+mod device_color;
 mod dictionary_encoder;
 mod document_assets;
 mod document_builder;
@@ -265,7 +266,7 @@ mod form_font;
 mod form_xobject;
 mod glyph_usage;
 mod graphics_state;
-mod icc_header;
+mod icc_profile;
 mod image;
 mod information_dictionary;
 mod interactive_form;
@@ -324,6 +325,7 @@ mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
+mod spot_color;
 mod standard_font;
 mod structure_role;
 mod structure_root;
@@ -359,12 +361,13 @@ pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 
 // Resources.
-pub use color::{IccProfile, SpotColor};
 pub use form_xobject::FormXObject;
 pub use graphics_state::{GraphicsState, SoftMask};
+pub use icc_profile::IccProfile;
 pub use image::ImageXObject;
 pub use layer::Layer;
 pub use pattern::{Gradient, GradientStop, TilingPattern};
+pub use spot_color::SpotColor;
 
 // Text.
 pub use font::{EmbeddedFont, FontSet};

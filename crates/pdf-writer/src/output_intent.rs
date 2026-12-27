@@ -3,10 +3,9 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 
 use crate::{
-    color::IccProfile,
     dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
-    icc_header::IccHeader,
+    icc_profile::{IccHeader, IccProfile},
     object_ref::ObjectRef,
     object_store::ObjectStore,
     to_pdf_object::{TextString, ToPdfObject},
@@ -33,10 +32,7 @@ impl OutputIntent {
         let Some(ObjectVariant::Reference(profile)) = space.get(1) else {
             return Err(WriteError::MalformedProfile);
         };
-        let Some(ObjectVariant::Stream(stream)) = objects.get(profile.number) else {
-            return Err(WriteError::MalformedProfile);
-        };
-        IccHeader::read(stream.raw_data())
+        IccHeader::read_object(objects, *profile)
             .filter(|header| header.is_output())
             .map(|_| ObjectVariant::Reference(*profile))
             .ok_or(WriteError::MalformedProfile)
