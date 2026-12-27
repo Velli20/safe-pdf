@@ -10,9 +10,11 @@ use pdf_graphics::{
 };
 
 use crate::{
+    color::{ColorSpec, ColorUse, SelectedColor},
     error::{WriteError, WriteResult},
     marked_page::{MarkedContent, MarkedPage},
     operator_encoder::OperatorEncoder,
+    resource_builder::ResourceBuilder,
 };
 
 /// The operators of a content stream under construction.
@@ -52,6 +54,28 @@ impl ContentBuilder {
     pub(crate) fn push_repeated(&mut self, operator: &PdfOperatorVariant, count: usize) {
         self.operators
             .extend(iter::repeat_n(operator, count).cloned());
+    }
+
+    /// Selects `color`, naming what it uses in `resources`.
+    pub(crate) fn select_color(
+        &mut self,
+        color: &ColorSpec,
+        usage: ColorUse,
+        resources: &mut ResourceBuilder,
+    ) {
+        let SelectedColor { space, operands } = color.select(resources);
+        let [space, color] = match usage {
+            ColorUse::Fill => [
+                PdfOperatorVariant::SetNonStrokingColorSpace { name: space },
+                PdfOperatorVariant::SetNonStrokingColor(operands),
+            ],
+            ColorUse::Stroke => [
+                PdfOperatorVariant::SetStrokeColorSpace { name: space },
+                PdfOperatorVariant::SetStrokingColor(operands),
+            ],
+        };
+        self.push(space);
+        self.push(color);
     }
 
     /// Appends the operators that construct `path`. PDF has no quadratic curves, so they are

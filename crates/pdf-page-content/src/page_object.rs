@@ -42,8 +42,7 @@ impl PageObject {
         let PageObjectKind::Text(text) = &self.kind else {
             return None;
         };
-        let mut text_to_page = text.start.matrix;
-        text_to_page.concat(&self.transform);
+        let text_to_page = self.transform.post_concatenated(&text.start.matrix);
         Some(text.style.font_size.abs() * text_to_page.axis_scales().height)
     }
 }

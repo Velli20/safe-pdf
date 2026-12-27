@@ -4,17 +4,17 @@ use std::{mem, sync::Arc};
 
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
 use pdf_font::{GlyphId, Standard14Font, pdf_font_handle::PdfFontHandle};
-use pdf_graphics::{point::Point, transform::Transform};
+use pdf_graphics::point::Point;
 use pdf_object_reader::{inline_bytes::InlineBytes, pdf_name::PdfName};
 use pdf_page_content::{PageObject, TextFont, TextObject};
-use pdf_text_engine::FontSystem;
+use pdf_text_engine::{FontSystem, text_style::TextStyle};
 
 use crate::{
-    content_patch::{ColorUse, ContentPatch},
+    color::ColorUse,
+    content_patch::ContentPatch,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
-    font_program::GLYPH_SPACE_UNITS,
     object_edit::{CodeBoundary, ObjectEdit, TextEdit},
     object_ref::ObjectRef,
     resource_builder::ResourceBuilder,
@@ -89,19 +89,17 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         }
 
         // A transform of the whole scope moves the text along with its clip.
-        let own_transform = self.edit.transform.filter(|_| self.object.scope.is_none());
+        let own_transform = match self.object.scope {
+            Some(_) => None,
+            None => self.edit.transform_within(&self.object.transform)?,
+        };
         if let Some(transform) = own_transform {
-            self.start_at(&transform)?;
+            let matrix = transform.post_concatenated(&self.text.start.matrix);
+            self.patch
+                .push(PdfOperatorVariant::SetTextMatrix { matrix });
         }
         let style = &self.edit.style;
-        if let Some(fill) = &style.fill {
-            let resources = &mut *self.context.resources;
-            self.patch.select_color(fill, ColorUse::Fill, resources);
-        }
-        if let Some(stroke) = &style.stroke {
-            let resources = &mut *self.context.resources;
-            self.patch.select_color(stroke, ColorUse::Stroke, resources);
-        }
+        self.patch.select_colors(style, self.context.resources);
         if style.font_size.is_some() {
             self.select_own_font()?;
         }
@@ -300,19 +298,6 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         size.unwrap_or(self.text.style.font_size)
     }
 
-    /// Starts showing text where `transform`, in page space, moves it.
-    fn start_at(&mut self, transform: &Transform) -> WriteResult<()> {
-        let to_page = &self.object.transform;
-        let from_page = to_page
-            .try_inverse()
-            .map_err(|_| WriteError::UnusableTransform)?;
-        let mut matrix = self.text.start.matrix;
-        matrix.concat(to_page).concat(transform).concat(&from_page);
-        self.patch
-            .push(PdfOperatorVariant::SetTextMatrix { matrix });
-        Ok(())
-    }
-
     /// Continues where the text ended before it was moved, on the same line as before.
     fn return_to_end(&mut self) -> WriteResult<()> {
         let line = self.text.end.line_matrix;
@@ -347,13 +332,12 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
 
     /// Appends the adjustment that moves by `distance` at the font size `size`.
     fn push_adjustment(&mut self, distance: Point, size: f32) {
-        let (distance, unit) = if self.text.is_horizontal() {
-            (distance.x, size * self.text.style.horizontal_scale)
-        } else {
-            (distance.y, size)
+        let style = TextStyle {
+            font_size: size,
+            ..self.text.style
         };
-        let adjustment = -distance * GLYPH_SPACE_UNITS / unit;
-        if adjustment.is_finite() && adjustment != 0.0 {
+        let adjustment = style.adjustment_for(distance, self.text.writing_mode());
+        if let Some(adjustment) = adjustment.filter(|adjustment| *adjustment != 0.0) {
             self.items.push(PdfTextItem::Adjustment(adjustment));
         }
     }

@@ -42,8 +42,7 @@ impl LineEnd {
     /// The distance from the end of the line to text that starts at `start`, in fractions of
     /// the font size; `None` when that text runs in another direction.
     fn gap_to(&self, start: &Transform) -> Option<Point> {
-        let mut relative = *start;
-        relative.concat(&self.frame.try_inverse().ok()?);
+        let relative = self.frame.try_inverse().ok()?.post_concatenated(start);
         let length = relative.sx.hypot(relative.ky);
         let continues = relative.sx > 0.0 && relative.ky.abs() <= LARGEST_TURN * length;
         continues.then(|| Point::new(relative.tx / self.size, relative.ty / self.size))
@@ -67,8 +66,7 @@ impl LineBuilder {
 
     /// Adds the text of `object`.
     fn add(&mut self, object: &PageObject, text: &TextObject) {
-        let mut start = text.start.matrix;
-        start.concat(&object.transform);
+        let start = object.transform.post_concatenated(&text.start.matrix);
         if !self.continues_at(&start, text) {
             self.finish_line();
         }
@@ -80,8 +78,7 @@ impl LineBuilder {
         }
         self.add_glyphs(object.id, text);
 
-        let mut frame = text.end.matrix;
-        frame.concat(&object.transform);
+        let frame = object.transform.post_concatenated(&text.end.matrix);
         let size = text.style.font_size.abs();
         self.end = (text.is_horizontal() && size > 0.0).then_some(LineEnd { frame, size });
     }

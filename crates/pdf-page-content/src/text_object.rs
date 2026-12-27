@@ -38,13 +38,19 @@ impl TextObject {
             .collect()
     }
 
+    /// The direction the text runs in, in its own coordinate system.
+    #[must_use]
+    pub fn writing_mode(&self) -> WritingMode {
+        self.font.as_ref().map_or(WritingMode::Horizontal, |font| {
+            font.handle.spec().writing_mode()
+        })
+    }
+
     /// Whether the text runs from left to right in its own coordinate system, instead of from
     /// top to bottom.
     #[must_use]
     pub fn is_horizontal(&self) -> bool {
-        self.font
-            .as_ref()
-            .is_none_or(|font| font.handle.spec().writing_mode() == WritingMode::Horizontal)
+        self.writing_mode() == WritingMode::Horizontal
     }
 }
 
