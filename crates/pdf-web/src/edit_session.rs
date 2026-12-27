@@ -2,8 +2,7 @@
 
 use std::sync::Arc;
 
-use bytes::Bytes;
-use pdf_document::{document::PdfDocument, reader::PdfReader};
+use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_font::{
     FontSource, PdfFontSpec, Standard14Font, font::FontProgramFormat,
     simple_font_spec::SimpleFontSpec,
@@ -12,31 +11,24 @@ use pdf_graphics::transform::Transform;
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    DocumentEditor, EmbeddedFont, ImageFit, ImageXObject, ObjectRef, SaveOptions, WriteResult,
+    DocumentChange, DocumentEditor, EditHistory, EmbeddedFont, ImageFit, ImageXObject, ObjectRef,
+    SaveOptions, WriteResult,
 };
 
 use crate::{
-    annotation_overlay::WebAnnotationOverlay,
-    browser_entropy::BrowserEntropy,
-    content_command::WebContentCommand,
-    error::{WebError, WebResult},
+    annotation_overlay::WebAnnotationOverlay, browser_entropy::BrowserEntropy,
+    content_command::WebContentCommand, error::WebResult,
 };
 
-/// Remembers the file a document was opened from and the changes to its pages.
+/// Remembers the changes to the pages of a document.
 ///
-/// Every version of the document is made from the original file by repeating the changes, so
-/// undoing one only leaves it out.
+/// They are made to one live document, of which only the changed page is read again. A file is
+/// written only when saving.
 pub struct EditSession {
-    /// The original file.
-    file: Bytes,
-    /// The password it was opened with.
-    password: Option<Vec<u8>>,
+    /// The document and the changes.
+    history: EditHistory<PageEdit>,
     /// Loads the fonts of the document.
     fonts: Arc<FontSystem>,
-    /// The changes, including undone ones at the end.
-    edits: Vec<PageEdit>,
-    /// The number of changes that are not undone.
-    applied: usize,
     /// The revision of annotations and fields as they were read.
     annotation_revision: u32,
 }
@@ -64,29 +56,25 @@ enum PageChange {
     },
 }
 
-/// A new version of the document.
-pub struct EditedVersion {
-    /// The document.
-    pub document: PdfDocument,
-    /// The page that differs from the version before.
-    pub page: u32,
+/// A page after a change to it was made or undone.
+pub struct EditedPage {
+    /// The index of the page.
+    pub index: u32,
+    /// The page as it is now.
+    pub page: RevisedPage,
 }
 
 impl EditSession {
-    /// Starts without changes to `file`, opened with `password`, whose annotations `overlay`
-    /// has just read.
+    /// Starts without changes to `document`, whose annotations `overlay` has just read.
     pub fn new(
-        file: Bytes,
-        password: Option<Vec<u8>>,
+        document: Arc<PdfDocument>,
         fonts: Arc<FontSystem>,
         overlay: &WebAnnotationOverlay,
     ) -> Self {
+        let editor = DocumentEditor::new(document).with_font_system(Arc::clone(&fonts));
         Self {
-            file,
-            password,
+            history: EditHistory::new(editor),
             fonts,
-            edits: Vec::new(),
-            applied: 0,
             annotation_revision: overlay.revision(),
         }
     }
@@ -100,12 +88,13 @@ impl EditSession {
         page: u32,
         command: WebContentCommand,
         page_to_device: &Transform,
-    ) -> WebResult<EditedVersion> {
+    ) -> WebResult<EditedPage> {
         let change = PageChange::Content {
             command,
             page_to_device: *page_to_device,
         };
-        self.add(PageEdit { page, change })
+        self.history
+            .apply(PageEdit { page, change }, EditedPage::read)
     }
 
     /// Draws the JPEG or JPEG 2000 `file` in the place of the image `object` on `page`.
@@ -117,93 +106,37 @@ impl EditSession {
         page: u32,
         object: usize,
         file: Vec<u8>,
-    ) -> WebResult<EditedVersion> {
+    ) -> WebResult<EditedPage> {
         let image = Box::new(ImageXObject::from_file(file.into())?);
         let change = PageChange::Image { object, image };
-        self.add(PageEdit { page, change })
-    }
-
-    /// Adds `edit` in the place of undone ones.
-    fn add(&mut self, edit: PageEdit) -> WebResult<EditedVersion> {
-        let page = edit.page;
-        let undone = self.edits.split_off(self.applied);
-        self.edits.push(edit);
-        match self.version(self.edits.len()) {
-            Ok(document) => {
-                self.applied = self.edits.len();
-                Ok(EditedVersion { document, page })
-            }
-            Err(error) => {
-                self.edits.pop();
-                self.edits.extend(undone);
-                Err(error)
-            }
-        }
+        self.history
+            .apply(PageEdit { page, change }, EditedPage::read)
     }
 
     /// Whether there is a change to undo.
     pub fn can_undo(&self) -> bool {
-        self.applied > 0
+        self.history.can_undo()
     }
 
     /// Whether there is an undone change.
     pub fn can_redo(&self) -> bool {
-        self.applied < self.edits.len()
+        self.history.can_redo()
     }
 
     /// Undoes the last change; `None` when there is none.
     ///
     /// # Errors
-    /// Fails without undoing it when the document cannot be read.
-    pub fn undo(&mut self) -> WebResult<Option<EditedVersion>> {
-        let Some(applied) = self.applied.checked_sub(1) else {
-            return Ok(None);
-        };
-        self.go_to(applied, applied)
+    /// Fails without undoing it when the page cannot be read.
+    pub fn undo(&mut self) -> WebResult<Option<EditedPage>> {
+        self.history.undo(EditedPage::read)
     }
 
     /// Makes the change again that was undone last; `None` when there is none.
     ///
     /// # Errors
-    /// Fails without changing anything when the document cannot be read.
-    pub fn redo(&mut self) -> WebResult<Option<EditedVersion>> {
-        self.go_to(self.applied.saturating_add(1), self.applied)
-    }
-
-    /// Goes to the version with `applied` changes, which differs by the change `changed`.
-    fn go_to(&mut self, applied: usize, changed: usize) -> WebResult<Option<EditedVersion>> {
-        let Some(page) = self.edits.get(changed).map(|edit| edit.page) else {
-            return Ok(None);
-        };
-        let document = self.version(applied)?;
-        self.applied = applied;
-        Ok(Some(EditedVersion { document, page }))
-    }
-
-    /// The document with the first `applied` changes. Its annotations are those of the file.
-    fn version(&self, applied: usize) -> WebResult<PdfDocument> {
-        if applied == 0 {
-            return self.read();
-        }
-        let editor = self.replay(applied)?;
-        let mut file = Vec::new();
-        editor.save_rewritten(&SaveOptions::default(), &mut BrowserEntropy, &mut file)?;
-        Ok(PdfReader.read_from_bytes(file, None)?)
-    }
-
-    /// Reads the original file.
-    fn read(&self) -> WebResult<PdfDocument> {
-        Ok(PdfReader.read_from_bytes(self.file.clone(), self.password.as_deref())?)
-    }
-
-    /// Makes the first `applied` changes to the original file.
-    fn replay(&self, applied: usize) -> WebResult<DocumentEditor> {
-        let mut editor =
-            DocumentEditor::new(self.read()?).with_font_system(Arc::clone(&self.fonts));
-        for edit in self.edits.iter().take(applied) {
-            edit.apply(&mut editor)?;
-        }
-        Ok(editor)
+    /// Fails without changing anything when the page cannot be read.
+    pub fn redo(&mut self) -> WebResult<Option<EditedPage>> {
+        self.history.redo(EditedPage::read)
     }
 
     /// Writes the document with its changes and the annotations and field values of `overlay`.
@@ -212,7 +145,7 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
-        let mut editor = self.replay(self.applied)?;
+        let mut editor = self.history.editor().clone();
         if overlay.revision() != self.annotation_revision {
             let font = self.annotation_font(&mut editor)?;
             editor.apply_annotations(&overlay.snapshot(), font)?;
@@ -261,11 +194,28 @@ pub struct SavedDocument {
     pub keeps_removed_content: bool,
 }
 
+impl EditedPage {
+    /// Reads the page that `edit` changes from the document of `editor`.
+    fn read(editor: &mut DocumentEditor, edit: &PageEdit) -> WebResult<Self> {
+        let page = editor.revised_page(edit.page_index()?)?;
+        Ok(Self {
+            index: edit.page,
+            page,
+        })
+    }
+}
+
 impl PageEdit {
-    /// Makes the change to the document of `editor`.
-    fn apply(&self, editor: &mut DocumentEditor) -> WebResult<()> {
-        let page = usize::try_from(self.page).map_err(|_| WebError::ResourceLimit)?;
-        let result: WriteResult<()> = match &self.change {
+    /// The index of the page in the document.
+    fn page_index(&self) -> WriteResult<usize> {
+        Ok(usize::try_from(self.page)?)
+    }
+}
+
+impl DocumentChange for PageEdit {
+    fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<()> {
+        let page = self.page_index()?;
+        match &self.change {
             PageChange::Content {
                 command,
                 page_to_device,
@@ -276,7 +226,6 @@ impl PageEdit {
                     page.replace_image(PageObjectId(*object), image, ImageFit::Contain)
                 })
             }
-        };
-        Ok(result?)
+        }
     }
 }

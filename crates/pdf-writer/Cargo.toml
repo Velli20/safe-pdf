@@ -36,3 +36,10 @@ thiserror = "2.0.12"
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"
 unicode-script = "0.5.7"
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "page_edit"
+harness = false

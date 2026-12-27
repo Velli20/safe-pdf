@@ -2,11 +2,12 @@ use pdf_canvas::{
     PageViewport, canvas_backend::CanvasBackend, error::PdfCanvasError, image_cache::ImageCache,
     pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas,
 };
-use pdf_document::document::PdfDocument;
+use pdf_content_stream::ContentStream;
+use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_object_reader::ObjectReadError;
 use pdf_optional_content::OptionalContentState;
 use pdf_text_engine::FontSystem;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use thiserror::Error;
 
 mod annotation_appearance;
@@ -88,7 +89,9 @@ impl PdfRendererError {
 
 /// Renders pages of a [`PdfDocument`] onto a user supplied [`CanvasBackend`].
 pub struct PdfRenderer {
-    document: PdfDocument,
+    document: Arc<PdfDocument>,
+    /// The pages drawn instead of those of the document, by their index.
+    revised_pages: BTreeMap<usize, RevisedPage>,
     font_system: Arc<FontSystem>,
     /// Image rasters kept between renders, so drawing a page again does not decode
     /// its images again.
@@ -96,22 +99,20 @@ pub struct PdfRenderer {
 }
 
 impl PdfRenderer {
-    /// Creates a new renderer over the owned PDF `document`.
-    ///
-    /// The renderer owns the document for its lifetime. Call [`PdfRenderer::render`]
+    /// Creates a new renderer over the PDF `document`, which others can share. Call [`PdfRenderer::render`]
     /// with a mutable canvas backend each time a page should be drawn.
-    pub fn new(document: PdfDocument) -> Self {
-        Self {
-            document,
-            font_system: pdf_text_engine::FontSystem::bundled(),
-            image_cache: Arc::default(),
-        }
+    pub fn new(document: impl Into<Arc<PdfDocument>>) -> Self {
+        Self::new_with_font_system(document, FontSystem::bundled())
     }
 
     /// Creates a renderer using a caller-provided shared font system.
-    pub fn new_with_font_system(document: PdfDocument, font_system: Arc<FontSystem>) -> Self {
+    pub fn new_with_font_system(
+        document: impl Into<Arc<PdfDocument>>,
+        font_system: Arc<FontSystem>,
+    ) -> Self {
         Self {
-            document,
+            document: document.into(),
+            revised_pages: BTreeMap::new(),
             font_system,
             image_cache: Arc::default(),
         }
@@ -122,19 +123,33 @@ impl PdfRenderer {
         &self.font_system
     }
 
-    /// Returns the owned document by reference.
-    pub fn document(&self) -> &PdfDocument {
+    /// Returns the document as it was read, without revised pages.
+    pub fn document(&self) -> &Arc<PdfDocument> {
         &self.document
     }
 
-    /// Returns the owned document mutably for in-memory editing.
-    pub fn document_mut(&mut self) -> &mut PdfDocument {
-        &mut self.document
+    /// Returns the document after rendering is complete.
+    pub fn into_document(self) -> Arc<PdfDocument> {
+        self.document
     }
 
-    /// Returns the owned document after rendering is complete.
-    pub fn into_document(self) -> PdfDocument {
-        self.document
+    /// Draws `page` instead of the page at zero-based `page_index` from now on.
+    ///
+    /// Recordings made of the page before, such as those in a [`PageRecordingCache`], are out of
+    /// date afterwards.
+    ///
+    /// # Errors
+    /// Fails when the document has no such page.
+    pub fn revise_page(
+        &mut self,
+        page_index: usize,
+        page: RevisedPage,
+    ) -> Result<(), PdfRendererError> {
+        if page_index >= self.document.page_count() {
+            return Err(PdfRendererError::PageNotFound(page_index));
+        }
+        self.revised_pages.insert(page_index, page);
+        Ok(())
     }
 
     /// Renders page content only; native annotations are presented separately.
@@ -159,7 +174,7 @@ impl PdfRenderer {
                 PdfCanvas::new(canvas_backend, page, None, Arc::clone(&self.font_system))?
                     .with_image_cache(Arc::clone(&self.image_cache))
                     .with_optional_content(&optional_content);
-            if let Some(cs) = self.document.content_stream(page)? {
+            if let Some(cs) = self.content_stream(page_index)? {
                 canvas.render_content_stream(&cs, None, None, page.resources.clone())?;
             }
         }
@@ -187,7 +202,7 @@ impl PdfRenderer {
         .with_image_cache(Arc::clone(&self.image_cache))
         .with_text_recording()
         .with_optional_content(optional_content);
-        if let Some(cs) = self.document.content_stream(page)? {
+        if let Some(cs) = self.content_stream(page_index)? {
             canvas.render_content_stream(&cs, None, None, page.resources.clone())?;
         }
         Ok(PageTextLayout::new(canvas.take_text_glyphs()))
@@ -212,7 +227,7 @@ impl PdfRenderer {
                     .with_image_cache(Arc::clone(&self.image_cache))
                     .with_text_recording()
                     .with_optional_content(&optional_content);
-            if let Some(cs) = self.document.content_stream(page)? {
+            if let Some(cs) = self.content_stream(page_index)? {
                 canvas.render_content_stream(&cs, None, None, page.resources.clone())?;
             }
             canvas.take_text_glyphs()
@@ -233,14 +248,27 @@ impl PdfRenderer {
     }
 
     /// Returns the page at zero-based `page_index`, or [`PdfRendererError::PageNotFound`].
-    pub fn page(
+    pub fn page(&self, page_index: usize) -> Result<&PdfPage, PdfRendererError> {
+        self.revised_pages
+            .get(&page_index)
+            .map(RevisedPage::page)
+            .or_else(|| self.document.get_page(page_index))
+            .ok_or(PdfRendererError::PageNotFound(page_index))
+    }
+
+    /// Parses the operators of the page at zero-based `page_index`, or returns `None` when it
+    /// has no content.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn content_stream(
         &self,
         page_index: usize,
-    ) -> Result<&pdf_document::page::PdfPage, PdfRendererError> {
-        let Some(page) = self.document.pages.get(page_index) else {
-            return Err(PdfRendererError::PageNotFound(page_index));
-        };
-        Ok(page)
+    ) -> Result<Option<ContentStream>, PdfRendererError> {
+        if let Some(revised) = self.revised_pages.get(&page_index) {
+            return Ok(revised.content_stream()?);
+        }
+        Ok(self.document.content_stream(self.page(page_index)?)?)
     }
 }
 

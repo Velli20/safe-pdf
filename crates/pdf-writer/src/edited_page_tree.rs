@@ -43,6 +43,7 @@ pub(crate) enum Kid {
 }
 
 /// An intermediate node.
+#[derive(Clone)]
 pub(crate) struct TreeNode {
     /// The object holding the node.
     pub(crate) object: ObjectId,
@@ -60,6 +61,7 @@ pub(crate) struct TreeNode {
 
 /// The page tree of a document, kept in its original shape so that a change to one page
 /// rewrites only the nodes above it.
+#[derive(Clone)]
 pub(crate) struct EditedPageTree {
     /// The intermediate nodes. Removed ones stay, unlinked.
     pub(crate) nodes: Vec<TreeNode>,

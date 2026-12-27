@@ -33,7 +33,7 @@ pub struct Editor {
 
 impl Editor {
     /// Starts to change `document`, whose text is read with `font_system`.
-    pub(crate) fn new(document: PdfDocument, font_system: Arc<FontSystem>) -> Self {
+    pub(crate) fn new(document: Arc<PdfDocument>, font_system: Arc<FontSystem>) -> Self {
         Self {
             editor: DocumentEditor::new(document).with_font_system(font_system),
         }

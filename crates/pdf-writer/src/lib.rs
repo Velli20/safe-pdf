@@ -40,6 +40,8 @@
 //!   [`PageContent`](pdf_page_content::PageContent), which are then applied together. The
 //!   operators of other objects are kept, but all are written anew: comments and operators that
 //!   are not understood are lost.
+//! - [`DocumentEditor::revised_page`] reads a changed page back for drawing it, without writing a
+//!   file. [`EditHistory`] makes [`DocumentChange`]s that can be undone.
 //!
 //! # Limits of editing content
 //!
@@ -234,6 +236,7 @@ mod document_assets;
 mod document_builder;
 mod document_editor;
 mod drawn_content;
+mod edit_history;
 mod edited_annotation;
 mod edited_annotation_list;
 mod edited_annotations;
@@ -337,6 +340,7 @@ mod xmp_packet;
 pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
+pub use edit_history::{DocumentChange, EditHistory};
 pub use error::{WriteError, WriteResult};
 pub use metadata::DocumentMetadata;
 pub use object_ref::ObjectRef;

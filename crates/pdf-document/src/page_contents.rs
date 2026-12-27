@@ -1,8 +1,7 @@
 use pdf_content_stream::ContentStream;
-use pdf_object_collection::object_collection::ObjectCollection;
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, object_kind::ObjectKind,
-    object_variant::ObjectVariant,
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ObjectSource, ReadResult,
+    object_kind::ObjectKind, object_variant::ObjectVariant,
 };
 
 /// A page's `/Contents` entry, kept unparsed until the page is drawn or inspected.
@@ -29,7 +28,7 @@ impl PageContents {
     /// Parses the content stream's operators, resolving its streams through `objects`.
     ///
     /// Each call parses anew and allocates a new content-stream ID.
-    pub fn parse(&self, objects: &ObjectReader<ObjectCollection>) -> ReadResult<ContentStream> {
+    pub fn parse(&self, objects: &ObjectReader<impl ObjectSource>) -> ReadResult<ContentStream> {
         objects.read::<ContentStream>(&self.0)
     }
 }

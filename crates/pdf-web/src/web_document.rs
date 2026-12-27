@@ -3,7 +3,7 @@
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     content_command::WebContentCommand,
-    edit_session::{EditSession, EditedVersion},
+    edit_session::{EditSession, EditedPage},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
         WebSelectionBatch, WebSelectionController,
@@ -11,9 +11,8 @@ use crate::{
     page_renderer::WebPageRenderer,
     viewport::WebViewport,
 };
-use bytes::Bytes;
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId};
-use pdf_document::{document::PdfDocument, reader::PdfReader};
+use pdf_document::{page::PdfPage, reader::PdfReader};
 use pdf_graphics::{size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
@@ -30,9 +29,6 @@ pub struct WebDocument {
     content_revision: u32,
     viewport_revision: u32,
     edits: EditSession,
-    /// The document as it was opened, once another version is shown. The annotations keep using
-    /// its resources.
-    original: Option<PdfDocument>,
 }
 
 #[wasm_bindgen]
@@ -41,17 +37,15 @@ impl WebDocument {
     /// `password` when given.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: Vec<u8>, password: Option<String>) -> Result<WebDocument, JsValue> {
-        let bytes = Bytes::from(bytes);
-        let password = password.map(String::into_bytes);
         let document = PdfReader
-            .read_from_bytes(bytes.clone(), password.as_deref())
+            .read_from_bytes(bytes, password.as_deref().map(str::as_bytes))
             .map_err(error)?;
+        let document = Arc::new(document);
         let count = u32::try_from(document.pages.len()).map_err(error)?;
         let overlay = WebAnnotationOverlay::new(&document).map_err(error)?;
         let fonts = pdf_text_engine::FontSystem::bundled();
         Ok(Self {
-            edits: EditSession::new(bytes, password, Arc::clone(&fonts), &overlay),
-            original: None,
+            edits: EditSession::new(Arc::clone(&document), Arc::clone(&fonts), &overlay),
             renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(document, fonts)),
             overlay,
             selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
@@ -74,8 +68,8 @@ impl WebDocument {
             .ok_or_else(|| error(pdf_canvas::ViewportError::Bounds))
     }
 
-    fn page(&self, page: u32) -> Result<&pdf_document::page::PdfPage, JsValue> {
-        page_of(self.renderer.document(), page)
+    fn page(&self, page: u32) -> Result<&PdfPage, JsValue> {
+        self.renderer.page(page).map_err(error)
     }
 
     /// Renders page pixels and returns independently prepared annotation models.
@@ -88,7 +82,7 @@ impl WebDocument {
         rotation: u32,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
         let revision = self.next_viewport_revision()?;
-        let page = page_of(self.renderer.document(), page_index)?;
+        let page = self.page(page_index)?;
         let viewport = WebViewport::for_page(page, zoom, dpr, rotation, revision).map_err(error)?;
         self.render_viewport(page_index, canvas, viewport)
     }
@@ -187,7 +181,7 @@ impl WebDocument {
         height: u32,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
         let revision = self.next_viewport_revision()?;
-        let page = page_of(self.renderer.document(), page_index)?;
+        let page = self.page(page_index)?;
         let device = Size::new(
             num_traits::ToPrimitive::to_f32(&width).ok_or_else(|| error("canvas width"))?,
             num_traits::ToPrimitive::to_f32(&height).ok_or_else(|| error("canvas height"))?,
@@ -261,8 +255,7 @@ impl WebDocument {
         let page = event.target.as_ref().map(|t| t.page);
         let viewport = page.and_then(|p| self.viewports.get(&p));
         let bounds = page
-            .and_then(|p| usize::try_from(p).ok())
-            .and_then(|p| self.renderer.document().pages.get(p))
+            .and_then(|p| self.renderer.page(p).ok())
             .and_then(|p| p.crop_box.or(p.media_box))
             .map(|r| r.normalized());
         let receipt = self
@@ -316,11 +309,11 @@ impl WebDocument {
     pub fn change_content(&mut self, page_index: u32, command: &str) -> Result<(), JsValue> {
         let command = WebContentCommand::from_json(command).map_err(error)?;
         let page_to_device = *self.viewport(page_index)?.page().page_to_device();
-        let version = self
+        let edited = self
             .edits
             .apply(page_index, command, &page_to_device)
             .map_err(error)?;
-        self.show(version)?;
+        self.show(edited)?;
         Ok(())
     }
 
@@ -331,11 +324,11 @@ impl WebDocument {
         object: usize,
         file: Vec<u8>,
     ) -> Result<(), JsValue> {
-        let version = self
+        let edited = self
             .edits
             .replace_image(page_index, object, file)
             .map_err(error)?;
-        self.show(version)?;
+        self.show(edited)?;
         Ok(())
     }
 
@@ -351,14 +344,14 @@ impl WebDocument {
 
     /// Undoes the last change to page content, and returns the page that changed.
     pub fn undo(&mut self) -> Result<Option<u32>, JsValue> {
-        let version = self.edits.undo().map_err(error)?;
-        version.map(|version| self.show(version)).transpose()
+        let edited = self.edits.undo().map_err(error)?;
+        edited.map(|edited| self.show(edited)).transpose()
     }
 
     /// Makes the change again that was undone last, and returns the page that changed.
     pub fn redo(&mut self) -> Result<Option<u32>, JsValue> {
-        let version = self.edits.redo().map_err(error)?;
-        version.map(|version| self.show(version)).transpose()
+        let edited = self.edits.redo().map_err(error)?;
+        edited.map(|edited| self.show(edited)).transpose()
     }
 
     /// Writes the document with all changes, including those to annotations and fields.
@@ -379,15 +372,15 @@ impl WebDocument {
 }
 
 impl WebDocument {
-    /// Shows another version of the document, and returns the page that differs.
-    fn show(&mut self, version: EditedVersion) -> Result<u32, JsValue> {
+    /// Shows a page as it is after a change, and returns its index.
+    fn show(&mut self, edited: EditedPage) -> Result<u32, JsValue> {
         self.content_revision = self
             .content_revision
             .checked_add(1)
             .ok_or_else(|| error("content revision overflow"))?;
-        let previous = self.renderer.replace_document(version.document);
-        self.original.get_or_insert(previous);
-        Ok(version.page)
+        let EditedPage { index, page } = edited;
+        self.renderer.revise_page(index, page).map_err(error)?;
+        Ok(index)
     }
 
     /// The viewport of a mounted page.
@@ -444,14 +437,6 @@ impl WebDocument {
         self.viewports.insert(page_index, viewport);
         Ok(WebAnnotationSnapshot::from_snapshot(output.annotations))
     }
-}
-
-/// Borrows one page so rendering can hold it alongside mutable overlay state.
-fn page_of(document: &PdfDocument, page: u32) -> Result<&pdf_document::page::PdfPage, JsValue> {
-    document
-        .pages
-        .get(usize::try_from(page).map_err(error)?)
-        .ok_or_else(|| error("unknown page"))
 }
 
 /// Converts a rendering diagnostic into the JavaScript exception boundary.

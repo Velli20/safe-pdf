@@ -18,6 +18,7 @@ use crate::{
 };
 
 /// The destinations of a document that links can name.
+#[derive(Clone)]
 pub(crate) struct EditedDestinations {
     /// The destinations by name. Those the document had are kept as they are stored, which is
     /// often not as objects of their own.
