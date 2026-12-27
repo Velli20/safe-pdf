@@ -1,23 +1,18 @@
 //! The note icon a Text annotation without a normal appearance is drawn with: a yellow
 //! speech bubble with three lines on a square of fixed size, placed at the lower-left
 //! corner of its `/Rect` whatever the rectangle's size.
-use crate::pdf_data::{NativeAnnotation, SourceAnnotation};
+use crate::{
+    note_icon::NoteIcon,
+    pdf_data::{NativeAnnotation, SourceAnnotation},
+};
 use pdf_content_stream::ContentStream;
+use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::LazyHandle;
 use pdf_resources::form::FormXObject;
 
-/// Width and height of the generated note icon, in page units.
-const NOTE_ICON_SIZE: i16 = 20;
-
-/// The icon in its `NOTE_ICON_SIZE` square box: a yellow fill and black 1-unit stroke, the
-/// bubble outline with its tip at the bottom, and three lines across it.
-const NOTE_ICON_CONTENT: &[u8] = b"1 1 0 rg 0 0 0 RG 1 w\n\
-0.5 4.5 m 0.5 19.5 l 19.5 19.5 l 19.5 4.5 l 8.5 4.5 l 6.5 0.5 l 4.5 4.5 l 0.5 4.5 l\n\
-2.5 15.75 m 17.5 15.75 l\n\
-2.5 12 m 17.5 12 l\n\
-2.5 8.25 m 17.5 8.25 l\n\
-B*\n";
+/// The paint of the icon: a yellow fill and a black 1-unit stroke.
+const NOTE_ICON_PAINT: &[u8] = b"1 1 0 rg 0 0 0 RG 1 w";
 
 impl SourceAnnotation {
     /// Whether this is a Text note with a `/Rect` but no normal appearance, which is drawn
@@ -39,12 +34,11 @@ impl SourceAnnotation {
             return Some(rect);
         }
         let corner = rect.normalized();
-        let size = f32::from(NOTE_ICON_SIZE);
         Some(Rect {
             left: corner.left,
             top: corner.top,
-            right: corner.left + size,
-            bottom: corner.top + size,
+            right: corner.left + NoteIcon::BOUNDS.width(),
+            bottom: corner.top + NoteIcon::BOUNDS.height(),
         })
     }
 
@@ -53,12 +47,15 @@ impl SourceAnnotation {
         if !self.draws_note_icon() {
             return None;
         }
-        let size = f32::from(NOTE_ICON_SIZE);
+        let mut content_stream = ContentStream::parse(NOTE_ICON_PAINT);
+        let operators = &mut content_stream.operators;
+        PdfOperatorVariant::append_path(&NoteIcon::path(), operators);
+        operators.push(PdfOperatorVariant::FillAndStrokePathEvenOdd);
         Some(LazyHandle::from(FormXObject {
-            bbox: Some(Rect::from([0.0, 0.0, size, size])),
+            bbox: Some(NoteIcon::BOUNDS),
             matrix: Transform::identity(),
             resources: None,
-            content_stream: ContentStream::parse(NOTE_ICON_CONTENT),
+            content_stream,
             group: None,
         }))
     }

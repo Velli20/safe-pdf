@@ -66,6 +66,8 @@ mod import;
 mod kind_validation;
 /// Errors at the backend-neutral annotation layer boundary.
 pub mod layer_error;
+/// The icon that stands for a text note.
+pub mod note_icon;
 /// Document-owned Core editing with per-viewport prepared entries.
 pub mod overlay;
 mod projection;
