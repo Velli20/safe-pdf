@@ -29,8 +29,6 @@ mod content_stream_render_state;
 mod current_color;
 /// Errors reported across the canvas boundary.
 pub mod error;
-/// The font a `Tf` operand selects by resource name.
-pub mod font_selection;
 /// Decoded image rasters shared across renders.
 pub mod image_cache;
 /// A cache of the last value computed, reused while its key repeats.

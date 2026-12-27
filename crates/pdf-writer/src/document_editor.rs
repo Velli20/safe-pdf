@@ -1,11 +1,13 @@
 //! Changes to existing documents.
 
-use std::{io, mem};
+use std::{io, mem, sync::Arc};
 
 use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
 use pdf_document::document::PdfDocument;
 use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_page_content::PageContent;
+use pdf_text_engine::FontSystem;
 
 use crate::{
     annotation_baseline::AnnotationBaseline,
@@ -25,6 +27,7 @@ use crate::{
     object_copier::{CopiedDocument, ObjectCopier},
     object_ref::ObjectRef,
     page::{Page, PageSetup},
+    page_content_editor::PageContentEditor,
     page_editor::PageEditor,
     save_options::SaveOptions,
     signature::SignatureRequest,
@@ -51,6 +54,8 @@ pub struct DocumentEditor {
     information: Option<ObjectRef<InformationDictionary>>,
     /// Whether edited annotations have been written.
     has_applied_annotations: bool,
+    /// Loads the fonts of existing content.
+    font_system: Arc<FontSystem>,
 }
 
 impl DocumentEditor {
@@ -67,6 +72,16 @@ impl DocumentEditor {
             destinations: None,
             information,
             has_applied_annotations: false,
+            font_system: FontSystem::bundled(),
+        }
+    }
+
+    /// Uses `font_system` to read and change existing text, instead of the bundled fonts.
+    #[must_use]
+    pub fn with_font_system(self, font_system: Arc<FontSystem>) -> Self {
+        Self {
+            font_system,
+            ..self
         }
     }
 
@@ -74,6 +89,12 @@ impl DocumentEditor {
     #[must_use]
     pub fn document(&self) -> &PdfDocument {
         &self.document.source
+    }
+
+    /// Whether the document was encrypted when it was read.
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.document().origin().decryptor().is_some()
     }
 
     /// The added and changed objects, and the fonts and structure of added content.
@@ -94,6 +115,52 @@ impl DocumentEditor {
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
         self.pages()?.draw_over(index, draw)
+    }
+
+    /// The objects and lines of text that the page at `index` draws, as edited so far.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_content(&mut self, index: usize) -> WriteResult<PageContent> {
+        let fonts = Arc::clone(&self.font_system);
+        self.pages()?.content(index, &fonts)
+    }
+
+    /// Changes the objects that the page at `index` draws, and returns what `edit` does. The
+    /// rest of its content stays as it is written, and other pages do not change.
+    ///
+    /// # Errors
+    /// Fails without changing the page when there is no such page, its content cannot be read,
+    /// `edit` fails, or no font has the characters of new text.
+    pub fn edit_page_content<T>(
+        &mut self,
+        index: usize,
+        edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
+    ) -> WriteResult<T> {
+        let fonts = Arc::clone(&self.font_system);
+        self.pages()?.edit_content(index, &fonts, edit)
+    }
+
+    /// Replaces `text` by `replacement` wherever it occurs on the page at `index`, and returns
+    /// how often it does. It is only found within lines. `fallback` draws what the font of the
+    /// text cannot, as [`PageContentEditor::replace_text`] describes.
+    ///
+    /// # Errors
+    /// Fails as [`Self::edit_page_content`] and [`PageContentEditor::replace_text`] do.
+    pub fn replace_text(
+        &mut self,
+        index: usize,
+        text: &str,
+        replacement: &str,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<usize> {
+        self.edit_page_content(index, |page| {
+            let found = page.content().find(text);
+            for span in &found {
+                page.replace_text(span, replacement, fallback)?;
+            }
+            Ok(found.len())
+        })
     }
 
     /// Inserts a page before the one at `index`, or at the end when `index` is the page count.

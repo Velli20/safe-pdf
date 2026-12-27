@@ -8,7 +8,7 @@ use pdf_parser::{Segments, parser::PdfParser};
 use std::ops::Range;
 
 /// Represents one materialized PDF content stream as parsed operators.
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ContentStream {
     /// The parsed drawing operators from the content stream.
     pub operators: Vec<PdfOperatorVariant>,
@@ -267,8 +267,7 @@ mod tests {
 
         let err = reader
             .read::<ContentStream>(&contents)
-            .err()
-            .expect("non-stream array entries should fail");
+            .expect_err("non-stream array entries should fail");
 
         assert!(matches!(
         err,

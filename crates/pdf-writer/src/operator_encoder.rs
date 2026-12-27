@@ -6,12 +6,11 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
-use pdf_object_reader::{dictionary::Dictionary, pdf_name::PdfName};
+use pdf_filter::{encode::CompressionLevel, filter::Filter};
+use pdf_image::{InlineImage, InlineImageSamples};
+use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 
-use crate::{
-    error::{WriteError, WriteResult},
-    object_serializer::ObjectSerializer,
-};
+use crate::{error::WriteResult, object_serializer::ObjectSerializer};
 
 /// Writes operators after their operands: the inverse of [`PdfOperatorVariant::read`].
 pub(crate) struct OperatorEncoder<'a> {
@@ -30,7 +29,8 @@ impl<'a> OperatorEncoder<'a> {
     /// Writes one operator.
     ///
     /// # Errors
-    /// Fails when an operand is not finite, and for inline images.
+    /// Fails when an operand is not finite, or an inline image cannot be written so that it
+    /// looks the same.
     pub(crate) fn write(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
         use PdfOperatorVariant as Operator;
         match operator {
@@ -124,7 +124,7 @@ impl<'a> OperatorEncoder<'a> {
             Operator::SetTextRise { rise } => self.numeric(&[*rise], "Ts"),
             Operator::InvokeXObject { name } => self.named(name, "Do"),
             Operator::BeginCompatibility => self.keyword("BX"),
-            Operator::InlineImage(_) => Err(WriteError::InlineImage),
+            Operator::InlineImage(image) => self.inline_image(image),
             Operator::EndCompatibility => self.keyword("EX"),
             Operator::PaintShading { name } => self.named(name, "sh"),
             Operator::SetCharWidthAndBoundingBox {
@@ -200,6 +200,20 @@ impl<'a> OperatorEncoder<'a> {
             self.serializer.write_name(pattern.as_bytes())?;
         }
         self.keyword(keyword)
+    }
+
+    /// Writes an inline image from its decoded samples, compressed without loss.
+    fn inline_image(&mut self, image: &InlineImage) -> WriteResult<()> {
+        let InlineImageSamples {
+            mut dictionary,
+            samples,
+        } = image.to_samples()?;
+        let filters = [b"AHx".as_slice(), b"Fl"].map(ObjectVariant::name_from_bytes);
+        dictionary.insert(b"Filter", ObjectVariant::Array(Vec::from(filters).into()));
+        let data = Filter::FlateDecode.encode(&samples, CompressionLevel::default())?;
+        self.serializer.write_inline_image(&dictionary, &data)?;
+        self.serializer.end_line();
+        Ok(())
     }
 
     /// Writes the start of marked content. A property list that could not be read becomes an

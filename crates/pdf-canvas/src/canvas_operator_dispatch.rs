@@ -153,25 +153,28 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 Ok(())
             }
             PdfOperatorVariant::BeginText => {
-                self.state.text_state.set_matrices(Transform::identity());
+                self.state
+                    .text_state
+                    .position
+                    .set_matrices(Transform::identity());
                 // Clear any stale clip accumulator (guards against a missing ET from a prior object).
                 self.pending_text_clip = None;
                 Ok(())
             }
             PdfOperatorVariant::EndText => self.end_text_object(),
             PdfOperatorVariant::MoveTextPosition { tx, ty } => {
-                self.state.text_state.move_line_position(*tx, *ty);
+                self.state.text_state.position.move_line_position(*tx, *ty);
                 Ok(())
             }
             PdfOperatorVariant::MoveTextPositionAndSetLeading { tx, ty } => {
                 // `TD` sets the leading to `-ty`, then acts as `Td`.
                 let text_state = &mut self.state.text_state;
-                text_state.leading = -*ty;
-                text_state.move_line_position(*tx, *ty);
+                text_state.position.leading = -*ty;
+                text_state.position.move_line_position(*tx, *ty);
                 Ok(())
             }
             PdfOperatorVariant::SetTextMatrix { matrix } => {
-                self.state.text_state.set_matrices(*matrix);
+                self.state.text_state.position.set_matrices(*matrix);
                 Ok(())
             }
             PdfOperatorVariant::MoveToNextLine => self.move_to_start_of_next_line(),
@@ -203,7 +206,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 Ok(())
             }
             PdfOperatorVariant::SetLeading { leading } => {
-                self.state.text_state.leading = *leading;
+                self.state.text_state.position.leading = *leading;
                 Ok(())
             }
             PdfOperatorVariant::SetFont { name, size } => self.set_font_and_size(name, *size),

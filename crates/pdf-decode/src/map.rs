@@ -40,6 +40,11 @@ impl DecodeMap {
         Ok(Self { ranges })
     }
 
+    /// Returns the values of the `/Decode` array that describes this map.
+    pub fn values(&self) -> impl Iterator<Item = f32> {
+        self.ranges.iter().flat_map(DecodeRange::bounds)
+    }
+
     /// Returns the map whose every range is the complement of this map's.
     pub fn complemented(&self) -> Self {
         Self {

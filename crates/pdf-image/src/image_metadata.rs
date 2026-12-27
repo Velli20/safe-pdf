@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use pdf_color_space::color_space::ColorSpace;
 use pdf_decode::DecodeMap;
-use pdf_filter::filter::Filters;
+use pdf_filter::{filter::Filters, image_payload::DctColor};
 use pdf_graphics::{Image, PixelFormat, rect::Rect};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_error::ObjectError,
@@ -38,21 +38,21 @@ pub(crate) struct ImageMetadata {
 #[derive(Debug, Clone)]
 pub struct ImageEntries {
     /// Image dimensions in pixels.
-    size: Rect<usize>,
+    pub(crate) size: Rect<usize>,
     /// `/BitsPerComponent`, absent when the dictionary omits it.
-    bits_per_component: Option<usize>,
+    pub(crate) bits_per_component: Option<usize>,
     /// Whether the image samples form a stencil mask instead of color values.
     pub(crate) image_mask: bool,
     /// Filter chain declared by the image dictionary.
     filters: Option<Filters>,
     /// `/Decode` values, mapped once the number of color components is known.
-    decode: Option<Vec<f32>>,
+    pub(crate) decode: Option<Vec<f32>>,
     /// How a JPX image's own opacity channel is used.
     smask_in_data: SMaskInData,
     /// Whether the image is smoothed when it is enlarged (`/Interpolate`).
-    interpolate: bool,
+    pub(crate) interpolate: bool,
     /// A color-key `/Mask` array; a stencil-mask stream is not read here.
-    color_key: Option<ColorKeyMask>,
+    pub(crate) color_key: Option<ColorKeyMask>,
 }
 
 /// Reads an image dictionary's entries; null entries count as absent.
@@ -177,6 +177,25 @@ impl ImageMetadata {
     pub(crate) fn sample_max(&self) -> u8 {
         let bits = u32::try_from(self.bits_per_component.min(8)).unwrap_or(8);
         u8::MAX.checked_shr(8_u32.saturating_sub(bits)).unwrap_or(0)
+    }
+
+    /// Returns whether the color space has as many components as `color`.
+    pub(crate) fn has_components_of(&self, color: DctColor) -> bool {
+        self.color_space
+            .as_ref()
+            .is_some_and(|color_space| color_space.num_color_components() == color.components())
+    }
+
+    /// Returns whether a `DCTDecode` filter's samples are drawn in the `color` the JPEG
+    /// decoder chose, rather than through the image's own color space.
+    pub(crate) fn draws_in_dct_color(&self, color: DctColor) -> bool {
+        let is_gray_or_rgb = self.color_space.as_ref().is_none_or(|color_space| {
+            matches!(
+                color_space.image_device_equivalent(),
+                Some(ColorSpace::DeviceGray | ColorSpace::DeviceRGB)
+            )
+        });
+        self.bits_per_component == 8 && (is_gray_or_rgb || !self.has_components_of(color))
     }
 
     /// Returns the number of pixels the image declares.

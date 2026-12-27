@@ -118,32 +118,20 @@ impl DecodedSamples {
         color: DctColor,
         metadata: &ImageMetadata,
     ) -> Result<Self, PdfImageError> {
-        let matches_space = metadata
-            .color_space
-            .as_ref()
-            .is_some_and(|color_space| color_space.num_color_components() == color.components());
-        let drawn_as_samples = metadata.color_space.as_ref().is_none_or(|color_space| {
-            matches!(
-                color_space.image_device_equivalent(),
-                Some(ColorSpace::DeviceGray | ColorSpace::DeviceRGB)
-            )
-        });
-        if metadata.bits_per_component != 8 || (matches_space && !drawn_as_samples) {
+        if !metadata.draws_in_dct_color(color) {
             return Self::decode_samples(samples, metadata);
         }
 
         let format = SampleFormat::from(color);
-        let samples: Bytes = match metadata.decode.as_ref().filter(|_| matches_space) {
+        let samples: Bytes = match metadata
+            .decode
+            .as_ref()
+            .filter(|_| metadata.has_components_of(color))
+        {
             Some(decode) => decode.apply_to_bytes(&samples, u8::MAX, u8::MAX).into(),
             None => samples,
         };
-        let pixels = metadata.pixel_count();
-        // A JPEG of a single pixel stands for an image of one color.
-        let image_data = if samples.len() == format.bytes_per_pixel() && pixels > 1 {
-            samples.repeat(pixels).into()
-        } else {
-            zero_padded(samples, pixels.saturating_mul(format.bytes_per_pixel()))
-        };
+        let image_data = dct_pixels(samples, color, metadata.pixel_count());
         Ok(Self { format, image_data })
     }
 
@@ -322,6 +310,17 @@ impl DecodedSamples {
             }
             format => format.to_rgba(&self.image_data, pixels),
         }
+    }
+}
+
+/// Extends `samples` of `color` to `pixels` pixels.
+///
+/// A JPEG of a single pixel stands for an image of one color.
+pub(crate) fn dct_pixels(samples: Bytes, color: DctColor, pixels: usize) -> Bytes {
+    if samples.len() == color.components() && pixels > 1 {
+        samples.repeat(pixels).into()
+    } else {
+        zero_padded(samples, pixels.saturating_mul(color.components()))
     }
 }
 

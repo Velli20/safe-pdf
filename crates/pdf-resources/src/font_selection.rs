@@ -1,6 +1,6 @@
 //! The font a `Tf` operand selects by resource name.
+use crate::resources::Resources;
 use pdf_font::{PdfFontSpec, Standard14Font};
-use pdf_resources::resources::Resources;
 use std::sync::Arc;
 
 /// The font a `Tf` name selects: a font resource, or the Standard 14 font substituted

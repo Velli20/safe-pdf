@@ -1,6 +1,8 @@
 //! An opened PDF document.
 
-use crate::{Error, Page, PageSize};
+use std::sync::Arc;
+
+use crate::{Editor, Error, Page, PageSize};
 use pdf_document::reader::PdfReader;
 use pdf_renderer::PdfRenderer;
 
@@ -52,6 +54,12 @@ impl Document {
     /// Iterates the pages in order; a page without a valid page box yields an error.
     pub fn pages(&self) -> impl Iterator<Item = Result<Page<'_>, Error>> {
         (0..self.page_count()).map(|index| self.page(index))
+    }
+
+    /// Starts to change the document, which can then be saved.
+    pub fn edit(self) -> Editor {
+        let font_system = Arc::clone(self.renderer.font_system());
+        Editor::new(self.renderer.into_document(), font_system)
     }
 
     /// Returns the underlying renderer, for access to the lower-level crates.

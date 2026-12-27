@@ -4,9 +4,7 @@
 use crate::{PdfRenderer, PdfRendererError};
 use num_traits::ToPrimitive;
 use pdf_annotation_core::{PaintedAppearance, VariableText, style::Alignment};
-use pdf_canvas::{
-    canvas_backend::CanvasBackend, font_selection::FontSelection, pdf_canvas::PdfCanvas,
-};
+use pdf_canvas::{canvas_backend::CanvasBackend, pdf_canvas::PdfCanvas};
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant as Op};
 use pdf_font::{
@@ -14,7 +12,7 @@ use pdf_font::{
 };
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::pdf_name::PdfName;
-use pdf_resources::{form::FormXObject, resources::Resources};
+use pdf_resources::{font_selection::FontSelection, form::FormXObject, resources::Resources};
 use pdf_text_engine::{FontSystem, PdfTextEncoder};
 
 /// The marked-content tag enclosing a widget's variable text.

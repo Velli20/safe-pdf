@@ -1,0 +1,155 @@
+//! Commands that write an edited document.
+
+use std::{io::Write, path::PathBuf};
+
+use pdf_graphics::transform::Transform;
+use pdf_page_content::PageObjectId;
+use pdf_writer::{ImageFit, ObjectStyle, WriteError};
+use safe_pdf::{Editor, SaveMode};
+
+use crate::cli_error::{CliError, read_file, write_file};
+
+/// A command that writes an edited document.
+pub(crate) struct EditCommand {
+    /// The file to write.
+    pub(crate) output: PathBuf,
+    /// Whether the changes are appended to the original file.
+    pub(crate) is_incremental: bool,
+    /// The change.
+    pub(crate) edit: PageEdit,
+}
+
+/// A change to one page or all of them.
+pub(crate) enum PageEdit {
+    /// Replaces text wherever it occurs.
+    ReplaceText {
+        /// The text to find.
+        old: String,
+        /// The new text.
+        new: String,
+        /// The font file for characters the page has no font for.
+        font: Option<PathBuf>,
+    },
+    /// Changes one object.
+    ChangeObject {
+        /// The identity of the object on its page.
+        object: usize,
+        /// The change.
+        change: ObjectChange,
+    },
+}
+
+/// A change to one object.
+pub(crate) enum ObjectChange {
+    /// Removes it.
+    Delete,
+    /// Moves and scales it.
+    Move {
+        /// The distance to the right.
+        x: f32,
+        /// The distance up.
+        y: f32,
+        /// The factor it grows by around its center.
+        scale: Option<f32>,
+    },
+    /// Changes its look.
+    Style(ObjectStyle),
+    /// Draws another image instead.
+    ReplaceImage {
+        /// The image file.
+        file: PathBuf,
+        /// Whether it fills the place without keeping its proportions.
+        is_stretched: bool,
+    },
+}
+
+impl EditCommand {
+    /// Edits the page at `page`, or for text all pages, and writes the result.
+    pub(crate) fn run(
+        &self,
+        mut editor: Editor,
+        page: Option<usize>,
+        page_count: usize,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
+        match &self.edit {
+            PageEdit::ReplaceText { old, new, font } => {
+                let font = match font {
+                    Some(path) => Some(editor.embed_font(read_file(path)?)?),
+                    None => None,
+                };
+                let pages = page.map_or(0..page_count, |page| page..page.saturating_add(1));
+                let mut replaced = 0_usize;
+                for page in pages {
+                    let found = editor.replace_text(page, old, new, font)?;
+                    replaced = replaced.saturating_add(found);
+                }
+                if replaced == 0 {
+                    return Err(CliError::TextNotFound(old.clone()));
+                }
+                writeln!(out, "replaced {replaced} occurrences")?;
+            }
+            PageEdit::ChangeObject { object, change } => {
+                change.apply(&mut editor, page.unwrap_or_default(), *object)?;
+            }
+        }
+
+        let mode = if self.is_incremental {
+            SaveMode::Incremental
+        } else {
+            editor.default_save_mode()
+        };
+        let mut file = Vec::new();
+        editor.save(mode, &mut file)?;
+        write_file(&self.output, &file)?;
+        writeln!(out, "wrote {}", self.output.display())?;
+        if mode == SaveMode::Incremental {
+            writeln!(
+                out,
+                "note: what was removed can be recovered from this file"
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl ObjectChange {
+    /// Changes the object `object` on the page at `page`.
+    fn apply(&self, editor: &mut Editor, page: usize, object: usize) -> Result<(), CliError> {
+        let id = PageObjectId(object);
+        match self {
+            Self::Delete => editor.edit_page(page, |page| page.delete(id))?,
+            Self::Style(style) => {
+                editor.edit_page(page, |page| page.restyle(id, style.clone()))?;
+            }
+            Self::Move { x, y, scale } => {
+                let mut matrix = Transform::identity();
+                if let Some(scale) = *scale {
+                    let content = editor.page_content(page)?;
+                    let found = content
+                        .object(id)
+                        .ok_or_else(|| safe_pdf::Error::from(WriteError::UnknownPageObject(id)))?;
+                    let bounds = found.bounds.ok_or(CliError::InvisibleObject(object))?;
+                    let x = f32::midpoint(bounds.left, bounds.right);
+                    let y = f32::midpoint(bounds.top, bounds.bottom);
+                    matrix = Transform::from_translate(-x, -y);
+                    matrix
+                        .concat(&Transform::from_scale(scale, scale))
+                        .concat(&Transform::from_translate(x, y));
+                }
+                matrix.concat(&Transform::from_translate(*x, *y));
+                editor.edit_page(page, |page| page.transform(id, &matrix))?;
+            }
+            Self::ReplaceImage { file, is_stretched } => {
+                let image = editor.add_image(read_file(file)?)?;
+                let fit = if *is_stretched {
+                    ImageFit::Fill
+                } else {
+                    ImageFit::Contain
+                };
+                editor.edit_page(page, |page| page.replace_image(id, image, fit))?;
+            }
+        }
+        Ok(())
+    }
+}

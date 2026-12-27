@@ -7,11 +7,15 @@ use pdf_annotation_core::{
 };
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
+use pdf_font::FontError;
 use pdf_font_subset::FontSubsetError;
 use pdf_graphics::{BlendMode, ImageError, dash_pattern::DashPatternError};
+use pdf_image::PdfImageError;
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
 };
+use pdf_page_content::PageObjectId;
+use pdf_text_engine::TextError;
 use thiserror::Error;
 
 use crate::{conformance::ConformanceIssue, structure_tree::StructureElementId};
@@ -127,6 +131,30 @@ pub enum WriteError {
     /// Annotations were applied before. Applying them again would add the new ones twice.
     #[error("annotations were already applied to this document")]
     AnnotationsAlreadyApplied,
+    /// The page draws no such object.
+    #[error("the page has no object {}", .0.0)]
+    UnknownPageObject(PageObjectId),
+    /// The page has no such text.
+    #[error("the page has no such text")]
+    UnknownText,
+    /// An object is of a kind that cannot be changed this way.
+    #[error("the object cannot be changed: {0}")]
+    UneditableObject(&'static str),
+    /// An object was to be transformed by a matrix that cannot be inverted, or is drawn with one.
+    #[error("the object cannot be transformed by a matrix without an inverse")]
+    UnusableTransform,
+    /// The same text was replaced twice in one edit.
+    #[error("two replacements overlap in the text")]
+    OverlappingTextEdits,
+    /// No available font has these characters of new text.
+    #[error("no font can draw {0:?}")]
+    UndrawableText(String),
+    /// Text could not be decoded or laid out.
+    #[error(transparent)]
+    Text(#[from] TextError),
+    /// A font could not be loaded.
+    #[error(transparent)]
+    Font(#[from] FontError),
     /// Every object number is taken.
     #[error("the document has too many objects")]
     TooManyObjects,
@@ -176,10 +204,9 @@ pub enum WriteError {
     /// The soft mask mode was not recognized when it was read.
     #[error("unknown soft mask mode")]
     UnsupportedMaskMode,
-    /// Inline images are decoded when they are read, so their source data is gone. Images are
-    /// written as external objects instead.
-    #[error("inline images cannot be written")]
-    InlineImage,
+    /// An inline image cannot be written so that it looks the same.
+    #[error("an inline image cannot be written: {0}")]
+    InlineImage(#[from] PdfImageError),
     /// A cross-reference table cannot locate objects packed into object streams.
     #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
     PackedObjectInTable(u32),

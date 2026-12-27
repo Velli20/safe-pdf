@@ -407,6 +407,31 @@ pub enum PdfOperatorVariant {
 }
 
 impl PdfOperatorVariant {
+    /// The strings and adjustments an operator that shows text shows; `None` for the others.
+    pub fn shown_text(&self) -> Option<&[PdfTextItem]> {
+        match self {
+            Self::ShowText { text }
+            | Self::MoveNextLineShowText { text }
+            | Self::SetSpacingMoveShowText { text, .. } => Some(std::slice::from_ref(text)),
+            Self::ShowTextArray { elements } => Some(elements),
+            _ => None,
+        }
+    }
+
+    /// Whether the operator adds to the current path.
+    pub fn constructs_path(&self) -> bool {
+        matches!(
+            self,
+            Self::MoveTo { .. }
+                | Self::LineTo { .. }
+                | Self::CurveTo { .. }
+                | Self::CurveToV { .. }
+                | Self::CurveToY { .. }
+                | Self::Rectangle { .. }
+                | Self::ClosePath
+        )
+    }
+
     /// Reads the operator named `name` from the operands collected before it.
     ///
     /// Returns `Ok(None)` for an unknown operator or one given the wrong number
