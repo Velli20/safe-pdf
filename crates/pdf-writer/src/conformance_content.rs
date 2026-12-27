@@ -9,8 +9,9 @@ use pdf_content_stream_operators::{
 
 use crate::{
     conformance::{Conformance, ConformanceViolation, ObjectReport},
-    conformance_color::{DeviceColor, OutputProfiles},
+    conformance_color::OutputProfiles,
     conformance_objects::STRING_LIMIT,
+    device_color::DeviceColor,
 };
 
 /// The most graphics states PDF/A-2 allows to be saved at once.

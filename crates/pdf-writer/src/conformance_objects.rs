@@ -11,8 +11,9 @@ use crate::{
     conformance::{Conformance, ConformanceViolation, ObjectReport},
     conformance_actions::ActionRules,
     conformance_annotations::AnnotationRules,
-    conformance_color::{DeviceColor, OutputProfiles},
+    conformance_color::OutputProfiles,
     conformance_content::ContentRules,
+    device_color::DeviceColor,
     object_store::ObjectStore,
 };
 

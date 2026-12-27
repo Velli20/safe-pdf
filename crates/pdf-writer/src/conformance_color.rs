@@ -7,32 +7,10 @@ use pdf_object_reader::{
 
 use crate::{
     conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
-    icc_header::{IccColorSpace, IccHeader},
+    device_color::DeviceColor,
+    icc_profile::{IccColorSpace, IccHeader},
     object_store::ObjectStore,
 };
-
-/// A color space whose colors depend on the device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeviceColor {
-    /// `/DeviceGray`
-    Gray,
-    /// `/DeviceRGB`
-    Rgb,
-    /// `/DeviceCMYK`
-    Cmyk,
-}
-
-impl DeviceColor {
-    /// The device color space called `name`, if it is one.
-    pub(crate) fn from_name(name: &[u8]) -> Option<Self> {
-        match name {
-            b"DeviceGray" => Some(Self::Gray),
-            b"DeviceRGB" => Some(Self::Rgb),
-            b"DeviceCMYK" => Some(Self::Cmyk),
-            _ => None,
-        }
-    }
-}
 
 /// The profiles of a document's output intents.
 #[derive(Default)]
@@ -55,10 +33,9 @@ impl OutputProfiles {
             if output.profiles.contains(profile) {
                 continue;
             }
-            if output.profiles.is_empty()
-                && let Some(ObjectVariant::Stream(stream)) = reader.source().get(profile.number)
-            {
-                output.color_space = IccHeader::read(stream.raw_data()).map(|it| it.color_space);
+            if output.profiles.is_empty() {
+                output.color_space = IccHeader::read_object(reader.source(), *profile)
+                    .map(|header| header.color_space);
             }
             output.profiles.push(*profile);
         }
@@ -117,12 +94,9 @@ impl OutputProfiles {
                 let Some(ObjectVariant::Reference(profile)) = space.get(1) else {
                     return;
                 };
-                let header = match reader.source().get(profile.number) {
-                    Some(ObjectVariant::Stream(stream)) => IccHeader::read(stream.raw_data()),
-                    _ => None,
-                };
                 report.require(
-                    header.is_some_and(|header| header.is_input()),
+                    IccHeader::read_object(reader.source(), *profile)
+                        .is_some_and(|header| header.is_input()),
                     ConformanceViolation::UnsuitableProfile,
                 );
             }
