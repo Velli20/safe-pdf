@@ -2,7 +2,9 @@
 
 use crate::{
     annotation_overlay::PreparedAnnotationOverlay,
+    edit_session::SavedDocument,
     error::{WebError, WebResult},
+    page_renderer::FieldFont,
 };
 use pdf_annotation_core::AnnotationCommandRequest;
 use pdf_graphics::size::Size;
@@ -239,6 +241,68 @@ impl WebAnnotationEvent {
     /// Transfers the owned envelope for host-context validation and Core dispatch.
     pub fn into_event(self) -> AnnotationCommandRequest {
         self.event
+    }
+}
+
+/// The font a text entry's value is edited in, registered by the host as a `FontFace`.
+#[wasm_bindgen]
+pub struct WebFieldFont {
+    font: FieldFont,
+}
+
+impl WebFieldFont {
+    /// Exports `font` to the browser.
+    pub fn from_font(font: FieldFont) -> Self {
+        Self { font }
+    }
+}
+
+#[wasm_bindgen]
+impl WebFieldFont {
+    /// A family name unique to the program; entries sharing it share one face.
+    #[wasm_bindgen(getter)]
+    pub fn family(&self) -> String {
+        self.font.family.clone()
+    }
+
+    /// The font program bytes.
+    #[wasm_bindgen(getter)]
+    pub fn data(&self) -> Vec<u8> {
+        self.font.data.clone()
+    }
+
+    /// The distance between baselines, in ems, the value is painted with.
+    #[wasm_bindgen(getter)]
+    pub fn line_height(&self) -> f32 {
+        self.font.line_height
+    }
+}
+
+/// A document written to memory.
+#[wasm_bindgen]
+pub struct WebSavedDocument {
+    saved: SavedDocument,
+}
+
+impl WebSavedDocument {
+    /// Exports `saved` to the browser.
+    pub fn from_saved(saved: SavedDocument) -> Self {
+        Self { saved }
+    }
+}
+
+#[wasm_bindgen]
+impl WebSavedDocument {
+    /// Takes the bytes of the file.
+    pub fn take_file(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.saved.file)
+    }
+
+    /// Whether removed content can be recovered from the file, as it can when an encrypted
+    /// document is updated.
+    #[wasm_bindgen(getter)]
+    pub fn keeps_removed_content(&self) -> bool {
+        self.saved.keeps_removed_content
     }
 }
 
