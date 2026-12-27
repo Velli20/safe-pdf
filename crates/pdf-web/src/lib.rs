@@ -6,6 +6,12 @@
 pub mod annotation_entry;
 /// Browser adapter around the renderer's annotation overlay.
 pub mod annotation_overlay;
+/// The browser's random number generator.
+mod browser_entropy;
+/// Requests to change what pages draw, and what can be changed.
+pub mod content_command;
+/// Changes to a document that can be undone and saved.
+pub mod edit_session;
 /// Browser integration errors.
 pub mod error;
 /// Concrete WASM exports for annotations and text selection.
@@ -17,6 +23,8 @@ pub mod viewport;
 
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
+pub use content_command::{ContentItem, WebContentCommand};
+pub use edit_session::EditSession;
 pub use error::WebError;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use viewport::WebViewport;

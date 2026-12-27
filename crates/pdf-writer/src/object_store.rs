@@ -38,6 +38,12 @@ impl ObjectStore {
         }
     }
 
+    /// Creates a store that numbers new objects above those of this one, for objects that are not
+    /// kept.
+    pub(crate) fn scratch(&self) -> Self {
+        Self::numbered_above(self.numbers.highest())
+    }
+
     /// Allocates an object to be filled later, so that objects can refer to each other.
     ///
     /// # Errors

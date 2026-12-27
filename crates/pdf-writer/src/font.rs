@@ -1,9 +1,9 @@
 //! Embedded fonts.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 
 use pdf_cmap::UnicodeSequence;
-use pdf_font::{FontSource, GlyphId};
+use pdf_font::{FontSource, GlyphId, Standard14Font};
 use pdf_font_subset::SubsetFormat;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -21,6 +21,7 @@ use crate::{
     object_store::ObjectStore,
     resource_builder::{Resource, ResourceCategory},
     shaped_text::ShapedText,
+    standard_font::StandardFont,
     to_pdf_object::ToPdfObject,
     to_unicode_writer::ToUnicodeWriter,
 };
@@ -82,6 +83,8 @@ impl EmbeddedFont {
 pub struct FontSet {
     /// The fonts by the object each will be written as.
     fonts: BTreeMap<ObjectId, EmbeddedFont>,
+    /// The standard fonts in use, which are not embedded.
+    standard: HashMap<Standard14Font, ObjectRef<StandardFont>>,
 }
 
 impl FontSet {
@@ -138,6 +141,28 @@ impl FontSet {
             text: text.to_owned(),
             glyphs: self.get(font)?.program.shape(size, text, direction)?,
         })
+    }
+
+    /// The standard font `font`, added to `objects` on first use.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn standard(
+        &mut self,
+        font: Standard14Font,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<ObjectRef<StandardFont>> {
+        if let Some(known) = self.standard.get(&font) {
+            return Ok(*known);
+        }
+        let added = objects.add(&StandardFont(font))?;
+        self.standard.insert(font, added);
+        Ok(added)
+    }
+
+    /// Whether no font is embedded.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.fonts.is_empty()
     }
 
     /// Marks the glyphs of `text` as used.

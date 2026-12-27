@@ -32,7 +32,7 @@ cargo xtask web-canvas --profile debug --serve --port 8080
 ```
 
 The build compiles for `wasm32-unknown-unknown`, writes browser bindings to
-`examples/web-canvas/pkg/`, and copies the annotation layer's JS and CSS from
+`examples/web-canvas/pkg/`, and copies the JS and CSS of the annotation layer and content editor from
 `crates/pdf-web/js/` there. The server serves `examples/web-canvas/` at
 `http://127.0.0.1:8080`; rerun the command after Rust changes to rebuild. It requires
 the `wasm-bindgen-cli` version pinned by the workspace (`wasm-bindgen --version`).
@@ -63,20 +63,22 @@ Key architectural traits:
 - **`CanvasBackend`** (in `pdf-canvas`): Abstracts rendering. Implemented by the Skia, FemtoVG and web (Canvas 2D) backends, and by `RecordingCanvas` in `pdf-canvas`.
 - **`PdfOperatorVariant`** (in `pdf-content-stream-operators`): A closed enum of parsed content stream operators. Consumers (the canvas, analyzers, exporters) match on it directly; `PdfCanvas::apply_operator` dispatches it for rendering.
 
-The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Raster`)
-over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`).
+The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
+`Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
+`objects`, and commands that edit pages).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
-created, edited and saved, with annotations, forms, tags, encryption and signatures. Pages of new
-and existing documents can be laid out from paragraphs, lists, tables and images with links, page
-headers and footers (`layout_*`). New documents can have bookmarks and attachments, and be saved
-as PDF/A and PDF/UA. Its crate documentation describes the structure.
+created, edited (including the content of pages) and saved, with annotations, forms, tags,
+encryption and signatures. Pages of new and existing documents can be laid out from paragraphs,
+lists, tables and images with links, page headers and footers (`layout_*`). New documents can have
+bookmarks and attachments, and be saved as PDF/A and PDF/UA. Its crate documentation describes the
+structure.
 
 Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
-- `pdf-page-content`: Read-only model of what a page draws (objects, text lines)
+- `pdf-page-content`: Read-only model of what a page draws (objects, text lines), which `pdf-writer` and `pdf-web` edit through
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-writer`
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: PostScript calculator for Type 4 functions, used by `pdf-function`; not a full PostScript engine

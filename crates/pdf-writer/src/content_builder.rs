@@ -38,6 +38,16 @@ impl ContentBuilder {
         self.operators.push(operator);
     }
 
+    /// The operators so far.
+    pub(crate) fn operators(&self) -> &[PdfOperatorVariant] {
+        &self.operators
+    }
+
+    /// Appends copies of `operators`.
+    pub(crate) fn extend_from_slice(&mut self, operators: &[PdfOperatorVariant]) {
+        self.operators.extend_from_slice(operators);
+    }
+
     /// Appends an operator `count` times.
     pub(crate) fn push_repeated(&mut self, operator: &PdfOperatorVariant, count: usize) {
         self.operators

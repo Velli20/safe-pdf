@@ -105,6 +105,15 @@ impl ResourceBuilder {
         name
     }
 
+    /// The resource dictionary.
+    pub(crate) fn dictionary(&self) -> ObjectVariant {
+        let mut dictionary = self.other.clone();
+        for (category, named) in &self.categories {
+            dictionary.insert(category.key(), ObjectVariant::Dictionary(named.clone()));
+        }
+        ObjectVariant::Dictionary(dictionary)
+    }
+
     /// The resource of `category` called `name`.
     pub(crate) fn get(&self, category: ResourceCategory, name: &PdfName) -> Option<&ObjectVariant> {
         self.categories.get(&category)?.get(name.as_bytes())
@@ -150,10 +159,6 @@ impl FromPdfObject for ResourceBuilder {
 
 impl ToPdfObject for ResourceBuilder {
     fn to_pdf_object(&self, _objects: &mut ObjectStore) -> WriteResult<ObjectVariant> {
-        let mut dictionary = self.other.clone();
-        for (category, named) in &self.categories {
-            dictionary.insert(category.key(), ObjectVariant::Dictionary(named.clone()));
-        }
-        Ok(ObjectVariant::Dictionary(dictionary))
+        Ok(self.dictionary())
     }
 }
