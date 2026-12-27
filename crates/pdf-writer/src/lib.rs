@@ -4,8 +4,9 @@
 //! saved, with annotations, form fields, bookmarks, named destinations and attachments.
 //! Content is placed by hand, or a [`Flow`] of paragraphs, lists, tables and images is laid out
 //! over as many pages as it needs, with links, page headers and footers.
-//! Existing documents can be drawn over, given other pages and metadata, have their
-//! annotations and form fields edited, and be saved as an update or a new file. A flow can be
+//! Existing documents can be drawn over, have what their pages draw changed, be given other
+//! pages and metadata, have their annotations and form fields edited, and be saved as an update
+//! or a new file. A flow can be
 //! laid out on pages inserted between theirs. Files can be encrypted, and signed by a [`Signer`]
 //! of the host.
 //!
@@ -20,6 +21,8 @@
 //! fonts, images, annotations, tags ---- ToPdfObject ------------------+-> ObjectStore
 //! DocumentBuilder | DocumentEditor -----------------------------------+
 //! ObjectStore -> FileWriter (object streams, cross-references, encryption, signature)
+//!
+//! existing content -> PageContent -> PageContentEditor -> ContentRewriter -> content stream
 //! ```
 //!
 //! - Objects are the reader's own [`ObjectVariant`](pdf_object_reader::object_variant::ObjectVariant).
@@ -34,6 +37,25 @@
 //!   and named places are added to each page once it is drawn. `FlowTarget` hides whether the
 //!   pages go into a new or an existing document.
 //!   [`LineBreaker`] can also be used on its own.
+//!
+//! - [`PageContentEditor`] collects changes to the objects of a
+//!   [`PageContent`](pdf_page_content::PageContent), which are then applied together. The
+//!   operators of other objects are kept, but all are written anew: comments and operators that
+//!   are not understood are lost.
+//!
+//! # Limits of editing content
+//!
+//! Text is not laid out again: what the same operator shows after replaced text moves along, and
+//! everything else stays. Text that runs from right to left or top to bottom can be moved,
+//! deleted and restyled, but not replaced. A form XObject is one object, so what it draws
+//! cannot be changed. Patterns and soft masks do not move with an object, and an object that
+//! shares a clip with others stays clipped by it. Replacing the recognized text of a scanned
+//! page does not change the scan.
+//!
+//! This is not redaction. An incremental update keeps the original content in the file, and
+//! even in a rewritten one the removed text can remain in metadata, attachments, structure
+//! elements, annotations and other pages. Changes also break existing signatures, or are shown
+//! as made after signing.
 //!
 //! # Limits of layout
 //!
@@ -105,6 +127,40 @@
 //! }
 //! ```
 //!
+//! # Changing what a page draws
+//!
+//! ```no_run
+//! use pdf_document::document::PdfDocument;
+//! use pdf_encryption::EntropySource;
+//! use pdf_graphics::transform::Transform;
+//! use pdf_page_content::PageObjectKind;
+//! use pdf_writer::{ColorSpec, DocumentEditor, ObjectStyle, SaveOptions, WriteResult};
+//!
+//! fn correct(document: PdfDocument, entropy: &mut dyn EntropySource) -> WriteResult<Vec<u8>> {
+//!     let mut editor = DocumentEditor::new(document);
+//!     editor.replace_text(0, "Draft", "Final", None)?;
+//!     editor.edit_page_content(0, |page| {
+//!         for object in &page.content().objects {
+//!             match object.kind {
+//!                 PageObjectKind::Image => {
+//!                     page.transform(object.id, &Transform::from_translate(0.0, 36.0))?;
+//!                 }
+//!                 PageObjectKind::Text(_) => page.restyle(object.id, ObjectStyle {
+//!                     fill: Some(ColorSpec::Gray(0.2)),
+//!                     ..ObjectStyle::default()
+//!                 })?,
+//!                 _ => {}
+//!             }
+//!         }
+//!         Ok(())
+//!     })?;
+//!
+//!     let mut file = Vec::new();
+//!     editor.save_rewritten(&SaveOptions::default(), entropy, &mut file)?;
+//!     Ok(file)
+//! }
+//! ```
+//!
 //! # Editing a document
 //!
 //! ```no_run
@@ -171,6 +227,8 @@ mod conformance_objects;
 mod conformance_structure;
 mod content_builder;
 mod content_canvas;
+mod content_patch;
+mod content_rewriter;
 mod cross_reference_writer;
 mod destination;
 mod dictionary_encoder;
@@ -237,6 +295,7 @@ mod marked_page;
 mod metadata;
 mod name_tree;
 mod object_copier;
+mod object_edit;
 mod object_numbers;
 mod object_ref;
 mod object_serializer;
@@ -246,6 +305,7 @@ mod operator_encoder;
 mod outline;
 mod output_intent;
 mod page;
+mod page_content_editor;
 mod page_editor;
 mod page_tree;
 mod parent_tree;
@@ -263,11 +323,13 @@ mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
+mod standard_font;
 mod structure_role;
 mod structure_root;
 mod structure_tree;
 mod structure_writer;
 mod text_operators;
+mod text_rewriter;
 mod to_pdf_object;
 mod to_unicode_writer;
 mod widget_appearance;
@@ -289,6 +351,10 @@ pub use to_pdf_object::{TextString, ToPdfObject};
 pub use color::ColorSpec;
 pub use content_canvas::ContentCanvas;
 pub use path_paint::{PathFill, PathPaint, PathStroke};
+
+// Existing content.
+pub use object_edit::{ImageFit, ObjectStyle};
+pub use page_content_editor::PageContentEditor;
 
 // Resources.
 pub use color::{IccProfile, SpotColor};
@@ -328,4 +394,5 @@ pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signe
 // Saving.
 pub use conformance::{Conformance, ConformanceIssue, ConformanceViolation};
 pub use output_intent::OutputIntent;
+pub use pdf_encryption::{EncryptionSettings, EntropySource};
 pub use save_options::{FileLayout, PdfVersion, SaveOptions};

@@ -67,16 +67,17 @@ The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Pag
 over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
-created, edited and saved, with annotations, forms, tags, encryption and signatures. Pages of new
-and existing documents can be laid out from paragraphs, lists, tables and images with links, page
-headers and footers (`layout_*`). New documents can have bookmarks and attachments, and be saved
-as PDF/A and PDF/UA. Its crate documentation describes the structure.
+created, edited (including the content of pages) and saved, with annotations, forms, tags,
+encryption and signatures. Pages of new and existing documents can be laid out from paragraphs,
+lists, tables and images with links, page headers and footers (`layout_*`). New documents can have
+bookmarks and attachments, and be saved as PDF/A and PDF/UA. Its crate documentation describes the
+structure.
 
 Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
-- `pdf-page-content`: Read-only model of what a page draws (objects, text lines)
+- `pdf-page-content`: Read-only model of what a page draws (objects, text lines), which `pdf-writer` edits through
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-writer`
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: PostScript calculator for Type 4 functions, used by `pdf-function`; not a full PostScript engine

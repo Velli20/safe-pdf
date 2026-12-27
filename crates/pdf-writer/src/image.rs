@@ -39,6 +39,19 @@ enum ImageData {
 }
 
 impl ImageXObject {
+    /// Embeds a JPEG or JPEG 2000 file as it is.
+    ///
+    /// # Errors
+    /// Fails as [`Self::from_jpeg`] and [`Self::from_jpeg_2000`] do.
+    pub fn from_file(file: Bytes) -> WriteResult<Self> {
+        const JPEG_SIGNATURE: &[u8] = &[0xff, 0xd8];
+        if file.starts_with(JPEG_SIGNATURE) {
+            Self::from_jpeg(file)
+        } else {
+            Self::from_jpeg_2000(file)
+        }
+    }
+
     /// Embeds a JPEG file as it is.
     ///
     /// # Errors
