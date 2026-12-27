@@ -2,14 +2,11 @@
 
 use bytes::Bytes;
 use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    pdf_date::PdfDate,
-    to_pdf_object::{TextString, ToPdfObject},
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+
+use crate::pdf_date::PdfDate;
 
 /// How an embedded file relates to the document, which PDF/A-3 and e-invoices declare.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

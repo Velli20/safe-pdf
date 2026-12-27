@@ -13,6 +13,7 @@ use pdf_annotation_core::{
 };
 use pdf_encryption::EntropySource;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
+use pdf_object_writer::{ObjectRef, ObjectStore};
 
 use crate::{
     annotation_builder::AnnotationBuilder,
@@ -32,8 +33,6 @@ use crate::{
     marked_page::MarkedPage,
     metadata::DocumentMetadata,
     name_tree::NameTree,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     outline::Outline,
     output_intent::OutputIntent,
     page::{Page, PageSetup},

@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::{
-    error::WriteResult, object_ref::ObjectRef, object_write_error::ObjectWriteError, page::Page,
-};
+use pdf_object_writer::{ObjectRef, ObjectWriteError};
+
+use crate::{error::WriteResult, page::Page};
 
 /// Content of a page that belongs to a structure element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

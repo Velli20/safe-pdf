@@ -1,11 +1,11 @@
 //! The tree that lists a document's pages.
 
 use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder, object_ref::ObjectRef, object_store::ObjectStore,
-    object_write_error::ObjectWriteResult, page::Page, to_pdf_object::ToPdfObject,
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
+
+use crate::page::Page;
 
 /// The pages of a document, in order.
 #[derive(Debug, Clone, Default)]

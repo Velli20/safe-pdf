@@ -11,6 +11,7 @@ use pdf_graphics::{
     polyline::Polyline, rect::Rect, transform::Transform,
 };
 use pdf_object_reader::pdf_name::PdfName;
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     appearance_box::AppearanceBox,
@@ -22,7 +23,6 @@ use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
-    object_ref::ObjectRef,
     path_paint::PathPaint,
 };
 

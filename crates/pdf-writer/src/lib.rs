@@ -24,10 +24,9 @@
 //! existing content -> PageContent -> PageContentEditor -> ContentRewriter -> content stream
 //! ```
 //!
-//! - Objects are the reader's own [`ObjectVariant`](pdf_object_reader::object_variant::ObjectVariant).
-//!   [`ToPdfObject`] converts values into them, as `FromPdfObject` converts them back.
-//! - [`ObjectRef`] is a typed reference. Reserving an object before filling it lets objects
-//!   refer to each other.
+//! - Values become objects through [`ToPdfObject`] and are collected in the [`ObjectStore`] of
+//!   `pdf-object-writer`, where [`ObjectRef`] is a typed reference to one. Types of other crates
+//!   are encoded by the crate that owns them.
 //! - [`DocumentBuilder`] and [`DocumentEditor`] share [`DocumentAssets`] and everything below
 //!   it. They differ in the `FileRevision` they write.
 //! - Randomness and signing come from the host, through
@@ -197,7 +196,6 @@
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
-mod action;
 mod annotation_appearance;
 mod annotation_baseline;
 mod annotation_builder;
@@ -207,7 +205,6 @@ mod annotation_index;
 mod annotation_object;
 mod annotation_remover;
 mod annotation_store;
-mod annotation_style;
 mod appearance_box;
 mod appearance_frame;
 mod appearance_shapes;
@@ -232,7 +229,6 @@ mod content_rewriter;
 mod cross_reference_writer;
 mod destination;
 mod device_color;
-mod dictionary_encoder;
 mod document_assets;
 mod document_builder;
 mod document_editor;
@@ -268,7 +264,6 @@ mod glyph_usage;
 mod graphics_state;
 mod icc_profile;
 mod image;
-mod incomplete_action;
 mod information_dictionary;
 mod interactive_form;
 mod layer;
@@ -299,12 +294,8 @@ mod metadata;
 mod name_tree;
 mod object_copier;
 mod object_edit;
-mod object_numbers;
-mod object_ref;
 mod object_serializer;
-mod object_store;
 mod object_stream_writer;
-mod object_write_error;
 mod operator_encoder;
 mod outline;
 mod output_intent;
@@ -335,7 +326,6 @@ mod structure_tree;
 mod structure_writer;
 mod text_operators;
 mod text_rewriter;
-mod to_pdf_object;
 mod to_unicode_writer;
 mod widget_appearance;
 mod xmp_packet;
@@ -346,14 +336,12 @@ pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
 pub use edit_history::{DocumentChange, EditHistory};
 pub use error::{WriteError, WriteResult};
-pub use incomplete_action::IncompleteActionError;
 pub use metadata::DocumentMetadata;
-pub use object_ref::ObjectRef;
-pub use object_store::ObjectStore;
-pub use object_write_error::{ObjectWriteError, ObjectWriteResult};
 pub use page::{Page, PageSetup};
 pub use pdf_date::PdfDate;
-pub use to_pdf_object::{TextString, ToPdfObject};
+pub use pdf_object_writer::{
+    ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 // Drawing.
 pub use color::ColorSpec;

@@ -2,11 +2,7 @@
 
 use pdf_font_subset::{FontSubset, SubsetFormat};
 use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder, object_store::ObjectStore,
-    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 /// A font program as a stream.
 pub(crate) struct FontFile<'a>(pub(crate) &'a FontSubset);

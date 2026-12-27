@@ -10,21 +10,20 @@ use pdf_annotation_core::{
     style::ResolvedStyle,
 };
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, TextString,
+    ToPdfObject,
+};
 
 use crate::{
     annotation_object::AnnotationObject,
-    dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
     field_object::{DisplayingWidget, FieldObject, PlacedField},
     field_tree::{FieldNode, FieldNodeContent, FieldTree},
     form_font::FormFont,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::{ObjectWriteError, ObjectWriteResult},
     page::Page,
     signature::SignatureRequest,
     signature_field::{PlacedSignatureField, SignatureField},
-    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// The `/SigFlags` of a form with a signature: there are signatures, and changes may only be

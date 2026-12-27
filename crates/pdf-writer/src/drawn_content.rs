@@ -2,11 +2,11 @@
 
 use bytes::Bytes;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectWriteResult};
 
 use crate::{
     content_builder::ContentBuilder, content_canvas::ContentCanvas,
-    dictionary_encoder::DictionaryEncoder, document_assets::DocumentAssets, error::WriteResult,
-    marked_page::MarkedPage, object_write_error::ObjectWriteResult,
+    document_assets::DocumentAssets, error::WriteResult, marked_page::MarkedPage,
     resource_builder::ResourceBuilder,
 };
 

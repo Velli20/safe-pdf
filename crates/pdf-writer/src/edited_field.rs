@@ -12,11 +12,12 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray, pdf_name::PdfName, pdf_string::PdfString, string_kind::StringKind,
 };
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_object::AnnotationObject, appearance_frame::OFF_STATE,
     edited_document::EditedDocument, entry_changes::EntryChanges, error::WriteResult,
-    field_object::FieldObject, object_ref::ObjectRef,
+    field_object::FieldObject,
 };
 
 /// The entries of a dictionary that is both a field and its only widget which belong to the

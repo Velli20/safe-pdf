@@ -14,14 +14,12 @@ use pdf_image::PdfImageError;
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
 };
+use pdf_object_writer::ObjectWriteError;
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::TextError;
 use thiserror::Error;
 
-use crate::{
-    conformance::ConformanceIssue, object_write_error::ObjectWriteError,
-    structure_tree::StructureElementId,
-};
+use crate::{conformance::ConformanceIssue, structure_tree::StructureElementId};
 
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
@@ -121,9 +119,6 @@ pub enum WriteError {
     /// A place was to be given a name that links to another place of the document use.
     #[error("another destination has the name {0:?}")]
     DestinationNameTaken(String),
-    /// The value of a field was read from a document and is of a kind that is not retained.
-    #[error("the field's value cannot be written")]
-    IncompleteFieldValue,
     /// The annotations of the document being edited could not be read.
     #[error(transparent)]
     AnnotationLayer(#[from] AnnotationLayerError),

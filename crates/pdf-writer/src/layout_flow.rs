@@ -1,6 +1,7 @@
 //! Arrangement of content over pages.
 
 use pdf_graphics::{Size, point::Point};
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     document_builder::DocumentBuilder,
@@ -17,7 +18,6 @@ use crate::{
     layout_paragraph::Paragraph,
     layout_table::Table,
     layout_target::FlowTarget,
-    object_ref::ObjectRef,
     page::{Page, PageSetup},
     structure_tree::StructureElementId,
 };

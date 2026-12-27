@@ -76,6 +76,7 @@ bookmarks and attachments, and be saved as PDF/A and PDF/UA. Its crate documenta
 structure.
 
 Supporting crates:
+- `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature

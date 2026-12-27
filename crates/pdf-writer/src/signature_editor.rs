@@ -3,6 +3,7 @@
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     edited_annotation_list::EditedAnnotationList,
@@ -11,7 +12,6 @@ use crate::{
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     interactive_form::InteractiveFormBuilder,
-    object_ref::ObjectRef,
     page_editor::PageEditor,
     signature::SignatureRequest,
 };

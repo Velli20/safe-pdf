@@ -6,6 +6,7 @@ use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
 use pdf_font::{GlyphId, Standard14Font, pdf_font_handle::PdfFontHandle};
 use pdf_graphics::point::Point;
 use pdf_object_reader::{inline_bytes::InlineBytes, pdf_name::PdfName};
+use pdf_object_writer::ObjectRef;
 use pdf_page_content::{PageObject, TextFont, TextObject};
 use pdf_text_engine::{FontSystem, text_style::TextStyle};
 
@@ -16,7 +17,6 @@ use crate::{
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
     object_edit::{CodeBoundary, ObjectEdit, TextEdit},
-    object_ref::ObjectRef,
     resource_builder::ResourceBuilder,
     standard_font::StandardFont,
     text_operators::TextOperators,

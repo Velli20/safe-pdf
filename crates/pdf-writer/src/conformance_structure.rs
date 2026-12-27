@@ -7,10 +7,10 @@ use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_name::PdfName,
 };
+use pdf_object_writer::ObjectStore;
 
 use crate::{
     conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
-    object_store::ObjectStore,
     structure_role::{ListNumbering, StructureRole},
     structure_tree::{
         CellSpan, StructureContent, StructureElement, StructureElementId, StructureTree,

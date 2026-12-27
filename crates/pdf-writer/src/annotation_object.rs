@@ -1,6 +1,9 @@
 //! Annotations.
 
 use pdf_annotation_core::{
+    encode_styles::{
+        AnnotationColor, BorderArray, BorderStyleDictionary, EdgeInsets, PointList, QuadPoints,
+    },
     kind::AnnotationKind,
     metadata::AnnotationMetadata,
     models::{AnnotationContent, NewAnnotation},
@@ -12,25 +15,20 @@ use pdf_graphics::{AlphaConstant, rect::Rect};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 use crate::{
     annotation_appearance::AnnotationAppearance,
     annotation_entries::AnnotationEntries,
-    annotation_style::{
-        AnnotationColor, BorderArray, BorderStyleDictionary, EdgeInsets, PointList, QuadPoints,
-    },
     appearance_frame::AppearanceStreams,
-    dictionary_encoder::DictionaryEncoder,
     document_assets::DocumentAssets,
     error::WriteResult,
     field_object::FieldObject,
     font::EmbeddedFont,
     form_font::{DefaultAppearanceString, FormFont},
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     page::Page,
-    to_pdf_object::{TextString, ToPdfObject},
     widget_appearance::{WidgetAppearance, WidgetLayout},
 };
 

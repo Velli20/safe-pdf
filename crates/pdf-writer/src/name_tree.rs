@@ -3,14 +3,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use pdf_object_reader::{ObjectReader, object_variant::ObjectVariant};
+use pdf_object_writer::{ByteString, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     edited_objects::EditedObjects,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
-    to_pdf_object::{ByteString, ToPdfObject},
 };
 
 /// Objects by name, in the byte order a name tree requires.

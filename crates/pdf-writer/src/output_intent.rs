@@ -1,15 +1,13 @@
 //! The output conditions a document's colors are meant for.
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
     icc_profile::{IccHeader, IccProfile},
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// An output condition. PDF/A needs one to give device colors a meaning.

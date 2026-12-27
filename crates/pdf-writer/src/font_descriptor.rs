@@ -4,13 +4,12 @@ use pdf_font::flags::FontFlags;
 use pdf_font_subset::SubsetFormat;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 use read_fonts::TableProvider;
 
-use crate::{
-    dictionary_encoder::DictionaryEncoder, error::WriteError, font_program::FontProgram,
-    font_subset::FontFile, object_ref::ObjectRef, object_store::ObjectStore,
-    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
+use crate::{error::WriteError, font_program::FontProgram, font_subset::FontFile};
 
 /// The weight class of a regular font.
 const REGULAR_WEIGHT: u16 = 400;

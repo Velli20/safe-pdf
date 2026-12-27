@@ -6,11 +6,9 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
+use pdf_object_writer::{ObjectRef, ObjectStore};
 
-use crate::{
-    edited_objects::EditedObjects, error::WriteResult, file_writer::DocumentRoots,
-    object_ref::ObjectRef, object_store::ObjectStore,
-};
+use crate::{edited_objects::EditedObjects, error::WriteResult, file_writer::DocumentRoots};
 
 /// An object with a new number whose value has not been copied yet.
 struct PendingCopy<'a> {

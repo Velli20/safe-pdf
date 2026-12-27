@@ -1,11 +1,7 @@
 //! Functions that blend two colors.
 
 use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder, object_store::ObjectStore,
-    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 /// A function from 0..1 to the values between `start` and `end`, which have equal lengths.
 #[derive(Debug, Clone, Copy)]

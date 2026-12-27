@@ -1,18 +1,16 @@
-//! Actions of links, buttons and bookmarks.
+//! Encoding of the actions of links, buttons and bookmarks.
 
-use pdf_annotation_core::pdf_data::{
-    AnnotationAction, FileSpecification, FileSpecificationDictionary, HideTarget,
-    WidgetAdditionalActions,
-};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
-use pdf_optional_content::{OcgOperation, OcgState, OcgTarget};
+use pdf_object_writer::{
+    ByteString, DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    incomplete_action::IncompleteActionError,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    to_pdf_object::{ByteString, ToPdfObject},
+    encode_error::AnnotationEncodeError,
+    pdf_data::{
+        AnnotationAction, FileSpecification, FileSpecificationDictionary, HideTarget,
+        WidgetAdditionalActions,
+    },
 };
 
 /// A sequence is written as its first action, with the others to follow it.
@@ -20,7 +18,9 @@ impl ToPdfObject for AnnotationAction {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut steps = self.steps().iter().map(ActionStep);
         let Some(first) = steps.next() else {
-            return Err(IncompleteActionError("an empty sequence of actions").into());
+            return Err(
+                AnnotationEncodeError::IncompleteAction("an empty sequence of actions").into(),
+            );
         };
         let mut dictionary = DictionaryEncoder::new(objects);
         first.describe(&mut dictionary)?;
@@ -109,17 +109,19 @@ impl ActionStep<'_> {
                 dictionary.entry(b"H", hide)
             }
             AnnotationAction::Rendition { .. } => {
-                Err(IncompleteActionError("a rendition action").into())
+                Err(AnnotationEncodeError::IncompleteAction("a rendition action").into())
             }
             AnnotationAction::Trans { .. } => {
-                Err(IncompleteActionError("a transition action").into())
+                Err(AnnotationEncodeError::IncompleteAction("a transition action").into())
             }
-            AnnotationAction::GoTo3DView => Err(IncompleteActionError("a 3D view action").into()),
+            AnnotationAction::GoTo3DView => {
+                Err(AnnotationEncodeError::IncompleteAction("a 3D view action").into())
+            }
             AnnotationAction::Sequence(_) => {
-                Err(IncompleteActionError("a nested sequence of actions").into())
+                Err(AnnotationEncodeError::IncompleteAction("a nested sequence of actions").into())
             }
             AnnotationAction::Unknown { .. } => {
-                Err(IncompleteActionError("an action of unknown type").into())
+                Err(AnnotationEncodeError::IncompleteAction("an action of unknown type").into())
             }
         }
     }
@@ -144,34 +146,11 @@ impl ToPdfObject for HideTarget {
         match self {
             Self::FieldName(name) => ByteString(name).to_pdf_object(objects),
             Self::Object { number } => Ok(ObjectVariant::Reference(ObjectId::new(*number, 0))),
-            Self::Unresolved => {
-                Err(IncompleteActionError("a hide action on an unidentified annotation").into())
-            }
+            Self::Unresolved => Err(AnnotationEncodeError::IncompleteAction(
+                "a hide action on an unidentified annotation",
+            )
+            .into()),
         }
-    }
-}
-
-/// Each operation is followed by the groups it applies to.
-impl ToPdfObject for OcgState {
-    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let mut array = Vec::new();
-        for change in &self.changes {
-            array.push(ObjectVariant::name_from_bytes(match change.operation {
-                OcgOperation::On => b"ON",
-                OcgOperation::Off => b"OFF",
-                OcgOperation::Toggle => b"Toggle",
-            }));
-            for group in &change.groups {
-                let OcgTarget::Reference { number, generation } = group else {
-                    return Err(IncompleteActionError("an action on an unidentified layer").into());
-                };
-                array.push(ObjectVariant::Reference(ObjectId::new(
-                    *number,
-                    *generation,
-                )));
-            }
-        }
-        Ok(ObjectVariant::Array(array.into()))
     }
 }
 

@@ -3,8 +3,9 @@ use pdf_content_stream::ContentStream;
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError, ReadResult,
-    object_kind::ObjectKind, pdf_name::PdfName,
+    object_kind::ObjectKind, object_variant::ObjectVariant, pdf_name::PdfName,
 };
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 /// A parsed Form XObject, including deferred resource graph edges.
 pub struct FormXObject {
@@ -40,6 +41,22 @@ pub struct TransparencyGroup {
     /// Whether `/K` makes it a knockout group, whose objects replace earlier ones instead
     /// of blending with them. The renderer does not apply it.
     pub knockout: bool,
+}
+
+impl ToPdfObject for TransparencyGroup {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.name(b"Type", b"Group");
+        dictionary.name(b"S", b"Transparency");
+        dictionary.entry(b"I", &self.isolated)?;
+        dictionary.entry(b"K", &self.knockout)?;
+        if self.isolated {
+            // Luminosity masks need their group to state the space it is blended in. Other
+            // groups inherit theirs.
+            dictionary.name(b"CS", b"DeviceRGB");
+        }
+        Ok(dictionary.finish())
+    }
 }
 
 /// Rejects a group whose `/S` is not `/Transparency`.

@@ -2,13 +2,8 @@
 
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    to_pdf_object::{TextString, ToPdfObject},
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
 
 /// The bookmarks of a document.

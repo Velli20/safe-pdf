@@ -2,16 +2,14 @@
 
 use pdf_graphics::{AlphaConstant, BlendMode, MaskMode};
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
     error::WriteError,
     form_xobject::FormXObject,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// Transparency parameters, written as an `ExtGState` dictionary.

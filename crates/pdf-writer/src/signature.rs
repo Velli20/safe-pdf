@@ -3,14 +3,11 @@
 use std::slice;
 
 use pdf_object_reader::{BoxedError, object_variant::ObjectVariant};
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    pdf_date::PdfDate,
-    to_pdf_object::{TextString, ToPdfObject},
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+
+use crate::pdf_date::PdfDate;
 
 /// Signs with a key this crate never sees, such as one in a hardware token.
 pub trait Signer {

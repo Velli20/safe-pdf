@@ -4,8 +4,9 @@ use std::ops::Range;
 
 use pdf_font::GlyphId;
 use pdf_graphics::point::Point;
+use pdf_object_writer::ObjectRef;
 
-use crate::{font::EmbeddedFont, object_ref::ObjectRef};
+use crate::font::EmbeddedFont;
 
 /// One positioned glyph of shaped text.
 #[derive(Debug, Clone, PartialEq)]

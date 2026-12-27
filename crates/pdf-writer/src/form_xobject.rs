@@ -2,16 +2,12 @@
 
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
-    device_color::DeviceColor,
-    dictionary_encoder::DictionaryEncoder,
     drawn_content::DrawnContent,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// Content drawn once and used any number of times, also as an annotation appearance.
@@ -38,21 +34,5 @@ impl ToPdfObject for FormXObject {
         dictionary.entry(b"BBox", &self.bounds)?;
         dictionary.optional(b"Group", self.group.as_ref())?;
         self.content.to_stream(dictionary)
-    }
-}
-
-impl ToPdfObject for TransparencyGroup {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.name(b"Type", b"Group");
-        dictionary.name(b"S", b"Transparency");
-        dictionary.entry(b"I", &self.isolated)?;
-        dictionary.entry(b"K", &self.knockout)?;
-        if self.isolated {
-            // Luminosity masks need their group to state the space it is blended in. Other
-            // groups inherit theirs.
-            dictionary.name(b"CS", DeviceColor::Rgb.name());
-        }
-        Ok(dictionary.finish())
     }
 }

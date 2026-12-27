@@ -3,11 +3,9 @@
 use pdf_annotation_core::metadata::AnnotationFlags;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{ObjectReader, dictionary::Dictionary, pdf_name::PdfName};
+use pdf_object_writer::ObjectStore;
 
-use crate::{
-    conformance::{Conformance, ConformanceViolation, ObjectReport},
-    object_store::ObjectStore,
-};
+use crate::conformance::{Conformance, ConformanceViolation, ObjectReport};
 
 /// Checks one annotation.
 pub(crate) struct AnnotationRules<'a, 'report> {

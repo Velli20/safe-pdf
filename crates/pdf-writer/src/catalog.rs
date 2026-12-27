@@ -3,23 +3,15 @@
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 use crate::{
-    attachment::Attachment,
-    destination::NamedDestination,
-    dictionary_encoder::DictionaryEncoder,
-    interactive_form::InteractiveFormBuilder,
-    layer::OptionalContent,
-    name_tree::NameTree,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    outline::Outline,
-    output_intent::OutputIntent,
-    page_tree::PageTree,
-    structure_tree::StructureTree,
-    to_pdf_object::{TextString, ToPdfObject},
-    xmp_packet::XmpPacket,
+    attachment::Attachment, destination::NamedDestination,
+    interactive_form::InteractiveFormBuilder, layer::OptionalContent, name_tree::NameTree,
+    outline::Outline, output_intent::OutputIntent, page_tree::PageTree,
+    structure_tree::StructureTree, xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.

@@ -5,13 +5,12 @@ use std::io;
 use pdf_document::document_origin::DocumentOrigin;
 use pdf_encryption::EntropySource;
 use pdf_object_reader::object_id::ObjectId;
+use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteError};
 
 use crate::{
     catalog::Catalog, error::WriteResult, file_body::FileBody,
-    information_dictionary::InformationDictionary, object_ref::ObjectRef,
-    object_store::ObjectStore, object_write_error::ObjectWriteError,
-    revision_trailer::RevisionTrailer, save_options::SaveOptions, signature::Signer,
-    signature_placeholder::SignaturePlaceholder,
+    information_dictionary::InformationDictionary, revision_trailer::RevisionTrailer,
+    save_options::SaveOptions, signature::Signer, signature_placeholder::SignaturePlaceholder,
 };
 
 /// What a save produces.

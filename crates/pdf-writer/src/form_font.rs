@@ -11,11 +11,9 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     string_kind::StringKind,
 };
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    content_builder::ContentBuilder, dictionary_encoder::DictionaryEncoder,
-    object_store::ObjectStore, object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
+use crate::content_builder::ContentBuilder;
 
 /// A font every viewer has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

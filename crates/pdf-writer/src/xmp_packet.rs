@@ -1,11 +1,9 @@
 //! Metadata streams.
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    conformance::Conformance, dictionary_encoder::DictionaryEncoder, metadata::DocumentMetadata,
-    object_store::ObjectStore, object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
+use crate::{conformance::Conformance, metadata::DocumentMetadata};
 
 /// The metadata stream of a document.
 #[derive(Debug, Clone)]

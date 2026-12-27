@@ -9,6 +9,7 @@ use pdf_annotation_core::{
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_baseline::AnnotationBaseline,
@@ -20,7 +21,6 @@ use crate::{
     edited_page_tree::EditedPageTree,
     entry_changes::EntryChanges,
     error::{WriteError, WriteResult},
-    object_ref::ObjectRef,
 };
 
 /// Finds the objects of existing annotations and fields, and collects new annotations.

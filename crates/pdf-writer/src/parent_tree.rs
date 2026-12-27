@@ -7,15 +7,13 @@ use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray,
 };
+use pdf_object_writer::{ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
-    object_store::ObjectStore,
-    object_write_error::{ObjectWriteError, ObjectWriteResult},
     search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
     structure_tree::{StructureContent, StructureTree},
-    to_pdf_object::ToPdfObject,
 };
 
 impl SearchKey for i64 {

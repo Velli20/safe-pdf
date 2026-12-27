@@ -7,11 +7,9 @@ use pdf_object_reader::{
     ObjectReadError, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, stream::StreamObject,
 };
+use pdf_object_writer::{ObjectRef, ObjectStore};
 
-use crate::{
-    document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult,
-    object_ref::ObjectRef, object_store::ObjectStore,
-};
+use crate::{document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult};
 
 /// A document as edited so far.
 #[derive(Clone)]

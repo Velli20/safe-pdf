@@ -1,6 +1,8 @@
 //! Appearance of laid-out text.
 
-use crate::{color::ColorSpec, font::EmbeddedFont, object_ref::ObjectRef};
+use pdf_object_writer::ObjectRef;
+
+use crate::{color::ColorSpec, font::EmbeddedFont};
 
 /// The appearance of a run of text.
 #[derive(Debug, Clone, PartialEq)]

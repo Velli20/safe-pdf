@@ -2045,6 +2045,7 @@ dependencies = [
  "pdf-font",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-optional-content",
  "pdf-resources",
  "serde",
@@ -2371,10 +2372,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-object-writer"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-optional-content"
 version = "0.1.0"
 dependencies = [
  "pdf-object-reader",
+ "pdf-object-writer",
  "serde",
  "thiserror 2.0.12",
  "ts-rs",
@@ -2451,6 +2463,7 @@ dependencies = [
  "pdf-image",
  "pdf-object-collection",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-optional-content",
  "pdf-shading",
  "thiserror 2.0.12",
@@ -2543,7 +2556,7 @@ dependencies = [
  "pdf-image",
  "pdf-jpeg2000",
  "pdf-object-reader",
- "pdf-optional-content",
+ "pdf-object-writer",
  "pdf-page-content",
  "pdf-resources",
  "pdf-shading",

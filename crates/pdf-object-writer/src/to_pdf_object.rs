@@ -7,9 +7,9 @@ use pdf_object_reader::{
 };
 
 use crate::{
+    error::{ObjectWriteError, ObjectWriteResult},
     object_ref::ObjectRef,
     object_store::ObjectStore,
-    object_write_error::{ObjectWriteError, ObjectWriteResult},
 };
 
 /// A value that can be written as a PDF object: the counterpart of
@@ -40,7 +40,7 @@ impl ToPdfObject for TextString<'_> {
 
 /// Bytes in no particular encoding, such as a URI or the name of a destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ByteString<'a>(pub(crate) &'a [u8]);
+pub struct ByteString<'a>(pub &'a [u8]);
 
 impl ToPdfObject for ByteString<'_> {
     fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {

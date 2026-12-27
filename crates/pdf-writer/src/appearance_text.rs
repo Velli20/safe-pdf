@@ -2,6 +2,7 @@
 
 use pdf_annotation_core::style::Alignment;
 use pdf_graphics::{color::Color, point::Point, rect::Rect};
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     content_canvas::ContentCanvas,
@@ -11,7 +12,6 @@ use crate::{
     layout_line_breaking::LineBreaker,
     layout_paragraph::Paragraph,
     layout_style::{TextAlignment, TextStyle},
-    object_ref::ObjectRef,
 };
 
 /// Where text is placed vertically.

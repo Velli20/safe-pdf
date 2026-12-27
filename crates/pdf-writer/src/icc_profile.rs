@@ -5,13 +5,11 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     error::WriteError,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// The first major version of ICC profiles that PDF does not know.

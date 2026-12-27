@@ -2,18 +2,15 @@
 
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 use pdf_shading::{gradient_geometry::GradientGeometry, gradient_shading::Extend};
 
 use crate::{
     color::ColorSpec,
-    dictionary_encoder::DictionaryEncoder,
     drawn_content::DrawnContent,
     error::WriteError,
     linear_function::LinearFunction,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// The color at one position of a gradient.

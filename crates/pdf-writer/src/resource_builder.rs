@@ -6,11 +6,7 @@ use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
     object_variant::ObjectVariant, pdf_name::PdfName,
 };
-
-use crate::{
-    object_ref::ObjectRef, object_store::ObjectStore, object_write_error::ObjectWriteResult,
-    to_pdf_object::ToPdfObject,
-};
+use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 /// A subdictionary of a resource dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

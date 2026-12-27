@@ -7,16 +7,14 @@ use pdf_jpeg2000::{
     Decoder, DecoderLimits, DecoderOptions, InputFormat, Jpeg2000Error, container::ChannelKind,
 };
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 
 use crate::{
     device_color::DeviceColor,
-    dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// The color of pixels that are only a coverage.

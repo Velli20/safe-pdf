@@ -7,14 +7,13 @@ use std::{
 
 use pdf_annotation_core::pdf_data::ExplicitDestination;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
+use pdf_object_writer::{ByteString, ObjectStore};
 
 use crate::{
     destination::NamedDestination,
     edited_document::EditedDocument,
     error::{WriteError, WriteResult},
-    object_store::ObjectStore,
     search_tree::{KeyedValue, SearchTree, SearchTreeReader},
-    to_pdf_object::ByteString,
 };
 
 /// The destinations of a document that links can name.

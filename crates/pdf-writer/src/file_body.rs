@@ -6,16 +6,15 @@ use pdf_document::document_origin::DocumentOrigin;
 use pdf_encryption::{DocumentEncryptor, EncryptionSettings, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stream::StreamObject};
+use pdf_object_writer::{ObjectNumbers, ObjectWriteError};
 
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
     error::WriteResult,
     file_output::FileOutput,
     file_writer::{DocumentRoots, Signing},
-    object_numbers::ObjectNumbers,
     object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
-    object_write_error::ObjectWriteError,
     revision_trailer::RevisionTrailer,
     save_options::{FileLayout, SaveOptions},
     signature_placeholder::SignaturePlaceholder,

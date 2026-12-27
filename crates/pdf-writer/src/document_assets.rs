@@ -2,6 +2,7 @@
 
 use pdf_font::FontSource;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
+use pdf_object_writer::{ObjectRef, ObjectStore};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
@@ -10,8 +11,6 @@ use crate::{
     error::WriteResult,
     font::{EmbeddedFont, FontSet},
     form_xobject::FormXObject,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
     pattern::TilingPattern,
     shaped_text::ShapedText,
     structure_tree::StructureTree,

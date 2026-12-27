@@ -6,6 +6,7 @@ use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
     string_kind::StringKind,
 };
+use pdf_object_writer::ObjectStore;
 
 use crate::{
     conformance::{Conformance, ConformanceViolation, ObjectReport},
@@ -14,7 +15,6 @@ use crate::{
     conformance_color::OutputProfiles,
     conformance_content::ContentRules,
     device_color::DeviceColor,
-    object_store::ObjectStore,
 };
 
 /// The most bytes PDF/A-2 allows in a string.

@@ -7,8 +7,7 @@ use pdf_object_reader::{
     ObjectReader, ObjectSource, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_object::PdfObject,
 };
-
-use crate::object_store::ObjectStore;
+use pdf_object_writer::ObjectStore;
 
 /// Looks objects up among the changed ones first, then in the source document.
 ///

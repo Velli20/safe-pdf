@@ -8,13 +8,13 @@ use pdf_annotation_core::{
     style::ResolvedStyle,
 };
 use pdf_graphics::{geometry::Bounds, point::Point, quad::Quad, transform::Transform};
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     error::WriteResult,
     layout_character::{LayoutCharacter, SOFT_HYPHEN},
     layout_paragraph::TextRun,
     layout_target::FlowTarget,
-    object_ref::ObjectRef,
     page::Page,
     structure_tree::StructureElementId,
 };

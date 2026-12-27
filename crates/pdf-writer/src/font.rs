@@ -12,22 +12,20 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_string::PdfString, string_kind::StringKind,
 };
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 use rustybuzz::Direction;
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
     error::{WriteError, WriteResult},
     font_descriptor::FontDescriptor,
     font_program::FontProgram,
     font_subset::FontFile,
     glyph_usage::GlyphUsage,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
     shaped_text::ShapedText,
     standard_font::StandardFont,
-    to_pdf_object::ToPdfObject,
     to_unicode_writer::ToUnicodeWriter,
 };
 

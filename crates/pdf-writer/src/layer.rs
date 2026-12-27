@@ -1,15 +1,13 @@
 //! Optional-content layers.
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
     error::WriteResult,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::{TextString, ToPdfObject},
 };
 
 /// The name of the only configuration, which PDF/A requires.

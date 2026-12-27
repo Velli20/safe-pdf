@@ -7,6 +7,7 @@ use pdf_graphics::{
     AlphaConstant, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
     polyline::Polyline, rect::Rect, transform::Transform,
 };
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     appearance_box::AppearanceBox,
@@ -18,7 +19,6 @@ use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
-    object_ref::ObjectRef,
     path_paint::PathPaint,
 };
 

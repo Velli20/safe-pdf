@@ -1,23 +1,20 @@
-//! Colors, borders and geometry as annotation dictionaries hold them.
+//! Encoding of colors, borders and geometry as annotation dictionaries hold them.
 
-use pdf_annotation_core::{
+use pdf_graphics::{color::Color, rect::Rect};
+use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
+
+use crate::{
     models::{Point, Quad},
     pdf_data::{
         BorderEffect, BorderEffectStyle, CaretSymbolStyle, LineEndingStyle, LinkHighlightMode,
     },
     style::{Alignment, ResolvedStyle},
 };
-use pdf_graphics::{color::Color, rect::Rect};
-use pdf_object_reader::object_variant::ObjectVariant;
-
-use crate::{
-    dictionary_encoder::DictionaryEncoder, object_store::ObjectStore,
-    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
 
 /// A color as an array of components, which is empty for a transparent one. Other opacities
 /// are not part of it.
-pub(crate) struct AnnotationColor(pub(crate) Color);
+pub struct AnnotationColor(pub Color);
 
 impl ToPdfObject for AnnotationColor {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
@@ -32,7 +29,7 @@ impl ToPdfObject for AnnotationColor {
 }
 
 /// The border of a style as a `/BS` dictionary.
-pub(crate) struct BorderStyleDictionary<'a>(pub(crate) &'a ResolvedStyle);
+pub struct BorderStyleDictionary<'a>(pub &'a ResolvedStyle);
 
 impl ToPdfObject for BorderStyleDictionary<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
@@ -51,7 +48,7 @@ impl ToPdfObject for BorderStyleDictionary<'_> {
 }
 
 /// The border of a style as a `/Border` array, for annotations without a `/BS`.
-pub(crate) struct BorderArray<'a>(pub(crate) &'a ResolvedStyle);
+pub struct BorderArray<'a>(pub &'a ResolvedStyle);
 
 impl ToPdfObject for BorderArray<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
@@ -67,7 +64,7 @@ impl ToPdfObject for BorderArray<'_> {
 }
 
 /// The distances between the edges of two rectangles: left, top, right and bottom.
-pub(crate) struct EdgeInsets(pub(crate) Rect);
+pub struct EdgeInsets(pub Rect);
 
 impl ToPdfObject for EdgeInsets {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
@@ -79,7 +76,7 @@ impl ToPdfObject for EdgeInsets {
 }
 
 /// Points as one array of alternating coordinates.
-pub(crate) struct PointList<'a>(pub(crate) &'a [Point]);
+pub struct PointList<'a>(pub &'a [Point]);
 
 impl ToPdfObject for PointList<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
@@ -89,7 +86,7 @@ impl ToPdfObject for PointList<'_> {
 }
 
 /// Quadrilaterals as one array of coordinates.
-pub(crate) struct QuadPoints<'a>(pub(crate) &'a [Quad]);
+pub struct QuadPoints<'a>(pub &'a [Quad]);
 
 impl ToPdfObject for QuadPoints<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {

@@ -104,6 +104,7 @@ Two design points matter most if you are evaluating the repo:
 
 **Writing**
 
+- `pdf-object-writer`: encoding of values as PDF objects, and the store that numbers them.
 - `pdf-page-content`: the text, paths and images a page draws, for finding and editing them.
 - `pdf-writer`: creation and editing of documents and of what their pages draw, with layout of
   text, lists and tables, annotations, forms, tagging, encryption, signatures, PDF/A and PDF/UA.

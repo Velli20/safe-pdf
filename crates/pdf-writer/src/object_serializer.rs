@@ -7,11 +7,11 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
+use pdf_object_writer::ObjectWriteError;
 use pdf_tokenizer::character_class::is_pdf_regular_character;
 
 use crate::{
     error::{WriteError, WriteResult},
-    object_write_error::ObjectWriteError,
     signature_placeholder::{BYTE_RANGE_LEN, SignaturePlaceholder},
 };
 

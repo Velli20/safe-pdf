@@ -8,6 +8,7 @@ use pdf_graphics::{
     LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
 };
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     color::{ColorSpec, ColorUse},
@@ -18,7 +19,6 @@ use crate::{
     graphics_state::GraphicsState,
     image::ImageXObject,
     layer::Layer,
-    object_ref::ObjectRef,
     path_paint::PathPaint,
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},

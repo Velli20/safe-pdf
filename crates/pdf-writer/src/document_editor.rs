@@ -6,6 +6,7 @@ use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::Exp
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_encryption::EntropySource;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
 
@@ -25,14 +26,12 @@ use crate::{
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
-    object_ref::ObjectRef,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
     save_options::SaveOptions,
     signature::SignatureRequest,
     signature_editor::SignatureEditor,
-    to_pdf_object::{TextString, ToPdfObject},
     xmp_packet::XmpPacket,
 };
 

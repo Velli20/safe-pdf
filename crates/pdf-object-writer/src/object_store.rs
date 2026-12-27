@@ -9,9 +9,9 @@ use pdf_object_reader::{
 };
 
 use crate::{
+    error::{ObjectWriteError, ObjectWriteResult},
     object_numbers::ObjectNumbers,
     object_ref::ObjectRef,
-    object_write_error::{ObjectWriteError, ObjectWriteResult},
     to_pdf_object::ToPdfObject,
 };
 
@@ -33,7 +33,7 @@ impl ObjectStore {
     /// Creates a store that numbers new objects above `highest_number`, the highest number
     /// of the document being edited.
     #[must_use]
-    pub(crate) fn numbered_above(highest_number: u32) -> Self {
+    pub fn numbered_above(highest_number: u32) -> Self {
         Self {
             objects: BTreeMap::new(),
             numbers: ObjectNumbers::above(highest_number),
@@ -42,7 +42,7 @@ impl ObjectStore {
 
     /// Creates a store that numbers new objects above those of this one, for objects that are not
     /// kept.
-    pub(crate) fn scratch(&self) -> Self {
+    pub fn scratch(&self) -> Self {
         Self::numbered_above(self.numbers.highest())
     }
 
@@ -72,11 +72,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Propagates the failure to encode `value`.
-    pub(crate) fn define(
-        &mut self,
-        id: ObjectId,
-        value: &impl ToPdfObject,
-    ) -> ObjectWriteResult<()> {
+    pub fn define(&mut self, id: ObjectId, value: &impl ToPdfObject) -> ObjectWriteResult<()> {
         let object = value.to_pdf_object(self)?;
         self.replace(id, object);
         Ok(())
@@ -98,7 +94,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when no object numbers are left.
-    pub(crate) fn add_stream(
+    pub fn add_stream(
         &mut self,
         data: impl Into<Bytes>,
     ) -> ObjectWriteResult<ObjectRef<StreamObject>> {
@@ -116,7 +112,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when it does not, or `id` is not a dictionary.
-    pub(crate) fn insert_entry(
+    pub fn insert_entry(
         &mut self,
         id: ObjectId,
         key: &[u8],
@@ -136,12 +132,12 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when the document has no object numbers left.
-    pub(crate) fn allocate(&mut self) -> ObjectWriteResult<ObjectId> {
+    pub fn allocate(&mut self) -> ObjectWriteResult<ObjectId> {
         self.numbers.allocate()
     }
 
     /// The object `number`, if this store holds it.
-    pub(crate) fn get(&self, number: u32) -> Option<&ObjectVariant> {
+    pub fn get(&self, number: u32) -> Option<&ObjectVariant> {
         self.object(number).map(PdfObject::value)
     }
 
@@ -153,19 +149,19 @@ impl ObjectStore {
     }
 
     /// The objects that have a value, in object-number order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
+    pub fn iter(&self) -> impl Iterator<Item = (ObjectId, &ObjectVariant)> {
         self.shared().map(|(id, object)| (id, object.value()))
     }
 
     /// Shared handles of the objects that have a value, in object-number order.
-    pub(crate) fn shared(&self) -> impl Iterator<Item = (ObjectId, &PdfObject)> {
+    pub fn shared(&self) -> impl Iterator<Item = (ObjectId, &PdfObject)> {
         self.objects
             .iter()
             .filter_map(|(id, object)| Some((*id, object.as_ref()?)))
     }
 
     /// The object numbers in use, by this store or the document being edited.
-    pub(crate) fn numbers(&self) -> ObjectNumbers {
+    pub fn numbers(&self) -> ObjectNumbers {
         self.numbers
     }
 
@@ -173,7 +169,7 @@ impl ObjectStore {
     ///
     /// # Errors
     /// Fails when a reserved object was never filled.
-    pub(crate) fn into_objects(self) -> ObjectWriteResult<BTreeMap<ObjectId, ObjectVariant>> {
+    pub fn into_objects(self) -> ObjectWriteResult<BTreeMap<ObjectId, ObjectVariant>> {
         self.objects
             .into_iter()
             .map(|(id, object)| {

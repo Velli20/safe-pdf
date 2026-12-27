@@ -4,15 +4,9 @@ use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
     object_variant::ObjectVariant,
 };
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, TextString, ToPdfObject};
 
-use crate::{
-    error::WriteResult,
-    metadata::DocumentMetadata,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    pdf_date::PdfDate,
-    to_pdf_object::{TextString, ToPdfObject},
-};
+use crate::{error::WriteResult, metadata::DocumentMetadata, pdf_date::PdfDate};
 
 /// The information dictionary of an existing document.
 #[derive(Debug, Clone, Default)]

@@ -1,23 +1,18 @@
 //! Form fields.
 
 use pdf_annotation_core::{
+    encode_error::AnnotationEncodeError,
     fields::{ChoiceOption, ComboValue, Field, FieldKind, ListSelection, OptionId, TextMode},
-    pdf_data::{WidgetFieldFlags, WidgetFieldValue},
+    pdf_data::WidgetFieldFlags,
 };
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
-
-use crate::{
-    annotation_object::AnnotationObject,
-    button_states::ButtonStates,
-    dictionary_encoder::DictionaryEncoder,
-    error::WriteError,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
-    to_pdf_object::{ByteString, TextString, ToPdfObject},
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+
+use crate::{annotation_object::AnnotationObject, button_states::ButtonStates};
 
 /// The check mark in Zapf Dingbats.
 const CHECK_MARK: &str = "4";
@@ -175,7 +170,7 @@ impl FieldObject {
                 dictionary.name(b"FT", &field.field_type);
                 dictionary.optional(b"V", field.value.as_ref())
             }
-            _ => Err(WriteError::IncompleteFieldValue.into()),
+            _ => Err(AnnotationEncodeError::IncompleteFieldValue.into()),
         }
     }
 }
@@ -244,17 +239,6 @@ impl ToPdfObject for OptionEntry<'_> {
             return value.to_pdf_object(objects);
         }
         [value, label].as_slice().to_pdf_object(objects)
-    }
-}
-
-impl ToPdfObject for WidgetFieldValue {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        match self {
-            Self::Bytes(bytes) => ByteString(bytes).to_pdf_object(objects),
-            Self::Array(values) => values.as_slice().to_pdf_object(objects),
-            Self::Null => Ok(ObjectVariant::Null),
-            Self::Dictionary => Err(WriteError::IncompleteFieldValue.into()),
-        }
     }
 }
 

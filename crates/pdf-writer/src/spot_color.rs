@@ -1,14 +1,12 @@
 //! Named printing inks.
 
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     device_color::DeviceColor,
     linear_function::LinearFunction,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// A named printing ink with the color shown where the ink is unavailable.

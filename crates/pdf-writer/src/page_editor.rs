@@ -8,6 +8,7 @@ use pdf_document::revised_page::RevisedPage;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{ObjectRef, ToPdfObject};
 use pdf_page_content::PageContent;
 use pdf_resources::resources::Resources;
 use pdf_text_engine::FontSystem;
@@ -23,12 +24,10 @@ use crate::{
     error::{WriteError, WriteResult},
     existing_content::ExistingContent,
     marked_page::MarkedPage,
-    object_ref::ObjectRef,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     resource_builder::ResourceBuilder,
     text_rewriter::RewriteContext,
-    to_pdf_object::ToPdfObject,
 };
 
 /// The entries besides `/Resources` that a page takes from the nodes above it.

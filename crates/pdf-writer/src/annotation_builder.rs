@@ -9,6 +9,7 @@ use pdf_annotation_core::{
     widgets::WidgetBinding,
 };
 use pdf_object_reader::object_id::ObjectId;
+use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_object::AnnotationObject,
@@ -16,7 +17,6 @@ use crate::{
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
     interactive_form::InteractiveFormBuilder,
-    object_ref::ObjectRef,
     page::Page,
 };
 

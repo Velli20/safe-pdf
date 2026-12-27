@@ -6,11 +6,9 @@ use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, object_id::ObjectId,
     object_variant::ObjectVariant, pdf_array::PdfArray,
 };
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    dictionary_encoder::DictionaryEncoder, edited_objects::EditedObjects,
-    object_store::ObjectStore, object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
-};
+use crate::edited_objects::EditedObjects;
 
 /// The most values or kids of one node, so that a viewer looking up a key reads little.
 const NODE_CAPACITY: usize = 64;

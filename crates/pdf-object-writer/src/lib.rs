@@ -1,0 +1,28 @@
+//! Encoding of values as PDF objects: the counterpart of `pdf-object-reader`.
+//!
+//! - [`ToPdfObject`] converts a value into an
+//!   [`ObjectVariant`](pdf_object_reader::object_variant::ObjectVariant), as
+//!   [`FromPdfObject`](pdf_object_reader::FromPdfObject) converts it back. The crate that owns a
+//!   type implements it.
+//! - [`ObjectStore`] numbers and holds the indirect objects of a document being written.
+//! - [`ObjectRef`] is a reference to one of them, typed by what it holds. Reserving an object
+//!   before filling it lets objects refer to each other.
+//! - [`DictionaryEncoder`] builds dictionaries and streams from typed values.
+//!
+//! Writing the objects to a file is the work of `pdf-writer`.
+#![deny(missing_docs)]
+#![warn(unreachable_pub)]
+
+mod dictionary_encoder;
+mod error;
+mod object_numbers;
+mod object_ref;
+mod object_store;
+mod to_pdf_object;
+
+pub use dictionary_encoder::DictionaryEncoder;
+pub use error::{ObjectWriteError, ObjectWriteResult};
+pub use object_numbers::ObjectNumbers;
+pub use object_ref::ObjectRef;
+pub use object_store::ObjectStore;
+pub use to_pdf_object::{ByteString, TextString, ToPdfObject};

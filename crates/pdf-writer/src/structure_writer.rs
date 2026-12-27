@@ -3,19 +3,18 @@
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{
+    ByteString, DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString,
+    ToPdfObject,
+};
 
 use crate::{
-    dictionary_encoder::DictionaryEncoder,
     error::WriteResult,
-    object_ref::ObjectRef,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     page::Page,
     save_options::PdfVersion,
     structure_role::{ListNumbering, StructureRole},
     structure_root::StructureRoot,
     structure_tree::{CellSpan, StructureContent, StructureElement, StructureTree},
-    to_pdf_object::{ByteString, TextString, ToPdfObject},
 };
 
 /// Writes structure elements below a root.

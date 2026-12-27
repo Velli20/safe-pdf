@@ -4,13 +4,11 @@ use pdf_font::{PdfFontSpec, Standard14Font, simple_font_spec::SimpleFontSpec};
 use pdf_object_reader::{
     EmptySource, ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     error::WriteResult,
-    object_store::ObjectStore,
-    object_write_error::ObjectWriteResult,
     resource_builder::{Resource, ResourceCategory},
-    to_pdf_object::ToPdfObject,
 };
 
 /// A standard font for Western text, which is not embedded.

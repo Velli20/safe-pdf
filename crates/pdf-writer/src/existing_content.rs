@@ -10,12 +10,12 @@ use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_kind::ObjectKind,
     object_variant::ObjectVariant, pdf_array::PdfArray,
 };
+use pdf_object_writer::ObjectStore;
 
 use crate::{
     content_builder::ContentBuilder,
     edited_objects::EditedObjects,
     error::WriteResult,
-    object_store::ObjectStore,
     resource_builder::{ResourceBuilder, ResourceCategory},
 };
 

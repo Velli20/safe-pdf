@@ -2,13 +2,14 @@
 
 use pdf_graphics::{AlphaConstant, rect::Rect, transform::Transform};
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+};
 use pdf_resources::form::TransparencyGroup;
 
 use crate::{
-    content_canvas::ContentCanvas, dictionary_encoder::DictionaryEncoder,
-    document_assets::DocumentAssets, error::WriteResult, form_xobject::FormXObject,
-    graphics_state::GraphicsState, object_ref::ObjectRef, object_store::ObjectStore,
-    object_write_error::ObjectWriteResult, to_pdf_object::ToPdfObject,
+    content_canvas::ContentCanvas, document_assets::DocumentAssets, error::WriteResult,
+    form_xobject::FormXObject, graphics_state::GraphicsState,
 };
 
 /// The state every checkbox and radio button has besides the one that is its own.

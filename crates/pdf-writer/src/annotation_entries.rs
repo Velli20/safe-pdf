@@ -1,15 +1,12 @@
 //! Entries that belong to one kind of annotation.
 
-use pdf_annotation_core::pdf_data::{
-    CaretAnnotation, FreeTextDecoration, LinkInteraction, PathGeometry, TextAnnotation,
+use pdf_annotation_core::{
+    encode_styles::{EdgeInsets, PointList, QuadPoints},
+    pdf_data::{
+        CaretAnnotation, FreeTextDecoration, LinkInteraction, PathGeometry, TextAnnotation,
+    },
 };
-
-use crate::{
-    annotation_style::{EdgeInsets, PointList, QuadPoints},
-    dictionary_encoder::DictionaryEncoder,
-    object_write_error::ObjectWriteResult,
-    to_pdf_object::ByteString,
-};
+use pdf_object_writer::{ByteString, DictionaryEncoder, ObjectWriteResult};
 
 /// A part of an annotation that is spread over entries of the annotation's dictionary.
 pub(crate) trait AnnotationEntries {
