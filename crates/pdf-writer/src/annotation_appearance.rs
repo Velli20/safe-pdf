@@ -1,6 +1,8 @@
 //! Generated annotation appearances.
 
-use pdf_annotation_core::{kind::AnnotationKind, models::AnnotationContent, style::Alignment};
+use pdf_annotation_core::{
+    kind::AnnotationKind, models::AnnotationContent, note_icon::NoteIcon, style::Alignment,
+};
 use pdf_graphics::{
     AlphaConstant, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
     polyline::Polyline, rect::Rect, transform::Transform,
@@ -20,20 +22,6 @@ use crate::{
     path_paint::PathPaint,
 };
 
-/// The width and height the note icon is designed at.
-const NOTE_ICON_SIZE: f32 = 20.0;
-/// The outline of the note icon: a speech bubble with its tip at the bottom.
-const NOTE_BUBBLE: [Point; 7] = [
-    Point { x: 0.5, y: 4.5 },
-    Point { x: 0.5, y: 19.5 },
-    Point { x: 19.5, y: 19.5 },
-    Point { x: 19.5, y: 4.5 },
-    Point { x: 8.5, y: 4.5 },
-    Point { x: 6.5, y: 0.5 },
-    Point { x: 4.5, y: 4.5 },
-];
-/// The heights of the lines of writing in the note icon.
-const NOTE_LINES: [f32; 3] = [15.75, 12.0, 8.25];
 /// The width of the outline of a stamp.
 const STAMP_BORDER_WIDTH: f32 = 2.0;
 /// The height of a stamp's text relative to the stamp.
@@ -133,24 +121,15 @@ impl<'a> AnnotationAppearance<'a> {
 
     /// Draws a speech bubble with lines of writing, in the annotation's color on white.
     fn draw_note(&self, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
-        let bubble = Polyline::new(NOTE_BUBBLE.to_vec(), true).to_pdf_path();
-        let mut writing = PdfPath::default();
-        for height in NOTE_LINES {
-            writing.move_to(3.0, height);
-            writing.line_to(17.0, height);
-        }
-        let writing_paint = PathPaint::stroked(self.content.style.color, LineStyle::default());
-        let bubble_paint = PathPaint {
-            stroke: writing_paint.stroke.clone(),
-            ..PathPaint::filled(ColorSpec::Gray(1.0))
+        let paint = PathPaint {
+            fill: PathPaint::filled(ColorSpec::Gray(1.0)).fill,
+            ..PathPaint::stroked(self.content.style.color, LineStyle::default())
         };
-        let design = Rect::new(NOTE_ICON_SIZE, NOTE_ICON_SIZE);
         canvas.scoped(|canvas| {
-            if let Some(placement) = design.transform_onto(&self.bounds) {
+            if let Some(placement) = NoteIcon::BOUNDS.transform_onto(&self.bounds) {
                 canvas.transform(&placement);
             }
-            canvas.draw_path(&bubble, &bubble_paint);
-            canvas.draw_path(&writing, &writing_paint);
+            canvas.draw_path(&NoteIcon::path(), &paint);
             Ok(())
         })
     }

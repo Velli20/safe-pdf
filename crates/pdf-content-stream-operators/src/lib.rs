@@ -1,6 +1,7 @@
 pub mod color_operators;
 pub mod error;
 pub mod marked_content_operators;
+mod path_operators;
 pub mod variants;
 
 extern crate alloc;
