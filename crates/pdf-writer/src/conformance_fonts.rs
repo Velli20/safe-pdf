@@ -1,11 +1,9 @@
 //! Checks of the glyphs a document draws.
 
 use pdf_font::GlyphId;
+use pdf_font_embedding::FontSet;
 
-use crate::{
-    conformance::{Conformance, ConformanceReport, ConformanceViolation},
-    font::FontSet,
-};
+use crate::conformance::{Conformance, ConformanceReport, ConformanceViolation};
 
 /// The glyph fonts show for characters they do not have.
 const MISSING_GLYPH: GlyphId = GlyphId(0);

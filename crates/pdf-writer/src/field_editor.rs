@@ -8,6 +8,7 @@ use pdf_annotation_core::{
     pdf_data::NativeAnnotation,
     widgets::WidgetBinding,
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_writer::{ObjectRef, ToPdfObject};
 
 use crate::{
@@ -18,7 +19,6 @@ use crate::{
     edited_form::EditedForm,
     entry_changes::EntryChanges,
     error::WriteResult,
-    font::EmbeddedFont,
     form_font::FormFont,
     interactive_form::InteractiveFormBuilder,
     page::Page,

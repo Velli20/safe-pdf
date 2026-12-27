@@ -2218,6 +2218,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-font-embedding"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "num-traits",
+ "pdf-cmap",
+ "pdf-font",
+ "pdf-font-subset",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "pdf-object-writer",
+ "read-fonts",
+ "rustybuzz",
+ "self_cell",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-font-script-fallback"
 version = "0.1.0"
 dependencies = [
@@ -2547,7 +2565,6 @@ dependencies = [
  "criterion",
  "num-traits",
  "pdf-annotation-core",
- "pdf-cmap",
  "pdf-color-space",
  "pdf-content-stream",
  "pdf-content-stream-operators",
@@ -2555,7 +2572,7 @@ dependencies = [
  "pdf-encryption",
  "pdf-filter",
  "pdf-font",
- "pdf-font-subset",
+ "pdf-font-embedding",
  "pdf-function",
  "pdf-graphics",
  "pdf-image",
@@ -2566,9 +2583,6 @@ dependencies = [
  "pdf-shading",
  "pdf-text-engine",
  "pdf-tokenizer",
- "read-fonts",
- "rustybuzz",
- "self_cell",
  "thiserror 2.0.12",
  "unicode-bidi",
  "unicode-linebreak",

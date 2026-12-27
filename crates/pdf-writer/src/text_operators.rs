@@ -7,18 +7,13 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
+use pdf_font_embedding::{EmbeddedFont, GLYPH_SPACE_UNITS, ShapedGlyph, ShapedText, TextCluster};
 use pdf_object_reader::{
     dictionary::Dictionary, inline_bytes::InlineBytes, pdf_name::PdfName, pdf_string::PdfString,
     string_kind::StringKind, text_string,
 };
 
-use crate::{
-    content_builder::ContentBuilder,
-    error::WriteResult,
-    font::EmbeddedFont,
-    font_program::GLYPH_SPACE_UNITS,
-    shaped_text::{ShapedGlyph, ShapedText, TextCluster},
-};
+use crate::{content_builder::ContentBuilder, error::WriteResult};
 
 /// The smallest displacement worth writing, in thousandths of the font size. Smaller ones
 /// are rounding errors.

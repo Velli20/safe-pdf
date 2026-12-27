@@ -17,14 +17,14 @@ use rustybuzz::{BufferFlags, Direction, UnicodeBuffer};
 use self_cell::self_cell;
 
 use crate::{
-    error::{WriteError, WriteResult},
+    error::{FontEmbeddingError, FontEmbeddingResult},
     shaped_text::ShapedGlyph,
 };
 
 /// Tag of the table that holds a CFF program.
 const CFF: Tag = Tag::new(b"CFF ");
 /// Units per em of PDF glyph widths and text adjustments.
-pub(crate) const GLYPH_SPACE_UNITS: f32 = 1000.0;
+pub const GLYPH_SPACE_UNITS: f32 = 1000.0;
 /// The `OS/2` embedding permissions, which exclude each other.
 const FS_TYPE_PERMISSIONS: u16 = 0x000F;
 /// The permission of fonts that must not be embedded.
@@ -50,24 +50,27 @@ pub(crate) struct FontProgramRef<'a> {
 
 impl<'a> FontProgramRef<'a> {
     /// Parses the face at `face_index` of an OpenType file.
-    fn parse(data: &'a [u8], face_index: u32) -> WriteResult<Self> {
-        let malformed = |error: ReadError| WriteError::MalformedFont(error.to_string());
+    fn parse(data: &'a [u8], face_index: u32) -> FontEmbeddingResult<Self> {
+        let malformed = |error: ReadError| FontEmbeddingError::MalformedFont(error.to_string());
         let tables = FontRef::from_index(data, face_index).map_err(malformed)?;
         let outlines = if let Some(cff) = tables.table_data(CFF) {
             CffFontRef::new_cff(cff.as_bytes(), 0, None)
                 .map(FontOutlines::Cff)
-                .map_err(|error| WriteError::MalformedFont(error.to_string()))?
+                .map_err(|error| FontEmbeddingError::MalformedFont(error.to_string()))?
         } else if tables.glyf().is_ok() {
             FontOutlines::Glyf
         } else {
-            return Err(WriteError::UnsupportedFont("it has no usable outlines"));
+            return Err(FontEmbeddingError::UnsupportedFont(
+                "it has no usable outlines",
+            ));
         };
         let cids = match &outlines {
             FontOutlines::Cff(cff) if cff.is_cid() => cff.charset(),
             _ => None,
         };
-        let shaper = rustybuzz::Face::from_slice(data, face_index)
-            .ok_or_else(|| WriteError::MalformedFont("its tables cannot be read".to_owned()))?;
+        let shaper = rustybuzz::Face::from_slice(data, face_index).ok_or_else(|| {
+            FontEmbeddingError::MalformedFont("its tables cannot be read".to_owned())
+        })?;
         Ok(Self {
             tables,
             outlines,
@@ -94,16 +97,16 @@ self_cell!(
 
 /// How far a line of text reaches from its baseline, in user space units.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LineExtents {
+pub struct LineExtents {
     /// The distance to the top of the line.
-    pub(crate) ascent: f32,
+    pub ascent: f32,
     /// The distance to the bottom of the line.
-    pub(crate) descent: f32,
+    pub descent: f32,
 }
 
 impl LineExtents {
     /// The height of the line.
-    pub(crate) fn height(self) -> f32 {
+    pub fn height(self) -> f32 {
         self.ascent + self.descent
     }
 }
@@ -111,7 +114,7 @@ impl LineExtents {
 /// A font program that can be embedded.
 ///
 /// Its glyph identifiers are glyph indices, also for programs keyed by CID.
-pub(crate) struct FontProgram {
+pub struct FontProgram {
     /// The bytes and their parsed views.
     cell: FontProgramCell,
     /// The PostScript name.
@@ -126,14 +129,16 @@ impl FontProgram {
     /// # Errors
     /// Fails when the program is malformed, is not an OpenType file, or its license bits
     /// forbid embedding.
-    pub(crate) fn load(source: FontSource) -> WriteResult<Self> {
+    pub(crate) fn load(source: FontSource) -> FontEmbeddingResult<Self> {
         let FontSource::Memory {
             data,
             format,
             face_index,
         } = source
         else {
-            return Err(WriteError::UnsupportedFont("its program is not in memory"));
+            return Err(FontEmbeddingError::UnsupportedFont(
+                "its program is not in memory",
+            ));
         };
         if matches!(
             format,
@@ -142,7 +147,9 @@ impl FontProgram {
                 | FontProgramFormat::CidCff
                 | FontProgramFormat::Type3
         ) {
-            return Err(WriteError::UnsupportedFont("it is not an OpenType file"));
+            return Err(FontEmbeddingError::UnsupportedFont(
+                "it is not an OpenType file",
+            ));
         }
         let cell = FontProgramCell::try_new(data, |data| FontProgramRef::parse(data, face_index))?;
         let program = cell.borrow_dependent();
@@ -151,12 +158,14 @@ impl FontProgram {
         if restrictions & FS_TYPE_PERMISSIONS == FS_TYPE_RESTRICTED
             || restrictions & FS_TYPE_BITMAPS_ONLY != 0
         {
-            return Err(WriteError::EmbeddingForbidden);
+            return Err(FontEmbeddingError::EmbeddingForbidden);
         }
         let units_per_em = u16::try_from(program.shaper.units_per_em())
             .ok()
             .filter(|units| *units > 0)
-            .ok_or_else(|| WriteError::MalformedFont("it has no units per em".to_owned()))?;
+            .ok_or_else(|| {
+                FontEmbeddingError::MalformedFont("it has no units per em".to_owned())
+            })?;
         let name = program
             .tables
             .name()
@@ -202,7 +211,7 @@ impl FontProgram {
     }
 
     /// The advance of `glyph` in thousandths of an em.
-    pub(crate) fn advance(&self, glyph: GlyphId) -> f32 {
+    pub fn advance(&self, glyph: GlyphId) -> f32 {
         let advance = self
             .parsed()
             .tables
@@ -216,12 +225,12 @@ impl FontProgram {
     ///
     /// # Errors
     /// Fails when the program has no horizontal metrics.
-    pub(crate) fn line_extents(&self, size: f32) -> WriteResult<LineExtents> {
+    pub fn line_extents(&self, size: f32) -> FontEmbeddingResult<LineExtents> {
         let metrics = self
             .parsed()
             .tables
             .hhea()
-            .map_err(|error| WriteError::MalformedFont(error.to_string()))?;
+            .map_err(|error| FontEmbeddingError::MalformedFont(error.to_string()))?;
         let scale = size / GLYPH_SPACE_UNITS;
         Ok(LineExtents {
             ascent: self.to_glyph_space(metrics.ascender().to_i16()) * scale,
@@ -234,12 +243,12 @@ impl FontProgram {
     ///
     /// # Errors
     /// Fails when the program has no such glyph.
-    pub(crate) fn code(&self, glyph: GlyphId) -> WriteResult<u16> {
+    pub fn code(&self, glyph: GlyphId) -> FontEmbeddingResult<u16> {
         match &self.parsed().cids {
             Some(cids) => cids.string_id(glyph.0.into()).ok().map(|cid| cid.to_u16()),
             None => u16::try_from(glyph.0).ok(),
         }
-        .ok_or_else(|| WriteError::MalformedFont(format!("it has no glyph {}", glyph.0)))
+        .ok_or_else(|| FontEmbeddingError::MalformedFont(format!("it has no glyph {}", glyph.0)))
     }
 
     /// The glyph `character` has on its own, without shaping.
@@ -257,7 +266,7 @@ impl FontProgram {
         size: f32,
         text: &str,
         direction: Option<Direction>,
-    ) -> WriteResult<Vec<ShapedGlyph>> {
+    ) -> FontEmbeddingResult<Vec<ShapedGlyph>> {
         let mut buffer = UnicodeBuffer::new();
         buffer.push_str(text);
         if let Some(direction) = direction {
@@ -272,7 +281,7 @@ impl FontProgram {
             .iter()
             .map(|glyph| usize::try_from(glyph.cluster))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| WriteError::TextTooLong)?;
+            .map_err(|_| FontEmbeddingError::TextTooLong)?;
         let mut starts = clusters.clone();
         starts.sort_unstable();
         starts.dedup();

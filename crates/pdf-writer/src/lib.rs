@@ -253,13 +253,8 @@ mod field_tree;
 mod file_body;
 mod file_output;
 mod file_writer;
-mod font;
-mod font_descriptor;
-mod font_program;
-mod font_subset;
 mod form_font;
 mod form_xobject;
-mod glyph_usage;
 mod graphics_state;
 mod information_dictionary;
 mod interactive_form;
@@ -308,20 +303,17 @@ mod revision_trailer;
 mod role_map;
 mod save_options;
 mod search_tree;
-mod shaped_text;
 mod signature;
 mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
-mod standard_font;
 mod structure_role;
 mod structure_root;
 mod structure_tree;
 mod structure_writer;
 mod text_operators;
 mod text_rewriter;
-mod to_unicode_writer;
 mod widget_appearance;
 mod xmp_packet;
 
@@ -357,8 +349,7 @@ pub use pdf_color_space::spot_color::SpotColor;
 pub use pdf_image::ImageXObject;
 
 // Text.
-pub use font::{EmbeddedFont, FontSet};
-pub use shaped_text::{ShapedGlyph, ShapedText};
+pub use pdf_font_embedding::{EmbeddedFont, FontEmbeddingError, FontSet, ShapedGlyph, ShapedText};
 
 // Layout.
 pub use layout_flow::{Block, Figure, Flow, Margins};

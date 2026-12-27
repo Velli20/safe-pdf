@@ -1,13 +1,13 @@
 //! Text in generated appearances.
 
 use pdf_annotation_core::style::Alignment;
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{color::Color, point::Point, rect::Rect};
 use pdf_object_writer::ObjectRef;
 
 use crate::{
     content_canvas::ContentCanvas,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
     layout_character::LayoutCharacter,
     layout_line_breaking::LineBreaker,
     layout_paragraph::Paragraph,

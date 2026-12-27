@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pdf_color_space::{icc_profile::IccProfile, spot_color::SpotColor};
+use pdf_font_embedding::{EmbeddedFont, StandardFont};
 use pdf_image::ImageXObject;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
@@ -84,6 +85,14 @@ impl Resource for SpotColor {
 
 impl Resource for ImageXObject {
     const CATEGORY: ResourceCategory = ResourceCategory::XObject;
+}
+
+impl Resource for EmbeddedFont {
+    const CATEGORY: ResourceCategory = ResourceCategory::Font;
+}
+
+impl Resource for StandardFont {
+    const CATEGORY: ResourceCategory = ResourceCategory::Font;
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.

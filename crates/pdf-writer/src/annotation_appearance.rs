@@ -3,6 +3,7 @@
 use pdf_annotation_core::{
     kind::AnnotationKind, models::AnnotationContent, note_icon::NoteIcon, style::Alignment,
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{
     AlphaConstant, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
     polyline::Polyline, rect::Rect, transform::Transform,
@@ -18,7 +19,6 @@ use crate::{
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
     path_paint::PathPaint,
 };
 

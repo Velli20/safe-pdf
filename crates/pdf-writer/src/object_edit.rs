@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{point::Point, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
@@ -10,7 +11,6 @@ use pdf_page_content::TextObject;
 use crate::{
     color::ColorSpec,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
 };
 
 /// The look of an object. What is `None` stays as it is.

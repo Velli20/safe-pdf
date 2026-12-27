@@ -4,7 +4,7 @@ use std::io::Write;
 
 use pdf_cmap::UnicodeSequence;
 
-use crate::{error::WriteResult, font::UsedCode};
+use crate::{embedded_font::UsedCode, error::FontEmbeddingResult};
 
 /// The most entries a section of a CMap may have.
 const SECTION_LEN: usize = 100;
@@ -46,7 +46,7 @@ impl<'a> ToUnicodeWriter<'a> {
     }
 
     /// Writes the CMap program.
-    pub(crate) fn write(&self) -> WriteResult<Vec<u8>> {
+    pub(crate) fn write(&self) -> FontEmbeddingResult<Vec<u8>> {
         let mut output = HEADER.to_vec();
         for section in self.codes.chunks(SECTION_LEN) {
             writeln!(output, "{} beginbfchar", section.len())?;

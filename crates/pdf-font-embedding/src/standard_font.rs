@@ -6,14 +6,11 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    error::WriteResult,
-    resource_builder::{Resource, ResourceCategory},
-};
+use crate::error::FontEmbeddingResult;
 
 /// A standard font for Western text, which is not embedded.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct StandardFont(pub(crate) Standard14Font);
+pub struct StandardFont(pub Standard14Font);
 
 impl StandardFont {
     /// The font dictionary.
@@ -34,15 +31,11 @@ impl StandardFont {
     ///
     /// # Errors
     /// Does not fail in practice, since the dictionary is a valid one.
-    pub(crate) fn spec(self) -> WriteResult<PdfFontSpec> {
+    pub fn spec(self) -> FontEmbeddingResult<PdfFontSpec> {
         let reader = ObjectReader::new(EmptySource);
         let spec: SimpleFontSpec = reader.read(&self.dictionary())?;
         Ok(PdfFontSpec::Simple(spec))
     }
-}
-
-impl Resource for StandardFont {
-    const CATEGORY: ResourceCategory = ResourceCategory::Font;
 }
 
 impl ToPdfObject for StandardFont {

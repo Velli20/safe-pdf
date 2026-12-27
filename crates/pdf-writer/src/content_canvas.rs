@@ -4,6 +4,7 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
+use pdf_font_embedding::ShapedText;
 use pdf_graphics::{
     LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
 };
@@ -23,7 +24,6 @@ use crate::{
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},
     save_options::PdfVersion,
-    shaped_text::ShapedText,
     structure_tree::{StructureContent, StructureElementId},
     text_operators::TextOperators,
 };

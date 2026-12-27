@@ -8,7 +8,7 @@ use pdf_annotation_core::{
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
-use pdf_font_subset::FontSubsetError;
+use pdf_font_embedding::FontEmbeddingError;
 use pdf_graphics::dash_pattern::DashPatternError;
 use pdf_image::{ImageFileError, PdfImageError};
 use pdf_object_reader::{
@@ -36,21 +36,9 @@ pub enum WriteError {
     /// An object of the document being edited could not be read.
     #[error(transparent)]
     ObjectRead(#[from] ObjectReadError),
-    /// A font program could not be loaded or measured.
-    #[error("malformed font: {0}")]
-    MalformedFont(String),
-    /// A font program is of a kind that cannot be embedded.
-    #[error("unsupported font: {0}")]
-    UnsupportedFont(&'static str),
-    /// The license bits of a font forbid embedding its outlines.
-    #[error("the font's license does not allow embedding it")]
-    EmbeddingForbidden,
-    /// A font program could not be reduced to the glyphs used.
+    /// A font could not be embedded, or text not be shaped with it.
     #[error(transparent)]
-    FontSubset(#[from] FontSubsetError),
-    /// Positions in the text do not fit in memory.
-    #[error("the text is too long to shape")]
-    TextTooLong,
+    FontEmbedding(#[from] FontEmbeddingError),
     /// Stream data could not be encoded.
     #[error(transparent)]
     Filter(#[from] FilterError),
@@ -143,9 +131,6 @@ pub enum WriteError {
     /// A font could not be loaded.
     #[error(transparent)]
     Font(#[from] FontError),
-    /// A reference names no font of this document.
-    #[error("object {0:?} is not a font of this document")]
-    UnknownFont(ObjectId),
     /// Content was tagged in a form, pattern or annotation appearance, which can be drawn more
     /// than once. Drawing the form can be tagged instead.
     #[error("only content drawn directly on a page can be tagged")]

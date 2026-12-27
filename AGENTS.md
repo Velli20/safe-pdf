@@ -81,7 +81,8 @@ Supporting crates:
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
 - `pdf-page-content`: Read-only model of what a page draws (objects, text lines), which `pdf-writer` and `pdf-web` edit through
-- `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-writer`
+- `pdf-font-embedding`: Embedded fonts and text shaped with them, for `pdf-writer`
+- `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-font-embedding`
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: PostScript calculator for Type 4 functions, used by `pdf-function`; not a full PostScript engine
 - `pdf-object-collection`: Utility collections for PDF objects

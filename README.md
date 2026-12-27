@@ -127,6 +127,8 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-font-script-fallback`: the Noto CJK and Hebrew fallback faces (about 16 MB), behind the
   default `script-fallback` feature. Build without default features to leave them out.
 - `pdf-cmap`: CMap parsing, predefined CJK CMaps, ToUnicode.
+- `pdf-font-embedding`, `pdf-font-subset`: fonts embedded in written documents, text shaped with
+  them, and their reduction to the glyphs used.
 - `pdf-text-engine`: backend-neutral font loading, text positioning and glyph rendering.
 
 **Images and codecs** (pure safe Rust, bounded resource use)

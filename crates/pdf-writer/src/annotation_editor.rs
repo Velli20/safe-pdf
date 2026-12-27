@@ -4,6 +4,7 @@ use pdf_annotation_core::{
     kind::AnnotationKind,
     models::{Annotation, NewAnnotation},
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_writer::ObjectRef;
 
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
     annotation_store::AnnotationStore, edited_annotation::EditedAnnotation,
     edited_annotations::EditedAnnotations, edited_document::EditedDocument,
     edited_form::EditedForm, edited_page_tree::EditedPageTree, error::WriteResult,
-    field_editor::FieldEditor, font::EmbeddedFont,
+    field_editor::FieldEditor,
 };
 
 /// Writes the difference between the annotations a document was read with and their edited

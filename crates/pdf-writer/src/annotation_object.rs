@@ -11,6 +11,7 @@ use pdf_annotation_core::{
     style::ResolvedStyle,
     widgets::WidgetBinding,
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{AlphaConstant, rect::Rect};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -26,7 +27,6 @@ use crate::{
     document_assets::DocumentAssets,
     error::WriteResult,
     field_object::FieldObject,
-    font::EmbeddedFont,
     form_font::{DefaultAppearanceString, FormFont},
     page::Page,
     widget_appearance::{WidgetAppearance, WidgetLayout},

@@ -6,7 +6,7 @@ use pdf_font::GlyphId;
 use pdf_graphics::point::Point;
 use pdf_object_writer::ObjectRef;
 
-use crate::font::EmbeddedFont;
+use crate::embedded_font::EmbeddedFont;
 
 /// One positioned glyph of shaped text.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,11 +35,11 @@ pub struct ShapedText {
 }
 
 /// The glyphs that together stand for one piece of the source text.
-pub(crate) struct TextCluster<'a> {
+pub struct TextCluster<'a> {
     /// The glyphs in drawing order; at least one.
-    pub(crate) glyphs: &'a [ShapedGlyph],
+    pub glyphs: &'a [ShapedGlyph],
     /// The text they stand for.
-    pub(crate) text: &'a str,
+    pub text: &'a str,
 }
 
 impl ShapedText {
@@ -50,7 +50,7 @@ impl ShapedText {
     }
 
     /// The clusters in drawing order.
-    pub(crate) fn clusters(&self) -> impl Iterator<Item = TextCluster<'_>> {
+    pub fn clusters(&self) -> impl Iterator<Item = TextCluster<'_>> {
         self.glyphs
             .chunk_by(|glyph, next| glyph.cluster == next.cluster)
             .map(|glyphs| TextCluster {

@@ -4,6 +4,7 @@ use std::{mem, sync::Arc};
 
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
 use pdf_font::{GlyphId, Standard14Font, pdf_font_handle::PdfFontHandle};
+use pdf_font_embedding::{EmbeddedFont, StandardFont};
 use pdf_graphics::point::Point;
 use pdf_object_reader::{inline_bytes::InlineBytes, pdf_name::PdfName};
 use pdf_object_writer::ObjectRef;
@@ -15,10 +16,8 @@ use crate::{
     content_patch::ContentPatch,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
     object_edit::{CodeBoundary, ObjectEdit, TextEdit},
     resource_builder::ResourceBuilder,
-    standard_font::StandardFont,
     text_operators::TextOperators,
 };
 

@@ -12,6 +12,7 @@ use pdf_annotation_core::{
     pdf_data::ExplicitDestination,
 };
 use pdf_encryption::EntropySource;
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
@@ -27,7 +28,6 @@ use crate::{
     drawn_content::DrawnContent,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
-    font::EmbeddedFont,
     interactive_form::InteractiveFormBuilder,
     layer::{Layer, OptionalContent},
     marked_page::MarkedPage,

@@ -4,6 +4,7 @@ use pdf_annotation_core::{
     kind::AnnotationKind,
     models::{Annotation, AnnotationContent, NewAnnotation},
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{Translate, point::Point};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -12,8 +13,7 @@ use pdf_object_writer::{ObjectRef, ObjectStore, ToPdfObject};
 
 use crate::{
     annotation_appearance::AnnotationAppearance, annotation_object::AnnotationObject,
-    document_assets::DocumentAssets, entry_changes::EntryChanges, error::WriteResult,
-    font::EmbeddedFont, page::Page,
+    document_assets::DocumentAssets, entry_changes::EntryChanges, error::WriteResult, page::Page,
 };
 
 /// How far apart coordinates may be, in points, to count as equal after a move, which rounds

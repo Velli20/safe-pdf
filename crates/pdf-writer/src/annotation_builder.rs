@@ -8,6 +8,7 @@ use pdf_annotation_core::{
     models::{AnnotationId, NewAnnotation},
     widgets::WidgetBinding,
 };
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::object_id::ObjectId;
 use pdf_object_writer::ObjectRef;
 
@@ -15,7 +16,6 @@ use crate::{
     annotation_object::AnnotationObject,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
     interactive_form::InteractiveFormBuilder,
     page::Page,
 };

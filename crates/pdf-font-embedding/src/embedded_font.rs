@@ -18,12 +18,11 @@ use pdf_object_writer::{
 use rustybuzz::Direction;
 
 use crate::{
-    error::{WriteError, WriteResult},
+    error::{FontEmbeddingError, FontEmbeddingResult},
     font_descriptor::FontDescriptor,
+    font_file::FontFile,
     font_program::FontProgram,
-    font_subset::FontFile,
     glyph_usage::GlyphUsage,
-    resource_builder::{Resource, ResourceCategory},
     shaped_text::ShapedText,
     standard_font::StandardFont,
     to_unicode_writer::ToUnicodeWriter,
@@ -53,17 +52,17 @@ pub(crate) struct UsedCode<'a> {
 
 impl EmbeddedFont {
     /// The font program.
-    pub(crate) fn program(&self) -> &FontProgram {
+    pub fn program(&self) -> &FontProgram {
         &self.program
     }
 
     /// The glyphs drawn so far.
-    pub(crate) fn usage(&self) -> &GlyphUsage {
+    pub fn usage(&self) -> &GlyphUsage {
         &self.usage
     }
 
     /// The codes of the glyphs drawn so far, in ascending order.
-    fn used_codes(&self) -> WriteResult<Vec<UsedCode<'_>>> {
+    fn used_codes(&self) -> FontEmbeddingResult<Vec<UsedCode<'_>>> {
         let mut codes = self
             .usage
             .glyphs
@@ -76,7 +75,7 @@ impl EmbeddedFont {
                     text,
                 })
             })
-            .collect::<WriteResult<Vec<_>>>()?;
+            .collect::<FontEmbeddingResult<Vec<_>>>()?;
         codes.sort_unstable_by_key(|used| used.code);
         Ok(codes)
     }
@@ -101,7 +100,7 @@ impl FontSet {
         &mut self,
         source: FontSource,
         objects: &mut ObjectStore,
-    ) -> WriteResult<ObjectRef<EmbeddedFont>> {
+    ) -> FontEmbeddingResult<ObjectRef<EmbeddedFont>> {
         let program = Arc::new(FontProgram::load(source)?);
         let reference = objects.reserve()?;
         self.fonts.insert(
@@ -124,7 +123,7 @@ impl FontSet {
         font: ObjectRef<EmbeddedFont>,
         size: f32,
         text: &str,
-    ) -> WriteResult<ShapedText> {
+    ) -> FontEmbeddingResult<ShapedText> {
         self.shape_run(font, size, text, None)
     }
 
@@ -132,13 +131,13 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when `font` is not in this set or the text is too long.
-    pub(crate) fn shape_run(
+    pub fn shape_run(
         &self,
         font: ObjectRef<EmbeddedFont>,
         size: f32,
         text: &str,
         direction: Option<Direction>,
-    ) -> WriteResult<ShapedText> {
+    ) -> FontEmbeddingResult<ShapedText> {
         Ok(ShapedText {
             font,
             size,
@@ -151,11 +150,11 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when no object numbers are left.
-    pub(crate) fn standard(
+    pub fn standard(
         &mut self,
         font: Standard14Font,
         objects: &mut ObjectStore,
-    ) -> WriteResult<ObjectRef<StandardFont>> {
+    ) -> FontEmbeddingResult<ObjectRef<StandardFont>> {
         if let Some(known) = self.standard.get(&font) {
             return Ok(*known);
         }
@@ -165,7 +164,7 @@ impl FontSet {
     }
 
     /// Whether no font is embedded.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.fonts.is_empty()
     }
 
@@ -173,9 +172,9 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when the text's font is not in this set.
-    pub(crate) fn record_usage(&mut self, text: &ShapedText) -> WriteResult<()> {
+    pub fn record_usage(&mut self, text: &ShapedText) -> FontEmbeddingResult<()> {
         let Entry::Occupied(mut font) = self.fonts.entry(text.font.id()) else {
-            return Err(WriteError::UnknownFont(text.font.id()));
+            return Err(FontEmbeddingError::UnknownFont(text.font.id()));
         };
         let EmbeddedFont { program, usage } = font.get_mut();
         usage.record(text, program);
@@ -183,14 +182,14 @@ impl FontSet {
     }
 
     /// The font `reference` refers to.
-    pub(crate) fn get(&self, reference: ObjectRef<EmbeddedFont>) -> WriteResult<&EmbeddedFont> {
+    pub fn get(&self, reference: ObjectRef<EmbeddedFont>) -> FontEmbeddingResult<&EmbeddedFont> {
         self.fonts
             .get(&reference.id())
-            .ok_or(WriteError::UnknownFont(reference.id()))
+            .ok_or(FontEmbeddingError::UnknownFont(reference.id()))
     }
 
     /// The fonts with the object each is written as.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (ObjectId, &EmbeddedFont)> {
+    pub fn iter(&self) -> impl Iterator<Item = (ObjectId, &EmbeddedFont)> {
         self.fonts.iter().map(|(id, font)| (*id, font))
     }
 
@@ -198,16 +197,12 @@ impl FontSet {
     ///
     /// # Errors
     /// Fails when a program cannot be subset.
-    pub(crate) fn finish(&self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub fn finish(&self, objects: &mut ObjectStore) -> FontEmbeddingResult<()> {
         for (id, font) in &self.fonts {
             objects.define(*id, font)?;
         }
         Ok(())
     }
-}
-
-impl Resource for EmbeddedFont {
-    const CATEGORY: ResourceCategory = ResourceCategory::Font;
 }
 
 impl ToPdfObject for EmbeddedFont {
@@ -220,7 +215,7 @@ impl ToPdfObject for EmbeddedFont {
         let subset = self
             .program
             .subset(&glyph_codes)
-            .map_err(WriteError::from)?;
+            .map_err(FontEmbeddingError::from)?;
         let program = objects.add(&FontFile(&subset))?;
         let descriptor = objects.add(&FontDescriptor {
             name: &subset.name,

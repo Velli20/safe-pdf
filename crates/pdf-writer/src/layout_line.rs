@@ -2,17 +2,17 @@
 
 use std::ops::Range;
 
+use pdf_font_embedding::{FontSet, ShapedText};
+use pdf_graphics::point::Point;
+
 use crate::{
     color::ColorSpec,
     content_canvas::ContentCanvas,
     error::WriteResult,
-    font::FontSet,
     layout_character::{LayoutCharacter, SOFT_HYPHEN},
     layout_paragraph_text::ParagraphText,
     layout_style::{ParagraphStyle, TextAlignment, TextStyle},
-    shaped_text::ShapedText,
 };
-use pdf_graphics::point::Point;
 
 /// Part of a line in one style.
 #[derive(Debug, Clone)]

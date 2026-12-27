@@ -9,7 +9,7 @@ use pdf_object_writer::{
 };
 use read_fonts::TableProvider;
 
-use crate::{error::WriteError, font_program::FontProgram, font_subset::FontFile};
+use crate::{error::FontEmbeddingError, font_file::FontFile, font_program::FontProgram};
 
 /// The weight class of a regular font.
 const REGULAR_WEIGHT: u16 = 400;
@@ -62,7 +62,8 @@ impl FontDescriptor<'_> {
 impl ToPdfObject for FontDescriptor<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let tables = &self.program.parsed().tables;
-        let malformed = |error: read_fonts::ReadError| WriteError::MalformedFont(error.to_string());
+        let malformed =
+            |error: read_fonts::ReadError| FontEmbeddingError::MalformedFont(error.to_string());
         let head = tables.head().map_err(malformed)?;
         let hhea = tables.hhea().map_err(malformed)?;
         let ascent = hhea.ascender().to_i16();

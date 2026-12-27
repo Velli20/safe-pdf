@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::transform::Transform;
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
@@ -14,7 +15,6 @@ use unicode_bidi::BidiInfo;
 use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    font::EmbeddedFont,
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
 };
 

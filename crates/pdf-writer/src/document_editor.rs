@@ -5,6 +5,7 @@ use std::{io, mem, sync::Arc};
 use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_encryption::EntropySource;
+use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_page_content::PageContent;
@@ -22,7 +23,6 @@ use crate::{
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
-    font::EmbeddedFont,
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, ObjectCopier},
