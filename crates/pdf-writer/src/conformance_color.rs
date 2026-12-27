@@ -1,16 +1,16 @@
 //! Checks of colors and the output conditions they are meant for.
 
+use pdf_color_space::{
+    device_color::DeviceColor,
+    icc_profile::{IccColorSpace, IccHeader},
+};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray,
 };
 use pdf_object_writer::ObjectStore;
 
-use crate::{
-    conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
-    device_color::DeviceColor,
-    icc_profile::{IccColorSpace, IccHeader},
-};
+use crate::conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport};
 
 /// The profiles of a document's output intents.
 #[derive(Default)]

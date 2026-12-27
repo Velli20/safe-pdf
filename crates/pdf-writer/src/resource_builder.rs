@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use pdf_color_space::{icc_profile::IccProfile, spot_color::SpotColor};
+use pdf_image::ImageXObject;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
     object_variant::ObjectVariant, pdf_name::PdfName,
@@ -70,6 +72,18 @@ impl ResourceCategory {
 pub(crate) trait Resource {
     /// The subdictionary that names objects of this type.
     const CATEGORY: ResourceCategory;
+}
+
+impl Resource for IccProfile {
+    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
+}
+
+impl Resource for SpotColor {
+    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
+}
+
+impl Resource for ImageXObject {
+    const CATEGORY: ResourceCategory = ResourceCategory::XObject;
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.

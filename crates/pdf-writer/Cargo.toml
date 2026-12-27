@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-cmap = { path = "../pdf-cmap" }
+pdf-color-space = { path = "../pdf-color-space" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
@@ -17,9 +18,9 @@ pdf-encryption = { path = "../pdf-encryption" }
 pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }
 pdf-font-subset = { path = "../pdf-font-subset" }
+pdf-function = { path = "../pdf-function" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-image = { path = "../pdf-image" }
-pdf-jpeg2000 = { path = "../pdf-jpeg2000" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-object-writer = { path = "../pdf-object-writer" }
 pdf-page-content = { path = "../pdf-page-content" }

@@ -2104,6 +2104,7 @@ dependencies = [
  "pdf-function",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-object-writer",
  "thiserror 2.0.12",
 ]
 
@@ -2241,6 +2242,7 @@ dependencies = [
  "pdf-decode",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-postscript",
  "thiserror 2.0.12",
 ]
@@ -2312,6 +2314,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-jpeg2000",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-parser",
  "thiserror 2.0.12",
 ]
@@ -2545,6 +2548,7 @@ dependencies = [
  "num-traits",
  "pdf-annotation-core",
  "pdf-cmap",
+ "pdf-color-space",
  "pdf-content-stream",
  "pdf-content-stream-operators",
  "pdf-document",
@@ -2552,9 +2556,9 @@ dependencies = [
  "pdf-filter",
  "pdf-font",
  "pdf-font-subset",
+ "pdf-function",
  "pdf-graphics",
  "pdf-image",
- "pdf-jpeg2000",
  "pdf-object-reader",
  "pdf-object-writer",
  "pdf-page-content",

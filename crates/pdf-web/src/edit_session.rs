@@ -12,7 +12,7 @@ use pdf_page_content::PageObjectId;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     DocumentChange, DocumentEditor, EditHistory, EmbeddedFont, ImageFit, ImageXObject, ObjectRef,
-    SaveOptions, WriteResult,
+    SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{
@@ -107,7 +107,7 @@ impl EditSession {
         object: usize,
         file: Vec<u8>,
     ) -> WebResult<EditedPage> {
-        let image = Box::new(ImageXObject::from_file(file.into())?);
+        let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
         let change = PageChange::Image { object, image };
         self.history
             .apply(PageEdit { page, change }, EditedPage::read)

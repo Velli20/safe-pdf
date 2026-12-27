@@ -1,13 +1,9 @@
 //! The output conditions a document's colors are meant for.
 
+use pdf_color_space::icc_profile::{IccHeader, IccProfile, IccProfileError};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
-};
-
-use crate::{
-    error::{WriteError, WriteResult},
-    icc_profile::{IccHeader, IccProfile},
 };
 
 /// An output condition. PDF/A needs one to give device colors a meaning.
@@ -24,17 +20,17 @@ impl OutputIntent {
     ///
     /// # Errors
     /// Fails when the profile is not one of this document, or not that of an output device.
-    fn profile_stream(&self, objects: &ObjectStore) -> WriteResult<ObjectVariant> {
+    fn profile_stream(&self, objects: &ObjectStore) -> Result<ObjectVariant, IccProfileError> {
         let Some(ObjectVariant::Array(space)) = objects.get(self.profile.id().number) else {
-            return Err(WriteError::MalformedProfile);
+            return Err(IccProfileError);
         };
         let Some(ObjectVariant::Reference(profile)) = space.get(1) else {
-            return Err(WriteError::MalformedProfile);
+            return Err(IccProfileError);
         };
         IccHeader::read_object(objects, *profile)
             .filter(|header| header.is_output())
             .map(|_| ObjectVariant::Reference(*profile))
-            .ok_or(WriteError::MalformedProfile)
+            .ok_or(IccProfileError)
     }
 }
 

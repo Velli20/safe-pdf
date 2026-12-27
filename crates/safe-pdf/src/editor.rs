@@ -81,7 +81,7 @@ impl Editor {
 
     /// Adds a JPEG or JPEG 2000 file to draw on pages.
     pub fn add_image(&mut self, file: Vec<u8>) -> Result<ObjectRef<ImageXObject>, Error> {
-        let image = ImageXObject::from_file(file.into())?;
+        let image = ImageXObject::from_file(file.into()).map_err(WriteError::from)?;
         let added = self.editor.assets().objects.add(&image);
         Ok(added.map_err(WriteError::from)?)
     }

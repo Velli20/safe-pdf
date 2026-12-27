@@ -1,4 +1,5 @@
 use crate::resources::Resources;
+use pdf_color_space::device_color::DeviceColor;
 use pdf_content_stream::ContentStream;
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::{
@@ -53,7 +54,7 @@ impl ToPdfObject for TransparencyGroup {
         if self.isolated {
             // Luminosity masks need their group to state the space it is blended in. Other
             // groups inherit theirs.
-            dictionary.name(b"CS", b"DeviceRGB");
+            dictionary.name(b"CS", DeviceColor::Rgb.name());
         }
         Ok(dictionary.finish())
     }

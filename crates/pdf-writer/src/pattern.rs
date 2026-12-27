@@ -1,5 +1,6 @@
 //! Gradients and tiling patterns.
 
+use pdf_function::linear_function::LinearFunction;
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
@@ -9,7 +10,6 @@ use crate::{
     color::ColorSpec,
     drawn_content::DrawnContent,
     error::WriteError,
-    linear_function::LinearFunction,
     resource_builder::{Resource, ResourceCategory},
 };
 

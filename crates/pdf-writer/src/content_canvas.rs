@@ -7,6 +7,7 @@ use pdf_content_stream_operators::{
 use pdf_graphics::{
     LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
 };
+use pdf_image::ImageXObject;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::ObjectRef;
 
@@ -17,7 +18,6 @@ use crate::{
     error::WriteResult,
     form_xobject::FormXObject,
     graphics_state::GraphicsState,
-    image::ImageXObject,
     layer::Layer,
     path_paint::PathPaint,
     pattern::Gradient,

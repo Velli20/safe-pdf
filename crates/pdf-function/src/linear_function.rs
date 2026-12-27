@@ -5,11 +5,11 @@ use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdf
 
 /// A function from 0..1 to the values between `start` and `end`, which have equal lengths.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LinearFunction<'a> {
+pub struct LinearFunction<'a> {
     /// The values at 0.
-    pub(crate) start: &'a [f32],
+    pub start: &'a [f32],
     /// The values at 1.
-    pub(crate) end: &'a [f32],
+    pub end: &'a [f32],
 }
 
 impl ToPdfObject for LinearFunction<'_> {

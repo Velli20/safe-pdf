@@ -9,8 +9,8 @@ use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
 use pdf_font_subset::FontSubsetError;
-use pdf_graphics::{ImageError, dash_pattern::DashPatternError};
-use pdf_image::PdfImageError;
+use pdf_graphics::dash_pattern::DashPatternError;
+use pdf_image::{ImageFileError, PdfImageError};
 use pdf_object_reader::{
     BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
 };
@@ -54,18 +54,9 @@ pub enum WriteError {
     /// Stream data could not be encoded.
     #[error(transparent)]
     Filter(#[from] FilterError),
-    /// Pixel data does not match its declared dimensions.
+    /// An image could not be embedded.
     #[error(transparent)]
-    Image(#[from] ImageError),
-    /// An image file is not of the format it was added as.
-    #[error("malformed {format} image")]
-    MalformedImage {
-        /// The expected format.
-        format: &'static str,
-    },
-    /// An ICC profile has no header, or is for a kind of color or device PDF cannot use it for.
-    #[error("malformed or unsupported ICC profile")]
-    MalformedProfile,
+    Image(#[from] ImageFileError),
     /// A gradient cannot be written as a shading.
     #[error("invalid gradient: {0}")]
     InvalidGradient(&'static str),

@@ -1,6 +1,7 @@
-//! Images.
+//! Embedding of images.
 
 use bytes::Bytes;
+use pdf_color_space::device_color::DeviceColor;
 use pdf_filter::jpeg_frame::{JpegFrameHeader, JpegProcess};
 use pdf_graphics::{Image, PixelFormat};
 use pdf_jpeg2000::{
@@ -11,11 +12,7 @@ use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
 
-use crate::{
-    device_color::DeviceColor,
-    error::{WriteError, WriteResult},
-    resource_builder::{Resource, ResourceCategory},
-};
+use crate::error::ImageFileError;
 
 /// The color of pixels that are only a coverage.
 const BLACK: u8 = 0;
@@ -43,7 +40,7 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails as [`Self::from_jpeg`] and [`Self::from_jpeg_2000`] do.
-    pub fn from_file(file: Bytes) -> WriteResult<Self> {
+    pub fn from_file(file: Bytes) -> Result<Self, ImageFileError> {
         const JPEG_SIGNATURE: &[u8] = &[0xff, 0xd8];
         if file.starts_with(JPEG_SIGNATURE) {
             Self::from_jpeg(file)
@@ -56,7 +53,7 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails when `file` has no JPEG frame header, or one PDF does not support.
-    pub fn from_jpeg(file: Bytes) -> WriteResult<Self> {
+    pub fn from_jpeg(file: Bytes) -> Result<Self, ImageFileError> {
         JpegImage::new(file).map(|image| Self {
             data: ImageData::Jpeg(image),
         })
@@ -67,7 +64,7 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails when `file` has no JPEG 2000 header.
-    pub fn from_jpeg_2000(file: Bytes) -> WriteResult<Self> {
+    pub fn from_jpeg_2000(file: Bytes) -> Result<Self, ImageFileError> {
         Jpeg2000Image::new(file).map(|image| Self {
             data: ImageData::Jpeg2000(image),
         })
@@ -77,16 +74,12 @@ impl ImageXObject {
     ///
     /// # Errors
     /// Fails when the pixel data does not match the declared dimensions.
-    pub fn from_pixels(image: Image) -> WriteResult<Self> {
+    pub fn from_pixels(image: Image) -> Result<Self, ImageFileError> {
         image.validate()?;
         Ok(Self {
             data: ImageData::Pixels(PixelImage(image)),
         })
     }
-}
-
-impl Resource for ImageXObject {
-    const CATEGORY: ResourceCategory = ResourceCategory::XObject;
 }
 
 impl ToPdfObject for ImageXObject {
@@ -112,7 +105,7 @@ struct JpegImage {
 
 impl JpegImage {
     /// Reads the frame header of `file`.
-    fn new(file: Bytes) -> WriteResult<Self> {
+    fn new(file: Bytes) -> Result<Self, ImageFileError> {
         JpegFrameHeader::find(&file)
             .filter(|frame| {
                 frame.process != JpegProcess::Other
@@ -127,7 +120,7 @@ impl JpegImage {
                     frame,
                 })
             })
-            .ok_or(WriteError::MalformedImage { format: "JPEG" })
+            .ok_or(ImageFileError::Malformed { format: "JPEG" })
     }
 }
 
@@ -162,8 +155,8 @@ struct Jpeg2000Image {
 
 impl Jpeg2000Image {
     /// Reads the headers of `file`. It comes from the host, so its size is not limited.
-    fn new(file: Bytes) -> WriteResult<Self> {
-        let malformed = |_: Jpeg2000Error| WriteError::MalformedImage {
+    fn new(file: Bytes) -> Result<Self, ImageFileError> {
+        let malformed = |_: Jpeg2000Error| ImageFileError::Malformed {
             format: "JPEG 2000",
         };
         let options = DecoderOptions {
@@ -181,7 +174,7 @@ impl Jpeg2000Image {
             .map_err(malformed)?;
         let header = decoder.header();
         if header.format() == InputFormat::Codestream {
-            return Err(WriteError::MalformedImage {
+            return Err(ImageFileError::Malformed {
                 format: "JPEG 2000",
             });
         }

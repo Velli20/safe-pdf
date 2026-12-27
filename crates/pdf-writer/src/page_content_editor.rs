@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, ops::Range};
 
 use pdf_graphics::transform::Transform;
+use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
     GlyphPosition, LineCharacter, PageContent, PageObject, PageObjectId, PageObjectKind, TextLine,
@@ -14,7 +15,6 @@ use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     font::EmbeddedFont,
-    image::ImageXObject,
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
 };
 

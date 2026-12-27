@@ -1,13 +1,10 @@
 //! Named printing inks.
 
+use pdf_function::linear_function::LinearFunction;
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    device_color::DeviceColor,
-    linear_function::LinearFunction,
-    resource_builder::{Resource, ResourceCategory},
-};
+use crate::device_color::DeviceColor;
 
 /// A named printing ink with the color shown where the ink is unavailable.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,10 +13,6 @@ pub struct SpotColor {
     pub name: String,
     /// The CMYK equivalent of the full tint.
     pub fallback: [f32; 4],
-}
-
-impl Resource for SpotColor {
-    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
 }
 
 impl ToPdfObject for SpotColor {

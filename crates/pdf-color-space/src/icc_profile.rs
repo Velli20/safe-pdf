@@ -5,12 +5,18 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
-use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
+use pdf_object_writer::{ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfObject};
 
-use crate::{
-    error::WriteError,
-    resource_builder::{Resource, ResourceCategory},
-};
+/// An ICC profile has no header, or is for a kind of color or device PDF cannot use it for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("malformed or unsupported ICC profile")]
+pub struct IccProfileError;
+
+impl From<IccProfileError> for ObjectWriteError {
+    fn from(error: IccProfileError) -> Self {
+        Self::Encode(Box::new(error))
+    }
+}
 
 /// The first major version of ICC profiles that PDF does not know.
 const UNSUPPORTED_VERSION: u8 = 5;
@@ -24,7 +30,7 @@ pub struct IccProfile {
 
 /// The kind of color an ICC profile describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IccColorSpace {
+pub enum IccColorSpace {
     /// Gray.
     Gray,
     /// RGB.
@@ -62,9 +68,9 @@ enum IccDeviceClass {
 
 /// The header of an ICC profile that PDF can use.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct IccHeader {
+pub struct IccHeader {
     /// The kind of color.
-    pub(crate) color_space: IccColorSpace,
+    pub color_space: IccColorSpace,
     /// The kind of device, unless it is one PDF cannot use profiles of.
     class: Option<IccDeviceClass>,
     /// The major version of the format.
@@ -74,7 +80,7 @@ pub(crate) struct IccHeader {
 impl IccHeader {
     /// Reads the header of `profile`; `None` when it has none, or is for another kind of
     /// color.
-    pub(crate) fn read(profile: &[u8]) -> Option<Self> {
+    pub fn read(profile: &[u8]) -> Option<Self> {
         let color_space = match profile.get(16..20)? {
             b"GRAY" => IccColorSpace::Gray,
             b"RGB " => IccColorSpace::Rgb,
@@ -98,7 +104,7 @@ impl IccHeader {
 
     /// Reads the header of the profile in the stream `profile` of `objects`; `None` when there
     /// is no such stream, or as [`Self::read`] does.
-    pub(crate) fn read_object(objects: &ObjectStore, profile: ObjectId) -> Option<Self> {
+    pub fn read_object(objects: &ObjectStore, profile: ObjectId) -> Option<Self> {
         match objects.get(profile.number)? {
             ObjectVariant::Stream(stream) => Self::read(stream.raw_data()),
             _ => None,
@@ -106,12 +112,12 @@ impl IccHeader {
     }
 
     /// Whether colors can be given in the profile's color space in archived documents.
-    pub(crate) fn is_input(self) -> bool {
+    pub fn is_input(self) -> bool {
         self.class.is_some() && self.version < UNSUPPORTED_VERSION
     }
 
     /// Whether the profile can be that of an output intent.
-    pub(crate) fn is_output(self) -> bool {
+    pub fn is_output(self) -> bool {
         matches!(
             self.class,
             Some(IccDeviceClass::Output | IccDeviceClass::Display)
@@ -120,14 +126,10 @@ impl IccHeader {
     }
 }
 
-impl Resource for IccProfile {
-    const CATEGORY: ResourceCategory = ResourceCategory::ColorSpace;
-}
-
 impl ToPdfObject for IccProfile {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let ranges = IccHeader::read(&self.data)
-            .ok_or(WriteError::MalformedProfile)?
+            .ok_or(IccProfileError)?
             .color_space
             .component_ranges();
         let components = ObjectVariant::Integer(i64::try_from(ranges.len())?);

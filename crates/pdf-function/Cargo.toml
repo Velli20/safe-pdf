@@ -11,6 +11,7 @@ workspace = true
 pdf-decode = { path = "../pdf-decode" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
 pdf-postscript = { path = "../pdf-postscript" }
 thiserror = "2.0.12"
 num-traits = "0.2.19"
