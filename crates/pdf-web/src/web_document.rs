@@ -3,7 +3,7 @@
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     content_command::WebContentCommand,
-    edit_session::{EditSession, EditedPage},
+    edit_session::{EditSession, EditedPage, EditedPages},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
         WebSelectionBatch, WebSelectionController,
@@ -16,7 +16,10 @@ use pdf_document::{page::PdfPage, reader::PdfReader};
 use pdf_graphics::{size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use wasm_bindgen::prelude::*;
 
 /// An open document with its mounted pages, annotations, text selection and changes.
@@ -45,7 +48,7 @@ impl WebDocument {
         let overlay = WebAnnotationOverlay::new(&document).map_err(error)?;
         let fonts = pdf_text_engine::FontSystem::bundled();
         Ok(Self {
-            edits: EditSession::new(Arc::clone(&document), Arc::clone(&fonts), &overlay),
+            edits: EditSession::new(Arc::clone(&document), Arc::clone(&fonts)),
             renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(document, fonts)),
             overlay,
             selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
@@ -259,8 +262,8 @@ impl WebDocument {
             .and_then(|p| p.crop_box.or(p.media_box))
             .map(|r| r.normalized());
         let receipt = self
-            .overlay
-            .accept_event(event, viewport, bounds)
+            .edits
+            .edit_annotation(&mut self.overlay, event, viewport, bounds)
             .map_err(error)?;
         serde_json::to_string(&receipt).map_err(error)
     }
@@ -274,11 +277,15 @@ impl WebDocument {
 
     /// Runs the action `trigger` (a JSON `ActionTrigger` string) selects on
     /// `annotation` (a Core id), returning the `ActionReceipt` as JSON: the
-    /// pages the host must request again and the actions it performs itself.
+    /// pages the host must request again and the actions it performs itself. Hiding or showing
+    /// annotations can be undone.
     pub fn perform_action(&mut self, annotation: u32, trigger: &str) -> Result<String, JsValue> {
         let id = AnnotationId(annotation);
         let trigger: ActionTrigger = serde_json::from_str(trigger).map_err(error)?;
-        let receipt = self.overlay.perform_action(id, trigger).map_err(error)?;
+        let receipt = self
+            .edits
+            .perform_action(&mut self.overlay, id, trigger)
+            .map_err(error)?;
         serde_json::to_string(&receipt).map_err(error)
     }
 
@@ -332,7 +339,18 @@ impl WebDocument {
         Ok(())
     }
 
-    /// Whether a change to page content can be undone.
+    /// Makes the changes from now on one step to undo, until `end_change_group`, `undo` or
+    /// `redo`. A change that fails is not part of it.
+    pub fn begin_change_group(&mut self) {
+        self.edits.begin_group();
+    }
+
+    /// Makes each change from now on a step of its own again.
+    pub fn end_change_group(&mut self) {
+        self.edits.end_group();
+    }
+
+    /// Whether a change to page content, annotations or fields can be undone.
     pub fn can_undo(&self) -> bool {
         self.edits.can_undo()
     }
@@ -342,16 +360,19 @@ impl WebDocument {
         self.edits.can_redo()
     }
 
-    /// Undoes the last change to page content, and returns the page that changed.
-    pub fn undo(&mut self) -> Result<Option<u32>, JsValue> {
-        let edited = self.edits.undo().map_err(error)?;
-        edited.map(|edited| self.show(edited)).transpose()
+    /// Undoes the last change to page content, annotations or fields, or the last group of them.
+    /// Returns the pages that changed, which the host renders again; none when there is nothing
+    /// to undo.
+    pub fn undo(&mut self) -> Result<Vec<u32>, JsValue> {
+        let edited = self.edits.undo(&mut self.overlay).map_err(error)?;
+        self.show_all(edited)
     }
 
-    /// Makes the change again that was undone last, and returns the page that changed.
-    pub fn redo(&mut self) -> Result<Option<u32>, JsValue> {
-        let edited = self.edits.redo().map_err(error)?;
-        edited.map(|edited| self.show(edited)).transpose()
+    /// Makes the change or group again that was undone last, and returns the pages that changed
+    /// as `undo` does.
+    pub fn redo(&mut self) -> Result<Vec<u32>, JsValue> {
+        let edited = self.edits.redo(&mut self.overlay).map_err(error)?;
+        self.show_all(edited)
     }
 
     /// Writes the document with all changes, including those to annotations and fields.
@@ -372,6 +393,23 @@ impl WebDocument {
 }
 
 impl WebDocument {
+    /// Shows pages as they are after a step, if there was one, and returns their indices in
+    /// order.
+    fn show_all(&mut self, edited: Option<EditedPages>) -> Result<Vec<u32>, JsValue> {
+        let Some(EditedPages {
+            content,
+            annotations,
+        }) = edited
+        else {
+            return Ok(Vec::new());
+        };
+        let mut pages = BTreeSet::from_iter(annotations);
+        for page in content {
+            pages.insert(self.show(page)?);
+        }
+        Ok(pages.into_iter().collect())
+    }
+
     /// Shows a page as it is after a change, and returns its index.
     fn show(&mut self, edited: EditedPage) -> Result<u32, JsValue> {
         self.content_revision = self

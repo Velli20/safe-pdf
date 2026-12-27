@@ -257,11 +257,13 @@ class PdfViewer {
     this.scheduleSelection(true);
   }
 
-  // Shows the page that undoing or redoing changed.
-  travel(index) {
-    if (index === undefined) return;
-    this.pages.get(index).editor?.select(undefined);
-    this.showEditedPage(index);
+  // Shows the pages that undoing or redoing changed.
+  travel(indices) {
+    for (const index of indices) {
+      this.pages.get(index).editor?.select(undefined);
+      this.showEditedPage(index);
+    }
+    this.updateEditingControls();
   }
 
   download() {
@@ -441,6 +443,7 @@ class PdfViewer {
   }
 
   refreshAnnotations(changed) {
+    this.updateEditingControls();
     const revision = this.pdf.annotation_revision();
     for (const page of this.pages.values()) page.nativeLayer?.advanceRevision(revision);
     for (const index of changed) {

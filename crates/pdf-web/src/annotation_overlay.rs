@@ -2,11 +2,11 @@
 use crate::{WebViewport, annotation_entry::WebAnnotationEntry, error::WebResult};
 use pdf_annotation_core::engine::{Snapshot, Unsaved};
 use pdf_annotation_core::{
-    ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
-    PaintedAppearance, PreparedAnnotations, PresentationState, models::AnnotationId,
+    AnnotationOverlay, PaintedAppearance, PreparedAnnotations, PresentationState,
+    models::AnnotationId,
 };
 use pdf_document::{diagnostic::PdfReadDiagnostic, document::PdfDocument};
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::transform::Transform;
 use pdf_optional_content::OptionalContentState;
 
 /// Prepared page entries placed for the DOM host.
@@ -143,33 +143,10 @@ impl WebAnnotationOverlay {
         Ok(PreparedAnnotationOverlay::new(prepared, viewport))
     }
 
-    /// Validates a browser context, clamps interactive dragging, and dispatches one edit.
-    ///
-    /// # Errors
-    /// Propagates annotation layer validation and Core errors.
-    pub fn accept_event(
-        &mut self,
-        command: AnnotationCommandRequest,
-        viewport: Option<&WebViewport>,
-        page_bounds: Option<Rect>,
-    ) -> WebResult<AnnotationReceipt> {
-        Ok(self
-            .overlay
-            .accept_event(command, viewport.map(WebViewport::revision), page_bounds)?)
-    }
-
-    /// Runs the action `trigger` selects on annotation `id`: hide steps commit one
-    /// Core edit, optional content steps change visibility, and the rest return to
-    /// the host.
-    ///
-    /// # Errors
-    /// Rejects an unknown annotation and propagates Core errors from the hide edit.
-    pub fn perform_action(
-        &mut self,
-        id: AnnotationId,
-        trigger: ActionTrigger,
-    ) -> WebResult<ActionReceipt> {
-        Ok(self.overlay.perform_action(id, trigger)?)
+    /// The annotations and fields, for editing them through the history of an
+    /// [`EditSession`](crate::EditSession).
+    pub(crate) fn core_mut(&mut self) -> &mut AnnotationOverlay {
+        &mut self.overlay
     }
 
     /// Returns the widget appearances painted on `page`'s canvas under live field state,

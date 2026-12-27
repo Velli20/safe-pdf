@@ -40,7 +40,8 @@
 //!   operators of other objects are kept, but all are written anew: comments and operators that
 //!   are not understood are lost.
 //! - [`DocumentEditor::revised_page`] reads a changed page back for drawing it, without writing a
-//!   file. [`EditHistory`] makes [`DocumentChange`]s that can be undone.
+//!   file. [`EditHistory`] makes [`DocumentChange`]s and edits of annotations and fields that can
+//!   be undone in one order.
 //!
 //! # Limits of editing content
 //!
@@ -233,6 +234,7 @@ mod document_builder;
 mod document_editor;
 mod drawn_content;
 mod edit_history;
+mod edit_step;
 mod edited_annotation;
 mod edited_annotation_list;
 mod edited_annotations;
@@ -322,6 +324,7 @@ pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
 pub use edit_history::{DocumentChange, EditHistory};
+pub use edit_step::ChangedPages;
 pub use error::{WriteError, WriteResult};
 pub use metadata::DocumentMetadata;
 pub use page::{Page, PageSetup};
