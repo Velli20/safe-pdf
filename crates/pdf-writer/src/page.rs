@@ -1,9 +1,10 @@
 //! Pages.
 
+use pdf_document::page_geometry::PageGeometry;
 use pdf_graphics::{QuarterTurn, Size, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfEntries, ToPdfObject,
 };
 
 use crate::{
@@ -57,15 +58,18 @@ impl ToPdfObject for Page {
         let contents = objects.add_stream(self.content.operators.clone())?;
 
         let setup = &self.setup;
+        let geometry = PageGeometry {
+            media_box: Some(setup.media_box),
+            crop_box: setup.crop_box,
+            // Written even when upright, since the page would inherit another rotation.
+            rotation: Some(setup.rotation),
+        };
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Page");
         dictionary.entry(b"Parent", &self.parent)?;
-        dictionary.entry(b"MediaBox", &setup.media_box)?;
-        dictionary.optional(b"CropBox", setup.crop_box)?;
+        geometry.describe(&mut dictionary)?;
         dictionary.optional(b"TrimBox", setup.trim_box)?;
         dictionary.optional(b"BleedBox", setup.bleed_box)?;
-        // Written even when upright, since the page would inherit another rotation.
-        dictionary.entry(b"Rotate", &i64::from(setup.rotation.degrees()))?;
         dictionary.entry(b"Resources", &self.content.resources)?;
         dictionary.entry(b"Contents", &contents)?;
         if !self.annotations.is_empty() {

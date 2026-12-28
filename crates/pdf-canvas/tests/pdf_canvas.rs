@@ -9,6 +9,7 @@ use pdf_canvas::{pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas};
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_document::page::PdfPage;
+use pdf_document::page_geometry::PageGeometry;
 use pdf_graphics::{BlendMode, MaskMode, PixelFormat, rect::Rect, transform::Transform};
 use pdf_image::{InlineImage, PdfImage};
 use pdf_object_reader::{
@@ -31,7 +32,10 @@ fn render(
     resources: Option<Arc<Resources>>,
 ) -> Result<(), pdf_canvas::error::PdfCanvasError> {
     let page = PdfPage {
-        media_box: Some(Rect::new(100.0, 100.0)),
+        geometry: PageGeometry {
+            media_box: Some(Rect::new(100.0, 100.0)),
+            ..Default::default()
+        },
         ..PdfPage::default()
     };
     let mut canvas = PdfCanvas::new(recording, &page, None, FontSystem::bundled())?;
@@ -193,7 +197,10 @@ fn releases_render_state_after_an_operator_error() {
     let recursive = &form(&resources, "Self").content_stream;
     let mut recording = RecordingCanvas::new(100.0, 100.0);
     let page = PdfPage {
-        media_box: Some(Rect::new(100.0, 100.0)),
+        geometry: PageGeometry {
+            media_box: Some(Rect::new(100.0, 100.0)),
+            ..Default::default()
+        },
         ..PdfPage::default()
     };
     let mut canvas = PdfCanvas::new(&mut recording, &page, None, FontSystem::bundled())

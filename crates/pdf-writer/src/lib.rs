@@ -202,7 +202,6 @@ mod annotation_appearance;
 mod annotation_baseline;
 mod annotation_builder;
 mod annotation_editor;
-mod annotation_entries;
 mod annotation_index;
 mod annotation_object;
 mod annotation_remover;

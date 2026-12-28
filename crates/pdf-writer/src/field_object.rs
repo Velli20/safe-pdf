@@ -9,7 +9,8 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
+    ToPdfObject,
 };
 
 use crate::{annotation_object::AnnotationObject, button_states::ButtonStates};
@@ -210,9 +211,11 @@ impl<'a> Choice<'a> {
             .map(|selected| TextString(&selected.option.export_value))
             .collect()
     }
+}
 
-    /// Adds the options and the positions of the selected ones, which tell apart options with
-    /// equal values.
+/// The options and the positions of the selected ones, which tell apart options with equal
+/// values.
+impl ToPdfEntries for Choice<'_> {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         let options: Vec<_> = self.options.iter().map(OptionEntry).collect();
         dictionary.entry(b"Opt", options.as_slice())?;

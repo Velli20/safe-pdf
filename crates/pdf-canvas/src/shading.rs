@@ -50,6 +50,7 @@ mod tests {
     use std::sync::Arc;
 
     use pdf_document::page::PdfPage;
+    use pdf_document::page_geometry::PageGeometry;
     use pdf_resources::resources::Resources;
     use pdf_text_engine::FontSystem;
 
@@ -62,10 +63,8 @@ mod tests {
             object_id: None,
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
+            geometry: PageGeometry::default(),
             resources: Some(Arc::new(Resources::default())),
-            rotation: None,
         };
         let mut backend = RecordingCanvas::new(100.0, 100.0);
         let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())

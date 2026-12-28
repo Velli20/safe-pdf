@@ -99,6 +99,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
 mod tests {
     use pdf_color_space::color_space::ColorSpace;
     use pdf_document::page::PdfPage;
+    use pdf_document::page_geometry::PageGeometry;
     use pdf_text_engine::FontSystem;
 
     use crate::{
@@ -112,10 +113,8 @@ mod tests {
             object_id: None,
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
+            geometry: PageGeometry::default(),
             resources: None,
-            rotation: None,
         };
         let mut backend = RecordingCanvas::new(100.0, 100.0);
         let mut canvas = PdfCanvas::new(&mut backend, &page, None, FontSystem::bundled())

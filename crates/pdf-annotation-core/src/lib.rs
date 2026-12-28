@@ -65,6 +65,7 @@ mod document_lookup;
 mod document_validation;
 mod encode_actions;
 mod encode_destinations;
+mod encode_entries;
 /// Errors of encoding annotations as PDF objects.
 pub mod encode_error;
 mod encode_field_value;

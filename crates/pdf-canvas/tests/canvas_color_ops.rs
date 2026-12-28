@@ -6,13 +6,17 @@ use common::{content_stream, replay};
 use pdf_canvas::{error::PdfCanvasError, pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas};
 use pdf_color_space::error::ColorSpaceError;
 use pdf_document::page::PdfPage;
+use pdf_document::page_geometry::PageGeometry;
 use pdf_graphics::{color::Color, rect::Rect};
 use pdf_text_engine::FontSystem;
 
 fn render(data: &[u8]) -> Result<RecordingCanvas, PdfCanvasError> {
     let stream = content_stream(data);
     let page = PdfPage {
-        media_box: Some(Rect::new(100.0, 100.0)),
+        geometry: PageGeometry {
+            media_box: Some(Rect::new(100.0, 100.0)),
+            ..Default::default()
+        },
         ..PdfPage::default()
     };
     let mut recording = RecordingCanvas::new(100.0, 100.0);

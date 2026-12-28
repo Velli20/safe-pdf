@@ -12,7 +12,7 @@ use pdf_graphics::{
 };
 use pdf_resources::resources::Resources;
 
-use crate::page_contents::PageContents;
+use crate::{page_contents::PageContents, page_geometry::PageGeometry};
 
 /// Represents a single page in a PDF document.
 ///
@@ -29,21 +29,14 @@ pub struct PdfPage {
     pub contents: Option<PageContents>,
     /// The raw annotation dictionaries attached to the page.
     pub annotations: Option<Vec<SourceAnnotation>>,
-    /// `/MediaBox` attribute which defines the page boundaries.
-    pub media_box: Option<Rect>,
-    /// Inherited visible page bounds.
-    pub crop_box: Option<Rect>,
-    /// Inherited page rotation.
-    pub rotation: Option<QuarterTurn>,
+    /// The page's bounds and rotation, including those it inherits.
+    pub geometry: PageGeometry,
     /// `/Resources` attribute which defines the resources used by the page.
     pub resources: Option<Arc<Resources>>,
 }
 
 impl PdfPage {
     pub const KEY: &'static [u8] = b"Page";
-
-    /// US Letter bounds in points, used when a page has no usable box.
-    pub const LETTER: Rect = Rect::new(Size::LETTER.width, Size::LETTER.height);
 
     /// Returns the page's displayed width and height in PDF points.
     ///
@@ -75,7 +68,7 @@ impl PdfPage {
     /// Resolves the page box and `/Rotate` shared by rendering and layout.
     ///
     /// The box is chosen in priority order: `bounds_override`, then the page box
-    /// resolved by [`Self::page_box`], and finally US Letter.
+    /// resolved by [`PageGeometry::visible_box`], and finally US Letter.
     ///
     /// # Parameters
     ///
@@ -89,37 +82,22 @@ impl PdfPage {
     pub fn page_bounds(&self, bounds_override: Option<&Rect>) -> Option<(Rect, QuarterTurn)> {
         let bounds = bounds_override
             .copied()
-            .or_else(|| self.page_box())
-            .unwrap_or(Self::LETTER);
+            .or_else(|| self.geometry.visible_box())
+            .unwrap_or(PageGeometry::LETTER);
         if !bounds.is_valid() {
             return None;
         }
-        Some((bounds, self.rotation.unwrap_or_default()))
-    }
-
-    /// Resolves the page's own visible box with normalized edges.
-    ///
-    /// An empty MediaBox is ignored, a missing or empty one bounds the CropBox as US
-    /// Letter would, and a CropBox that does not overlap it yields the MediaBox.
-    /// Returns `None` when neither box gives positive, finite bounds.
-    fn page_box(&self) -> Option<Rect> {
-        let media_box = self
-            .media_box
-            .map(|media_box| media_box.normalized())
-            .filter(|media_box| media_box.is_valid());
-        self.crop_box
-            .and_then(|crop_box| crop_box.intersection(&media_box.unwrap_or(Self::LETTER)))
-            .or(media_box)
+        Some((bounds, self.geometry.rotation.unwrap_or_default()))
     }
 }
 
 impl FromPdfObject for PdfPage {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let geometry = context.reborrow().decode()?;
         let mut context = context.dictionary()?;
         let contents = context.optional::<PageContents>(b"Contents")?;
-        let media_box = context.lenient(b"MediaBox");
-        let crop_box = context.lenient(b"CropBox");
-        let rotation = context.optional(b"Rotate")?;
         let resources = context
             .optional::<ObjectHandle<Resources>>(b"Resources")?
             .map(|handle| handle.get())
@@ -132,9 +110,7 @@ impl FromPdfObject for PdfPage {
         Ok(Self {
             object_id: None,
             contents,
-            media_box,
-            crop_box,
-            rotation,
+            geometry,
             resources,
             annotations,
         })
@@ -148,8 +124,11 @@ mod tests {
     #[test]
     fn page_size_resolves_malformed_boxes() {
         let page = |media_box: Option<[f32; 4]>, crop_box: Option<[f32; 4]>| PdfPage {
-            media_box: media_box.map(Rect::from),
-            crop_box: crop_box.map(Rect::from),
+            geometry: PageGeometry {
+                media_box: media_box.map(Rect::from),
+                crop_box: crop_box.map(Rect::from),
+                rotation: None,
+            },
             ..PdfPage::default()
         };
         let letter = Some(Size::new(612.0, 792.0));

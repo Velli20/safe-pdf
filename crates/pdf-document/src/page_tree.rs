@@ -6,9 +6,8 @@ use pdf_object_reader::{
 };
 use std::{any::TypeId, collections::HashMap, sync::Arc};
 
-use crate::page::PdfPage;
+use crate::{page::PdfPage, page_geometry::PageGeometry};
 
-use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_resources::{error::PdfPagesError, resources::Resources};
 
 /// The pages below a `/Pages` node, in source order, with inherited attributes applied.
@@ -133,23 +132,22 @@ impl PageTreeBranch {
 #[derive(Default)]
 struct InheritedAttributes {
     resources: Option<Arc<Resources>>,
-    media_box: Option<Rect>,
-    crop_box: Option<Rect>,
-    rotation: Option<QuarterTurn>,
+    geometry: PageGeometry,
 }
 
 /// Reads the inheritable attributes of a `/Pages` node.
 impl FromPdfObject for InheritedAttributes {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let geometry = context.reborrow().decode()?;
         let mut context = context.dictionary()?;
         Ok(Self {
+            geometry,
             resources: context
                 .optional::<ObjectHandle<Resources>>(b"Resources")?
                 .map(|handle| handle.get())
                 .transpose()?,
-            media_box: context.lenient(b"MediaBox"),
-            crop_box: context.lenient(b"CropBox"),
-            rotation: context.optional(b"Rotate")?,
         })
     }
 }
@@ -159,17 +157,13 @@ impl InheritedAttributes {
     fn under(self, parent: &Self, merges: &mut ResourceMerges) -> Self {
         Self {
             resources: merges.inherit(self.resources, parent.resources.as_ref()),
-            media_box: self.media_box.or(parent.media_box),
-            crop_box: self.crop_box.or(parent.crop_box),
-            rotation: self.rotation.or(parent.rotation),
+            geometry: self.geometry.under(&parent.geometry),
         }
     }
 
     /// Fills in the attributes a descendant page does not define itself.
     fn apply_to(&self, page: &mut PdfPage, merges: &mut ResourceMerges) {
-        page.media_box = page.media_box.or(self.media_box);
-        page.crop_box = page.crop_box.or(self.crop_box);
-        page.rotation = page.rotation.or(self.rotation);
+        page.geometry = page.geometry.under(&self.geometry);
         page.resources = merges.inherit(page.resources.take(), self.resources.as_ref());
     }
 }
@@ -233,6 +227,7 @@ mod tests {
 
     use super::*;
     use crate::page::PdfPage;
+    use pdf_graphics::rect::Rect;
 
     /// Builds a `Resources` value with one color space entry. We use `ColorSpace::DeviceGray`
     /// because it requires no parsing infrastructure and is cheap to construct.
@@ -254,9 +249,7 @@ mod tests {
             resources: None,
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
-            rotation: None,
+            geometry: PageGeometry::default(),
         };
 
         InheritedAttributes {
@@ -299,9 +292,7 @@ mod tests {
             resources: Some(Arc::clone(&child_res)),
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
-            rotation: None,
+            geometry: PageGeometry::default(),
         };
 
         InheritedAttributes {
@@ -355,9 +346,7 @@ mod tests {
             resources: Some(Arc::new(child_res)),
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
-            rotation: None,
+            geometry: PageGeometry::default(),
         };
 
         InheritedAttributes {
@@ -398,18 +387,20 @@ mod tests {
             resources: None,
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
-            rotation: None,
+            geometry: PageGeometry::default(),
         };
 
         InheritedAttributes {
-            media_box: Some(parent_mb),
+            geometry: PageGeometry {
+                media_box: Some(parent_mb),
+                ..Default::default()
+            },
             ..Default::default()
         }
         .apply_to(&mut page, &mut ResourceMerges::default());
 
         let inherited = page
+            .geometry
             .media_box
             .expect("page should have inherited media box");
         assert_eq!(inherited.right, 595.0);
@@ -437,18 +428,25 @@ mod tests {
             resources: None,
             contents: None,
             annotations: None,
-            media_box: Some(child_mb),
-            crop_box: None,
-            rotation: None,
+            geometry: PageGeometry {
+                media_box: Some(child_mb),
+                ..Default::default()
+            },
         };
 
         InheritedAttributes {
-            media_box: Some(parent_mb),
+            geometry: PageGeometry {
+                media_box: Some(parent_mb),
+                ..Default::default()
+            },
             ..Default::default()
         }
         .apply_to(&mut page, &mut ResourceMerges::default());
 
-        let result = page.media_box.expect("page should still have media box");
+        let result = page
+            .geometry
+            .media_box
+            .expect("page should still have media box");
         assert_eq!(
             result.right, 200.0,
             "child MediaBox should not be overwritten"

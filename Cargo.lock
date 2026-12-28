@@ -2157,6 +2157,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-object-collection",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-optional-content",
  "pdf-parser",
  "pdf-resources",

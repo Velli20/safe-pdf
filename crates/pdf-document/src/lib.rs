@@ -13,6 +13,7 @@ pub mod object_loader;
 pub mod object_stream;
 pub mod page;
 pub mod page_contents;
+pub mod page_geometry;
 pub mod page_tree;
 pub mod reader;
 pub mod report;
