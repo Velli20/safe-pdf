@@ -1,5 +1,6 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
 import { ContentEditor } from './pkg/content_editor.js';
+import { TextSearch } from './text_search.js';
 import init, {
   WebAnnotationEvent,
   WebDocument,
@@ -40,14 +41,17 @@ function createPage(index) {
   const selection = document.createElement('div');
   selection.className = 'layer selection';
   selection.setAttribute('aria-hidden', 'true');
+  const found = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  found.classList.add('layer', 'found');
+  found.setAttribute('aria-hidden', 'true');
   const tools = document.createElement('div');
   tools.className = 'page-tools';
   tools.setAttribute('role', 'group');
   tools.hidden = true;
-  element.append(canvas, annotations, selection, tools);
+  element.append(canvas, annotations, found, selection, tools);
 
   return {
-    element, canvas, annotations, selection, tools,
+    element, canvas, annotations, found, selection, tools,
     nativeLayer: undefined,
     editor: undefined,
     highlights: new Map(),
@@ -87,6 +91,7 @@ class PdfViewer {
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'edit', 'undo', 'redo',
         'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
         'add-tools', 'new-image', 'outline', 'bookmarks',
+        'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -116,6 +121,7 @@ class PdfViewer {
       }
       this.scheduleSelection(true);
     }, { rootMargin: '200px' });
+    this.search = new TextSearch(this);
     this.bindEvents();
   }
 
@@ -135,7 +141,7 @@ class PdfViewer {
   }
 
   setDocumentControlsEnabled(enabled) {
-    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download']) this.elements[name].disabled = !enabled;
+    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find']) this.elements[name].disabled = !enabled;
   }
 
   bindEvents() {
@@ -340,6 +346,7 @@ class PdfViewer {
   showEditedPage(index) {
     // Its text layout is replaced, which ends a selection in it.
     this.pdf.select([]);
+    this.search.repeat();
     this.refreshAnnotations([index]);
     this.updateEditor(index);
     this.updateEditingControls();
@@ -357,6 +364,7 @@ class PdfViewer {
       this.renderPage(index);
     }
     this.refreshAnnotations([]);
+    this.search.repeat();
     this.scheduleSelection(true);
   }
 
@@ -512,6 +520,7 @@ class PdfViewer {
   }
 
   disposeDocument() {
+    this.search.clear();
     this.observer.disconnect();
     this.visiblePages.clear();
     if (this.selectionFrame !== undefined) cancelAnimationFrame(this.selectionFrame);
@@ -542,6 +551,7 @@ class PdfViewer {
       this.setDocumentControlsEnabled(true);
       this.arrangePages();
       this.renderPages();
+      this.search.repeat();
       const diagnostics = JSON.parse(next.annotation_diagnostics());
       if (diagnostics.length) this.showError(diagnostics.map(d => `Page ${d.page + 1}${d.object ? `, object ${d.object.number}` : ''}: ${d.message}`).join('\n'));
     } catch (error) {
@@ -569,11 +579,12 @@ class PdfViewer {
     page.element.style.width = `${(sideways ? height : width) * zoom}px`;
     page.element.style.height = `${(sideways ? width : height) * zoom}px`;
     const transform = `matrix(${snapshot.device_to_css().join(',')})`;
-    for (const layer of [page.canvas, page.selection]) {
+    for (const layer of [page.canvas, page.found, page.selection]) {
       Object.assign(layer.style, { width: `${width}px`, height: `${height}px`, transform });
     }
     this.updateAnnotations(page);
     this.updateEditor(index);
+    this.search.draw(index);
   }
 
   updateAnnotations(page) {

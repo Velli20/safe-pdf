@@ -6,6 +6,7 @@ use pdf_content_stream::ContentStream;
 use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_object_reader::ObjectReadError;
 use pdf_optional_content::OptionalContentState;
+use pdf_page_content::PageText;
 use pdf_text_engine::FontSystem;
 use std::{collections::BTreeMap, sync::Arc};
 use thiserror::Error;
@@ -266,6 +267,26 @@ impl PdfRenderer {
             return Ok(revised.content_stream()?);
         }
         Ok(self.document.content_stream(self.page(page_index)?)?)
+    }
+
+    /// Reads the text of the page at zero-based `page_index` for searching it, without drawing
+    /// the page. A page without a usable page box has none.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_text(&self, page_index: usize) -> Result<PageText, PdfRendererError> {
+        let page = self.page(page_index)?;
+        let content = self.content_stream(page_index)?;
+        let (Some(content), Some((bounds, _))) = (content, page.page_bounds(None)) else {
+            return Ok(PageText::default());
+        };
+        let resources = page.resources.clone().unwrap_or_default();
+        Ok(PageText::read(
+            &content.operators,
+            &resources,
+            &self.font_system,
+            bounds,
+        ))
     }
 }
 

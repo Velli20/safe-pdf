@@ -2,6 +2,7 @@
 
 use crate::{CanvasBackend, Error};
 use pdf_document::page::PdfPage;
+use pdf_page_content::{TextMatch, TextQuery};
 use pdf_renderer::{PdfRenderer, RecordedPage};
 
 /// A page's displayed size in PDF points (1/72 inch), after its `/Rotate`.
@@ -44,6 +45,12 @@ impl<'a> Page<'a> {
     /// Returns the page's text in content order, with line breaks between lines.
     pub fn text(&self) -> Result<String, Error> {
         Ok(self.record(self.size)?.text_layout().text())
+    }
+
+    /// Finds `query` in the text of the page, without drawing it. Positions are in the
+    /// coordinates of the unrotated page. Text that continues on another line is not found.
+    pub fn find(&self, query: &TextQuery) -> Result<Vec<TextMatch>, Error> {
+        Ok(self.renderer.page_text(self.index)?.find(query))
     }
 
     /// Draws the page content (without annotations) onto `backend`, fitted to the

@@ -3,7 +3,7 @@
 use std::{io::Write, path::Path};
 
 use pdf_page_content::PageObjectKind;
-use safe_pdf::{BookmarkTarget, Document, Page, annotation::pdf_data::AnnotationAction};
+use safe_pdf::{BookmarkTarget, Document, Page, TextQuery, annotation::pdf_data::AnnotationAction};
 
 use crate::{
     cli_error::{CliError, open_document, write_file},
@@ -46,6 +46,7 @@ impl Invocation {
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
             Command::Objects => self.objects(document, out),
             Command::Outline => Self::outline(&document, out),
+            Command::Find(query) => self.find(&document, query, out),
             Command::Edit(command) => {
                 self.check_page(&document)?;
                 let page_count = document.page_count();
@@ -79,6 +80,25 @@ impl Invocation {
                 write!(out, "\x0c")?;
             }
             writeln!(out, "{}", page?.text()?)?;
+        }
+        Ok(())
+    }
+
+    /// Lists where `query` occurs on the selected pages, with the text around it.
+    fn find(
+        &self,
+        document: &Document,
+        query: &TextQuery,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
+        for page in self.pages(document)? {
+            let page = page?;
+            let number = page.index().saturating_add(1);
+            for found in page.find(query)? {
+                let line = format!("{}[{}]{}", found.before, found.text, found.after);
+                let line = line.replace(char::is_control, " ");
+                writeln!(out, "page {number}: {line}")?;
+            }
         }
         Ok(())
     }

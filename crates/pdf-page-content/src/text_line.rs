@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use pdf_graphics::rect::Rect;
 
-use crate::page_object::PageObjectId;
+use crate::{ligature::Ligature, page_object::PageObjectId};
 
 /// Text on one baseline without wide gaps, which may be divided between several text objects.
 #[derive(Debug, Clone, Default)]
@@ -54,6 +54,16 @@ impl TextLine {
             .collect()
     }
 
+    /// The same line with the letters that its ligatures stand for.
+    pub(crate) fn without_ligatures(mut self) -> Self {
+        let letters = |found: LineCharacter| {
+            let letters = Ligature(found.character).letters();
+            letters.map(move |character| LineCharacter { character, ..found })
+        };
+        self.characters = self.characters.into_iter().flat_map(letters).collect();
+        self
+    }
+
     /// The character after the empty span `span`, if the span is within the glyph that shows it,
     /// as in a ligature.
     #[must_use]
@@ -66,43 +76,4 @@ impl TextLine {
         let is_split = next.glyph.is_some() && next.glyph == previous.glyph;
         is_split.then_some(next.character)
     }
-
-    /// Where `needle` occurs, without overlaps. A space in it matches any gap between words.
-    pub(crate) fn occurrences(&self, needle: &[char]) -> Vec<Range<usize>> {
-        let mut found = Vec::new();
-        let mut start = 0_usize;
-        while let Some(rest) = self.characters.get(start..).filter(|rest| !rest.is_empty()) {
-            match matched_length(rest, needle) {
-                Some(length) => {
-                    let end = start.saturating_add(length);
-                    found.push(start..end);
-                    start = end;
-                }
-                None => start = start.saturating_add(1),
-            }
-        }
-        found
-    }
-}
-
-/// The number of characters at the start of `text` that `needle` matches.
-fn matched_length(text: &[LineCharacter], needle: &[char]) -> Option<usize> {
-    let mut rest = text;
-    for expected in needle {
-        let length = if expected.is_whitespace() {
-            rest.iter()
-                .take_while(|found| found.character.is_whitespace())
-                .count()
-        } else {
-            rest.first()
-                .is_some_and(|found| found.character == *expected)
-                .into()
-        };
-        if length == 0 {
-            return None;
-        }
-        rest = rest.get(length..)?;
-    }
-    let length = text.len().saturating_sub(rest.len());
-    (length > 0).then_some(length)
 }

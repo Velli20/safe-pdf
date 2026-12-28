@@ -83,7 +83,10 @@
 
       .content { z-index: 0; }
       .annotations { z-index: 1; pointer-events: none; }
-      .selection { z-index: 2; pointer-events: none; }
+      .selection, .found { z-index: 2; pointer-events: none; }
+      .found { overflow: visible; }
+      .found polygon { fill: #ffd54a80; }
+      .found .current { fill: #ff8a0099; }
       .content-editor { z-index: 3; }
 
       .page-tools {
@@ -97,6 +100,9 @@
 
       .page-tools[hidden] { display: none; }
       .page-tools button { padding: 0 6px; white-space: nowrap; font-size: 12px; line-height: 20px; }
+
+      .search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .search input[type="search"] { width: 10em; }
 
       .outline { position: relative; }
       .outline[hidden] { display: none; }
@@ -139,6 +145,14 @@
         <summary>Contents</summary>
         <nav id="bookmarks" aria-label="Bookmarks"></nav>
       </details>
+      <form id="search" class="search" role="search">
+        <input id="find" type="search" aria-label="Find in document" placeholder="Find" disabled>
+        <label for="match-case"><input id="match-case" type="checkbox">Match case</label>
+        <label for="whole-words"><input id="whole-words" type="checkbox">Whole words</label>
+        <button id="find-previous" type="button" disabled>Previous</button>
+        <button id="find-next" type="submit" disabled>Next</button>
+        <span id="found-count" role="status"></span>
+      </form>
       <label for="zoom">Zoom
         <select id="zoom" disabled>
           <option value="0.5">50%</option>

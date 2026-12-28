@@ -6,7 +6,7 @@ use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_font::{FontSource, font::FontProgramFormat};
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::BoxedError;
-use pdf_page_content::PageContent;
+use pdf_page_content::{PageContent, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     DocumentEditor, EmbeddedFont, EntropySource, ImageXObject, ObjectRef, PageContentEditor,
@@ -59,6 +59,12 @@ impl Editor {
     /// The objects and lines of text on the page at `index`, as edited so far.
     pub fn page_content(&mut self, index: usize) -> Result<PageContent, Error> {
         Ok(self.editor.page_content(index)?)
+    }
+
+    /// Finds `query` on the page at `index`, as edited so far. Positions are in the coordinates of
+    /// the unrotated page. Text that continues on another line is not found.
+    pub fn find_text(&mut self, index: usize, query: &TextQuery) -> Result<Vec<TextMatch>, Error> {
+        Ok(self.editor.page_text(index)?.find(query))
     }
 
     /// Changes the objects on the page at `index` or adds text, images and drawings to it, and

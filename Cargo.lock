@@ -2463,6 +2463,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-object-reader",
  "pdf-optional-content",
+ "pdf-page-content",
  "pdf-resources",
  "pdf-text-engine",
  "pdf-utils",

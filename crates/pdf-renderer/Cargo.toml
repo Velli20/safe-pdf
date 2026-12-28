@@ -20,6 +20,7 @@ pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-page-content = { path = "../pdf-page-content" }
 pdf-canvas = { path = "../pdf-canvas", default-features = false }
 pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-resources = { path = "../pdf-resources" }

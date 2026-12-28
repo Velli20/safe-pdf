@@ -87,6 +87,12 @@ impl<'a> ContentInterpreter<'a> {
         }
     }
 
+    /// Starts in a user space that `transform` maps to page space.
+    pub(crate) fn starting_with(mut self, transform: Transform) -> Self {
+        self.state.transform = transform;
+        self
+    }
+
     /// The objects that `operators` paint, in drawing order.
     pub(crate) fn interpret(mut self, operators: &[Operator]) -> Vec<PageObject> {
         for (index, operator) in operators.iter().enumerate() {
@@ -388,6 +394,7 @@ impl<'a> ContentInterpreter<'a> {
                     bytes: code.bytes,
                     offset: glyph.pen,
                     advance: glyph.advance,
+                    cell: glyph.bounds.normalized(),
                     bounds: text_to_page.map_rect(&glyph.bounds).normalized(),
                 });
             }
