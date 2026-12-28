@@ -277,16 +277,7 @@ impl PdfRenderer {
     pub fn page_text(&self, page_index: usize) -> Result<PageText, PdfRendererError> {
         let page = self.page(page_index)?;
         let content = self.content_stream(page_index)?;
-        let (Some(content), Some((bounds, _))) = (content, page.page_bounds(None)) else {
-            return Ok(PageText::default());
-        };
-        let resources = page.resources.clone().unwrap_or_default();
-        Ok(PageText::read(
-            &content.operators,
-            &resources,
-            &self.font_system,
-            bounds,
-        ))
+        Ok(PageText::read(page, content.as_ref(), &self.font_system))
     }
 }
 

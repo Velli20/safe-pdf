@@ -51,7 +51,7 @@ impl PageContent {
         let needle = query.needle();
         let spans = |(line, content): (usize, &TextLine)| {
             needle
-                .occurrences(&content.characters)
+                .occurrences(content)
                 .into_iter()
                 .map(move |characters| TextSpan { line, characters })
                 .collect::<Vec<_>>()

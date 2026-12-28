@@ -2,7 +2,10 @@
 
 use std::ops::Range;
 
-use crate::{ligature::Ligature, text_line::LineCharacter};
+use crate::{
+    ligature::Ligature,
+    text_line::{LineCharacter, TextLine},
+};
 
 /// Text to search for.
 ///
@@ -11,7 +14,8 @@ use crate::{ligature::Ligature, text_line::LineCharacter};
 pub struct TextQuery {
     /// The text. Nothing matches an empty one.
     pub text: String,
-    /// Whether upper and lower case letters differ.
+    /// Whether upper and lower case letters differ. They do not by default, but do in
+    /// [`Self::exact`].
     pub matches_case: bool,
     /// Whether matches next to a letter, digit or underscore are left out.
     pub whole_words: bool,
@@ -60,15 +64,15 @@ pub(crate) struct Needle {
 }
 
 impl Needle {
-    /// Where it occurs in the characters of a line, without overlaps.
-    pub(crate) fn occurrences(&self, line: &[LineCharacter]) -> Vec<Range<usize>> {
+    /// Where it occurs in `line`, without overlaps.
+    pub(crate) fn occurrences(&self, line: &TextLine) -> Vec<Range<usize>> {
         let mut found = Vec::new();
         let mut start = 0_usize;
-        while let Some(rest) = line.get(start..).filter(|rest| !rest.is_empty()) {
+        while let Some(rest) = line.characters.get(start..).filter(|rest| !rest.is_empty()) {
             let matched = self
                 .matched_length(rest)
                 .map(|length| start..start.saturating_add(length))
-                .filter(|range| !self.whole_words || is_separate(line, range));
+                .filter(|range| !self.whole_words || line.is_separate(range));
             start = match matched {
                 Some(range) => {
                     let end = range.end;
@@ -110,12 +114,4 @@ impl Needle {
         }
         !self.matches_case && found.to_lowercase().eq(expected.to_lowercase())
     }
-}
-
-/// Whether no part of a word adjoins `range` in `line`.
-fn is_separate(line: &[LineCharacter], range: &Range<usize>) -> bool {
-    let before = range.start.checked_sub(1).and_then(|index| line.get(index));
-    let after = line.get(range.end);
-    let mut neighbors = before.into_iter().chain(after);
-    neighbors.all(|next| !next.character.is_alphanumeric() && next.character != '_')
 }

@@ -2,7 +2,9 @@
 
 use std::{ops::Range, sync::Arc};
 
+use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
+use pdf_document::page::PdfPage;
 use pdf_graphics::{geometry::Bounds, quad::Quad, rect::Rect, transform::Transform};
 use pdf_resources::{form::FormXObject, resource::Resource, resources::Resources};
 use pdf_text_engine::FontSystem;
@@ -33,18 +35,17 @@ pub struct PageText {
 }
 
 impl PageText {
-    /// Reads the text that `operators` show with `resources` on a page whose visible box is
-    /// `page_bounds`.
+    /// Reads the text that `content`, the parsed content of `page`, shows. A page without content
+    /// or a usable page box has none.
     ///
     /// Like drawing, this is best-effort: text with unusable fonts and damaged forms are left
     /// out, as are forms nested deeper or more often than real documents do.
     #[must_use]
-    pub fn read(
-        operators: &[Operator],
-        resources: &Resources,
-        fonts: &FontSystem,
-        page_bounds: Rect,
-    ) -> Self {
+    pub fn read(page: &PdfPage, content: Option<&ContentStream>, fonts: &FontSystem) -> Self {
+        let (Some(content), Some((visible, _))) = (content, page.page_bounds(None)) else {
+            return Self::default();
+        };
+        let resources = page.resources.clone().unwrap_or_default();
         let mut reader = TextReader {
             fonts,
             parts: Vec::new(),
@@ -53,9 +54,9 @@ impl PageText {
         };
         let place = PartPlace {
             transform: Transform::identity(),
-            visible: page_bounds,
+            visible,
         };
-        reader.read(operators, resources, &place);
+        reader.read(&content.operators, &resources, &place);
         Self {
             parts: reader.parts,
         }
@@ -63,7 +64,7 @@ impl PageText {
 
     /// Where `query` occurs, without overlaps, in drawing order; what is in forms comes after the
     /// rest. It is only found within lines, and not where it is outside the visible box of the
-    /// page or of its form.
+    /// page or of its form, or outside the bounds of the clip it is drawn in.
     ///
     /// Text is compared in the order it is drawn, which for text from right to left can be the
     /// reverse of how it is read. Vertical text is only found within one text object.
@@ -93,7 +94,7 @@ impl TextPart {
     fn find(&self, needle: &Needle) -> Vec<TextMatch> {
         let mut matches = Vec::new();
         for line in &self.lines {
-            let found = needle.occurrences(&line.characters);
+            let found = needle.occurrences(line);
             matches.extend(
                 found
                     .into_iter()
@@ -106,37 +107,34 @@ impl TextPart {
     /// Describes the characters `range` of `line`, unless they cannot be seen.
     fn found(&self, line: &TextLine, range: Range<usize>) -> Option<TextMatch> {
         let characters = line.characters.get(range.clone())?;
-        let quads = self.quads(characters);
-        let is_visible = quads
-            .iter()
-            .filter_map(Bounds::bounds)
-            .any(|bounds| self.visible.intersection(&bounds).is_some());
-        if !is_visible {
+        let areas = self.areas(characters);
+        if !areas.iter().any(|area| area.is_visible) {
             return None;
         }
-        let context = range.start.saturating_sub(CONTEXT_LENGTH)..range.start;
-        let after = line.characters.iter().skip(range.end);
+        let before = range.start.saturating_sub(CONTEXT_LENGTH)..range.start;
+        let after_end = range.end.saturating_add(CONTEXT_LENGTH);
+        let after = range.end..after_end.min(line.characters.len());
         Some(TextMatch {
-            text: text_of(characters),
-            before: text_of(line.characters.get(context)?),
-            after: text_of(after.take(CONTEXT_LENGTH)),
-            quads,
+            text: line.text_in(range)?,
+            before: line.text_in(before)?,
+            after: line.text_in(after)?,
+            quads: areas.into_iter().map(|area| area.quad).collect(),
         })
     }
 
     /// The areas of `characters`, one for each text object that shows some of them.
-    fn quads(&self, characters: &[LineCharacter]) -> Vec<Quad> {
+    fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
         let glyphs: Vec<_> = characters.iter().filter_map(|found| found.glyph).collect();
         let runs = glyphs.chunk_by(|glyph, next| glyph.object == next.object);
         runs.filter_map(|run| {
             let object = run.first()?.object;
-            self.quad(object, run.iter().map(|position| position.glyph))
+            self.area(object, run.iter().map(|position| position.glyph))
         })
         .collect()
     }
 
     /// The area of `glyphs` of the text object `id`.
-    fn quad(&self, id: PageObjectId, glyphs: impl Iterator<Item = usize>) -> Option<Quad> {
+    fn area(&self, id: PageObjectId, glyphs: impl Iterator<Item = usize>) -> Option<MatchArea> {
         let object = self.objects.get(id.0)?;
         let PageObjectKind::Text(text) = &object.kind else {
             return None;
@@ -144,8 +142,27 @@ impl TextPart {
         let cells = glyphs.filter_map(|glyph| text.glyphs.get(glyph).map(|glyph| glyph.cell));
         let cell = cells.reduce(|area, cell| area.union(&cell))?;
         let text_to_page = object.transform.post_concatenated(&text.start.matrix);
-        Some(Quad::from(cell).transformed(&text_to_page))
+        let quad = Quad::from(cell).transformed(&text_to_page);
+        // The bounds of the object are those of the part inside the clip.
+        let in_clip = object
+            .bounds
+            .and_then(|bounds| self.visible.intersection(&bounds));
+        let seen = in_clip
+            .zip(quad.bounds())
+            .and_then(|(visible, bounds)| visible.intersection(&bounds));
+        Some(MatchArea {
+            quad,
+            is_visible: seen.is_some(),
+        })
     }
+}
+
+/// The area of the part of a match that one text object shows.
+struct MatchArea {
+    /// The area in page space.
+    quad: Quad,
+    /// Whether some of it can be seen.
+    is_visible: bool,
 }
 
 /// Where the content of a page or form is.
@@ -159,10 +176,10 @@ struct PartPlace {
 impl PartPlace {
     /// The place of `form`, which `object` in this one paints; `None` when it cannot be seen.
     fn of_form(&self, object: &PageObject, form: &FormXObject) -> Option<Self> {
-        let visible = match form.bounds() {
-            Some(bounds) => self
-                .visible
-                .intersection(&object.transform.map_rect(&bounds).normalized())?,
+        // The bounds of the object are those of its box inside the clip. Without a box they are
+        // not known.
+        let visible = match form.bbox {
+            Some(_) => self.visible.intersection(&object.bounds?)?,
             None => self.visible,
         };
         Some(Self {
@@ -249,10 +266,4 @@ impl TextReader<'_> {
         self.read(&form.content_stream.operators, resources, &place);
         self.open_forms.pop();
     }
-}
-
-/// The text of `characters`.
-fn text_of<'a>(characters: impl IntoIterator<Item = &'a LineCharacter>) -> String {
-    let characters = characters.into_iter();
-    characters.map(|found| found.character).collect()
 }

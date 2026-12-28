@@ -5,7 +5,7 @@ use pdf_graphics::quad::Quad;
 /// A place where searched text occurs on a page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextMatch {
-    /// The text as it is on the page.
+    /// The text on the page, with the letters that ligatures stand for.
     pub text: String,
     /// The text before it on its line, shortened to the nearest characters.
     pub before: String,

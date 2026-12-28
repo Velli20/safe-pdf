@@ -47,7 +47,7 @@ impl From<WebTextQuery> for TextQuery {
 /// A place where searched text occurs on a page.
 #[derive(Debug, Clone, Serialize)]
 pub struct WebTextMatch {
-    /// The text as it is on the page.
+    /// The text on the page, with the letters that ligatures stand for.
     pub text: String,
     /// The nearest text before it on its line.
     pub before: String,

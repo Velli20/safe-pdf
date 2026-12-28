@@ -203,19 +203,9 @@ impl DocumentEditor {
     /// Fails when there is no such page or its content cannot be read.
     pub fn page_text(&mut self, index: usize) -> WriteResult<PageText> {
         let revised = self.revised_page(index)?;
-        let page = revised.page();
         let content = revised.content_stream()?;
-        let (Some(content), Some((bounds, _))) = (content, page.page_bounds(None)) else {
-            return Ok(PageText::default());
-        };
-        let resources = page.resources.clone().unwrap_or_default();
         let fonts = &self.font_system;
-        Ok(PageText::read(
-            &content.operators,
-            &resources,
-            fonts,
-            bounds,
-        ))
+        Ok(PageText::read(revised.page(), content.as_ref(), fonts))
     }
 
     /// The page at `index` as edited so far, for drawing it without writing the document.

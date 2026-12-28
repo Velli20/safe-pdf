@@ -1,5 +1,10 @@
 const nextTask = () => new Promise(resolve => { setTimeout(resolve); });
 
+/** How long pages are searched before the browser can do something else, in milliseconds. */
+const TASK_LENGTH = 10;
+/** How long to wait for more typing before searching, in milliseconds. */
+const TYPING_PAUSE = 150;
+
 /** Searches the open document page by page, and shows the matches on the pages. */
 export class TextSearch {
   /** `viewer` has the document in `pdf`, the pages by their numbers, and the controls. */
@@ -7,13 +12,18 @@ export class TextSearch {
     this.viewer = viewer;
     // The matches found so far in the order of the pages, each with the number of its page.
     this.matches = [];
+    // The position in `matches` of the first match on each page that has some.
+    this.firstOnPage = new Map();
     this.current = undefined;
+    // The position of the match to go to once it is found, which outlasts a repeated search.
+    this.wanted = 0;
     // Tells a running search that it is out of date.
     this.request = 0;
     const {
       search, find, 'match-case': matchCase, 'whole-words': wholeWords, 'find-previous': previous,
     } = viewer.elements;
-    for (const input of [find, matchCase, wholeWords]) {
+    find.addEventListener('input', viewer.handle(() => this.start(TYPING_PAUSE)));
+    for (const input of [matchCase, wholeWords]) {
       input.addEventListener('input', viewer.handle(() => this.start()));
     }
     search.addEventListener('submit', viewer.handle(event => {
@@ -25,31 +35,41 @@ export class TextSearch {
 
   /** Forgets the matches and stops searching. */
   clear() {
-    this.request += 1;
-    this.matches = [];
-    this.current = undefined;
-    for (const page of this.viewer.pages.values()) page.found.replaceChildren();
+    this.stop();
+    this.wanted = 0;
     this.showCount(false);
   }
 
-  /** Searches for what the user entered, and goes to the first match. */
-  async start() {
-    this.clear();
-    await this.run(0, true);
+  /** Stops searching and removes the matches, but not which one is wanted. */
+  stop() {
+    this.request += 1;
+    for (const index of this.firstOnPage.keys()) this.viewer.pages.get(index)?.found.replaceChildren();
+    this.matches = [];
+    this.firstOnPage.clear();
+    this.current = undefined;
+  }
+
+  /** Searches for what the user entered after `pause` milliseconds, and goes to the first match. */
+  async start(pause = 0) {
+    this.stop();
+    this.wanted = 0;
+    await this.run(true, pause);
   }
 
   /** Searches again after the document changed, and stays at the same match if it can. */
   repeat() {
-    const current = this.current ?? 0;
-    this.clear();
-    this.run(current, false).catch(error => this.viewer.showError(error));
+    this.stop();
+    this.run(false).catch(error => this.viewer.showError(error));
   }
 
-  /** Searches one page per task, so that the browser stays responsive. */
-  async run(current, scrolls) {
+  /** Searches in short tasks, so that the browser stays responsive. */
+  async run(scrolls, pause = 0) {
     const { pdf, elements } = this.viewer;
     const text = elements.find.value;
-    if (!pdf || !text) return;
+    if (!pdf || !text) {
+      this.showCount(false);
+      return;
+    }
     const query = JSON.stringify({
       text,
       matches_case: elements['match-case'].checked,
@@ -57,24 +77,34 @@ export class TextSearch {
     });
     const { request } = this;
     const failures = [];
+    this.showCount(true);
+    if (pause) await new Promise(resolve => { setTimeout(resolve, pause); });
+    else await nextTask();
+    if (request !== this.request) return;
+    let taskEnd = performance.now() + TASK_LENGTH;
     for (const page of pdf.page_order()) {
-      await nextTask();
-      if (request !== this.request) return;
+      if (performance.now() >= taskEnd) {
+        this.showCount(true);
+        await nextTask();
+        if (request !== this.request) return;
+        taskEnd = performance.now() + TASK_LENGTH;
+      }
       try {
         const found = JSON.parse(pdf.find_text(page, query));
-        this.matches.push(...found.map(match => ({ ...match, page })));
+        if (found.length) this.firstOnPage.set(page, this.matches.length);
+        for (const match of found) this.matches.push({ ...match, page });
       } catch (error) {
         // The other pages can still be searched.
         failures.push(error);
       }
-      const isReached = this.current === undefined && this.matches.length > current;
-      if (isReached) this.current = current;
+      const isReached = this.current === undefined && this.matches.length > this.wanted;
+      if (isReached) this.current = this.wanted;
       this.draw(page);
-      this.showCount(true);
       if (isReached && scrolls) this.scroll();
     }
     if (this.current === undefined && this.matches.length) {
       this.current = this.matches.length - 1;
+      this.wanted = this.current;
       this.draw(this.matches[this.current].page);
     }
     this.showCount(false);
@@ -87,6 +117,7 @@ export class TextSearch {
     if (this.current === undefined) return;
     const { page: left } = this.matches[this.current];
     this.current = (this.current + offset + count) % count;
+    this.wanted = this.current;
     const { page } = this.matches[this.current];
     for (const index of new Set([left, page])) this.draw(index);
     this.showCount(this.isSearching);
@@ -96,16 +127,17 @@ export class TextSearch {
   /** Shows the matches on the page `index` in its current size. */
   draw(index) {
     const page = this.viewer.pages.get(index);
-    if (!page?.snapshot) return;
-    const areas = this.matches.flatMap((match, position) => {
-      if (match.page !== index) return [];
-      return match.quads.map(quad => {
+    const first = this.firstOnPage.get(index);
+    if (!page?.snapshot || first === undefined) return;
+    const areas = [];
+    for (let position = first; this.matches[position]?.page === index; position += 1) {
+      for (const quad of this.matches[position].quads) {
         const area = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
         area.setAttribute('points', this.viewer.pdf.page_to_device(index, new Float32Array(quad)).join(' '));
         area.classList.toggle('current', position === this.current);
-        return area;
-      });
-    });
+        areas.push(area);
+      }
+    }
     page.found.replaceChildren(...areas);
   }
 

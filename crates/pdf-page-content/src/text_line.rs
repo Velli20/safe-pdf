@@ -54,6 +54,21 @@ impl TextLine {
             .collect()
     }
 
+    /// The text of the characters `range`; `None` when the line does not have them.
+    pub(crate) fn text_in(&self, range: Range<usize>) -> Option<String> {
+        let characters = self.characters.get(range)?;
+        Some(characters.iter().map(|found| found.character).collect())
+    }
+
+    /// Whether no part of a word adjoins the characters `range`.
+    pub(crate) fn is_separate(&self, range: &Range<usize>) -> bool {
+        let before = range.start.checked_sub(1);
+        let before = before.and_then(|index| self.characters.get(index));
+        let after = self.characters.get(range.end);
+        let mut neighbors = before.into_iter().chain(after);
+        neighbors.all(|next| !next.character.is_alphanumeric() && next.character != '_')
+    }
+
     /// The same line with the letters that its ligatures stand for.
     pub(crate) fn without_ligatures(mut self) -> Self {
         let letters = |found: LineCharacter| {
