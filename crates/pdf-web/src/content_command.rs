@@ -1,11 +1,17 @@
 //! Changes that the browser host requests to the content of a page.
 
+use pdf_font::FontSource;
 use pdf_graphics::{PaintMode, rect::Rect, transform::Transform};
 use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind, TextLine, TextSpan};
-use pdf_writer::{ColorSpec, ObjectStyle, PageContentEditor, WriteError, WriteResult};
+use pdf_writer::{
+    ColorSpec, NewText, ObjectStyle, PageContentEditor, ParagraphStyle, WriteError, WriteResult,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::error::WebResult;
+use crate::{
+    error::WebResult,
+    new_content::{NewTextFonts, WebFont, WebShape, WebShapePaint},
+};
 
 /// Something on a page that can be selected: a line of text, or another object.
 ///
@@ -97,6 +103,28 @@ pub enum WebContentCommand {
         /// The new size of text, in points.
         font_size: Option<f32>,
     },
+    /// Adds text above the content of the page. It is upright when the page is displayed.
+    AddText {
+        /// The text. Line breaks in it are kept.
+        text: String,
+        /// The left, top, right and bottom edges of its box in device coordinates. Lines are
+        /// broken to fit the width; those that do not fit the height continue below.
+        bounds: [f32; 4],
+        /// Its font. Characters it lacks are drawn in the bundled sans serif font.
+        font: WebFont,
+        /// Its size, in points.
+        font_size: f32,
+        /// The red, green and blue components of its color, from 0 to 1.
+        color: [f32; 3],
+    },
+    /// Adds a shape above the content of the page.
+    AddShape {
+        /// Its outline.
+        shape: WebShape,
+        /// How it is painted.
+        #[serde(flatten)]
+        paint: WebShapePaint,
+    },
 }
 
 impl WebContentCommand {
@@ -108,11 +136,25 @@ impl WebContentCommand {
         Ok(serde_json::from_str(json)?)
     }
 
-    /// Makes the change to `page`, which `page_to_device` places in device coordinates.
+    /// The programs of the fonts that the change draws new text with, taken from `fonts`.
+    ///
+    /// # Errors
+    /// Fails when a font is unknown, or a shape cannot be painted.
+    pub(crate) fn prepare(&self, fonts: &NewTextFonts) -> WebResult<Vec<FontSource>> {
+        match self {
+            Self::AddText { font, .. } => fonts.choose(*font),
+            Self::AddShape { paint, .. } => paint.validate().map(|()| Vec::new()),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Makes the change to `page`, which `page_to_device` places in device coordinates. `fonts`
+    /// is what [`Self::prepare`] returned.
     pub(crate) fn apply(
         &self,
         page: &mut PageContentEditor<'_>,
         page_to_device: &Transform,
+        fonts: &[FontSource],
     ) -> WriteResult<()> {
         match self {
             Self::ReplaceLine { line, text } => {
@@ -155,6 +197,37 @@ impl WebContentCommand {
                 };
                 page.restyle(id, style)
             }),
+            Self::AddText {
+                text,
+                bounds,
+                font_size,
+                color,
+                ..
+            } => {
+                let assets = page.assets();
+                let fonts = fonts.iter().map(|font| assets.embed_font(font.clone()));
+                let text = NewText {
+                    text: text.clone(),
+                    fonts: fonts.collect::<WriteResult<_>>()?,
+                    size: *font_size,
+                    color: ColorSpec::Rgb(*color),
+                    style: ParagraphStyle::default(),
+                };
+                let bounds = page_to_device.inverse_map_rect(&Rect::from(*bounds));
+                page.add_text(&bounds.map_err(|_| WriteError::InvalidPlacement)?, &text)
+            }
+            Self::AddShape { shape, paint } => {
+                let device_to_page = page_to_device
+                    .try_inverse()
+                    .map_err(|_| WriteError::InvalidPlacement)?;
+                let path = shape
+                    .path(&device_to_page)
+                    .ok_or(WriteError::InvalidPlacement)?;
+                page.draw(|canvas| {
+                    canvas.draw_path(&path, &paint.to_paint());
+                    Ok(())
+                })
+            }
         }
     }
 }

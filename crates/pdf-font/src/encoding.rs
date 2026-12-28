@@ -32,6 +32,12 @@ impl Encoding {
         Some(Self::from_table(base))
     }
 
+    /// The encoding for Western European text, which has the accented letters that the standard
+    /// one lacks.
+    pub(crate) const fn win_ansi() -> Self {
+        Self::from_table(&WIN_ANSI_NAMES)
+    }
+
     /// An encoding that is exactly `base`, without differences.
     const fn from_table(base: &'static [&'static [u8]]) -> Self {
         Self {

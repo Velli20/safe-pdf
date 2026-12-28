@@ -83,6 +83,7 @@ class PdfViewer {
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'edit', 'undo', 'redo',
         'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
+        'add-tools', 'new-image',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -101,6 +102,8 @@ class PdfViewer {
     this.isEditing = false;
     // The page and the item that the editing tools change.
     this.editTarget = undefined;
+    // What the user is about to place on a page: its kind, and the bytes of an image.
+    this.addition = undefined;
     this.fileName = 'document.pdf';
     this.observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -176,8 +179,7 @@ class PdfViewer {
     redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
     download.addEventListener('click', this.handle(() => this.download()));
     color.addEventListener('change', this.handle(() => {
-      const components = [1, 3, 5].map(start => parseInt(color.value.slice(start, start + 2), 16) / 255);
-      this.editTarget?.page.editor?.restyle({ color: components });
+      this.editTarget?.page.editor?.restyle({ color: this.chosenColor() });
     }));
     size.addEventListener('change', this.handle(() => {
       if (size.value) this.editTarget?.page.editor?.restyle({ font_size: Number(size.value) });
@@ -193,6 +195,23 @@ class PdfViewer {
       this.pdf.replace_image(target.index, target.item.objects[0], bytes);
       this.showEditedPage(target.index);
     }));
+    const { 'add-tools': addTools, 'new-image': newImage } = this.elements;
+    addTools.addEventListener('click', this.handle(event => {
+      const kind = event.target.dataset.add;
+      if (kind) this.startAdding(this.addition?.kind === kind ? undefined : { kind });
+    }));
+    newImage.addEventListener('change', this.handle(async () => {
+      const selected = newImage.files.item(0);
+      const pdf = this.pdf;
+      if (!selected || !pdf) return;
+      const file = new Uint8Array(await selected.arrayBuffer());
+      newImage.value = '';
+      // Another document may have been opened while the file was read.
+      if (pdf === this.pdf && this.isEditing) this.startAdding({ kind: 'image', file });
+    }));
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && this.addition) this.startAdding(undefined);
+    });
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
     insert.addEventListener('change', this.handle(async () => {
       const selected = insert.files.item(0);
@@ -206,12 +225,69 @@ class PdfViewer {
     }));
   }
 
+  chosenColor() {
+    const { value } = this.elements.color;
+    return [1, 3, 5].map(start => parseInt(value.slice(start, start + 2), 16) / 255);
+  }
+
+  // Lets the user drag out the place of `addition` on any page, or stops that without one.
+  startAdding(addition) {
+    this.addition = addition;
+    for (const button of this.elements['add-tools'].querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.add === addition?.kind));
+    }
+    this.elements.status.textContent = addition ? `Drag on a page to place the ${addition.kind}` : '';
+    for (const [index, page] of this.pages) this.requestArea(index, page);
+  }
+
+  // Makes the editor of a page wait for the place of what the user is about to add, if anything.
+  requestArea(index, page) {
+    if (!this.addition) {
+      page.editor?.cancelArea();
+      return;
+    }
+    const { kind, file } = this.addition;
+    const shape = kind === 'ellipse' || kind === 'line' ? kind : 'box';
+    page.editor?.requestArea(shape, area => {
+      this.startAdding(undefined);
+      if (kind === 'text') this.addText(index, page, area);
+      else if (kind === 'image') this.changeContent(index, () => this.pdf.add_image(index, file, new Float32Array(area)));
+      else this.sendCommand(index, { add_shape: { shape: { [kind]: area }, stroke: this.chosenColor(), line_width: 2 } });
+    });
+  }
+
+  addText(index, page, bounds) {
+    const fontSize = Number(this.elements.size.value) || 12;
+    page.editor.enterText(bounds, fontSize, text => this.sendCommand(index, {
+      add_text: {
+        text, bounds, font: { bundled: { family: 'sans_serif' } }, font_size: fontSize, color: this.chosenColor(),
+      },
+    }));
+  }
+
+  sendCommand(index, command) {
+    this.changeContent(index, () => this.pdf.change_content(index, JSON.stringify(command)));
+  }
+
+  // Makes a change to a page and shows the page, also when it failed.
+  changeContent(index, change) {
+    try {
+      this.elements.error.textContent = '';
+      change();
+    } catch (error) {
+      this.showError(error);
+    }
+    this.showEditedPage(index);
+  }
+
   // Editing content replaces selecting text and using annotations.
   setEditing(isEditing) {
     this.isEditing = isEditing;
     this.elements.edit.setAttribute('aria-pressed', String(isEditing));
     this.elements.tools.hidden = !isEditing;
     this.elements['insert-tool'].hidden = !isEditing;
+    this.elements['add-tools'].hidden = !isEditing;
+    if (!isEditing && this.addition) this.startAdding(undefined);
     if (isEditing && this.pdf) {
       this.pdf.select([]);
       this.scheduleSelection();
@@ -236,19 +312,13 @@ class PdfViewer {
         this.editTarget = item && { index, page, item };
         this.updateEditingControls();
       },
-      onCommand: command => {
-        try {
-          this.elements.error.textContent = '';
-          this.pdf.change_content(index, JSON.stringify(command));
-        } catch (error) {
-          this.showError(error);
-        }
-        this.showEditedPage(index);
-      },
+      onCommand: command => this.sendCommand(index, command),
     });
     page.editor.show(
       JSON.parse(this.pdf.content_items(index)), this.pdf.page_size(index), page.snapshot.device_to_css(),
     );
+    // Pages can be mounted while the place of an addition is awaited.
+    if (this.addition) this.requestArea(index, page);
   }
 
   updateEditingControls() {
@@ -256,9 +326,10 @@ class PdfViewer {
     undo.disabled = !this.pdf?.can_undo();
     redo.disabled = !this.pdf?.can_redo();
     const item = this.editTarget?.item;
-    color.disabled = item?.kind !== 'text' && item?.kind !== 'path';
-    size.disabled = item?.kind !== 'text';
-    size.value = item?.font_size ? String(Math.round(item.font_size * 10) / 10) : '';
+    // Without a selected item they are for what is added next.
+    color.disabled = Boolean(item) && item.kind !== 'text' && item.kind !== 'path';
+    size.disabled = Boolean(item) && item.kind !== 'text';
+    if (item) size.value = item.font_size ? String(Math.round(item.font_size * 10) / 10) : '';
     image.disabled = item?.kind !== 'image';
     remove.disabled = !item;
   }
@@ -390,6 +461,7 @@ class PdfViewer {
     this.drag = undefined;
     for (const page of this.pages.values()) this.disposePage(page);
     this.editTarget = undefined;
+    this.startAdding(undefined);
     this.pages.clear();
     this.elements.pages.replaceChildren();
     this.pdf?.free();
