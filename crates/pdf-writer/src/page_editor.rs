@@ -19,7 +19,6 @@ use crate::{
     content_canvas::ContentCanvas,
     content_effects::ContentEffects,
     content_rewriter::ContentRewriter,
-    document_destinations::DocumentDestinations,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
     edited_destinations::EditedDestinations,
@@ -359,7 +358,7 @@ impl PageEditor<'_> {
             }
             copied.push(source_page);
         }
-        let destinations = DocumentDestinations::read(&source, &tree.numbered_pages)?;
+        let destinations = source.destinations(tree.numbered_pages.as_slice())?;
         PageCopier::new(&source, Some(&destinations), self.document, self.tree).copy(copied, index)
     }
 

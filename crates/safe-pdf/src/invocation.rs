@@ -20,6 +20,7 @@ usage:
   safe-pdf text    <file.pdf> [--page N]
   safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
   safe-pdf objects <file.pdf> [--page N]
+  safe-pdf outline <file.pdf>
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
@@ -40,6 +41,8 @@ usage:
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 144 DPI).
+
+`outline` lists the bookmarks with the pages they lead to.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
@@ -74,17 +77,20 @@ pub(crate) enum Command {
     Text,
     Render { output: PathBuf, scale: f32 },
     Objects,
+    Outline,
     Edit(EditCommand),
 }
 
 impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
-        matches!(
-            self,
-            Self::Edit(command)
-                if matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
-        )
+        match self {
+            Self::Outline => true,
+            Self::Edit(command) => {
+                matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
+            }
+            _ => false,
+        }
     }
 }
 
@@ -213,6 +219,7 @@ impl Arguments {
             "info" => Command::Info,
             "text" => Command::Text,
             "objects" => Command::Objects,
+            "outline" => Command::Outline,
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
                 scale: self.option("--scale")?.unwrap_or(2.0),

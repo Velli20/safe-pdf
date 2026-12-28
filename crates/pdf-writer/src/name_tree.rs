@@ -2,12 +2,13 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use pdf_document::search_tree_reader::SearchTreeReader;
 use pdf_object_reader::{ObjectReader, object_variant::ObjectVariant};
 use pdf_object_writer::{ByteString, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 
 use crate::{
     edited_objects::EditedObjects,
-    search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
+    search_tree::{KeyedValue, SearchKey, SearchTree},
 };
 
 /// Objects by name, in the byte order a name tree requires.

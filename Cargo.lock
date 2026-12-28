@@ -2978,6 +2978,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "num-traits",
+ "pdf-annotation-core",
  "pdf-canvas",
  "pdf-document",
  "pdf-font",

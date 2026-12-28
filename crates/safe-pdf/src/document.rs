@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::{Editor, Error, Page, PageSize};
-use pdf_document::{document::PdfDocument, reader::PdfReader};
+use crate::{DocumentOutline, Editor, Error, Page, PageSize, ResolvedDestination};
+use pdf_annotation_core::pdf_data::AnnotationDestination;
+use pdf_document::{document::PdfDocument, error::PdfReaderError, reader::PdfReader};
 use pdf_renderer::PdfRenderer;
 
 /// An opened PDF document, ready to inspect and render.
@@ -54,6 +55,23 @@ impl Document {
     /// Iterates the pages in order; a page without a valid page box yields an error.
     pub fn pages(&self) -> impl Iterator<Item = Result<Page<'_>, Error>> {
         (0..self.page_count()).map(|index| self.page(index))
+    }
+
+    /// Reads the bookmarks. What is damaged is left out.
+    pub fn outline(&self) -> Result<DocumentOutline, Error> {
+        let outline = self.renderer.document().outline();
+        Ok(outline.map_err(PdfReaderError::from)?)
+    }
+
+    /// Finds the place that `destination`, as a link or action states it, stands for. `None`
+    /// when the document has no such place.
+    pub fn resolve_destination(
+        &self,
+        destination: &AnnotationDestination,
+    ) -> Result<Option<ResolvedDestination>, Error> {
+        let destinations = self.renderer.document().destinations();
+        let destinations = destinations.map_err(PdfReaderError::from)?;
+        Ok(destinations.resolve(destination))
     }
 
     /// Starts to change the document, which can then be saved.

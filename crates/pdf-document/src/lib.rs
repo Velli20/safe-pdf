@@ -1,7 +1,10 @@
 mod catalog;
+pub mod destination_view;
 pub mod diagnostic;
 pub mod document;
+pub mod document_destinations;
 pub mod document_origin;
+pub mod document_outline;
 mod encrypt_objects;
 mod encryption_context;
 pub mod error;
@@ -14,3 +17,5 @@ pub mod page_tree;
 pub mod reader;
 pub mod report;
 pub mod revised_page;
+pub mod search_tree_reader;
+pub mod stored_outline;

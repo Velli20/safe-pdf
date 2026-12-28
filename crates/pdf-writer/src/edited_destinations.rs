@@ -6,6 +6,7 @@ use std::{
 };
 
 use pdf_annotation_core::pdf_data::ExplicitDestination;
+use pdf_document::search_tree_reader::SearchTreeReader;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
 use pdf_object_writer::{ByteString, ObjectStore};
 
@@ -13,7 +14,7 @@ use crate::{
     destination::NamedDestination,
     edited_document::EditedDocument,
     error::{WriteError, WriteResult},
-    search_tree::{KeyedValue, SearchTree, SearchTreeReader},
+    search_tree::{KeyedValue, SearchTree},
 };
 
 /// The destinations of a document that links can name.
@@ -57,6 +58,11 @@ impl EditedDestinations {
         let destination = objects.add(&NamedDestination(destination))?;
         entry.insert(ObjectVariant::Reference(destination.id()));
         Ok(())
+    }
+
+    /// The destinations with their names.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Vec<u8>, &ObjectVariant)> {
+        self.entries.iter()
     }
 
     /// Keeps the destinations for which `keep` returns `true`, and tells whether some were not.

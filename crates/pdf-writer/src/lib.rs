@@ -238,7 +238,6 @@ mod destination;
 mod displayed_box;
 mod document_assets;
 mod document_builder;
-mod document_destinations;
 mod document_editor;
 mod drawn_content;
 mod edit_history;

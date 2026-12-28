@@ -98,6 +98,25 @@
       .page-tools[hidden] { display: none; }
       .page-tools button { padding: 0 6px; white-space: nowrap; font-size: 12px; line-height: 20px; }
 
+      .outline { position: relative; }
+      .outline[hidden] { display: none; }
+      .outline summary { cursor: pointer; }
+
+      #bookmarks {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        display: flex;
+        flex-direction: column;
+        width: min(360px, 80vw);
+        max-height: 70vh;
+        overflow-y: auto;
+        background: #fff;
+        border: 1px solid #c7d0d6;
+      }
+
+      #bookmarks button { flex: none; border: 0; border-radius: 0; text-align: left; }
+
       .highlight {
         position: absolute;
         background: #378deb55;
@@ -116,6 +135,10 @@
       <label for="file">Open PDF
         <input id="file" type="file" accept="application/pdf,.pdf" disabled>
       </label>
+      <details id="outline" class="outline" hidden>
+        <summary>Contents</summary>
+        <nav id="bookmarks" aria-label="Bookmarks"></nav>
+      </details>
       <label for="zoom">Zoom
         <select id="zoom" disabled>
           <option value="0.5">50%</option>

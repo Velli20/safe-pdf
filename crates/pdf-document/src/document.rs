@@ -1,9 +1,12 @@
 use pdf_content_stream::ContentStream;
 use pdf_object_collection::object_collection::ObjectCollection;
-use pdf_object_reader::{ObjectReader, ReadResult};
+use pdf_object_reader::{ObjectReader, ReadResult, dictionary::Dictionary, object_id::ObjectId};
 use pdf_optional_content::OptionalContentProperties;
 
-use crate::{document_origin::DocumentOrigin, interactive_form::InteractiveForm, page::PdfPage};
+use crate::{
+    document_destinations::DocumentDestinations, document_origin::DocumentOrigin,
+    document_outline::DocumentOutline, interactive_form::InteractiveForm, page::PdfPage,
+};
 
 /// A decoded PDF document with page attributes and resources resolved.
 ///
@@ -68,6 +71,30 @@ impl PdfDocument {
     /// Returns the reader over the parsed indirect objects the document was read from.
     pub fn objects(&self) -> &ObjectReader<ObjectCollection> {
         &self.objects
+    }
+
+    /// The entries of the catalog.
+    fn catalog(&self) -> ReadResult<Dictionary> {
+        let trailer = &self.origin.trailer().dictionary;
+        self.objects.required(trailer, b"Root")
+    }
+
+    /// Reads the places that links and bookmarks can lead to. They are read on every call.
+    pub fn destinations(&self) -> ReadResult<DocumentDestinations<'static, &ObjectCollection>> {
+        let pages = self.pages.iter().map(|page| page.object_id);
+        let pages: Vec<_> = pages
+            .map(|page| page.unwrap_or_else(|| ObjectId::new(0, 0)))
+            .collect();
+        let reader = ObjectReader::new(self.objects.source());
+        Ok(DocumentDestinations::read(reader, &self.catalog()?, pages))
+    }
+
+    /// Reads the bookmarks. What is damaged is left out.
+    pub fn outline(&self) -> ReadResult<DocumentOutline> {
+        Ok(DocumentOutline::read(
+            &self.catalog()?,
+            &self.destinations()?,
+        ))
     }
 
     /// Returns the file the document was read from, for writing an updated revision of it.

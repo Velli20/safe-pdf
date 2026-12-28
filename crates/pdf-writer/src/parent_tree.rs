@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use num_traits::ToPrimitive;
+use pdf_document::search_tree_reader::SearchTreeReader;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray,
@@ -12,7 +13,7 @@ use pdf_object_writer::{ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfO
 use crate::{
     edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
-    search_tree::{KeyedValue, SearchKey, SearchTree, SearchTreeReader},
+    search_tree::{KeyedValue, SearchKey, SearchTree},
     structure_tree::{StructureContent, StructureTree},
 };
 

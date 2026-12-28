@@ -3,6 +3,7 @@
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     content_command::WebContentCommand,
+    document_navigation::DestinationMapper,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
@@ -13,9 +14,9 @@ use crate::{
     page_renderer::WebPageRenderer,
     viewport::WebViewport,
 };
-use pdf_annotation_core::{ActionTrigger, models::AnnotationId};
+use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
 use pdf_document::{page::PdfPage, reader::PdfReader};
-use pdf_graphics::{size::Size, transform::Transform};
+use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
 use std::{
@@ -220,7 +221,7 @@ impl WebDocument {
             .get(&page)
             .ok_or_else(|| error("page is not mounted"))?;
         let p = viewport
-            .pointer_to_device(pdf_graphics::point::Point::new(x, y))
+            .pointer_to_device(Point::new(x, y))
             .map_err(error)?;
         self.selection.hit_test(page, p.x, p.y)
     }
@@ -233,6 +234,47 @@ impl WebDocument {
             .css_delta_to_page(dx, dy)
             .map(|delta| delta.to_vec())
             .map_err(error)
+    }
+
+    /// Places points on a mounted page in device coordinates. `points` holds the horizontal and
+    /// vertical coordinate of each one in page space, and so does the result.
+    pub fn page_to_device(&self, page: u32, points: Vec<f32>) -> Result<Vec<f32>, JsValue> {
+        let (pairs, []) = points.as_chunks::<2>() else {
+            return Err(error("points need two coordinates each"));
+        };
+        let viewport = self.viewport(page)?.page();
+        let mut placed = Vec::with_capacity(points.len());
+        for [x, y] in pairs {
+            let point = viewport.map_page_point(Point::new(*x, *y)).map_err(error)?;
+            placed.extend([point.x, point.y]);
+        }
+        Ok(placed)
+    }
+
+    /// Returns the bookmarks as a JSON array of `WebBookmark` values, each followed by those
+    /// below it. Those that lead to removed pages have no destination. What is damaged is left
+    /// out. Changes to pages, undoing and redoing can change them.
+    pub fn outline(&self) -> Result<String, JsValue> {
+        let outline = self.edits.outline().map_err(error)?;
+        let bookmarks = self.destinations().outline(outline).map_err(error)?;
+        serde_json::to_string(&bookmarks).map_err(error)
+    }
+
+    /// Finds the place that the destination of a link or `GoTo` action, in JSON as annotations
+    /// and actions state it, stands for. Returns a `WebDestination` as JSON, or `undefined` when
+    /// the document has no such place or not any more.
+    pub fn resolve_destination(&self, destination: &str) -> Result<Option<String>, JsValue> {
+        let destination: AnnotationDestination =
+            serde_json::from_str(destination).map_err(error)?;
+        let resolved = self
+            .edits
+            .resolve_destination(&destination)
+            .map_err(error)?;
+        let Some(resolved) = resolved else {
+            return Ok(None);
+        };
+        let place = self.destinations().destination(resolved).map_err(error)?;
+        serde_json::to_string(&place).map(Some).map_err(error)
     }
 
     /// Updates the selection from two endpoint triples, or clears it with an empty array.
@@ -550,6 +592,14 @@ impl WebDocument {
             self.evict_page(page)?;
         }
         Ok(())
+    }
+
+    /// Describes places in the document as it is now.
+    fn destinations(&self) -> DestinationMapper<'_> {
+        DestinationMapper {
+            order: self.edits.page_order(),
+            renderer: &self.renderer,
+        }
     }
 
     /// The viewport of a mounted page.

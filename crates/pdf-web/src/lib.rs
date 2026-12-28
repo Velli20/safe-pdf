@@ -12,6 +12,8 @@ mod browser_entropy;
 pub mod content_command;
 /// Copies of pages that were added to a document.
 pub mod copied_pages;
+/// The places that bookmarks and links lead to.
+pub mod document_navigation;
 /// Changes to a document that can be undone and saved.
 pub mod edit_session;
 /// Browser integration errors.
@@ -35,6 +37,7 @@ pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
 pub use content_command::{ContentItem, WebContentCommand};
 pub use copied_pages::{CopiedFieldName, CopiedPages};
+pub use document_navigation::{WebBookmark, WebDestination};
 pub use edit_session::EditSession;
 pub use error::WebError;
 pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};

@@ -60,6 +60,9 @@ const pdfText = bytes => bytes[0] === 0xfe && bytes[1] === 0xff
   ? new TextDecoder('utf-16be').decode(new Uint8Array(bytes.slice(2)))
   : String.fromCharCode(...bytes);
 
+/** The steps of an annotation action, in the order they run. */
+const actionSteps = action => action.Sequence?.flatMap(actionSteps) ?? [action];
+
 // Describes an annotation action for the status bar without executing it.
 function describeAction(action) {
   if (typeof action === 'string') return `Annotation action: ${action}`;
@@ -83,7 +86,7 @@ class PdfViewer {
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'edit', 'undo', 'redo',
         'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
-        'add-tools', 'new-image',
+        'add-tools', 'new-image', 'outline', 'bookmarks',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -403,6 +406,63 @@ class PdfViewer {
       remove.disabled = order.length === 1;
     });
     this.elements.status.textContent = `${order.length} pages · Canvas 2D`;
+    this.showOutline();
+  }
+
+  // Lists the bookmarks. Changes to pages can change them.
+  showOutline() {
+    const { outline, bookmarks } = this.elements;
+    const levels = [];
+    const rows = JSON.parse(this.pdf.outline()).map(({ parent, title, style, destination, action }) => {
+      const level = parent === null ? 0 : levels[parent] + 1;
+      levels.push(level);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = title || 'Untitled';
+      // Damaged files can nest bookmarks without limit.
+      button.style.paddingLeft = `${8 + Math.min(level, 16) * 14}px`;
+      button.style.fontWeight = style.is_bold ? 'bold' : 'normal';
+      button.style.fontStyle = style.is_italic ? 'italic' : 'normal';
+      button.style.color = `rgb(${style.color.map(part => part * 255).join(' ')})`;
+      button.disabled = !destination && !action;
+      button.addEventListener('click', this.handle(() => {
+        if (!destination) {
+          this.elements.status.textContent = describeAction(action);
+          return;
+        }
+        outline.open = false;
+        this.goTo(destination);
+      }));
+      return button;
+    });
+    bookmarks.replaceChildren(...rows);
+    outline.hidden = !rows.length;
+  }
+
+  // Scrolls to a place in the document: its point, or else the start of its page.
+  goTo({ page: index, point }) {
+    const page = this.pages.get(index);
+    if (!page?.snapshot) return;
+    const bounds = page.element.getBoundingClientRect();
+    let { left, top } = bounds;
+    if (point) {
+      const [x, y] = this.pdf.page_to_device(index, new Float32Array([point.x, point.y]));
+      const [a, b, c, d, e, f] = page.snapshot.device_to_css();
+      // Places outside the page show its nearest edge.
+      left += Math.min(Math.max(a * x + c * y + e, 0), bounds.width);
+      top += Math.min(Math.max(b * x + d * y + f, 0), bounds.height);
+    }
+    const toolbar = document.querySelector('.toolbar').getBoundingClientRect();
+    this.elements.pages.scrollLeft += left - this.elements.pages.getBoundingClientRect().left;
+    window.scrollBy({ top: top - toolbar.height - 8 });
+  }
+
+  // Follows a link within the document. Returns whether the action is one that leads somewhere.
+  follow(action) {
+    if (!action.GoTo) return false;
+    const place = this.pdf.resolve_destination(JSON.stringify(action.GoTo.destination));
+    if (place) this.goTo(JSON.parse(place));
+    return Boolean(place);
   }
 
   addPageTools(index, page) {
@@ -464,6 +524,8 @@ class PdfViewer {
     this.startAdding(undefined);
     this.pages.clear();
     this.elements.pages.replaceChildren();
+    this.elements.bookmarks.replaceChildren();
+    this.elements.outline.hidden = true;
     this.pdf?.free();
     this.pdf = undefined;
   }
@@ -567,8 +629,8 @@ class PdfViewer {
   }
 
   // Runs the action the trigger selects. Hide and optional content steps run in the
-  // document, so the pages the receipt names are re-requested; the remaining steps,
-  // such as navigation, are only reported. Clicks without an action show the text.
+  // document, so the pages the receipt names are re-requested. Links within the document
+  // are followed, and the remaining steps are only reported. Clicks without an action show the text.
   handleAnnotationAction(entry, trigger) {
     let receipt;
     try {
@@ -576,7 +638,10 @@ class PdfViewer {
     } catch (error) { this.showError(error); return; }
     try { this.refreshAnnotations(receipt.pages); }
     catch (error) { this.showError(`Action committed; presentation refresh failed: ${error}`); }
-    if (receipt.host_actions.length) this.elements.status.textContent = receipt.host_actions.map(describeAction).join('; ');
+    let reported;
+    try { reported = receipt.host_actions.flatMap(actionSteps).filter(action => !this.follow(action)); }
+    catch (error) { this.showError(error); return; }
+    if (receipt.host_actions.length) this.elements.status.textContent = reported.map(describeAction).join('; ');
     else if (trigger === 'activate' && !entry.triggers.includes('activate')) this.elements.status.textContent = entry.text || '';
   }
 
