@@ -14,6 +14,7 @@ use crate::models::{
     Annotation, AnnotationContent, AnnotationId, DocumentData, DocumentDescriptor, NewAnnotation,
     Point, Revision, SCHEMA_VERSION,
 };
+use crate::recorded_edit::NextIdentities;
 use crate::store::AnnotationStore;
 use crate::validate::Validate;
 
@@ -290,6 +291,21 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
     /// Forgets what was changed until now, which can then not be undone.
     pub(crate) fn forget_edit(&mut self) {
         self.edit = AnnotationEdit::default();
+    }
+
+    /// The identities that the next new annotation and field get.
+    pub(crate) fn next_identities(&self) -> NextIdentities {
+        NextIdentities {
+            annotation: self.data.next_annotation_id,
+            field: self.data.next_field_id,
+        }
+    }
+
+    /// Gives the next new annotation and field the identities `next`, which must not be lower
+    /// than those they would get.
+    pub(crate) fn set_next_identities(&mut self, next: NextIdentities) {
+        self.data.next_annotation_id = next.annotation;
+        self.data.next_field_id = next.field;
     }
 
     /// Undoes `edit`, or makes it again if it was undone, and returns the new revision.

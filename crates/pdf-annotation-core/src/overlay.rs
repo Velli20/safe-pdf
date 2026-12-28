@@ -14,6 +14,7 @@ use crate::{
     models::{Annotation, AnnotationId, Point, Revision},
     pdf_data::{AnnotationAction, HideTarget, SourceAnnotation},
     projection,
+    recorded_edit::NextIdentities,
     requests::{ActionReceipt, AnnotationCommandRequest, AnnotationReceipt, AnnotationTarget},
 };
 use pdf_graphics::{rect::Rect, viewport::PageViewport};
@@ -72,6 +73,8 @@ pub struct AnnotationOverlay {
     /// Runtime optional content visibility. Disposable presentation state that is
     /// never persisted and never advances the document revision.
     optional_content: OptionalContentState,
+    /// The operations accepted since the last edit was taken.
+    operations: Vec<Operation>,
 }
 
 impl AnnotationOverlay {
@@ -105,6 +108,7 @@ impl AnnotationOverlay {
                 OptionalContentState::default,
                 OptionalContentState::from_properties,
             ),
+            operations: Vec::new(),
         })
     }
 
@@ -288,7 +292,7 @@ impl AnnotationOverlay {
             }
         }
         let deleted_page = self.page_of_deleted(&command.command.operation);
-        let event = self.document.engine.dispatch(command.command)?;
+        let event = self.dispatch(command.command)?;
         let pages = self.record_change(&event, deleted_page);
         self.invalidate(&pages, event.revision);
         Ok(AnnotationReceipt {
@@ -360,7 +364,27 @@ impl AnnotationOverlay {
     /// Takes what was edited since this was last called, so that it can be undone with
     /// [`Self::exchange`]. Optional content visibility is not part of it.
     pub fn take_edit(&mut self) -> AnnotationEdit {
-        self.document.engine.take_edit()
+        let mut edit = self.document.engine.take_edit();
+        edit.operations = std::mem::take(&mut self.operations);
+        edit
+    }
+
+    /// Returns the identities that the next new annotation and field get.
+    pub fn next_identities(&self) -> NextIdentities {
+        self.document.engine.next_identities()
+    }
+
+    /// Skips identities, so that the next new annotation and field get `next`. This is no edit.
+    ///
+    /// # Errors
+    /// Fails without changing anything when one of them may already have been given.
+    pub fn skip_identities(&mut self, next: NextIdentities) -> AnnotationLayerResult<()> {
+        let current = self.next_identities();
+        if next.annotation < current.annotation || next.field < current.field {
+            return Err(AnnotationLayerError::InvalidInput("next identities"));
+        }
+        self.document.engine.set_next_identities(next);
+        Ok(())
     }
 
     /// Returns the pages whose annotation presentation changes when `edit` is undone or made
@@ -393,6 +417,14 @@ impl AnnotationOverlay {
         );
         self.invalidate(&pages, revision);
         Ok(())
+    }
+
+    /// Makes one edit, and records its operation once it is accepted.
+    fn dispatch(&mut self, command: AnnotationCommand) -> AnnotationLayerResult<Event> {
+        let operation = command.operation.clone();
+        let event = self.document.engine.dispatch(command)?;
+        self.operations.push(operation);
+        Ok(event)
     }
 
     /// Records `hide` for every annotation a hide step names, replacing the state an
@@ -440,7 +472,7 @@ impl AnnotationOverlay {
         if hidden.is_empty() && shown.is_empty() {
             return Ok(None);
         }
-        let event = self.document.engine.dispatch(AnnotationCommand {
+        let event = self.dispatch(AnnotationCommand {
             expected_revision: self.revision(),
             operation: Operation::SetHidden { hidden, shown },
         })?;

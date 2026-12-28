@@ -84,6 +84,8 @@ mod object_identity;
 /// Document-owned Core editing with per-viewport prepared entries.
 pub mod overlay;
 mod projection;
+/// What was asked for in edits, so that they can be made in another session.
+pub mod recorded_edit;
 /// Command envelopes and committed edit receipts shared by every host.
 pub mod requests;
 /// Session-only annotation storage.
@@ -103,6 +105,7 @@ pub use appearance_paint::{PaintedAppearance, PresentationState};
 pub use entry::{AnnotationEntry, ControlContent, WidgetControl};
 pub use layer_error::{AnnotationLayerError, AnnotationLayerResult};
 pub use overlay::{AnnotationOverlay, PreparedAnnotations};
+pub use recorded_edit::{NextIdentities, RecordedOperations};
 pub use requests::{ActionReceipt, AnnotationCommandRequest, AnnotationReceipt, AnnotationTarget};
 pub use session_store::{SessionStorageError, SessionStore};
 pub use shapes::{Shape, ShapePaint};

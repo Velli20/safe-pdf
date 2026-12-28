@@ -96,6 +96,8 @@ pub struct AnnotationEdit {
     fields: ReplacedRecords<Field>,
     /// The pages that were adopted.
     pages: ReplacedRecords<AdoptedPages>,
+    /// The operations that made the edit, except for adopting pages.
+    pub(crate) operations: Vec<Operation>,
 }
 
 impl AnnotationEdit {
@@ -110,6 +112,13 @@ impl AnnotationEdit {
         self.annotations.append(later.annotations);
         self.fields.append(later.fields);
         self.pages.append(later.pages);
+        self.operations.extend(later.operations);
+    }
+
+    /// Takes the operations that made the edit, in order. Adopting pages is not one of them. They
+    /// are not needed to undo the edit or make it again.
+    pub fn take_operations(&mut self) -> Vec<Operation> {
+        mem::take(&mut self.operations)
     }
 
     /// Keeps what `operation` is about to change in `data`.
