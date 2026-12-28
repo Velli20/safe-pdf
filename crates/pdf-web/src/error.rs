@@ -33,6 +33,12 @@ pub enum WebError {
     /// The document could not be edited or saved.
     #[error(transparent)]
     Write(#[from] pdf_writer::WriteError),
+    /// Stored changes could not be read.
+    #[error(transparent)]
+    EditList(#[from] pdf_writer::EditListError),
+    /// Stored changes import an encrypted file that none of the given passwords opens.
+    #[error("an imported file needs another password")]
+    ImportPassword,
     /// A font for new text could not be prepared.
     #[error(transparent)]
     Text(#[from] pdf_text_engine::TextError),

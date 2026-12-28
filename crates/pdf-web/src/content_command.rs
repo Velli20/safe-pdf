@@ -70,7 +70,7 @@ impl ContentItem {
 }
 
 /// A change to one page, as the host sends it in JSON.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebContentCommand {
     /// Changes the text of a line.

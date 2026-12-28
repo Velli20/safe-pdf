@@ -1,9 +1,9 @@
 //! The changes made to an open document.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{cell::OnceCell, collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{
-    ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
+    ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationReceipt, RecordedOperations,
     SourceAnnotation,
     commands::{AnnotationCommand, Operation},
     events::Change,
@@ -14,14 +14,13 @@ use pdf_document::{
     document::PdfDocument, document_destinations::ResolvedDestination,
     document_outline::DocumentOutline, revised_page::RevisedPage,
 };
-use pdf_font::{FontSource, Standard14Font};
+use pdf_font::Standard14Font;
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::PageObjectId;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, WriteError, WriteResult,
+    AppliedChange, ChangedPages, DocumentEditor, EditHistory, EditList, EditListError,
+    EmbeddedFont, ObjectRef, SaveOptions, SourceFingerprint, WriteError,
 };
 
 use crate::{
@@ -29,10 +28,12 @@ use crate::{
     browser_entropy::BrowserEntropy,
     content_command::WebContentCommand,
     copied_pages::CopiedPages,
+    document_edit::{DocumentEdit, ImageFile},
     error::{WebError, WebResult},
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
+    saved_edits::{SavedEdit, SavedEdits},
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
     viewport::WebViewport,
 };
@@ -54,42 +55,18 @@ pub struct EditSession {
     edited: BTreeSet<u32>,
     /// The fonts for new text.
     fonts: NewTextFonts,
+    /// Tells the file of the document from others, once that was needed.
+    source: OnceCell<SourceFingerprint>,
 }
 
-/// A change to the document, with pages given by the index they had then.
-enum DocumentEdit {
-    /// The objects of a page, as the host requested.
-    Content {
-        page: usize,
-        command: WebContentCommand,
-        /// Where the page was displayed then.
-        page_to_device: Transform,
-        /// The fonts of new text.
-        fonts: Vec<FontSource>,
-    },
-    /// An image is drawn on a page instead of the one with the identity `object`.
-    Image {
-        page: usize,
-        object: usize,
-        image: Box<ImageXObject>,
-    },
-    /// An image is added to a page, within `bounds` in page space.
-    NewImage {
-        page: usize,
-        bounds: Rect,
-        image: Box<ImageXObject>,
-    },
-    /// The pages themselves.
-    Arrangement(PageArrangement),
-    /// A copy of a page follows it.
-    Duplicate { page: usize },
-    /// Copies of the pages of `source` at the indices `pages` are inserted before the page at
-    /// `index`, or at the end.
-    Import {
-        index: usize,
-        source: Arc<PdfDocument>,
-        pages: Vec<usize>,
-    },
+/// A session with the changes of an earlier one.
+pub struct RestoredSession {
+    /// The session.
+    pub session: EditSession,
+    /// The annotations and fields to use it with.
+    pub overlay: WebAnnotationOverlay,
+    /// The pages that are not as they were opened.
+    pub pages: EditedPages,
 }
 
 /// The pages that a change, or undoing it or making it again, affected.
@@ -142,7 +119,135 @@ impl EditSession {
             order: PageOrder::unchanged(count),
             edited: BTreeSet::new(),
             fonts: NewTextFonts::new(fonts),
+            source: OnceCell::new(),
         })
+    }
+
+    /// Starts with the changes that [`Self::save_edits`] stored in `list`, which were made to the
+    /// same file as that of `document`. `passwords` are tried on the encrypted files that pages
+    /// were imported from.
+    ///
+    /// # Errors
+    /// Fails when `list` is damaged, of an unsupported version or for another file, or when no
+    /// password opens an imported file.
+    pub fn restore(
+        document: Arc<PdfDocument>,
+        fonts: Arc<FontSystem>,
+        list: Vec<u8>,
+        passwords: &[String],
+    ) -> WebResult<RestoredSession> {
+        let mut overlay = WebAnnotationOverlay::new(&document)?;
+        let mut session = Self::new(document, fonts)?;
+        let EditList { manifest, files } =
+            EditList::<SavedEdits>::decode(list.into(), session.source())?;
+        let opened = session.order.clone();
+
+        for font in &manifest.fonts {
+            session.fonts.add(files.get(*font)?.clone())?;
+        }
+        let count = manifest.steps.len();
+        for step in manifest.steps {
+            session.begin_group();
+            for edit in step {
+                match edit {
+                    SavedEdit::Change { change, identities } => {
+                        if let Some(identities) = identities {
+                            overlay.core_mut().skip_identities(identities)?;
+                        }
+                        let edit = change.into_edit(&files, &session.fonts, passwords)?;
+                        session.repeat_change(&mut overlay, edit)?;
+                    }
+                    SavedEdit::Annotations(operations) => {
+                        session.repeat_operations(&mut overlay, operations)?;
+                    }
+                }
+            }
+            session.end_group();
+        }
+        if session.history.recorded_steps().count() != count {
+            return Err(EditListError::Damaged.into());
+        }
+        for _ in 0..manifest.undone {
+            session.undo(&mut overlay)?.ok_or(EditListError::Damaged)?;
+        }
+
+        let mut editor = session.history.editor().clone();
+        let all = ChangedPages::moved_from(0);
+        let pages = EditedPages::read(&mut editor, &all, &opened, &session.edited)?;
+        Ok(RestoredSession {
+            session,
+            overlay,
+            pages,
+        })
+    }
+
+    /// Stores the changes, including undone ones, and the added fonts, so that
+    /// [`Self::restore`] can continue with them. The document is not part of it.
+    ///
+    /// The result is not encrypted, also when the document is, and has all added text, field
+    /// values and files in it. Files that pages were imported from are kept as they are, and
+    /// passwords are not stored. The visibility of optional content and an open group are left
+    /// out.
+    ///
+    /// # Errors
+    /// Fails when a change cannot be encoded.
+    pub fn save_edits(&self) -> WebResult<Vec<u8>> {
+        let list = SavedEdits::list(&self.history, &self.fonts);
+        Ok(list.encode(self.source())?)
+    }
+
+    /// Tells the file of the document from others.
+    fn source(&self) -> &SourceFingerprint {
+        self.source.get_or_init(|| {
+            let document = self.history.editor().document();
+            SourceFingerprint::of(document.origin().bytes())
+        })
+    }
+
+    /// Makes `edit` as in an earlier session.
+    fn repeat_change(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        edit: DocumentEdit,
+    ) -> WebResult<()> {
+        match edit {
+            DocumentEdit::Content { page, .. }
+            | DocumentEdit::Image { page, .. }
+            | DocumentEdit::NewImage { page, .. } => {
+                self.edited.insert(self.order.number(page)?);
+                self.history.apply(edit, |_, _| Ok(()))
+            }
+            DocumentEdit::Arrangement(arrangement) => {
+                self.arrange_pages(overlay, arrangement).map(drop)
+            }
+            DocumentEdit::Duplicate { .. } | DocumentEdit::Import { .. } => {
+                self.add_pages(overlay, edit).map(drop)
+            }
+        }
+    }
+
+    /// Edits annotations and fields as in an earlier session.
+    fn repeat_operations(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        recorded: RecordedOperations,
+    ) -> WebResult<()> {
+        let RecordedOperations {
+            identities,
+            operations,
+        } = recorded;
+        overlay.core_mut().skip_identities(identities)?;
+        for operation in operations {
+            let request = AnnotationCommandRequest {
+                target: None,
+                command: AnnotationCommand {
+                    expected_revision: overlay.core_mut().revision(),
+                    operation,
+                },
+            };
+            self.edit_annotation(overlay, request, None, None)?;
+        }
+        Ok(())
     }
 
     /// The pages as they are now.
@@ -179,7 +284,7 @@ impl EditSession {
     /// # Errors
     /// Fails when it cannot be embedded in documents.
     pub fn add_font(&mut self, file: Vec<u8>) -> WebResult<usize> {
-        self.fonts.add(file)
+        self.fonts.add(file.into())
     }
 
     /// Changes the page `page`, which `page_to_device` places in device coordinates.
@@ -211,7 +316,7 @@ impl EditSession {
         object: usize,
         file: Vec<u8>,
     ) -> WebResult<EditedPage> {
-        let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
+        let image = ImageFile::read(file.into())?;
         let edit = DocumentEdit::Image {
             page: self.order.position(page)?,
             object,
@@ -234,7 +339,7 @@ impl EditSession {
         bounds: [f32; 4],
         page_to_device: &Transform,
     ) -> WebResult<EditedPage> {
-        let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
+        let image = ImageFile::read(file.into())?;
         let edit = DocumentEdit::NewImage {
             page: self.order.position(page)?,
             bounds: page_to_device.inverse_map_rect(&Rect::from(bounds))?,
@@ -268,12 +373,22 @@ impl EditSession {
         if arrangement.is_empty() {
             return Ok(EditedPages::default());
         }
+        self.arrange_pages(overlay, arrangement)
+    }
+
+    /// Makes the change `arrangement`, and reads the pages that it changes.
+    fn arrange_pages(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        arrangement: PageArrangement,
+    ) -> WebResult<EditedPages> {
+        let redrawn = arrangement.redrawn_pages(&self.order)?;
         let edit = DocumentEdit::Arrangement(arrangement);
         let (order, edited) = (&self.order, &self.edited);
         let pages = self.history.apply(edit, |editor, changed| {
             EditedPages::read(editor, changed, order, edited)
         })?;
-        self.edited.extend(command.redrawn_pages());
+        self.edited.extend(redrawn);
         self.follow(&pages, overlay);
         Ok(pages)
     }
@@ -291,10 +406,7 @@ impl EditSession {
         let edit = DocumentEdit::Duplicate {
             page: self.order.position(page)?,
         };
-        self.add_pages(overlay, edit, 1, |annotations, sources| {
-            let copy = sources.first().copied().unwrap_or_default();
-            Ok(annotations.adopt_copy(copy, page)?)
-        })
+        self.add_pages(overlay, edit)
     }
 
     /// Inserts copies of the pages of `source` at the indices `pages`, or of all, before the
@@ -315,26 +427,25 @@ impl EditSession {
         if pages.is_empty() {
             return Err(WebError::InvalidInput("no pages"));
         }
-        let count = pages.len();
         let edit = DocumentEdit::Import {
             index,
             source,
             pages,
         };
-        self.add_pages(overlay, edit, count, |annotations, sources| {
-            Ok(annotations.adopt_pages(sources.iter().copied())?)
-        })
+        self.add_pages(overlay, edit)
     }
 
-    /// Makes `edit`, which adds `count` pages. `adopt` adds their annotations, given in the
-    /// order of the pages, to the annotations, and returns the number it gave the first page.
+    /// Makes `edit`, which adds pages, and adds their annotations to those in `overlay`.
     fn add_pages(
         &mut self,
         overlay: &mut WebAnnotationOverlay,
         edit: DocumentEdit,
-        count: usize,
-        adopt: impl FnOnce(&mut AnnotationOverlay, &[&[SourceAnnotation]]) -> WebResult<u32>,
     ) -> WebResult<AddedPages> {
+        let count = edit.added_page_count();
+        let original = match &edit {
+            DocumentEdit::Duplicate { page } => Some(self.order.number(*page)?),
+            _ => None,
+        };
         let first = overlay.core_mut().page_count();
         let end = u32::try_from(count)
             .ok()
@@ -362,10 +473,14 @@ impl EditSession {
                     .collect();
                 let sources: Vec<_> = copies.iter().map(|page| page.annotations()).collect();
                 let numbers = copies.iter().map(|page| page.number);
-                if sources.len() != count
-                    || !numbers.clone().eq(added.clone())
-                    || adopt(annotations, &sources)? != first
-                {
+                if sources.len() != count || !numbers.clone().eq(added.clone()) {
+                    return Err(WebError::InvalidInput("page numbers"));
+                }
+                let adopted = match (original, sources.as_slice()) {
+                    (Some(original), [copy]) => annotations.adopt_copy(copy, original)?,
+                    _ => annotations.adopt_pages(sources)?,
+                };
+                if adopted != first {
                     return Err(WebError::InvalidInput("page numbers"));
                 }
                 let copies = CopiedPages::new(numbers.collect(), outcome.unwrap_or_default());
@@ -628,64 +743,5 @@ impl EditedPage {
     /// The annotations it was read with.
     fn annotations(&self) -> &[SourceAnnotation] {
         self.page.page().annotations.as_deref().unwrap_or_default()
-    }
-}
-
-impl DocumentChange for DocumentEdit {
-    /// What is not the same on copied pages.
-    type Outcome = Option<PageCopyReport>;
-
-    fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<Self::Outcome> {
-        match self {
-            Self::Content {
-                page,
-                command,
-                page_to_device,
-                fonts,
-            } => editor
-                .edit_page_content(*page, |page| command.apply(page, page_to_device, fonts))?,
-            Self::Image {
-                page,
-                object,
-                image,
-            } => {
-                let image = editor.assets().objects.add(image.as_ref())?;
-                editor.edit_page_content(*page, |page| {
-                    page.replace_image(PageObjectId(*object), image, ImageFit::Contain)
-                })?;
-            }
-            Self::NewImage {
-                page,
-                bounds,
-                image,
-            } => {
-                let image = editor.assets().objects.add(image.as_ref())?;
-                editor.edit_page_content(*page, |page| {
-                    page.add_image(image, bounds, ImageFit::Contain)
-                })?;
-            }
-            Self::Arrangement(arrangement) => arrangement.apply(editor)?,
-            Self::Duplicate { page } => return editor.duplicate_page(*page).map(Some),
-            Self::Import {
-                index,
-                source,
-                pages,
-            } => {
-                let source = Arc::clone(source);
-                return editor.import_pages(*index, source, pages).map(Some);
-            }
-        }
-        Ok(None)
-    }
-
-    fn changed_pages(&self) -> ChangedPages {
-        match self {
-            Self::Content { page, .. } | Self::Image { page, .. } | Self::NewImage { page, .. } => {
-                ChangedPages::content(*page)
-            }
-            Self::Arrangement(arrangement) => arrangement.changed_pages(),
-            Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
-            Self::Import { index, .. } => ChangedPages::moved_from(*index),
-        }
     }
 }

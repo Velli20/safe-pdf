@@ -4,7 +4,7 @@ use crate::{
     annotation_overlay::WebAnnotationOverlay,
     content_command::WebContentCommand,
     document_navigation::DestinationMapper,
-    edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
+    edit_session::{AddedPages, EditSession, EditedPage, EditedPages, RestoredSession},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
         WebSelectionBatch, WebSelectionController,
@@ -17,10 +17,11 @@ use crate::{
     viewport::WebViewport,
 };
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
-use pdf_document::{page::PdfPage, reader::PdfReader};
+use pdf_document::{document::PdfDocument, page::PdfPage, reader::PdfReader};
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
+use pdf_text_engine::FontSystem;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -50,22 +51,42 @@ impl WebDocument {
     /// `password` when given.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: Vec<u8>, password: Option<String>) -> Result<WebDocument, JsValue> {
-        let document = PdfReader
-            .read_from_bytes(bytes, password.as_deref().map(str::as_bytes))
-            .map_err(error)?;
-        let document = Arc::new(document);
-        let count = u32::try_from(document.pages.len()).map_err(error)?;
+        let document = Self::read(bytes, password)?;
         let overlay = WebAnnotationOverlay::new(&document).map_err(error)?;
-        let fonts = pdf_text_engine::FontSystem::bundled();
-        Ok(Self {
-            edits: EditSession::new(Arc::clone(&document), Arc::clone(&fonts)).map_err(error)?,
-            renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(document, fonts)),
+        let fonts = FontSystem::bundled();
+        let edits = EditSession::new(Arc::clone(&document), Arc::clone(&fonts)).map_err(error)?;
+        Self::assemble(document, fonts, edits, overlay)
+    }
+
+    /// Opens the file `bytes` as the constructor does, with the changes that `save_edits` stored
+    /// in `edits`. They can be undone and made again as before. `import_passwords` are tried on
+    /// the encrypted files that pages were imported from.
+    ///
+    /// Fails when `edits` is damaged, of an unsupported version or for another file, or when no
+    /// password opens an imported file. Hosts read `annotation_revision` and `page_order` anew,
+    /// since the revision can be another one than before.
+    pub fn restore(
+        bytes: Vec<u8>,
+        password: Option<String>,
+        edits: Vec<u8>,
+        import_passwords: Vec<String>,
+    ) -> Result<WebDocument, JsValue> {
+        let document = Self::read(bytes, password)?;
+        let fonts = FontSystem::bundled();
+        let RestoredSession {
+            session,
             overlay,
-            selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
-            viewports: BTreeMap::new(),
-            content_revision: 1,
-            viewport_revision: 0,
-        })
+            pages,
+        } = EditSession::restore(
+            Arc::clone(&document),
+            Arc::clone(&fonts),
+            edits,
+            &import_passwords,
+        )
+        .map_err(error)?;
+        let mut restored = Self::assemble(document, fonts, session, overlay)?;
+        restored.show_all(pages)?;
+        Ok(restored)
     }
 
     /// Number of pages this document has now.
@@ -571,6 +592,16 @@ impl WebDocument {
             .map_err(error)
     }
 
+    /// Stores the changes, including undone ones, and the added fonts, so that `restore` can
+    /// continue with them and the original file. This is no PDF file.
+    ///
+    /// The result is not encrypted, also when the document is, and has all added text, field
+    /// values, images and imported files in it. Passwords and the visibility of layers are not
+    /// stored. Versions of the library that store changes in another form reject it.
+    pub fn save_edits(&self) -> Result<Vec<u8>, JsValue> {
+        self.edits.save_edits().map_err(error)
+    }
+
     /// Evicts a page's browser assets and extracted layout.
     pub fn evict_page(&mut self, page: u32) -> Result<(), JsValue> {
         self.overlay.remove_page(page);
@@ -581,6 +612,33 @@ impl WebDocument {
 }
 
 impl WebDocument {
+    /// Reads the file `bytes`.
+    fn read(bytes: Vec<u8>, password: Option<String>) -> Result<Arc<PdfDocument>, JsValue> {
+        PdfReader
+            .read_from_bytes(bytes, password.as_deref().map(str::as_bytes))
+            .map(Arc::new)
+            .map_err(error)
+    }
+
+    /// Puts the parts of an open document together. No page is mounted yet.
+    fn assemble(
+        document: Arc<PdfDocument>,
+        fonts: Arc<FontSystem>,
+        edits: EditSession,
+        overlay: WebAnnotationOverlay,
+    ) -> Result<Self, JsValue> {
+        let count = u32::try_from(document.pages.len()).map_err(error)?;
+        Ok(Self {
+            edits,
+            renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(document, fonts)),
+            overlay,
+            selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
+            viewports: BTreeMap::new(),
+            content_revision: 1,
+            viewport_revision: 0,
+        })
+    }
+
     /// Shows the pages after copies were added, and describes the copies as JSON.
     fn show_added(&mut self, added: AddedPages) -> Result<String, JsValue> {
         let AddedPages { edited, copies } = added;

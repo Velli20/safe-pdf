@@ -50,6 +50,15 @@ impl PageOrder {
             .ok_or(WebError::UnknownPage(number))
     }
 
+    /// The number of the page at `index`.
+    ///
+    /// # Errors
+    /// Fails when `index` is past the end.
+    pub(crate) fn number(&self, index: usize) -> WebResult<u32> {
+        let number = self.0.get(index).copied();
+        number.ok_or(WebError::InvalidInput("page index"))
+    }
+
     /// The current indices of the pages `numbers`.
     ///
     /// # Errors

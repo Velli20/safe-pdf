@@ -12,6 +12,8 @@ mod browser_entropy;
 pub mod content_command;
 /// Copies of pages that were added to a document.
 pub mod copied_pages;
+/// Changes to the document apart from its annotations and fields.
+mod document_edit;
 /// The places that bookmarks and links lead to.
 pub mod document_navigation;
 /// Changes to a document that can be undone and saved.
@@ -28,6 +30,8 @@ pub mod page_command;
 pub mod page_order;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
+/// The form in which changes are stored.
+mod saved_edits;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
 /// Requests to search pages, and what was found.
@@ -44,7 +48,7 @@ pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
 pub use content_command::{ContentItem, WebContentCommand};
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
-pub use edit_session::EditSession;
+pub use edit_session::{EditSession, RestoredSession};
 pub use error::WebError;
 pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;

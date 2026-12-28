@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_writer::{ChangedPages, DocumentEditor, WriteError, WriteResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{WebError, WebResult},
@@ -51,6 +51,8 @@ pub enum WebPageCommand {
 }
 
 /// A [`WebPageCommand`] for the document as it was then, with pages given by their index.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum PageArrangement {
     /// Moves a page.
     Move { from: usize, to: usize },
@@ -81,15 +83,6 @@ impl WebPageCommand {
         match self {
             Self::Crop { page, .. } => Some(*page),
             _ => None,
-        }
-    }
-
-    /// The pages that look different afterwards.
-    pub(crate) fn redrawn_pages(&self) -> BTreeSet<u32> {
-        match self {
-            Self::Rotate { pages, .. } => pages.clone(),
-            Self::Crop { page, .. } => BTreeSet::from([*page]),
-            Self::Move { .. } | Self::Remove { .. } | Self::Keep { .. } => BTreeSet::new(),
         }
     }
 
@@ -150,6 +143,18 @@ impl PageArrangement {
             Self::Move { from, to } => from == to,
             Self::Rotate { turn, .. } => *turn == QuarterTurn::None,
             Self::Crop { .. } | Self::Remove { .. } | Self::Keep { .. } => false,
+        }
+    }
+
+    /// The numbers of the pages that look different afterwards. `order` is that before.
+    ///
+    /// # Errors
+    /// Fails when there is no such page.
+    pub(crate) fn redrawn_pages(&self, order: &PageOrder) -> WebResult<BTreeSet<u32>> {
+        match self {
+            Self::Rotate { pages, .. } => pages.iter().map(|page| order.number(*page)).collect(),
+            Self::Crop { page, .. } => Ok(BTreeSet::from([order.number(*page)?])),
+            Self::Move { .. } | Self::Remove { .. } | Self::Keep { .. } => Ok(BTreeSet::new()),
         }
     }
 

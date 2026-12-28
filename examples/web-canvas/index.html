@@ -173,6 +173,10 @@
       <button id="undo" type="button" disabled>Undo</button>
       <button id="redo" type="button" disabled>Redo</button>
       <button id="download" type="button" disabled>Download</button>
+      <button id="save-edits" type="button" disabled>Save changes</button>
+      <label id="restore-tool" for="restore" hidden>Restore changes
+        <input id="restore" type="file" accept=".edits">
+      </label>
       <div id="tools" class="edit-tools" role="group" aria-label="Selected object" hidden>
         <label for="color">Color <input id="color" type="color" disabled></label>
         <label for="size">Size <input id="size" type="number" min="1" max="500" step="0.5" disabled></label>

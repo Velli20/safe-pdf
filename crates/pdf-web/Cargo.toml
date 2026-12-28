@@ -16,7 +16,7 @@ pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-optional-content = { path = "../pdf-optional-content" }
 pdf-font = { path = "../pdf-font" }
 pdf-canvas = { path = "../pdf-canvas" }
-pdf-graphics = { path = "../pdf-graphics" }
+pdf-graphics = { path = "../pdf-graphics", features = ["serde"] }
 pdf-graphics-web = { path = "../pdf-graphics-web" }
 pdf-document = { path = "../pdf-document", features = ["serde"] }
 pdf-renderer = { path = "../pdf-renderer" }
@@ -24,6 +24,7 @@ pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-page-content = { path = "../pdf-page-content" }
 pdf-text-engine = { path = "../pdf-text-engine" }
 pdf-writer = { path = "../pdf-writer" }
+bytes = "1.10.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.12"

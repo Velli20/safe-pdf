@@ -89,7 +89,7 @@ class PdfViewer {
     this.elements = Object.fromEntries(
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
-        'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
+        'download', 'save-edits', 'restore', 'restore-tool', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
         'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
@@ -113,6 +113,8 @@ class PdfViewer {
     // What the user is about to place on a page: its kind, and the bytes of an image.
     this.addition = undefined;
     this.fileName = 'document.pdf';
+    // The bytes of the file as it was opened, which stored changes need to be restored.
+    this.file = undefined;
     this.observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const index = Number(entry.target.dataset.page);
@@ -141,8 +143,9 @@ class PdfViewer {
   }
 
   setDocumentControlsEnabled(enabled) {
-    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find']) this.elements[name].disabled = !enabled;
+    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'save-edits', 'find']) this.elements[name].disabled = !enabled;
     this.elements.mark.hidden = !enabled;
+    this.elements['restore-tool'].hidden = !enabled;
   }
 
   bindEvents() {
@@ -192,6 +195,20 @@ class PdfViewer {
     undo.addEventListener('click', this.handle(() => this.travel(this.pdf.undo())));
     redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
     download.addEventListener('click', this.handle(() => this.download()));
+    this.elements['save-edits'].addEventListener('click', this.handle(() => {
+      this.offer(this.pdf.save_edits(), 'application/octet-stream', `${this.fileName}.edits`);
+      this.elements.status.textContent = 'Changes saved. Open the same file to restore them.';
+    }));
+    const { restore } = this.elements;
+    restore.addEventListener('change', this.handle(async () => {
+      const selected = restore.files.item(0);
+      restore.value = '';
+      if (!selected || !this.file) return;
+      const file = this.file;
+      const edits = async () => new Uint8Array(await selected.arrayBuffer());
+      await this.loadBytes(() => file, edits);
+      this.elements.status.textContent = 'Changes restored.';
+    }));
     color.addEventListener('change', this.handle(() => {
       this.editTarget?.page.editor?.restyle({ color: this.chosenColor() });
     }));
@@ -505,16 +522,21 @@ class PdfViewer {
   download() {
     const saved = this.pdf.save();
     const keepsRemovedContent = saved.keeps_removed_content;
-    const url = URL.createObjectURL(new Blob([saved.take_file()], { type: 'application/pdf' }));
+    this.offer(saved.take_file(), 'application/pdf', this.fileName);
     saved.free();
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = this.fileName;
-    link.click();
-    URL.revokeObjectURL(url);
     this.elements.status.textContent = keepsRemovedContent
       ? 'Saved. The file stays encrypted, but removed content can be recovered from it.'
       : 'Saved.';
+  }
+
+  // Lets the user save bytes as a file.
+  offer(bytes, type, name) {
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   disposePage(page) {
@@ -544,15 +566,21 @@ class PdfViewer {
     this.pdf = undefined;
   }
 
-  async loadBytes(readBytes) {
+  // Opens a file, with the stored changes that `readEdits` returns if it is given.
+  async loadBytes(readBytes, readEdits) {
     const request = ++this.loadRequest;
     try {
       const bytes = await readBytes();
+      const edits = await readEdits?.();
       // A slower fetch or file read must not replace a more recent choice.
       if (request !== this.loadRequest) return;
-      const next = new WebDocument(new Uint8Array(bytes));
+      const file = new Uint8Array(bytes);
+      const next = edits
+        ? WebDocument.restore(file, undefined, edits, [])
+        : new WebDocument(file);
       this.disposeDocument();
       this.pdf = next;
+      this.file = file;
       this.setDocumentControlsEnabled(true);
       this.arrangePages();
       this.renderPages();

@@ -2,6 +2,7 @@
 
 /// A clockwise rotation by a multiple of 90 degrees, as pages are displayed with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum QuarterTurn {
     /// Upright.
     #[default]

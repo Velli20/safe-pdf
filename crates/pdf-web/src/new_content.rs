@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use pdf_font::{
     FontSource, PdfFontSpec, Standard14Font, font::FontProgramFormat,
     simple_font_spec::SimpleFontSpec,
@@ -9,12 +10,12 @@ use pdf_font::{
 use pdf_graphics::{LineStyle, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{ColorSpec, DocumentAssets, PathFill, PathPaint, PathStroke};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{WebError, WebResult};
 
 /// The outline of a new shape, in device coordinates.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebShape {
     /// A rectangle with these left, top, right and bottom edges.
@@ -52,7 +53,7 @@ impl WebShape {
 }
 
 /// How a new shape is painted.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WebShapePaint {
     /// The red, green and blue components of its interior, from 0 to 1. It is empty without them.
     pub fill: Option<[f32; 3]>,
@@ -96,7 +97,7 @@ impl WebShapePaint {
 }
 
 /// The font of new text.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebFont {
     /// A bundled font for Western European text.
@@ -115,7 +116,7 @@ pub enum WebFont {
 }
 
 /// The family of a bundled font.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebFontFamily {
     /// Like Helvetica.
@@ -166,8 +167,8 @@ impl WebFontFamily {
 pub(crate) struct NewTextFonts {
     /// Supplies the bundled ones.
     system: Arc<FontSystem>,
-    /// Those the host added.
-    added: Vec<FontSource>,
+    /// The files of those the host added.
+    added: Vec<Bytes>,
 }
 
 impl NewTextFonts {
@@ -183,16 +184,33 @@ impl NewTextFonts {
     ///
     /// # Errors
     /// Fails when it cannot be embedded in documents.
-    pub(crate) fn add(&mut self, file: Vec<u8>) -> WebResult<usize> {
-        let source = FontSource::Memory {
-            data: file.into(),
+    pub(crate) fn add(&mut self, file: Bytes) -> WebResult<usize> {
+        self.added.push(file);
+        let number = self.added.len().saturating_sub(1);
+        // Only to find out now whether it can be embedded.
+        let embedded = self
+            .added(number)
+            .and_then(|source| Ok(DocumentAssets::default().embed_font(source)?));
+        if let Err(error) = embedded {
+            self.added.pop();
+            return Err(error);
+        }
+        Ok(number)
+    }
+
+    /// The files of the fonts that the host added, in the order of their numbers.
+    pub(crate) fn added_files(&self) -> &[Bytes] {
+        &self.added
+    }
+
+    /// The program of the font that the host added as `number`.
+    fn added(&self, number: usize) -> WebResult<FontSource> {
+        let file = self.added.get(number);
+        Ok(FontSource::Memory {
+            data: file.ok_or(WebError::InvalidInput("font number"))?.clone(),
             format: FontProgramFormat::TrueType,
             face_index: 0,
-        };
-        // Only to find out now whether it can be embedded.
-        DocumentAssets::default().embed_font(source.clone())?;
-        self.added.push(source);
-        Ok(self.added.len().saturating_sub(1))
+        })
     }
 
     /// The program of a bundled font, or `None` when there is none.
@@ -222,10 +240,7 @@ impl NewTextFonts {
                 bold,
                 italic,
             } => self.bundled(family.font(bold, italic))?,
-            WebFont::Added(number) => {
-                let added = self.added.get(number);
-                Some(added.ok_or(WebError::InvalidInput("font number"))?.clone())
-            }
+            WebFont::Added(number) => Some(self.added(number)?),
         };
         let fallback = self.bundled(Standard14Font::Helvetica)?;
         Ok(chosen.into_iter().chain(fallback).collect())

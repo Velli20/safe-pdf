@@ -2539,6 +2539,7 @@ dependencies = [
 name = "pdf-web"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "num-traits",
  "pdf-annotation-core",
  "pdf-canvas",
