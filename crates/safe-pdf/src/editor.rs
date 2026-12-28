@@ -1,6 +1,6 @@
 //! Changing and saving documents.
 
-use std::{io, sync::Arc};
+use std::{collections::BTreeSet, io, sync::Arc};
 
 use pdf_font::{FontSource, font::FontProgramFormat};
 use pdf_graphics::{QuarterTurn, rect::Rect};
@@ -9,10 +9,10 @@ use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     DocumentEditor, EmbeddedFont, EntropySource, ImageXObject, ObjectRef, PageContentEditor,
-    SaveOptions, WriteError, WriteResult,
+    PageCopyReport, SaveOptions, WriteError, WriteResult,
 };
 
-use crate::Error;
+use crate::{Document, Error};
 use pdf_document::document::PdfDocument;
 
 /// How an edited document is written.
@@ -76,6 +76,25 @@ impl Editor {
         Ok(self.editor.move_page(from, to)?)
     }
 
+    /// Inserts a copy of the page at `index` after it, and returns what is not the same on it.
+    /// Its form fields are fields of their own with the same values.
+    pub fn duplicate_page(&mut self, index: usize) -> Result<PageCopyReport, Error> {
+        Ok(self.editor.duplicate_page(index)?)
+    }
+
+    /// Inserts copies of the pages of `source` at the indices `pages`, in that order, before the
+    /// page at `index`, or at the end when `index` is the page count. Returns what is not the
+    /// same on them. Links, form fields, layers and bookmarks of the pages are copied too.
+    pub fn import_pages(
+        &mut self,
+        index: usize,
+        source: Document,
+        pages: &[usize],
+    ) -> Result<PageCopyReport, Error> {
+        let source = source.into_document();
+        Ok(self.editor.import_pages(index, source, pages)?)
+    }
+
     /// Turns the page at `index` clockwise by `turn` from how it is displayed now.
     pub fn rotate_page(&mut self, index: usize, turn: QuarterTurn) -> Result<(), Error> {
         Ok(self.editor.rotate_page(index, turn)?)
@@ -90,6 +109,12 @@ impl Editor {
     /// Removes the page at `index`. Links and bookmarks to it lead nowhere afterwards.
     pub fn remove_page(&mut self, index: usize) -> Result<(), Error> {
         Ok(self.editor.remove_page(index)?)
+    }
+
+    /// Removes the pages at all indices but `pages`, with the form fields, bookmarks, named
+    /// destinations and tags that belong only to them. Metadata and attachments stay.
+    pub fn retain_pages(&mut self, pages: &BTreeSet<usize>) -> Result<(), Error> {
+        Ok(self.editor.retain_pages(pages)?)
     }
 
     /// Embeds a TrueType or OpenType font file for new text.

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use safe_pdf::Document;
 use thiserror::Error;
 
 use crate::invocation::USAGE;
@@ -28,6 +29,10 @@ pub(crate) enum CliError {
     },
     #[error("{0:?} was not found, so nothing was written")]
     TextNotFound(String),
+    #[error(
+        "pages cannot be extracted from an encrypted file or with --incremental, since the other pages would stay in the file"
+    )]
+    IncrementalExtraction,
     #[error("object {0} is not visible, so it cannot be scaled")]
     InvisibleObject(usize),
 }
@@ -38,6 +43,16 @@ pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, CliError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// Opens the document in the file at `path`.
+pub(crate) fn open_document(path: &Path, password: Option<&str>) -> Result<Document, CliError> {
+    let bytes = read_file(path)?;
+    let document = match password {
+        Some(password) => Document::open_with_password(bytes, password.as_bytes())?,
+        None => Document::open(bytes)?,
+    };
+    Ok(document)
 }
 
 /// Writes `content` to the file at `path`.

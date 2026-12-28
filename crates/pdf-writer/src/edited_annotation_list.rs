@@ -49,24 +49,40 @@ impl EditedAnnotationList {
     /// may display fields the document keeps.
     pub(crate) fn load(page: ObjectId, has_page: bool, document: &EditedDocument) -> Self {
         let reader = document.reader();
+        let source = document.source.objects();
         let listed: ReadResult<ListedAnnotations> = if has_page {
             reader.read_indirect(page)
         } else {
-            document.source.objects().read_indirect(page)
+            source.read_indirect(page)
         };
         let elements = listed.unwrap_or_default().elements;
         // The positions of annotations count the ones that were readable when the document
-        // was opened.
+        // was opened. Those of a removed page can be gone since.
+        let is_readable = |element: &ObjectVariant| {
+            let annotation: ReadResult<SourceAnnotation> = if has_page {
+                reader.read(element)
+            } else {
+                source.read(element)
+            };
+            annotation.is_ok()
+        };
         let readable = elements
             .iter()
             .enumerate()
-            .filter(|(_, element)| reader.read::<SourceAnnotation>(element).is_ok())
+            .filter(|(_, element)| is_readable(element))
             .map(|(index, _)| index)
             .collect();
+        let is_gone = |element: &ObjectVariant| match element {
+            ObjectVariant::Reference(id) => !document.has_object(*id),
+            _ => false,
+        };
         Self {
             page,
             has_page,
-            elements: elements.into_iter().map(Some).collect(),
+            elements: elements
+                .into_iter()
+                .map(|element| (!is_gone(&element)).then_some(element))
+                .collect(),
             readable,
             changed: false,
         }

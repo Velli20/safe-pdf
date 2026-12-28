@@ -4,6 +4,7 @@ mod cli_error;
 mod commands;
 mod edit_command;
 mod invocation;
+mod page_list;
 
 use std::process::ExitCode;
 

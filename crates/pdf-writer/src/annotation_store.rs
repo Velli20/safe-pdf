@@ -136,10 +136,15 @@ impl<'a> AnnotationStore<'a> {
         if let Some(object) = self.located_fields.get(&id) {
             return Ok(Some(*object));
         }
-        let Some(widget) = self.edits.before.widgets(id).first() else {
-            return Ok(None);
-        };
-        let Some(object) = self.locate(widget)? else {
+        // Widgets of removed pages can be gone while others are left.
+        let mut located = None;
+        for widget in self.edits.before.widgets(id) {
+            located = self.locate(widget)?;
+            if located.is_some() {
+                break;
+            }
+        }
+        let Some(object) = located else {
             return Ok(None);
         };
         let reader = self.document.reader();

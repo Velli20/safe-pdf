@@ -1,4 +1,4 @@
-//! Collection of the objects a rewritten document needs.
+//! Copies of objects together with what they refer to.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -8,7 +8,13 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
-use crate::{edited_objects::EditedObjects, error::WriteResult, file_writer::DocumentRoots};
+use crate::{
+    document_destinations::DocumentDestinations, edited_objects::EditedObjects, error::WriteResult,
+    file_writer::DocumentRoots,
+};
+
+/// The entries that lead to the logical structure of a document.
+const STRUCTURE_ENTRIES: [&[u8]; 2] = [b"StructParent", b"StructParents"];
 
 /// An object with a new number whose value has not been copied yet.
 struct PendingCopy<'a> {
@@ -26,14 +32,26 @@ pub(crate) struct CopiedDocument {
     pub(crate) roots: DocumentRoots,
 }
 
-/// Copies objects along with everything they refer to, numbering them anew.
+/// What happens to the objects that copied values refer to.
+#[derive(Clone, Copy)]
+pub(crate) enum CopyScope<'a> {
+    /// They are copied as well.
+    Document,
+    /// They stay, except for those with an assigned copy. For copies within a document.
+    Assigned,
+    /// They are copied into another document. Named places of the source, which are not known
+    /// there, are replaced by explicit ones, and entries for its logical structure are left out.
+    Import(&'a DocumentDestinations<'a>),
+}
+
+/// Copies objects along with what they refer to, numbering them anew.
 pub(crate) struct ObjectCopier<'a> {
     /// The document copied from.
     source: EditedObjects<'a>,
-    /// The copies.
-    copies: ObjectStore,
-    /// The new objects by their old numbers.
-    renumbered: BTreeMap<u32, ObjectId>,
+    /// What to copy besides the values given.
+    scope: CopyScope<'a>,
+    /// The new objects by their old numbers; `None` for those that are left out.
+    renumbered: BTreeMap<u32, Option<ObjectId>>,
     /// The objects referred to but not copied yet. A queue rather than recursion, since
     /// chains of references can be as long as the document.
     pending: VecDeque<PendingCopy<'a>>,
@@ -41,34 +59,49 @@ pub(crate) struct ObjectCopier<'a> {
 
 impl<'a> ObjectCopier<'a> {
     /// Creates a copier of objects in `source`.
-    pub(crate) fn new(source: EditedObjects<'a>) -> Self {
+    pub(crate) fn new(source: EditedObjects<'a>, scope: CopyScope<'a>) -> Self {
         Self {
             source,
-            copies: ObjectStore::default(),
+            scope,
             renumbered: BTreeMap::new(),
             pending: VecDeque::new(),
         }
     }
 
-    /// Copies the objects reachable from `roots`.
+    /// Makes references to the old object `id` lead to `target`, which the caller writes.
+    pub(crate) fn assign(&mut self, id: ObjectId, target: ObjectId) {
+        self.renumbered.insert(id.number, Some(target));
+    }
+
+    /// Makes references to the old object `id` lead nowhere, unless it has a copy.
+    pub(crate) fn leave_out(&mut self, id: ObjectId) {
+        self.renumbered.entry(id.number).or_insert(None);
+    }
+
+    /// The new object for the old object `id`, if it was copied.
+    pub(crate) fn copy_of(&self, id: ObjectId) -> Option<ObjectId> {
+        self.renumbered.get(&id.number).copied().flatten()
+    }
+
+    /// Copies the objects reachable from `roots` into a new store.
     ///
     /// # Errors
     /// Fails when no object numbers are left.
-    pub(crate) fn copy(mut self, roots: DocumentRoots) -> WriteResult<CopiedDocument> {
-        let catalog = match self.renumber(roots.catalog.id())? {
+    pub(crate) fn copy_document(mut self, roots: DocumentRoots) -> WriteResult<CopiedDocument> {
+        let mut objects = ObjectStore::default();
+        let catalog = match self.renumber(roots.catalog.id(), &mut objects)? {
             Some(catalog) => ObjectRef::from_id(catalog),
-            None => self.copies.reserve()?,
+            None => objects.reserve()?,
         };
         let information = match roots.information {
-            Some(information) => self.renumber(information.id())?.map(ObjectRef::from_id),
+            Some(information) => self
+                .renumber(information.id(), &mut objects)?
+                .map(ObjectRef::from_id),
             None => None,
         };
-        while let Some(PendingCopy { target, value }) = self.pending.pop_front() {
-            let copy = self.copy_value(value)?;
-            self.copies.replace(target, copy);
-        }
+        self.copy_pending(&mut objects)?;
         Ok(CopiedDocument {
-            objects: self.copies,
+            objects,
             roots: DocumentRoots {
                 catalog,
                 information,
@@ -76,62 +109,125 @@ impl<'a> ObjectCopier<'a> {
         })
     }
 
-    /// The new object for the old object `id`, or `None` when there is no such object or it
-    /// is null.
-    fn renumber(&mut self, id: ObjectId) -> WriteResult<Option<ObjectId>> {
+    /// Copies what the values copied so far refer to into `objects`.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn copy_pending(&mut self, objects: &mut ObjectStore) -> WriteResult<()> {
+        while let Some(PendingCopy { target, value }) = self.pending.pop_front() {
+            let copy = self.copy_value(value, objects)?;
+            objects.replace(target, copy);
+        }
+        Ok(())
+    }
+
+    /// The new object for the old object `id`, or `None` when it is left out, there is no such
+    /// object or it is null.
+    fn renumber(
+        &mut self,
+        id: ObjectId,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<Option<ObjectId>> {
         if let Some(target) = self.renumbered.get(&id.number) {
-            return Ok(Some(*target));
+            return Ok(*target);
+        }
+        if matches!(self.scope, CopyScope::Assigned) {
+            return Ok(Some(id));
         }
         let value = match self.source.get(id.number) {
             None | Some(ObjectVariant::Null) => return Ok(None),
             Some(value) => value,
         };
-        let target = self.copies.allocate()?;
-        self.renumbered.insert(id.number, target);
+        let target = objects.allocate()?;
+        self.renumbered.insert(id.number, Some(target));
         self.pending.push_back(PendingCopy { target, value });
         Ok(Some(target))
     }
 
     /// Copies a value, with the references in it renumbered.
-    fn copy_value(&mut self, value: &ObjectVariant) -> WriteResult<ObjectVariant> {
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn copy_value(
+        &mut self,
+        value: &ObjectVariant,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<ObjectVariant> {
         Ok(match value {
             ObjectVariant::Reference(id) => self
-                .renumber(*id)?
+                .renumber(*id, objects)?
                 .map_or(ObjectVariant::Null, ObjectVariant::Reference),
             ObjectVariant::Array(values) => ObjectVariant::Array(
                 values
                     .iter()
-                    .map(|value| self.copy_value(value))
+                    .map(|value| self.copy_value(value, objects))
                     .collect::<WriteResult<_>>()?,
             ),
             ObjectVariant::Dictionary(dictionary) => {
-                ObjectVariant::Dictionary(self.copy_entries(dictionary.iter())?)
+                ObjectVariant::Dictionary(self.copy_dictionary(dictionary, objects)?)
             }
-            ObjectVariant::Stream(stream) => ObjectVariant::Stream(self.copy_stream(stream)?),
+            ObjectVariant::Stream(stream) => {
+                ObjectVariant::Stream(self.copy_stream(stream, objects)?)
+            }
             value => value.clone(),
         })
+    }
+
+    /// Copies a dictionary, with the references in it renumbered.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn copy_dictionary(
+        &mut self,
+        dictionary: &Dictionary,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<Dictionary> {
+        let CopyScope::Import(destinations) = self.scope else {
+            return self.copy_entries(dictionary.iter(), objects);
+        };
+        let place = destinations.place_entry(dictionary);
+        // Such an action can also lead to a structure element.
+        let is_go_to = dictionary.get(b"S") == Some(&ObjectVariant::name_from_bytes(b"GoTo"));
+        let entries = dictionary
+            .iter()
+            .filter(|(key, _)| Some(*key) != place && !(is_go_to && *key == b"SD"))
+            .filter(|(key, _)| !STRUCTURE_ENTRIES.contains(key));
+        let mut copy = self.copy_entries(entries, objects)?;
+        if let Some(key) = place
+            && let Some(place) = dictionary.get(key)
+            && let Some(place) = destinations.explicit(place)
+        {
+            copy.insert(key, self.copy_value(&ObjectVariant::Array(place), objects)?);
+        }
+        Ok(copy)
     }
 
     /// Copies the entries of a dictionary.
     fn copy_entries<'entry>(
         &mut self,
         entries: impl Iterator<Item = (&'entry [u8], &'entry ObjectVariant)>,
+        objects: &mut ObjectStore,
     ) -> WriteResult<Dictionary> {
         entries
-            .map(|(key, value)| Ok((key, self.copy_value(value)?)))
+            .map(|(key, value)| Ok((key, self.copy_value(value, objects)?)))
             .collect()
     }
 
     /// Copies a stream. The entries that will not be written, because they describe how the
     /// data was stored, are left out along with the objects only they refer to.
-    fn copy_stream(&mut self, stream: &StreamObject) -> WriteResult<StreamObject> {
+    fn copy_stream(
+        &mut self,
+        stream: &StreamObject,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<StreamObject> {
         let decoded = stream.filters_applied();
+        let scope = self.scope;
         let entries = stream.dictionary.iter().filter(|(key, _)| match *key {
             b"Length" => false,
             b"Filter" | b"DecodeParms" => !decoded,
-            _ => true,
+            key => !matches!(scope, CopyScope::Import(_)) || !STRUCTURE_ENTRIES.contains(&key),
         });
-        let dictionary = self.copy_entries(entries)?;
+        let dictionary = self.copy_entries(entries, objects)?;
         let data = stream.shared_data();
         Ok(if decoded {
             StreamObject::new(0, 0, dictionary, data)

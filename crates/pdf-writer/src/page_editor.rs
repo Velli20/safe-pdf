@@ -1,10 +1,10 @@
 //! Changes to the pages of an existing document.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_content_stream::ContentStream;
-use pdf_document::{page::PdfPage, revised_page::RevisedPage};
+use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -18,8 +18,10 @@ use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     content_rewriter::ContentRewriter,
+    document_destinations::DocumentDestinations,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
+    edited_destinations::EditedDestinations,
     edited_document::EditedDocument,
     edited_page_tree::{EditedPageTree, KidPosition},
     error::{WriteError, WriteResult},
@@ -27,6 +29,9 @@ use crate::{
     marked_page::MarkedPage,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
+    page_copier::{PageCopier, SourcePage},
+    page_copy_report::PageCopyReport,
+    page_retainer::PageRetainer,
     resource_builder::ResourceBuilder,
     text_rewriter::RewriteContext,
 };
@@ -223,6 +228,38 @@ impl PageEditor<'_> {
         Ok(())
     }
 
+    /// Removes the pages at all indices but `kept`, with what belongs only to them. `named` are
+    /// the named destinations, if they were changed.
+    ///
+    /// # Errors
+    /// Fails halfway when `kept` is empty, there is no page at one of its indices, or something
+    /// cannot be read.
+    pub(crate) fn retain(
+        self,
+        kept: &BTreeSet<usize>,
+        named: &mut Option<EditedDestinations>,
+    ) -> WriteResult<()> {
+        let pages = self.tree.pages();
+        let last = kept.last().ok_or(WriteError::NoPagesKept)?;
+        if *last >= pages.len() {
+            return Err(WriteError::PageOutOfRange(*last));
+        }
+        let kept_pages: BTreeSet<_> = kept
+            .iter()
+            .filter_map(|index| pages.get(*index).copied())
+            .collect();
+        let before = self.document.clone();
+        // From the last, so that the indices of the others stay the same.
+        for index in (0..pages.len()).rev().filter(|index| !kept.contains(index)) {
+            PageEditor {
+                document: self.document,
+                tree: self.tree,
+            }
+            .remove(index)?;
+        }
+        PageRetainer::new(&before, &pages, &kept_pages).prune(self.document, named)
+    }
+
     /// Moves the page at `from` so that its index becomes `to`.
     pub(crate) fn relocate(self, from: usize, to: usize) -> WriteResult<()> {
         let source = self.find(from)?;
@@ -250,6 +287,58 @@ impl PageEditor<'_> {
         let entries = ObjectVariant::Dictionary(entries);
         self.document.assets.objects.replace(source.object, entries);
         Ok(())
+    }
+
+    /// Inserts a copy of the page at `index` after it.
+    ///
+    /// # Errors
+    /// Fails halfway when there is no such page or it cannot be read.
+    pub(crate) fn duplicate(self, index: usize) -> WriteResult<PageCopyReport> {
+        let page = self.source_page(index)?;
+        // The copy shares the content, so that must not be replaced when either page changes.
+        self.document.rewritten_contents.remove(&page.object);
+        let source = self.document.clone();
+        PageCopier::new(&source, None, self.document, self.tree)
+            .copy(vec![page], index.saturating_add(1))
+    }
+
+    /// Inserts copies of the pages of `source` at the indices `pages` before the page at `index`,
+    /// or at the end.
+    ///
+    /// # Errors
+    /// Fails halfway when there are no such pages, one is listed twice or something cannot be
+    /// read.
+    pub(crate) fn import(
+        self,
+        index: usize,
+        source: Arc<PdfDocument>,
+        pages: &[usize],
+    ) -> WriteResult<PageCopyReport> {
+        let mut source = EditedDocument::new(source);
+        let mut tree = EditedPageTree::load(&mut source)?;
+        let editor = PageEditor {
+            document: &mut source,
+            tree: &mut tree,
+        };
+        let mut listed = BTreeSet::new();
+        let mut copied = Vec::with_capacity(pages.len());
+        for page in pages {
+            let source_page = editor.source_page(*page)?;
+            if !listed.insert(source_page.object) {
+                return Err(WriteError::PageCopiedTwice(*page));
+            }
+            copied.push(source_page);
+        }
+        let destinations = DocumentDestinations::read(&source, &tree.source_pages)?;
+        PageCopier::new(&source, Some(&destinations), self.document, self.tree).copy(copied, index)
+    }
+
+    /// Reads the page at `index` for copying it.
+    fn source_page(&self, index: usize) -> WriteResult<SourcePage> {
+        Ok(SourcePage {
+            object: self.find(index)?.object,
+            entries: self.standalone_entries(index)?,
+        })
     }
 
     /// Turns the page at `index` clockwise from how it is displayed now.

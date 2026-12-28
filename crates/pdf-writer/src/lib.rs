@@ -5,7 +5,7 @@
 //! Content is placed by hand, or a [`Flow`] of paragraphs, lists, tables and images is laid out
 //! over as many pages as it needs, with links, page headers and footers.
 //! Existing documents can be drawn over, have what their pages draw changed, be given other
-//! pages and metadata, have their annotations and form fields edited, and be saved as an update
+//! pages, also from other documents, and metadata, have their annotations and form fields edited, and be saved as an update
 //! or a new file. A flow can be laid out on pages inserted between theirs. Files can be
 //! encrypted, and signed by a [`Signer`] of the host.
 //!
@@ -227,10 +227,15 @@ mod content_builder;
 mod content_canvas;
 mod content_patch;
 mod content_rewriter;
+mod copied_annotation;
+mod copied_fields;
+mod copied_form_fonts;
+mod copied_layers;
 mod cross_reference_writer;
 mod destination;
 mod document_assets;
 mod document_builder;
+mod document_destinations;
 mod document_editor;
 mod drawn_content;
 mod edit_history;
@@ -243,6 +248,7 @@ mod edited_document;
 mod edited_field;
 mod edited_form;
 mod edited_objects;
+mod edited_outline;
 mod edited_page_tree;
 mod edited_page_tree_loader;
 mod edited_structure;
@@ -251,6 +257,7 @@ mod error;
 mod existing_content;
 mod field_editor;
 mod field_object;
+mod field_placement;
 mod field_tree;
 mod file_body;
 mod file_output;
@@ -294,7 +301,10 @@ mod outline;
 mod output_intent;
 mod page;
 mod page_content_editor;
+mod page_copier;
+mod page_copy_report;
 mod page_editor;
+mod page_retainer;
 mod page_tree;
 mod parent_tree;
 mod path_paint;
@@ -310,6 +320,7 @@ mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
+mod structure_pruner;
 mod structure_role;
 mod structure_root;
 mod structure_tree;
@@ -328,6 +339,7 @@ pub use edit_step::ChangedPages;
 pub use error::{WriteError, WriteResult};
 pub use metadata::DocumentMetadata;
 pub use page::{Page, PageSetup};
+pub use page_copy_report::{PageCopyReport, RenamedField};
 pub use pdf_date::PdfDate;
 pub use pdf_object_writer::{
     ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, TextString, ToPdfObject,
