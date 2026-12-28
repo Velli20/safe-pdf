@@ -123,6 +123,17 @@ impl DocumentEditor {
         self.pages()?.draw_over(index, draw)
     }
 
+    /// The index that each page had when the document was read, in their current order; `None`
+    /// for pages added since.
+    ///
+    /// Annotations and [`Self::apply_annotations`] identify pages by these indices.
+    ///
+    /// # Errors
+    /// Fails when the page tree cannot be read or no object numbers are left.
+    pub fn source_page_order(&mut self) -> WriteResult<Vec<Option<usize>>> {
+        Ok(self.pages()?.tree.source_order())
+    }
+
     /// The objects and lines of text that the page at `index` draws, as edited so far.
     ///
     /// # Errors

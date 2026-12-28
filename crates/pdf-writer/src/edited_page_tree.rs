@@ -1,6 +1,9 @@
 //! Changes to the page tree of an existing document.
 
-use std::iter;
+use std::{
+    collections::{HashMap, VecDeque},
+    iter,
+};
 
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -218,6 +221,19 @@ impl EditedPageTree {
             }
         }
         pages
+    }
+
+    /// The index that each page had when the tree was read, in their current order; `None` for
+    /// added pages. Entries for the same page object are told apart by their order.
+    pub(crate) fn source_order(&self) -> Vec<Option<usize>> {
+        let mut sources: HashMap<ObjectId, VecDeque<usize>> = HashMap::new();
+        for (index, page) in self.source_pages.iter().enumerate() {
+            sources.entry(*page).or_default().push_back(index);
+        }
+        self.pages()
+            .iter()
+            .map(|page| sources.get_mut(page)?.pop_front())
+            .collect()
     }
 
     /// Whether the page `object` is listed anywhere.

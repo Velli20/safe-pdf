@@ -20,7 +20,7 @@
 
 use crate::text_selection::{PageTextLayout, TextSelection};
 use pdf_graphics::{point::Point, rect::Rect, size::Size};
-use std::{ops::RangeInclusive, sync::Arc};
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Errors produced while managing document text selection.
@@ -64,7 +64,7 @@ pub type TextSelectionResult<T> = Result<T, TextSelectionError>;
 /// A selection endpoint: one glyph of one page's layout revision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionPoint {
-    /// Zero-based document page index.
+    /// The number of the page, which it keeps when pages are reordered.
     pub page: u32,
     /// Revision of the layout `glyph_index` refers to.
     pub layout_revision: u32,
@@ -73,11 +73,6 @@ pub struct SelectionPoint {
 }
 
 impl SelectionPoint {
-    /// Returns whether this endpoint comes no later than `other` in document order.
-    fn precedes(&self, other: &Self) -> bool {
-        self.page < other.page || (self.page == other.page && self.glyph_index <= other.glyph_index)
-    }
-
     /// Returns the glyph index as a layout index.
     fn glyph(&self) -> usize {
         usize::try_from(self.glyph_index).unwrap_or(usize::MAX)
@@ -93,37 +88,27 @@ pub struct SelectionSpan {
     pub focus: SelectionPoint,
 }
 
-impl SelectionSpan {
-    /// Returns the endpoint that comes first in document order.
-    fn start(&self) -> &SelectionPoint {
-        if self.anchor.precedes(&self.focus) {
-            &self.anchor
-        } else {
-            &self.focus
-        }
-    }
+/// A selection with the pages it covers.
+#[derive(Debug, PartialEq)]
+struct CoveredSpan {
+    /// The endpoint that comes first in the order of the pages.
+    start: SelectionPoint,
+    /// The endpoint that comes last.
+    end: SelectionPoint,
+    /// The covered pages, in order.
+    pages: Vec<u32>,
+}
 
-    /// Returns the endpoint that comes last in document order.
-    fn end(&self) -> &SelectionPoint {
-        if self.anchor.precedes(&self.focus) {
-            &self.focus
-        } else {
-            &self.anchor
-        }
-    }
-
-    /// Returns the pages the selection covers.
-    fn pages(&self) -> RangeInclusive<u32> {
-        self.start().page..=self.end().page
-    }
-
-    /// Returns the part of the selection on `page`, which must be within [`Self::pages`].
+impl CoveredSpan {
+    /// Returns the part of the selection on `page`, which must be one of the covered pages.
     fn selection_on(&self, page: u32, layout: &PageTextLayout) -> Option<TextSelection> {
-        let start = self.start();
-        let end = self.end();
-        let first = if page == start.page { start.glyph() } else { 0 };
-        let last = if page == end.page {
-            end.glyph()
+        let first = if page == self.start.page {
+            self.start.glyph()
+        } else {
+            0
+        };
+        let last = if page == self.end.page {
+            self.end.glyph()
         } else {
             usize::MAX
         };
@@ -236,7 +221,7 @@ enum SelectionState {
     /// Nothing is selected.
     Empty,
     /// A selection over installed layouts.
-    Active(SelectionSpan),
+    Active(CoveredSpan),
     /// A layout the selection covered was replaced or evicted.
     Invalidated,
 }
@@ -247,7 +232,10 @@ enum SelectionState {
 /// Selecting never renders: hit testing, highlights and copied text all come from the
 /// installed [`PageTextLayout`]s.
 pub struct DocumentTextSelection {
+    /// The layouts by page number.
     pages: Vec<Option<PageSlot>>,
+    /// The numbers of the pages, in the order a selection runs through them.
+    order: Vec<u32>,
     state: SelectionState,
     revision: u32,
 }
@@ -257,9 +245,28 @@ impl DocumentTextSelection {
     pub fn new(page_count: u32) -> Self {
         Self {
             pages: (0..page_count).map(|_| None).collect(),
+            order: (0..page_count).collect(),
             state: SelectionState::Empty,
             revision: 0,
         }
+    }
+
+    /// Makes selections run through the pages with the numbers in `order`. Pages keep their
+    /// numbers and layouts, and those not in `order` cannot be selected.
+    ///
+    /// Another order than before invalidates the selection.
+    pub fn set_page_order(&mut self, order: &[u32]) -> TextSelectionResult<()> {
+        if self.order == order {
+            return Ok(());
+        }
+        order
+            .iter()
+            .try_for_each(|page| self.index(*page).map(drop))?;
+        let next = self.next_revision()?;
+        self.invalidate(next);
+        self.order = order.to_vec();
+        self.revision = next;
+        Ok(())
     }
 
     /// Installs `page`'s layout under `revision`.
@@ -338,15 +345,15 @@ impl DocumentTextSelection {
     /// revision. Fails without changing anything when an endpoint is stale or a page
     /// the span covers has no layout.
     pub fn select(&mut self, span: Option<SelectionSpan>) -> TextSelectionResult<u32> {
-        let state = span.map_or(SelectionState::Empty, SelectionState::Active);
+        let state = match span {
+            Some(span) => SelectionState::Active(self.cover(span)?),
+            None => SelectionState::Empty,
+        };
         if self.state == state {
             return Ok(self.revision);
         }
         let span = match &state {
-            SelectionState::Active(span) => {
-                self.validate(span)?;
-                Some(span)
-            }
+            SelectionState::Active(span) => Some(span),
             SelectionState::Empty | SelectionState::Invalidated => None,
         };
         let next = self.next_revision()?;
@@ -355,7 +362,7 @@ impl DocumentTextSelection {
                 continue;
             };
             let selection = span
-                .filter(|span| span.pages().contains(&page))
+                .filter(|span| span.pages.contains(&page))
                 .and_then(|span| {
                     let layout = slot.layout.as_deref()?;
                     span.selection_on(page, layout)
@@ -399,8 +406,9 @@ impl DocumentTextSelection {
             SelectionState::Active(span) => span,
         };
         let pages = span
-            .pages()
-            .map(|page| {
+            .pages
+            .iter()
+            .map(|&page| {
                 let installed = self.installed(page)?;
                 Ok(installed
                     .selection
@@ -462,9 +470,11 @@ impl DocumentTextSelection {
             .ok_or(TextSelectionError::ResourceLimit)
     }
 
-    /// Checks that both endpoints are current and every covered page has a layout.
-    fn validate(&self, span: &SelectionSpan) -> TextSelectionResult<()> {
-        for endpoint in [&span.anchor, &span.focus] {
+    /// Finds the pages that `span` covers, once both endpoints are current and every covered
+    /// page has a layout.
+    fn cover(&self, span: SelectionSpan) -> TextSelectionResult<CoveredSpan> {
+        let SelectionSpan { anchor, focus } = span;
+        for endpoint in [&anchor, &focus] {
             let installed = self.installed(endpoint.page)?;
             if installed.revision != endpoint.layout_revision {
                 return Err(TextSelectionError::StaleRevision);
@@ -473,16 +483,41 @@ impl DocumentTextSelection {
                 return Err(TextSelectionError::GlyphOutOfRange);
             }
         }
-        span.pages()
-            .try_for_each(|page| self.installed(page).map(drop))
+        let anchor_position = self.position(anchor.page)?;
+        let focus_position = self.position(focus.page)?;
+        let is_forward =
+            (anchor_position, anchor.glyph_index) <= (focus_position, focus.glyph_index);
+        let (start, end) = if is_forward {
+            (anchor, focus)
+        } else {
+            (focus, anchor)
+        };
+        let positions = anchor_position.min(focus_position)..=anchor_position.max(focus_position);
+        let pages = self.order.get(positions).unwrap_or_default().to_vec();
+        for page in &pages {
+            self.installed(*page)?;
+        }
+        Ok(CoveredSpan { start, end, pages })
     }
 
-    /// Invalidates the selection when it covers `page`, clearing every page's highlights.
+    /// Returns the position of `page` in the order of the pages.
+    fn position(&self, page: u32) -> TextSelectionResult<usize> {
+        self.order
+            .iter()
+            .position(|other| *other == page)
+            .ok_or(TextSelectionError::UnknownPage(page))
+    }
+
+    /// Invalidates the selection when it covers `page`.
     fn invalidate_page(&mut self, page: u32, next: u32) {
-        let SelectionState::Active(span) = &self.state else {
-            return;
-        };
-        if !span.pages().contains(&page) {
+        if matches!(&self.state, SelectionState::Active(span) if span.pages.contains(&page)) {
+            self.invalidate(next);
+        }
+    }
+
+    /// Invalidates the selection if there is one, clearing every page's highlights.
+    fn invalidate(&mut self, next: u32) {
+        if !matches!(self.state, SelectionState::Active(_)) {
             return;
         }
         self.state = SelectionState::Invalidated;

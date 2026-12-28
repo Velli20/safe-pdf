@@ -32,7 +32,6 @@ function createPage(index) {
   const element = document.createElement('section');
   element.className = 'page';
   element.dataset.page = String(index);
-  element.setAttribute('aria-label', `Page ${index + 1}`);
 
   const canvas = document.createElement('canvas');
   canvas.className = 'layer content';
@@ -41,10 +40,14 @@ function createPage(index) {
   const selection = document.createElement('div');
   selection.className = 'layer selection';
   selection.setAttribute('aria-hidden', 'true');
-  element.append(canvas, annotations, selection);
+  const tools = document.createElement('div');
+  tools.className = 'page-tools';
+  tools.setAttribute('role', 'group');
+  tools.hidden = true;
+  element.append(canvas, annotations, selection, tools);
 
   return {
-    element, canvas, annotations, selection,
+    element, canvas, annotations, selection, tools,
     nativeLayer: undefined,
     editor: undefined,
     highlights: new Map(),
@@ -210,6 +213,7 @@ class PdfViewer {
   updateEditor(index) {
     const page = this.pages.get(index);
     page.annotations.inert = this.isEditing;
+    page.tools.hidden = !this.isEditing;
     if (!this.isEditing) {
       page.editor?.dispose();
       page.editor = undefined;
@@ -257,13 +261,77 @@ class PdfViewer {
     this.scheduleSelection(true);
   }
 
-  // Shows the pages that undoing or redoing changed.
+  // Shows the pages that changing pages, undoing or redoing changed.
   travel(indices) {
+    this.arrangePages();
+    this.pdf.select([]);
     for (const index of indices) {
-      this.pages.get(index).editor?.select(undefined);
-      this.showEditedPage(index);
+      const page = this.pages.get(index);
+      if (!page) continue;
+      page.editor?.select(undefined);
+      this.renderPage(index);
     }
-    this.updateEditingControls();
+    this.refreshAnnotations([]);
+    this.scheduleSelection(true);
+  }
+
+  // Creates, removes and orders the page elements as the document lists its pages. A page keeps
+  // its number and element when it moves.
+  arrangePages() {
+    const order = Array.from(this.pdf.page_order());
+    const listed = new Set(order);
+    for (const [index, page] of this.pages) {
+      if (listed.has(index)) continue;
+      this.observer.unobserve(page.element);
+      this.visiblePages.delete(index);
+      if (this.editTarget?.page === page) this.editTarget = undefined;
+      this.disposePage(page);
+      page.element.remove();
+      this.pages.delete(index);
+    }
+    let previous;
+    order.forEach((index, position) => {
+      let page = this.pages.get(index);
+      if (!page) {
+        page = createPage(index);
+        this.addPageTools(index, page);
+        this.pages.set(index, page);
+        this.observer.observe(page.element);
+      }
+      // Elements that are in place are not touched, so they keep the focus.
+      const next = previous ? previous.nextSibling : this.elements.pages.firstChild;
+      if (next !== page.element) this.elements.pages.insertBefore(page.element, next);
+      previous = page.element;
+      page.element.setAttribute('aria-label', `Page ${position + 1}`);
+      page.tools.setAttribute('aria-label', `Page ${position + 1}`);
+      const [up, down, , remove] = page.tools.children;
+      up.disabled = position === 0;
+      down.disabled = position === order.length - 1;
+      remove.disabled = order.length === 1;
+    });
+    this.elements.status.textContent = `${order.length} pages · Canvas 2D`;
+  }
+
+  addPageTools(index, page) {
+    const move = offset => () => {
+      const position = this.pdf.page_order().indexOf(index);
+      return { move: { page: index, to: position + offset } };
+    };
+    const tools = [
+      ['Move up', move(-1)],
+      ['Move down', move(1)],
+      ['Rotate page', () => ({ rotate: { pages: [index], degrees: 90 } })],
+      ['Remove page', () => ({ remove: { pages: [index] } })],
+    ];
+    for (const [label, command] of tools) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', this.handle(() => {
+        this.travel(this.pdf.change_pages(JSON.stringify(command())));
+      }));
+      page.tools.append(button);
+    }
   }
 
   download() {
@@ -281,6 +349,13 @@ class PdfViewer {
       : 'Saved.';
   }
 
+  disposePage(page) {
+    page.snapshot?.free();
+    releaseCanvas(page.canvas);
+    page.nativeLayer?.dispose();
+    page.editor?.dispose();
+  }
+
   disposeDocument() {
     this.observer.disconnect();
     this.visiblePages.clear();
@@ -289,12 +364,7 @@ class PdfViewer {
     this.selectionRevision = undefined;
     this.fullSelection = true;
     this.drag = undefined;
-    for (const page of this.pages.values()) {
-      page.snapshot?.free();
-      releaseCanvas(page.canvas);
-      page.nativeLayer?.dispose();
-      page.editor?.dispose();
-    }
+    for (const page of this.pages.values()) this.disposePage(page);
     this.editTarget = undefined;
     this.pages.clear();
     this.elements.pages.replaceChildren();
@@ -312,16 +382,8 @@ class PdfViewer {
       this.disposeDocument();
       this.pdf = next;
       this.setDocumentControlsEnabled(true);
-      const fragment = document.createDocumentFragment();
-      for (let index = 0; index < next.page_count(); index++) {
-        const page = createPage(index);
-        this.pages.set(index, page);
-        fragment.append(page.element);
-      }
-      this.elements.pages.append(fragment);
-      for (const page of this.pages.values()) this.observer.observe(page.element);
+      this.arrangePages();
       this.renderPages();
-      this.elements.status.textContent = `${next.page_count()} pages · Canvas 2D`;
       const diagnostics = JSON.parse(next.annotation_diagnostics());
       if (diagnostics.length) this.showError(diagnostics.map(d => `Page ${d.page + 1}${d.object ? `, object ${d.object.number}` : ''}: ${d.message}`).join('\n'));
     } catch (error) {
@@ -331,25 +393,29 @@ class PdfViewer {
 
   renderPages() {
     if (!this.pdf) return;
-    const zoom = Number(this.elements.zoom.value);
-    for (const [index, page] of this.pages) {
-      const [width, height] = this.pdf.page_size(index);
-      const snapshot = this.pdf.render(index, page.canvas, zoom, window.devicePixelRatio, this.rotation);
-      // The page owns the snapshot even if a subsequent DOM update fails.
-      page.snapshot?.free();
-      page.snapshot = snapshot;
-      const sideways = this.rotation % 180 !== 0;
-      page.element.style.width = `${(sideways ? height : width) * zoom}px`;
-      page.element.style.height = `${(sideways ? width : height) * zoom}px`;
-      const transform = `matrix(${snapshot.device_to_css().join(',')})`;
-      for (const layer of [page.canvas, page.selection]) {
-        Object.assign(layer.style, { width: `${width}px`, height: `${height}px`, transform });
-      }
-      this.updateAnnotations(page);
-      this.updateEditor(index);
-    }
+    for (const index of this.pages.keys()) this.renderPage(index);
     this.updateEditingControls();
     this.scheduleSelection(true);
+  }
+
+  // Renders a page in its current size, and shows its annotations and what can be changed on it.
+  renderPage(index) {
+    const page = this.pages.get(index);
+    const zoom = Number(this.elements.zoom.value);
+    const [width, height] = this.pdf.page_size(index);
+    const snapshot = this.pdf.render(index, page.canvas, zoom, window.devicePixelRatio, this.rotation);
+    // The page owns the snapshot even if a subsequent DOM update fails.
+    page.snapshot?.free();
+    page.snapshot = snapshot;
+    const sideways = this.rotation % 180 !== 0;
+    page.element.style.width = `${(sideways ? height : width) * zoom}px`;
+    page.element.style.height = `${(sideways ? width : height) * zoom}px`;
+    const transform = `matrix(${snapshot.device_to_css().join(',')})`;
+    for (const layer of [page.canvas, page.selection]) {
+      Object.assign(layer.style, { width: `${width}px`, height: `${height}px`, transform });
+    }
+    this.updateAnnotations(page);
+    this.updateEditor(index);
   }
 
   updateAnnotations(page) {

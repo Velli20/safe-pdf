@@ -12,6 +12,9 @@ pub enum WebError {
     /// Invalid host geometry or event input.
     #[error("invalid web input: {0}")]
     InvalidInput(&'static str),
+    /// The document has no page with this number, or it was removed.
+    #[error("the document has no page {0}")]
+    UnknownPage(u32),
     /// Host identifiers or resources exceed their supported range.
     #[error("web resource limit exceeded")]
     ResourceLimit,

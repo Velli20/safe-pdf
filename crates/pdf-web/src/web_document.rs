@@ -8,6 +8,8 @@ use crate::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
         WebSelectionBatch, WebSelectionController,
     },
+    page_command::WebPageCommand,
+    page_order::PageOrder,
     page_renderer::WebPageRenderer,
     viewport::WebViewport,
 };
@@ -23,6 +25,10 @@ use std::{
 use wasm_bindgen::prelude::*;
 
 /// An open document with its mounted pages, annotations, text selection and changes.
+///
+/// Pages are given by their numbers: the zero-based indices they had when the document was
+/// opened. A page keeps its number when pages are moved or removed, and `page_order` lists the
+/// numbers as the pages are ordered now.
 #[wasm_bindgen]
 pub struct WebDocument {
     renderer: WebPageRenderer,
@@ -48,7 +54,7 @@ impl WebDocument {
         let overlay = WebAnnotationOverlay::new(&document).map_err(error)?;
         let fonts = pdf_text_engine::FontSystem::bundled();
         Ok(Self {
-            edits: EditSession::new(Arc::clone(&document), Arc::clone(&fonts)),
+            edits: EditSession::new(Arc::clone(&document), Arc::clone(&fonts)).map_err(error)?,
             renderer: WebPageRenderer::new(PdfRenderer::new_with_font_system(document, fonts)),
             overlay,
             selection: WebSelectionController::from_selection(DocumentTextSelection::new(count)),
@@ -58,9 +64,15 @@ impl WebDocument {
         })
     }
 
-    /// Number of pages in this document.
+    /// Number of pages this document has now.
     pub fn page_count(&self) -> Result<u32, JsValue> {
-        u32::try_from(self.renderer.document().pages.len()).map_err(error)
+        u32::try_from(self.edits.page_order().numbers().len()).map_err(error)
+    }
+
+    /// The numbers of the pages in their current order. Changes to pages, undoing and redoing
+    /// can change it.
+    pub fn page_order(&self) -> Vec<u32> {
+        self.edits.page_order().numbers().to_vec()
     }
 
     /// Returns the displayed page dimensions in points, honoring CropBox and `/Rotate`.
@@ -72,6 +84,7 @@ impl WebDocument {
     }
 
     fn page(&self, page: u32) -> Result<&PdfPage, JsValue> {
+        self.edits.page_order().position(page).map_err(error)?;
         self.renderer.page(page).map_err(error)
     }
 
@@ -339,6 +352,22 @@ impl WebDocument {
         Ok(())
     }
 
+    /// Moves, turns, crops or removes pages as the JSON `WebPageCommand` says. Returns the pages
+    /// that the host has to render with `render` again; `page_order` tells which are left and
+    /// where they are. A failed change has no effect.
+    pub fn change_pages(&mut self, command: &str) -> Result<Vec<u32>, JsValue> {
+        let command = WebPageCommand::from_json(command).map_err(error)?;
+        let page_to_device = match command.placed_page() {
+            Some(page) => Some(*self.viewport(page)?.page().page_to_device()),
+            None => None,
+        };
+        let edited = self
+            .edits
+            .change_pages(&command, page_to_device.as_ref())
+            .map_err(error)?;
+        self.show_all(edited)
+    }
+
     /// Makes the changes from now on one step to undo, until `end_change_group`, `undo` or
     /// `redo`. A change that fails is not part of it.
     pub fn begin_change_group(&mut self) {
@@ -350,7 +379,7 @@ impl WebDocument {
         self.edits.end_group();
     }
 
-    /// Whether a change to page content, annotations or fields can be undone.
+    /// Whether a change to pages, their content, annotations or fields can be undone.
     pub fn can_undo(&self) -> bool {
         self.edits.can_undo()
     }
@@ -360,19 +389,20 @@ impl WebDocument {
         self.edits.can_redo()
     }
 
-    /// Undoes the last change to page content, annotations or fields, or the last group of them.
-    /// Returns the pages that changed, which the host renders again; none when there is nothing
-    /// to undo.
+    /// Undoes the last change to pages, their content, annotations or fields, or the last group
+    /// of them. Returns the pages that changed or are back, which the host renders again; none
+    /// when there is nothing to undo. Those that were turned or cropped, or are back, have to be
+    /// rendered with `render`. `page_order` can be another one afterwards.
     pub fn undo(&mut self) -> Result<Vec<u32>, JsValue> {
         let edited = self.edits.undo(&mut self.overlay).map_err(error)?;
-        self.show_all(edited)
+        self.show_all(edited.unwrap_or_default())
     }
 
     /// Makes the change or group again that was undone last, and returns the pages that changed
     /// as `undo` does.
     pub fn redo(&mut self) -> Result<Vec<u32>, JsValue> {
         let edited = self.edits.redo(&mut self.overlay).map_err(error)?;
-        self.show_all(edited)
+        self.show_all(edited.unwrap_or_default())
     }
 
     /// Writes the document with all changes, including those to annotations and fields.
@@ -393,32 +423,58 @@ impl WebDocument {
 }
 
 impl WebDocument {
-    /// Shows pages as they are after a step, if there was one, and returns their indices in
-    /// order.
-    fn show_all(&mut self, edited: Option<EditedPages>) -> Result<Vec<u32>, JsValue> {
-        let Some(EditedPages {
+    /// Shows pages as they are after a step, and returns the numbers of those to render again,
+    /// in ascending order.
+    fn show_all(&mut self, edited: EditedPages) -> Result<Vec<u32>, JsValue> {
+        let EditedPages {
             content,
             annotations,
-        }) = edited
-        else {
-            return Ok(Vec::new());
-        };
+            restored,
+            order,
+        } = edited;
         let mut pages = BTreeSet::from_iter(annotations);
+        pages.extend(restored);
         for page in content {
             pages.insert(self.show(page)?);
+        }
+        if let Some(order) = order {
+            self.arrange(&order)?;
         }
         Ok(pages.into_iter().collect())
     }
 
-    /// Shows a page as it is after a change, and returns its index.
+    /// Shows a page as it is after a change, and returns its number. The page has to be mounted
+    /// again if it is placed in another way.
     fn show(&mut self, edited: EditedPage) -> Result<u32, JsValue> {
         self.content_revision = self
             .content_revision
             .checked_add(1)
             .ok_or_else(|| error("content revision overflow"))?;
-        let EditedPage { index, page } = edited;
-        self.renderer.revise_page(index, page).map_err(error)?;
-        Ok(index)
+        let EditedPage { number, page } = edited;
+        let is_moved = self.viewports.get(&number).is_some_and(|mounted| {
+            let mounted = mounted.page();
+            page.page()
+                .viewport(None, mounted.device_size())
+                .is_ok_and(|now| now.page_to_device() != mounted.page_to_device())
+        });
+        if is_moved {
+            self.viewports.remove(&number);
+            self.overlay.remove_page(number);
+        }
+        self.renderer.revise_page(number, page).map_err(error)?;
+        Ok(number)
+    }
+
+    /// Orders the pages as in `order`, and releases those that were removed.
+    fn arrange(&mut self, order: &PageOrder) -> Result<(), JsValue> {
+        self.selection
+            .set_page_order(order.numbers())
+            .map_err(error)?;
+        let removed = self.viewports.keys().filter(|page| !order.contains(**page));
+        for page in removed.copied().collect::<Vec<_>>() {
+            self.evict_page(page)?;
+        }
+        Ok(())
     }
 
     /// The viewport of a mounted page.

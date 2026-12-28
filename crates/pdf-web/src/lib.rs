@@ -16,6 +16,10 @@ pub mod edit_session;
 pub mod error;
 /// Concrete WASM exports for annotations and text selection.
 pub mod interop;
+/// Requests to move, turn, crop and remove pages.
+pub mod page_command;
+/// The order of the pages while they are edited.
+pub mod page_order;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
 /// CSS layout around shared page and canvas viewports.
@@ -28,6 +32,8 @@ pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
 pub use content_command::{ContentItem, WebContentCommand};
 pub use edit_session::EditSession;
 pub use error::WebError;
+pub use page_command::WebPageCommand;
+pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use viewport::WebViewport;
 pub use web_document::WebDocument;
