@@ -36,6 +36,16 @@ impl ContentBuilder {
         self.operators.push(operator);
     }
 
+    /// Whether there are no operators.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.operators.is_empty()
+    }
+
+    /// Removes all operators after the first `count`.
+    pub(crate) fn truncate(&mut self, count: usize) {
+        self.operators.truncate(count);
+    }
+
     /// The operators so far.
     pub(crate) fn operators(&self) -> &[PdfOperatorVariant] {
         &self.operators

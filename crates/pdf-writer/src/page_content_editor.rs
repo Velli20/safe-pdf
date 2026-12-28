@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, ops::Range};
 
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::transform::Transform;
+use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
@@ -13,12 +13,18 @@ use pdf_page_content::{
 use unicode_bidi::BidiInfo;
 
 use crate::{
+    content_builder::ContentBuilder,
+    content_canvas::ContentCanvas,
+    displayed_box::DisplayedBox,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
+    marked_page::MarkedPage,
+    new_text::NewText,
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
+    resource_builder::ResourceBuilder,
 };
 
-/// Changes the objects that a page draws.
+/// Changes the objects that a page draws, and adds others above them.
 ///
 /// The changes are applied together at the end, so [`Self::content`] and the identities in it
 /// stay the same until then.
@@ -27,8 +33,27 @@ pub struct PageContentEditor<'a> {
     content: &'a PageContent,
     /// The document.
     assets: &'a mut DocumentAssets,
-    /// The changes by the object they are made to.
-    edits: BTreeMap<PageObjectId, ObjectEdit>,
+    /// The clockwise turn the page is displayed with.
+    rotation: QuarterTurn,
+    /// The changes.
+    changes: PageChanges,
+}
+
+/// The changes to the content of a page.
+pub(crate) struct PageChanges {
+    /// Those to existing objects.
+    pub(crate) objects: BTreeMap<PageObjectId, ObjectEdit>,
+    /// What is drawn above the existing content.
+    pub(crate) added: ContentBuilder,
+    /// The resources of the page, including those of `added`.
+    pub(crate) resources: ResourceBuilder,
+}
+
+impl PageChanges {
+    /// Whether nothing changes.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.objects.is_empty() && self.added.is_empty()
+    }
 }
 
 /// Glyphs of one object that are replaced.
@@ -40,12 +65,24 @@ struct GlyphRun {
 }
 
 impl<'a> PageContentEditor<'a> {
-    /// Starts without changes to `content`.
-    pub(crate) fn new(content: &'a PageContent, assets: &'a mut DocumentAssets) -> Self {
+    /// Starts without changes to `content`, that of the page `page`, which has `resources` and is
+    /// displayed turned by `rotation`.
+    pub(crate) fn new(
+        content: &'a PageContent,
+        assets: &'a mut DocumentAssets,
+        page: MarkedPage,
+        resources: ResourceBuilder,
+        rotation: QuarterTurn,
+    ) -> Self {
         Self {
             content,
             assets,
-            edits: BTreeMap::new(),
+            rotation,
+            changes: PageChanges {
+                objects: BTreeMap::new(),
+                added: ContentBuilder::new(Some(page)),
+                resources,
+            },
         }
     }
 
@@ -61,8 +98,84 @@ impl<'a> PageContentEditor<'a> {
     }
 
     /// The changes made.
-    pub(crate) fn into_edits(self) -> BTreeMap<PageObjectId, ObjectEdit> {
-        self.edits
+    pub(crate) fn into_changes(self) -> PageChanges {
+        self.changes
+    }
+
+    /// Draws above everything on the page, in its unrotated coordinates. What `draw` does to the
+    /// graphics state ends with it.
+    ///
+    /// The new objects are not in [`Self::content`], but can be changed in later edits. In a
+    /// tagged document, `draw` should tag what it draws or mark it as an artifact.
+    ///
+    /// # Errors
+    /// Fails without drawing anything when `draw` does.
+    pub fn draw(
+        &mut self,
+        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
+    ) -> WriteResult<()> {
+        let PageChanges {
+            added, resources, ..
+        } = &mut self.changes;
+        let drawn = added.operators().len();
+        let marked = added.marked().len();
+        let result = ContentCanvas::new(self.assets, added, resources).scoped(draw);
+        if result.is_err() {
+            added.truncate(drawn);
+            let discarded = added.marked().get(marked..).unwrap_or_default();
+            self.assets.structure.forget_marked(discarded);
+        }
+        result
+    }
+
+    /// Adds `image` within `bounds`, which are in the unrotated coordinates of the page. It is
+    /// upright when the page is displayed.
+    ///
+    /// # Errors
+    /// Fails when `bounds` are empty or not finite.
+    pub fn add_image(
+        &mut self,
+        image: ObjectRef<ImageXObject>,
+        bounds: &Rect,
+        fit: ImageFit,
+    ) -> WriteResult<()> {
+        let DisplayedBox { size, matrix } = self.displayed(bounds)?;
+        let place = Transform::from_scale(size.width, size.height);
+        let placed = match fit.placement(self.assets.image_size(image), &place) {
+            Some(placement) => place.post_concatenated(&placement),
+            None => place,
+        };
+        self.draw(|canvas| {
+            canvas.transform(&matrix);
+            canvas.draw_image(image, &placed.map_rect(&Rect::new(1.0, 1.0)));
+            Ok(())
+        })
+    }
+
+    /// Adds `text` in `bounds`, which are in the unrotated coordinates of the page. It is upright
+    /// when the page is displayed.
+    ///
+    /// Lines are broken to fit the displayed width and start at the top. Those that do not fit
+    /// the height continue below. Each line is an object of its own afterwards.
+    ///
+    /// # Errors
+    /// Fails without adding anything when `bounds` are empty or not finite, the font size is not
+    /// positive, a font is not one of the document, or none of them has some of the characters.
+    pub fn add_text(&mut self, bounds: &Rect, text: &NewText) -> WriteResult<()> {
+        let DisplayedBox { size, matrix } = self.displayed(bounds)?;
+        self.draw(|canvas| {
+            canvas.transform(&matrix);
+            text.draw(size, canvas)
+        })
+    }
+
+    /// The part `bounds` of the page as it is displayed.
+    fn displayed(&self, bounds: &Rect) -> WriteResult<DisplayedBox> {
+        let bounds = bounds.normalized();
+        if !bounds.is_valid() {
+            return Err(WriteError::InvalidPlacement);
+        }
+        Ok(DisplayedBox::new(&bounds, self.rotation))
     }
 
     /// Removes an object. Nothing else moves, except that the space it leaves is not kept
@@ -251,7 +364,7 @@ impl<'a> PageContentEditor<'a> {
         let overlaps = |other: &TextEdit| {
             other.glyphs.start == start || (other.glyphs.start < end && start < other.glyphs.end)
         };
-        let edited = self.edits.get(&run.object);
+        let edited = self.changes.objects.get(&run.object);
         if edited.is_some_and(|edited| edited.text.iter().any(overlaps)) {
             return Err(WriteError::OverlappingTextEdits);
         }
@@ -277,7 +390,7 @@ impl<'a> PageContentEditor<'a> {
 
     /// The changes to the object `id`.
     fn edit(&mut self, id: PageObjectId) -> &mut ObjectEdit {
-        self.edits.entry(id).or_default()
+        self.changes.objects.entry(id).or_default()
     }
 }
 

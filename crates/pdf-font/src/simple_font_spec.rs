@@ -64,7 +64,21 @@ impl From<Standard14Font> for SimpleFontSpec {
     /// A non-embedded Standard 14 font without `/Encoding` or `/Widths`: its built-in
     /// encoding and its AFM widths, as a decoded font dictionary naming it would have.
     fn from(font: Standard14Font) -> Self {
-        let encoding = SimpleEncoding::new(Encoding::standard14_built_in(font), false, false);
+        Self::standard14(font, Encoding::standard14_built_in(font))
+    }
+}
+
+impl SimpleFontSpec {
+    /// A non-embedded Standard 14 font for Western European text, as a font dictionary naming it
+    /// with `WinAnsiEncoding` would have.
+    #[must_use]
+    pub fn win_ansi(font: Standard14Font) -> Self {
+        Self::standard14(font, Some(Encoding::win_ansi()))
+    }
+
+    /// A non-embedded Standard 14 font with `encoding`, or else the standard one.
+    fn standard14(font: Standard14Font, encoding: Option<Encoding>) -> Self {
+        let encoding = SimpleEncoding::new(encoding, false, false);
         Self {
             base_font: Arc::from(font.to_string().into_bytes()),
             descriptor: PdfFontDescriptor::default(),

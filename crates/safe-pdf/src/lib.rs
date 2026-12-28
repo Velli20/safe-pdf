@@ -28,6 +28,29 @@
 //! # }
 //! ```
 //!
+//! [`Editor::edit_page`] also adds content to a page:
+//!
+//! ```no_run
+//! use safe_pdf::{graphics::rect::Rect, writer::{ColorSpec, ImageFit, NewText, ParagraphStyle}};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut editor = safe_pdf::Document::open(std::fs::read("file.pdf")?)?.edit();
+//! let font = editor.embed_font(std::fs::read("font.ttf")?)?;
+//! let logo = editor.add_image(std::fs::read("logo.png")?)?;
+//! editor.edit_page(0, |page| {
+//!     page.add_image(logo, &Rect::from([72.0, 72.0, 172.0, 122.0]), ImageFit::Contain)?;
+//!     page.add_text(&Rect::from([72.0, 600.0, 300.0, 700.0]), &NewText {
+//!         text: "Approved".to_owned(),
+//!         fonts: vec![font],
+//!         size: 14.0,
+//!         color: ColorSpec::Gray(0.0),
+//!         style: ParagraphStyle::default(),
+//!     })
+//! })?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! With the `skia` feature, [`Page::rasterize`] draws a page into an RGBA bitmap
 //! that encodes to PNG. Any other [`CanvasBackend`] can be driven with
 //! [`Page::render`].
@@ -44,6 +67,7 @@ pub use editor::{Editor, SaveMode};
 pub use error::Error;
 pub use page::{Page, PageSize};
 pub use pdf_canvas::canvas_backend::CanvasBackend;
+pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
 pub use pdf_writer as writer;
 #[cfg(feature = "skia")]

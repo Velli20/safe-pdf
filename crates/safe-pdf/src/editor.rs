@@ -45,8 +45,8 @@ impl Editor {
         Ok(self.editor.page_content(index)?)
     }
 
-    /// Changes the objects on the page at `index`, and returns what `edit` does. When it fails,
-    /// the page stays as it was.
+    /// Changes the objects on the page at `index` or adds text, images and drawings to it, and
+    /// returns what `edit` does. When it fails, the page stays as it was.
     pub fn edit_page<T>(
         &mut self,
         index: usize,
@@ -127,7 +127,7 @@ impl Editor {
         Ok(self.editor.assets().embed_font(source)?)
     }
 
-    /// Adds a JPEG or JPEG 2000 file to draw on pages.
+    /// Adds a JPEG, JPEG 2000 or PNG file to draw on pages.
     pub fn add_image(&mut self, file: Vec<u8>) -> Result<ObjectRef<ImageXObject>, Error> {
         let image = ImageXObject::from_file(file.into()).map_err(WriteError::from)?;
         let added = self.editor.assets().objects.add(&image);

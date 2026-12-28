@@ -3,6 +3,8 @@
 use pdf_font::FontSource;
 use pdf_font_embedding::{EmbeddedFont, FontSet, ShapedText};
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
+use pdf_image::ImageXObject;
+use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, ObjectStore};
 use pdf_resources::form::TransparencyGroup;
 
@@ -34,7 +36,7 @@ impl DocumentAssets {
         }
     }
 
-    /// Embeds a font.
+    /// Embeds a font, unless it was embedded before.
     ///
     /// # Errors
     /// Fails when the program cannot be loaded.
@@ -54,6 +56,19 @@ impl DocumentAssets {
         text: &str,
     ) -> WriteResult<ShapedText> {
         Ok(self.fonts.shape(font, size, text)?)
+    }
+
+    /// The size of `image` in pixels, or `None` when it is not an image of this document.
+    pub(crate) fn image_size(&self, image: ObjectRef<ImageXObject>) -> Option<Size> {
+        let ObjectVariant::Stream(stream) = self.objects.get(image.id().number)? else {
+            return None;
+        };
+        let extent = |key: &[u8]| match stream.dictionary.get(key) {
+            Some(ObjectVariant::Integer(extent)) => num_traits::ToPrimitive::to_f32(extent),
+            _ => None,
+        };
+        let size = Size::new(extent(b"Width")?, extent(b"Height")?);
+        size.validate().then_some(size)
     }
 
     /// Creates reusable content with the bounds `bounds`, composited as `group` if there is

@@ -168,4 +168,7 @@ pub enum ImageFileError {
     /// Pixel data does not match its declared dimensions.
     #[error(transparent)]
     Pixels(#[from] ImageError),
+    /// Decoded pixels do not fit in memory.
+    #[error(transparent)]
+    Raster(#[from] ImageRasterError),
 }

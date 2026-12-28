@@ -8,3 +8,11 @@
 .content-handle:is([data-corner="0"],[data-corner="3"]) { cursor: nwse-resize; }
 .content-handle:is([data-corner="1"],[data-corner="2"]) { cursor: nesw-resize; }
 .content-text { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; border: 2px solid #167baf; background: #fff; color: #17232a; font-family: sans-serif; user-select: text; }
+/* While an area for new content is dragged out. */
+.content-editor.placing { cursor: crosshair; touch-action: none; }
+.content-editor.placing .content-item { pointer-events: none; }
+.content-area { position: absolute; box-sizing: border-box; border: 1px dashed #167baf; pointer-events: none; }
+.content-area.ellipse { border-radius: 50%; }
+.content-area.line { height: 0; border-width: 1px 0 0; transform-origin: 0 0; }
+/* Without padding and border, so that lines break about where they will on the page. */
+textarea.content-text { padding: 0; border: 0; outline: 2px solid #167baf; resize: none; line-height: 1.2; }

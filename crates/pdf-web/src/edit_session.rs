@@ -7,10 +7,7 @@ use pdf_annotation_core::{
     SourceAnnotation, commands::Operation, models::AnnotationId,
 };
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
-use pdf_font::{
-    FontSource, PdfFontSpec, Standard14Font, font::FontProgramFormat,
-    simple_font_spec::SimpleFontSpec,
-};
+use pdf_font::{FontSource, Standard14Font};
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::PageObjectId;
@@ -26,6 +23,7 @@ use crate::{
     content_command::WebContentCommand,
     copied_pages::CopiedPages,
     error::{WebError, WebResult},
+    new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
     viewport::WebViewport,
@@ -46,8 +44,8 @@ pub struct EditSession {
     /// The numbers of the pages that were ever changed or added, including by undone changes. All
     /// others are as they were read.
     edited: BTreeSet<u32>,
-    /// Loads the fonts of the document.
-    fonts: Arc<FontSystem>,
+    /// The fonts for new text.
+    fonts: NewTextFonts,
 }
 
 /// A change to the document, with pages given by the index they had then.
@@ -58,11 +56,19 @@ enum DocumentEdit {
         command: WebContentCommand,
         /// Where the page was displayed then.
         page_to_device: Transform,
+        /// The fonts of new text.
+        fonts: Vec<FontSource>,
     },
     /// An image is drawn on a page instead of the one with the identity `object`.
     Image {
         page: usize,
         object: usize,
+        image: Box<ImageXObject>,
+    },
+    /// An image is added to a page, within `bounds` in page space.
+    NewImage {
+        page: usize,
+        bounds: Rect,
         image: Box<ImageXObject>,
     },
     /// The pages themselves.
@@ -127,13 +133,22 @@ impl EditSession {
             history: EditHistory::new(editor),
             order: PageOrder::unchanged(count),
             edited: BTreeSet::new(),
-            fonts,
+            fonts: NewTextFonts::new(fonts),
         })
     }
 
     /// The pages as they are now.
     pub fn page_order(&self) -> &PageOrder {
         &self.order
+    }
+
+    /// Adds a TrueType or OpenType font `file` for new text, and returns the number that
+    /// [`WebFont::Added`](crate::new_content::WebFont::Added) takes. This is no step to undo.
+    ///
+    /// # Errors
+    /// Fails when it cannot be embedded in documents.
+    pub fn add_font(&mut self, file: Vec<u8>) -> WebResult<usize> {
+        self.fonts.add(file)
     }
 
     /// Changes the page `page`, which `page_to_device` places in device coordinates.
@@ -148,13 +163,14 @@ impl EditSession {
     ) -> WebResult<EditedPage> {
         let edit = DocumentEdit::Content {
             page: self.order.position(page)?,
+            fonts: command.prepare(&self.fonts)?,
             command,
             page_to_device: *page_to_device,
         };
         self.change_page(page, edit)
     }
 
-    /// Draws the JPEG or JPEG 2000 `file` in the place of the image `object` on `page`.
+    /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` on `page`.
     ///
     /// # Errors
     /// Fails without changing anything when that is not possible.
@@ -168,6 +184,29 @@ impl EditSession {
         let edit = DocumentEdit::Image {
             page: self.order.position(page)?,
             object,
+            image,
+        };
+        self.change_page(page, edit)
+    }
+
+    /// Adds the JPEG, JPEG 2000 or PNG `file` above the content of `page`, which `page_to_device`
+    /// places in device coordinates. The image keeps its proportions in the middle of the
+    /// rectangle with the left, top, right and bottom edges `bounds`, and is upright when the page
+    /// is displayed.
+    ///
+    /// # Errors
+    /// Fails without changing anything when that is not possible.
+    pub fn add_image(
+        &mut self,
+        page: u32,
+        file: Vec<u8>,
+        bounds: [f32; 4],
+        page_to_device: &Transform,
+    ) -> WebResult<EditedPage> {
+        let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
+        let edit = DocumentEdit::NewImage {
+            page: self.order.position(page)?,
+            bounds: page_to_device.inverse_map_rect(&Rect::from(bounds))?,
             image,
         };
         self.change_page(page, edit)
@@ -448,18 +487,8 @@ impl EditSession {
         &self,
         editor: &mut DocumentEditor,
     ) -> WebResult<Option<ObjectRef<EmbeddedFont>>> {
-        let font = Standard14Font::Helvetica;
-        let spec = Arc::new(PdfFontSpec::Simple(SimpleFontSpec::from(font)));
-        let program = self
-            .fonts
-            .host_font_program(spec, &font.to_string(), None)?;
-        let Some(program) = program else {
+        let Some(source) = self.fonts.bundled(Standard14Font::Helvetica)? else {
             return Ok(None);
-        };
-        let source = FontSource::Memory {
-            data: program.into_data().into(),
-            format: FontProgramFormat::OpenTypeCff,
-            face_index: 0,
         };
         Ok(Some(editor.assets().embed_font(source)?))
     }
@@ -541,7 +570,9 @@ impl DocumentChange for DocumentEdit {
                 page,
                 command,
                 page_to_device,
-            } => editor.edit_page_content(*page, |page| command.apply(page, page_to_device))?,
+                fonts,
+            } => editor
+                .edit_page_content(*page, |page| command.apply(page, page_to_device, fonts))?,
             Self::Image {
                 page,
                 object,
@@ -550,6 +581,16 @@ impl DocumentChange for DocumentEdit {
                 let image = editor.assets().objects.add(image.as_ref())?;
                 editor.edit_page_content(*page, |page| {
                     page.replace_image(PageObjectId(*object), image, ImageFit::Contain)
+                })?;
+            }
+            Self::NewImage {
+                page,
+                bounds,
+                image,
+            } => {
+                let image = editor.assets().objects.add(image.as_ref())?;
+                editor.edit_page_content(*page, |page| {
+                    page.add_image(image, bounds, ImageFit::Contain)
                 })?;
             }
             Self::Arrangement(arrangement) => arrangement.apply(editor)?,
@@ -568,7 +609,9 @@ impl DocumentChange for DocumentEdit {
 
     fn changed_pages(&self) -> ChangedPages {
         match self {
-            Self::Content { page, .. } | Self::Image { page, .. } => ChangedPages::content(*page),
+            Self::Content { page, .. } | Self::Image { page, .. } | Self::NewImage { page, .. } => {
+                ChangedPages::content(*page)
+            }
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),

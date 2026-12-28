@@ -49,6 +49,12 @@ impl ShapedText {
         self.glyphs.iter().map(|glyph| glyph.advance).sum()
     }
 
+    /// Whether the font has a glyph for all of the text.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.glyphs.iter().all(|glyph| glyph.glyph != GlyphId(0))
+    }
+
     /// The clusters in drawing order.
     pub fn clusters(&self) -> impl Iterator<Item = TextCluster<'_>> {
         self.glyphs

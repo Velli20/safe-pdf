@@ -15,6 +15,9 @@ pub(crate) trait LayoutCharacter {
 
     /// Whether the character is a space between words, which justification widens.
     fn separates_words(self) -> bool;
+
+    /// Whether the character is never drawn itself, or drawn as another one.
+    fn needs_no_glyph(self) -> bool;
 }
 
 impl LayoutCharacter for char {
@@ -32,5 +35,9 @@ impl LayoutCharacter for char {
 
     fn separates_words(self) -> bool {
         matches!(self, ' ' | NO_BREAK_SPACE)
+    }
+
+    fn needs_no_glyph(self) -> bool {
+        self.is_control() || self.ends_line() || self == SOFT_HYPHEN
     }
 }

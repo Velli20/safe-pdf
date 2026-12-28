@@ -325,8 +325,10 @@ impl WebDocument {
         serde_json::to_string(&items).map_err(error)
     }
 
-    /// Changes the content of a mounted page as the JSON `WebContentCommand` says. The host
-    /// renders the page again afterwards. A failed change has no effect.
+    /// Changes the content of a mounted page, or adds to it, as the JSON `WebContentCommand` says.
+    /// The host renders the page again afterwards. A failed change has no effect.
+    ///
+    /// What is added is not tagged, also in documents with a logical structure.
     pub fn change_content(&mut self, page_index: u32, command: &str) -> Result<(), JsValue> {
         let command = WebContentCommand::from_json(command).map_err(error)?;
         let page_to_device = *self.viewport(page_index)?.page().page_to_device();
@@ -338,7 +340,34 @@ impl WebDocument {
         Ok(())
     }
 
-    /// Draws a JPEG or JPEG 2000 file in the place of an image, given by its object identity.
+    /// Adds a TrueType or OpenType font file for new text, and returns the number that the
+    /// `added` font of an `add_text` command takes. It stays in memory until the document is
+    /// freed, and is only written to it when text uses it.
+    pub fn add_font(&mut self, file: Vec<u8>) -> Result<usize, JsValue> {
+        self.edits.add_font(file).map_err(error)
+    }
+
+    /// Adds a JPEG, JPEG 2000 or PNG file above the content of a mounted page. The image keeps its
+    /// proportions in the middle of the rectangle with the left, top, right and bottom edges
+    /// `bounds` in device coordinates. The host renders the page again afterwards. A failed
+    /// change has no effect.
+    pub fn add_image(
+        &mut self,
+        page_index: u32,
+        file: Vec<u8>,
+        bounds: Vec<f32>,
+    ) -> Result<(), JsValue> {
+        let bounds = <[f32; 4]>::try_from(bounds).map_err(|_| error("bounds need four edges"))?;
+        let page_to_device = *self.viewport(page_index)?.page().page_to_device();
+        let edited = self
+            .edits
+            .add_image(page_index, file, bounds, &page_to_device)
+            .map_err(error)?;
+        self.show(edited)?;
+        Ok(())
+    }
+
+    /// Draws a JPEG, JPEG 2000 or PNG file in the place of an image, given by its object identity.
     pub fn replace_image(
         &mut self,
         page_index: u32,

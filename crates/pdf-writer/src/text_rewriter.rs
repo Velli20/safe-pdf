@@ -3,10 +3,12 @@
 use std::{mem, sync::Arc};
 
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
-use pdf_font::{GlyphId, Standard14Font, pdf_font_handle::PdfFontHandle};
+use pdf_font::{Standard14Font, pdf_font_handle::PdfFontHandle};
 use pdf_font_embedding::{EmbeddedFont, StandardFont};
 use pdf_graphics::point::Point;
-use pdf_object_reader::{inline_bytes::InlineBytes, pdf_name::PdfName};
+use pdf_object_reader::{
+    inline_bytes::InlineBytes, object_variant::ObjectVariant, pdf_name::PdfName,
+};
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{PageObject, TextFont, TextObject};
 use pdf_text_engine::{FontSystem, text_style::TextStyle};
@@ -17,7 +19,7 @@ use crate::{
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     object_edit::{CodeBoundary, ObjectEdit, TextEdit},
-    resource_builder::ResourceBuilder,
+    resource_builder::{ResourceBuilder, ResourceCategory},
     text_operators::TextOperators,
 };
 
@@ -208,10 +210,10 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             self.items.extend(items);
             return Ok(());
         }
-        if let Some(fallback) = edit.fallback
-            && self.show_embedded(fallback, &text)?
-        {
-            return self.select_own_font();
+        for font in self.own_embedded_font().into_iter().chain(edit.fallback) {
+            if self.show_embedded(font, &text)? {
+                return self.select_own_font();
+            }
         }
         self.show_standard(&own.handle, &text)?;
         self.select_own_font()
@@ -220,7 +222,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
     /// Shows `text` in the embedded font `font`, unless it lacks a character.
     fn show_embedded(&mut self, font: ObjectRef<EmbeddedFont>, text: &str) -> WriteResult<bool> {
         let shaped = self.context.assets.shape(font, self.font_size(), text)?;
-        if shaped.glyphs.iter().any(|glyph| glyph.glyph == GlyphId(0)) {
+        if !shaped.is_complete() {
             return Ok(false);
         }
         self.flush();
@@ -272,6 +274,21 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
     /// The font the text is shown in.
     fn own_font(&self) -> WriteResult<&'a TextFont> {
         self.text.font.as_ref().ok_or(WriteError::UnknownText)
+    }
+
+    /// The font of the text, if it was embedded while editing. Unlike the font as it is read
+    /// from the page, it still has the glyphs that are not used yet.
+    fn own_embedded_font(&self) -> Option<ObjectRef<EmbeddedFont>> {
+        let selected = self.patch.existing(self.text.font.as_ref()?.operator)?;
+        let PdfOperatorVariant::SetFont { name, .. } = selected else {
+            return None;
+        };
+        let resource = self.context.resources.get(ResourceCategory::Font, name)?;
+        let ObjectVariant::Reference(id) = resource else {
+            return None;
+        };
+        let font = ObjectRef::from_id(*id);
+        self.context.assets.fonts.get(font).is_ok().then_some(font)
     }
 
     /// Selects the font of the text, at its new size if it has one.

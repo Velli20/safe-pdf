@@ -17,6 +17,7 @@ use pdf_text_engine::FontSystem;
 use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
+    content_effects::ContentEffects,
     content_rewriter::ContentRewriter,
     document_destinations::DocumentDestinations,
     drawn_content::DrawnContent,
@@ -58,7 +59,7 @@ impl PageEditor<'_> {
         } = self.entries(index)?;
         let existing = ExistingContent::read(&page, &resources, &self.document.reader())?;
 
-        let used = existing.marked_content.clone();
+        let used = existing.effects.marked_content.clone();
         let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
         let drawn =
             DrawnContent::draw_on_page(marked_page, resources, &mut self.document.assets, draw)?;
@@ -87,35 +88,64 @@ impl PageEditor<'_> {
 
     /// Changes what the page at `index` draws.
     pub(crate) fn edit_content<T>(
-        self,
+        mut self,
         index: usize,
         fonts: &FontSystem,
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> WriteResult<T> {
-        let mut page = self.entries(index)?;
+        let page = self.entries(index)?;
         let content = self.read_content(&page, fonts)?;
-        let assets = &mut self.document.assets;
-        let mut editor = PageContentEditor::new(&content, assets);
-        let result = edit(&mut editor)?;
-        let edits = editor.into_edits();
-        if edits.is_empty() {
-            return Ok(result);
-        }
+        let rotation = self.rotation(&self.find(index)?)?;
+        let PageEntries {
+            object,
+            entries,
+            resources,
+        } = page;
+        let operators = &content.stream.operators;
+        let effects = ContentEffects::read(operators, &resources, &self.document.reader());
+        let used = effects.marked_content.clone();
+        let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
 
-        let context = RewriteContext {
-            assets,
-            resources: &mut page.resources,
-            fonts,
-        };
-        let rewritten = ContentRewriter::new(&content, context).apply(&edits)?;
-        // Other pages can share the streams and resources, so the page gets its own.
-        let mut entries = page.entries;
+        let assets = &mut self.document.assets;
+        let mut editor = PageContentEditor::new(&content, assets, marked_page, resources, rotation);
+        let result = edit(&mut editor);
+        let mut changes = editor.into_changes();
+        let written = result.and_then(|result| {
+            if !changes.is_empty() {
+                let context = RewriteContext {
+                    assets: &mut self.document.assets,
+                    resources: &mut changes.resources,
+                    fonts,
+                };
+                let rewriter = ContentRewriter::new(&content, context);
+                let rewritten = rewriter.apply(&changes.objects)?;
+                let rewritten = effects.follow(rewritten, &changes.added)?;
+                self.replace_content(object, entries, rewritten, &changes.resources)?;
+            }
+            Ok(result)
+        });
+        if written.is_err() {
+            let structure = &mut self.document.assets.structure;
+            structure.forget_marked(changes.added.marked());
+        }
+        written
+    }
+
+    /// Makes `content`, which uses `resources`, the content of the page `page` with `entries`.
+    /// Other pages can share its streams and resources, so it gets its own.
+    fn replace_content(
+        &mut self,
+        page: ObjectId,
+        mut entries: Dictionary,
+        content: Vec<u8>,
+        resources: &ResourceBuilder,
+    ) -> WriteResult<()> {
         self.document
-            .rewrite_contents(page.object, &mut entries, rewritten)?;
-        entries.insert(b"Resources", page.resources.dictionary());
+            .rewrite_contents(page, &mut entries, content)?;
+        entries.insert(b"Resources", resources.dictionary());
         let entries = ObjectVariant::Dictionary(entries);
-        self.document.assets.objects.replace(page.object, entries);
-        Ok(result)
+        self.document.assets.objects.replace(page, entries);
+        Ok(())
     }
 
     /// Reads the page at `index` for drawing it.
@@ -344,9 +374,7 @@ impl PageEditor<'_> {
     /// Turns the page at `index` clockwise from how it is displayed now.
     pub(crate) fn rotate(self, index: usize, turn: QuarterTurn) -> WriteResult<()> {
         let page = self.find(index)?;
-        let geometry = self.geometry(&page)?;
-        let rotation: Option<QuarterTurn> = self.document.reader().lenient(&geometry, b"Rotate");
-        let degrees = rotation.unwrap_or_default().then(turn).degrees();
+        let degrees = self.rotation(&page)?.then(turn).degrees();
         self.document.edit_dictionary(page.object, |page| {
             page.insert(b"Rotate", ObjectVariant::Integer(i64::from(degrees)));
         })
@@ -364,6 +392,13 @@ impl PageEditor<'_> {
         self.document.edit_dictionary(page.object, |page| {
             page.insert(b"CropBox", crop_box);
         })
+    }
+
+    /// The clockwise turn that `page` is displayed with.
+    fn rotation(&self, page: &ListedPage) -> WriteResult<QuarterTurn> {
+        let geometry = self.geometry(page)?;
+        let rotation: Option<QuarterTurn> = self.document.reader().lenient(&geometry, b"Rotate");
+        Ok(rotation.unwrap_or_default())
     }
 
     /// Reads the entries of `page`, with the geometry it inherits.

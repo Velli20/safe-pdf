@@ -1,4 +1,4 @@
-// Selecting, moving, scaling and retyping the content of one page.
+// Selecting, moving, scaling and retyping the content of one page, and placing more on it.
 
 /**
  * An entry of `WebDocument.content_items`.
@@ -13,6 +13,11 @@
  *   onSelect: (item: ContentItem | undefined) => void,
  *   onCommand: (command: object) => void,
  * }} ContentEditorHost
+ */
+
+/**
+ * What the area for new content looks like while it is dragged out.
+ * @typedef {'box' | 'ellipse' | 'line'} AreaShape
  */
 
 /** The shortest pointer movement, in device units, that moves an item. */
@@ -40,6 +45,35 @@ const area = ([left, top, right, bottom]) => (right - left) * (bottom - top);
 const isSameItem = (item, other) => item.kind === other.kind && item.text === other.text
   && item.objects.join() === other.objects.join();
 
+/**
+ * The edges of the rectangle between two corners.
+ * @param {DOMPoint} start @param {DOMPoint} end
+ */
+const edges = (start, end) => [
+  Math.min(start.x, end.x), Math.min(start.y, end.y), Math.max(start.x, end.x), Math.max(start.y, end.y),
+];
+
+/** Creates the outline of an area that is dragged out. @param {AreaShape} shape */
+function createPreview(shape) {
+  const element = document.createElement('div');
+  element.className = `content-area ${shape}`;
+  return {
+    element,
+    /** @param {DOMPoint} start @param {DOMPoint} end */
+    show(start, end) {
+      if (shape !== 'line') {
+        place(element, edges(start, end));
+        return;
+      }
+      const [dx, dy] = [end.x - start.x, end.y - start.y];
+      Object.assign(element.style, {
+        left: `${start.x}px`, top: `${start.y}px`, width: `${Math.hypot(dx, dy)}px`,
+        transform: `rotate(${Math.atan2(dy, dx)}rad)`,
+      });
+    },
+  };
+}
+
 /** Shows the items of a page and turns pointer and keyboard input into content commands. */
 export class ContentEditor {
   /** @param {HTMLElement} container @param {ContentEditorHost} host */
@@ -51,6 +85,9 @@ export class ContentEditor {
     /** @type {{ item: ContentItem, element: HTMLElement } | undefined} */
     this.selected = undefined;
     this.toDevice = new DOMMatrix();
+    this.cssToDevice = new DOMMatrix();
+    /** Ends waiting for an area. @type {AbortController | undefined} */
+    this.placing = undefined;
     this.events = new AbortController();
     this.layer.addEventListener('pointerdown', event => {
       if (event.target === this.layer) this.select(undefined);
@@ -65,6 +102,7 @@ export class ContentEditor {
   show(items, [width, height], deviceToCss) {
     const matrix = Array.from(deviceToCss);
     this.toDevice = new DOMMatrix([...matrix.slice(0, 4), 0, 0]).inverse();
+    this.cssToDevice = new DOMMatrix(matrix).inverse();
     Object.assign(this.layer.style, {
       width: `${width}px`, height: `${height}px`, transform: `matrix(${matrix.join(',')})`,
     });
@@ -78,7 +116,80 @@ export class ContentEditor {
     elements[index]?.focus({ preventScroll: true });
   }
 
+  /**
+   * Lets the user drag out an area for new content, until `cancelArea` is called or this is
+   * called again. `onArea` gets the left, top, right and bottom edges in device units, or for a
+   * line the coordinates of its start and end.
+   * @param {AreaShape} shape @param {(area: number[]) => void} onArea
+   */
+  requestArea(shape, onArea) {
+    this.cancelArea();
+    this.select(undefined);
+    this.layer.classList.add('placing');
+    this.placing = new AbortController();
+    this.layer.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      this.dragArea(event, shape, onArea);
+    }, { signal: this.placing.signal });
+  }
+
+  /** Stops waiting for an area. */
+  cancelArea() {
+    this.placing?.abort();
+    this.placing = undefined;
+    this.layer.classList.remove('placing');
+  }
+
+  /** @param {PointerEvent} event @param {AreaShape} shape @param {(area: number[]) => void} onArea */
+  dragArea(event, shape, onArea) {
+    if (!this.placing) return;
+    const preview = createPreview(shape);
+    this.layer.append(preview.element);
+    this.layer.setPointerCapture(event.pointerId);
+    const gesture = new AbortController();
+    const signal = AbortSignal.any([gesture.signal, this.placing.signal]);
+    signal.addEventListener('abort', () => preview.element.remove());
+    const start = this.devicePoint(event);
+    let end = start;
+    this.layer.addEventListener('pointermove', moved => {
+      end = this.devicePoint(moved);
+      preview.show(start, end);
+    }, { signal });
+    this.layer.addEventListener('pointercancel', () => gesture.abort(), { signal });
+    this.layer.addEventListener('pointerup', () => {
+      gesture.abort();
+      if (Math.hypot(end.x - start.x, end.y - start.y) < DRAG_THRESHOLD) return;
+      onArea(shape === 'line' ? [start.x, start.y, end.x, end.y] : edges(start, end));
+    }, { signal });
+  }
+
+  /** The place of the pointer in device units. @param {PointerEvent} event */
+  devicePoint(event) {
+    const container = this.layer.offsetParent ?? this.layer;
+    const origin = container.getBoundingClientRect();
+    return this.cssToDevice.transformPoint(
+      new DOMPoint(event.clientX - origin.left, event.clientY - origin.top),
+    );
+  }
+
+  /**
+   * Shows an empty text box within `bounds`, in device units. `onText` gets what was typed when
+   * the box loses the focus, unless that is nothing or Escape is pressed.
+   * @param {number[]} bounds @param {number} fontSize @param {(text: string) => void} onText
+   */
+  enterText(bounds, fontSize, onText) {
+    const input = document.createElement('textarea');
+    input.className = 'content-text';
+    input.setAttribute('aria-label', 'New text');
+    input.style.fontSize = `${fontSize}px`;
+    this.openInput(input, bounds, () => {
+      if (input.value.trim()) onText(input.value);
+    });
+  }
+
   dispose() {
+    this.cancelArea();
     this.events.abort();
     this.select(undefined);
     this.layer.remove();
@@ -226,26 +337,38 @@ export class ContentEditor {
     input.setAttribute('aria-label', 'Text of the line');
     input.value = item.text ?? '';
     const [left, top, right, bottom] = item.bounds;
-    place(input, [left - 4, top - 3, right + 40, bottom + 3]);
     input.style.fontSize = `${Math.max((bottom - top) * 0.8, 6)}px`;
+    this.openInput(input, [left - 4, top - 3, right + 40, bottom + 3], () => {
+      const text = input.value;
+      if (text !== item.text) this.host.onCommand({ replace_line: { line: item.line, text } });
+    });
+    input.select();
+  }
+
+  /**
+   * Shows `input` within `bounds` and focuses it. `commit` runs once it is closed, unless that is
+   * with Escape. Enter closes it if it has one line.
+   * @param {HTMLElement} input @param {number[]} bounds
+   * @param {() => void} commit
+   */
+  openInput(input, bounds, commit) {
+    place(input, bounds);
     let isOpen = true;
-    /** @param {boolean} commit */
-    const close = commit => {
+    /** @param {boolean} commits */
+    const close = commits => {
       // Removing the focused input blurs it, which closes it as well.
       if (!isOpen) return;
       isOpen = false;
-      const text = input.value;
       input.remove();
-      if (commit && text !== item.text) this.host.onCommand({ replace_line: { line: item.line, text } });
+      if (commits) commit();
     };
     input.addEventListener('keydown', event => {
       event.stopPropagation();
-      if (event.key === 'Enter') close(true);
+      if (event.key === 'Enter' && input instanceof HTMLInputElement) close(true);
       else if (event.key === 'Escape') close(false);
     });
     input.addEventListener('blur', () => close(true));
     this.layer.append(input);
     input.focus({ preventScroll: true });
-    input.select();
   }
 }

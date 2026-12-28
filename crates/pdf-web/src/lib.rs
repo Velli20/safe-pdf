@@ -18,6 +18,8 @@ pub mod edit_session;
 pub mod error;
 /// Concrete WASM exports for annotations and text selection.
 pub mod interop;
+/// Shapes and fonts of content that is added to pages.
+pub mod new_content;
 /// Requests to move, turn, crop and remove pages.
 pub mod page_command;
 /// The order of the pages while they are edited.
@@ -35,6 +37,7 @@ pub use content_command::{ContentItem, WebContentCommand};
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use edit_session::EditSession;
 pub use error::WebError;
+pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};

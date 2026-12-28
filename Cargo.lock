@@ -2334,6 +2334,7 @@ dependencies = [
  "pdf-object-reader",
  "pdf-object-writer",
  "pdf-parser",
+ "png",
  "thiserror 2.0.12",
 ]
 
