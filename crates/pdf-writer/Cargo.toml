@@ -30,6 +30,9 @@ pdf-shading = { path = "../pdf-shading" }
 pdf-tokenizer = { path = "../pdf-tokenizer" }
 bytes = "1.10.1"
 num-traits = "0.2.19"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
 thiserror = "2.0.12"
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"

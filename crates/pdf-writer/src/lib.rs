@@ -43,6 +43,8 @@
 //! - [`DocumentEditor::revised_page`] reads a changed page back for drawing it, without writing a
 //!   file. [`EditHistory`] makes [`DocumentChange`]s and edits of annotations and fields that can
 //!   be undone in one order.
+//! - [`EditList`] stores what an [`EditHistory`] recorded apart from the file, so that the changes
+//!   can be made again later. It rejects other files, other versions and damaged data.
 //!
 //! # Limits of editing content
 //!
@@ -240,6 +242,8 @@ mod document_builder;
 mod document_editor;
 mod drawn_content;
 mod edit_history;
+mod edit_list;
+mod edit_list_error;
 mod edit_step;
 mod edited_annotation;
 mod edited_annotation_list;
@@ -336,7 +340,9 @@ mod xmp_packet;
 pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
-pub use edit_history::{AppliedChange, DocumentChange, EditHistory};
+pub use edit_history::{AppliedChange, DocumentChange, EditHistory, RecordedEdit};
+pub use edit_list::{EditFiles, EditList, EditManifest, SourceFingerprint};
+pub use edit_list_error::EditListError;
 pub use edit_step::ChangedPages;
 pub use error::{WriteError, WriteResult};
 pub use metadata::DocumentMetadata;

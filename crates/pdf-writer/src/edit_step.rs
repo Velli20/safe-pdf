@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use pdf_annotation_core::AnnotationEdit;
+use pdf_annotation_core::{AnnotationEdit, NextIdentities, RecordedOperations};
 
 /// The pages that a change to a document affects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,11 +77,20 @@ impl ChangedPages {
     }
 }
 
+/// Something that was done in a step.
+pub(crate) enum StepEntry {
+    /// The next of the changes to the document was made. If annotations were edited for it, these
+    /// are the identities that new ones got from then on.
+    Change(Option<NextIdentities>),
+    /// Annotations or fields were edited.
+    Annotations(RecordedOperations),
+}
+
 /// Changes that are undone and made again together.
 #[derive(Default)]
 pub(crate) struct EditStep {
-    /// The number of changes to the document.
-    pub(crate) changes: usize,
+    /// What was done, in order.
+    pub(crate) entries: Vec<StepEntry>,
     /// The changes to annotations and fields.
     pub(crate) annotations: AnnotationEdit,
     /// The pages that all of them affect.
@@ -89,9 +98,17 @@ pub(crate) struct EditStep {
 }
 
 impl EditStep {
+    /// The number of changes to the document.
+    pub(crate) fn change_count(&self) -> usize {
+        let entries = self.entries.iter();
+        entries
+            .filter(|entry| matches!(entry, StepEntry::Change(_)))
+            .count()
+    }
+
     /// Adds what was changed after this step.
     pub(crate) fn append(&mut self, later: Self) {
-        self.changes = self.changes.saturating_add(later.changes);
+        self.entries.extend(later.entries);
         self.annotations.append(later.annotations);
         self.pages = std::mem::take(&mut self.pages).and(later.pages);
     }

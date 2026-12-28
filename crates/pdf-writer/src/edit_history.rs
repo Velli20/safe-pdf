@@ -1,10 +1,10 @@
 //! Changes to a document that can be undone.
 
-use pdf_annotation_core::AnnotationOverlay;
+use pdf_annotation_core::{AnnotationOverlay, NextIdentities, RecordedOperations};
 
 use crate::{
     document_editor::DocumentEditor,
-    edit_step::{ChangedPages, EditStep},
+    edit_step::{ChangedPages, EditStep, StepEntry},
     error::{WriteError, WriteResult},
 };
 
@@ -35,6 +35,24 @@ pub struct AppliedChange<'a, T> {
     pub pages: &'a ChangedPages,
     /// What making the change told about it.
     pub outcome: T,
+}
+
+/// Something that was done in a step of an [`EditHistory`].
+///
+/// Doing the same to the same document, in the same order, has the same result.
+#[derive(Debug, Clone, Copy)]
+pub enum RecordedEdit<'a, C> {
+    /// A change to the document was made.
+    Change {
+        /// The change.
+        change: &'a C,
+        /// The identities that new annotations and fields got from then on, if the change was
+        /// made with [`EditHistory::apply_with_annotations`]. What was edited for it is not
+        /// recorded, since it has to follow from the change.
+        identities: Option<NextIdentities>,
+    },
+    /// Annotations or fields were edited with [`EditHistory::edit_annotations`].
+    Annotations(&'a RecordedOperations),
 }
 
 /// Which step the next change belongs to.
@@ -117,6 +135,33 @@ impl<C: DocumentChange> EditHistory<C> {
         self.applied_steps < self.steps.len()
     }
 
+    /// The number of undone steps.
+    #[must_use]
+    pub fn undone_steps(&self) -> usize {
+        self.steps.len().saturating_sub(self.applied_steps)
+    }
+
+    /// What was done in each step, in order, including the undone ones at the end. To have the
+    /// same history for another copy of the document, make all of it again there with the same
+    /// groups, after [`AnnotationOverlay::skip_identities`] where identities are given. Then undo
+    /// the last [`Self::undone_steps`].
+    pub fn recorded_steps(&self) -> impl Iterator<Item = Vec<RecordedEdit<'_, C>>> {
+        let mut changes = self.changes.iter();
+        self.steps.iter().map(move |step| {
+            let entries = step.entries.iter();
+            let edits = entries.filter_map(|entry| match entry {
+                StepEntry::Change(identities) => {
+                    changes.next().map(|change| RecordedEdit::Change {
+                        change,
+                        identities: *identities,
+                    })
+                }
+                StepEntry::Annotations(operations) => Some(RecordedEdit::Annotations(operations)),
+            });
+            edits.collect()
+        })
+    }
+
     /// Whether annotations or fields were changed by steps that are not undone.
     #[must_use]
     pub fn has_annotation_changes(&self) -> bool {
@@ -152,7 +197,7 @@ impl<C: DocumentChange> EditHistory<C> {
         let result = read(&mut editor, &pages)?;
 
         let step = EditStep {
-            changes: 1,
+            entries: vec![StepEntry::Change(None)],
             pages,
             ..EditStep::default()
         };
@@ -174,6 +219,7 @@ impl<C: DocumentChange> EditHistory<C> {
         edit: impl FnOnce(AppliedChange<'_, C::Outcome>, &mut AnnotationOverlay) -> Result<T, E>,
     ) -> Result<T, E> {
         let pages = change.changed_pages();
+        let identities = annotations.next_identities();
         let mut editor = self.editor.clone();
         let outcome = change.apply(&mut editor)?;
         let applied = AppliedChange {
@@ -183,6 +229,8 @@ impl<C: DocumentChange> EditHistory<C> {
         };
         let result = edit(applied, annotations);
         let mut edited = annotations.take_edit();
+        // They follow from the change.
+        edited.take_operations();
         if result.is_err() {
             annotations
                 .exchange(&mut edited)
@@ -190,7 +238,7 @@ impl<C: DocumentChange> EditHistory<C> {
             return result;
         }
         let step = EditStep {
-            changes: 1,
+            entries: vec![StepEntry::Change(Some(identities))],
             pages: pages.and(ChangedPages::annotations(annotations.edited_pages(&edited))),
             annotations: edited,
         };
@@ -208,6 +256,7 @@ impl<C: DocumentChange> EditHistory<C> {
         annotations: &mut AnnotationOverlay,
         edit: impl FnOnce(&mut AnnotationOverlay) -> Result<T, E>,
     ) -> Result<T, E> {
+        let identities = annotations.next_identities();
         let result = edit(annotations);
         let mut edited = annotations.take_edit();
         if edited.is_empty() {
@@ -219,10 +268,14 @@ impl<C: DocumentChange> EditHistory<C> {
                 .map_err(WriteError::from)?;
             return result;
         }
+        let recorded = RecordedOperations {
+            identities,
+            operations: edited.take_operations(),
+        };
         self.record(EditStep {
+            entries: vec![StepEntry::Annotations(recorded)],
             pages: ChangedPages::annotations(annotations.edited_pages(&edited)),
             annotations: edited,
-            ..EditStep::default()
         });
         result
     }
@@ -243,7 +296,7 @@ impl<C: DocumentChange> EditHistory<C> {
         let mut editor = self.editor.clone();
         let mut applied = self.applied;
         let mut checkpoints = Vec::new();
-        for change in self.changes.iter().skip(applied).take(step.changes) {
+        for change in self.changes.iter().skip(applied).take(step.change_count()) {
             change.apply(&mut editor)?;
             applied = applied.saturating_add(1);
             if applied.is_multiple_of(CHECKPOINT_INTERVAL) {
@@ -279,9 +332,10 @@ impl<C: DocumentChange> EditHistory<C> {
         let Some(step) = self.steps.get_mut(applied_steps) else {
             return Ok(None);
         };
-        let applied = self.applied.saturating_sub(step.changes);
+        let changes = step.change_count();
+        let applied = self.applied.saturating_sub(changes);
         let kept = applied / CHECKPOINT_INTERVAL;
-        let mut editor = if step.changes == 0 {
+        let mut editor = if changes == 0 {
             self.editor.clone()
         } else {
             let Some(checkpoint) = self.checkpoints.get(kept) else {
