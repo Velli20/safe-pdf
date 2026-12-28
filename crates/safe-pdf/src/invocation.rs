@@ -7,7 +7,7 @@ use std::{
 };
 
 use pdf_graphics::{QuarterTurn, rect::Rect};
-use pdf_writer::ColorSpec;
+use pdf_writer::{ColorSpec, DrawingOrder};
 use safe_pdf::TextQuery;
 
 use crate::{
@@ -28,6 +28,9 @@ usage:
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
                          [--rotate D]
+  safe-pdf duplicate-object <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y]
+  safe-pdf arrange-object <file.pdf> <out.pdf> --object ID [--page N]
+                         --to front|back|forward|backward
   safe-pdf style-object  <file.pdf> <out.pdf> --object ID [--page N]
                          [--fill RRGGBB] [--stroke RRGGBB] [--font-size S]
   safe-pdf replace-image <file.pdf> <out.pdf> <image> --object ID [--page N] [--stretch]
@@ -53,7 +56,8 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
 right and up, in points. Objects turn clockwise by D degrees around their center.
-`crop-image` takes fractions of the image, so 0,0,1,0.5 shows its lower half; the
+Copies are drawn above everything. `forward` and `backward` pass the next object
+that overlaps, with what is drawn together with it. `crop-image` takes fractions of the image, so 0,0,1,0.5 shows its lower half; the
 rest is hidden, not removed. New images are JPEG, JPEG 2000 or PNG files and keep
 their proportions unless --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
@@ -316,6 +320,14 @@ impl Arguments {
                     rotation,
                 }
             }
+            EditKind::DuplicateObject => {
+                let Offset { x, y } = self.option("--by")?.unwrap_or_default();
+                ObjectChange::Duplicate { x, y }
+            }
+            EditKind::ArrangeObject => {
+                let Order(order) = self.required("--to")?;
+                ObjectChange::Arrange(order)
+            }
             EditKind::StyleObject => {
                 let style = pdf_writer::ObjectStyle {
                     fill: self.option("--fill")?.map(HexColor::into_spec),
@@ -359,6 +371,8 @@ enum EditKind {
     ReplaceText,
     DeleteObject,
     MoveObject,
+    DuplicateObject,
+    ArrangeObject,
     StyleObject,
     ReplaceImage,
     CropImage,
@@ -378,6 +392,8 @@ impl EditKind {
             "replace-text" => Self::ReplaceText,
             "delete-object" => Self::DeleteObject,
             "move-object" => Self::MoveObject,
+            "duplicate-object" => Self::DuplicateObject,
+            "arrange-object" => Self::ArrangeObject,
             "style-object" => Self::StyleObject,
             "replace-image" => Self::ReplaceImage,
             "crop-image" => Self::CropImage,
@@ -390,6 +406,23 @@ impl EditKind {
             "merge" => Self::Merge,
             _ => return None,
         })
+    }
+}
+
+/// A place in the drawing order, written as a word.
+struct Order(DrawingOrder);
+
+impl FromStr for Order {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Ok(Self(match text {
+            "front" => DrawingOrder::Front,
+            "back" => DrawingOrder::Back,
+            "forward" => DrawingOrder::Forward,
+            "backward" => DrawingOrder::Backward,
+            _ => return Err(format!("{text} is not a place in the drawing order")),
+        }))
     }
 }
 

@@ -4,7 +4,7 @@ use std::{io::Write, path::PathBuf};
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError};
+use pdf_writer::{DrawingOrder, ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError};
 use safe_pdf::{Editor, SaveMode};
 
 use crate::{
@@ -91,6 +91,15 @@ pub(crate) enum ObjectChange {
     },
     /// Shows only this part of an image, in the unit square that it fills.
     Crop(Rect),
+    /// Draws a copy of it above everything.
+    Duplicate {
+        /// The distance to the right.
+        x: f32,
+        /// The distance up.
+        y: f32,
+    },
+    /// Moves it in the drawing order.
+    Arrange(DrawingOrder),
 }
 
 impl EditCommand {
@@ -247,6 +256,13 @@ impl ObjectChange {
                 }
                 matrix.concat(&Transform::from_translate(*x, *y));
                 editor.edit_page(page, |page| page.transform(id, &matrix))?;
+            }
+            Self::Duplicate { x, y } => {
+                let offset = Transform::from_translate(*x, *y);
+                editor.edit_page(page, |page| page.duplicate(&[id], &offset))?;
+            }
+            Self::Arrange(order) => {
+                editor.edit_page(page, |page| page.reorder(&[id], *order))?;
             }
             Self::Crop(visible) => {
                 editor.edit_page(page, |page| page.crop_image(id, visible))?;

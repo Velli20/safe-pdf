@@ -49,7 +49,10 @@
 //! Text is not laid out again: what the same operator shows after replaced text moves along, and
 //! everything else stays. Text that runs from right to left or top to bottom can be moved,
 //! deleted and restyled, but not replaced. A form XObject is one object, so what it draws
-//! cannot be changed. Patterns and soft masks do not move with an object, and an object that
+//! cannot be changed. An object that is drawn in another place of the drawing order gets a copy of
+//! the clips and soft masks it shared with others, and moves along with them from then on. One that
+//! is tagged together with others can only be reordered with them, copies are not tagged, and what
+//! text clips cannot be copied or reordered. Patterns and soft masks do not move with an object, and an object that
 //! shares a clip with others stays clipped by it. Replacing the recognized text of a scanned
 //! page does not change the scan.
 //!
@@ -228,6 +231,7 @@ mod content_canvas;
 mod content_effects;
 mod content_patch;
 mod content_rewriter;
+mod content_sections;
 mod copied_annotation;
 mod copied_fields;
 mod copied_form_fonts;
@@ -238,6 +242,7 @@ mod displayed_box;
 mod document_assets;
 mod document_builder;
 mod document_editor;
+mod drawing_order;
 mod drawn_content;
 mod edit_history;
 mod edit_step;
@@ -322,6 +327,7 @@ mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
+mod state_trail;
 mod structure_pruner;
 mod structure_role;
 mod structure_root;
@@ -353,6 +359,7 @@ pub use content_canvas::ContentCanvas;
 pub use path_paint::{PathFill, PathPaint, PathStroke};
 
 // Existing content.
+pub use drawing_order::DrawingOrder;
 pub use new_text::NewText;
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;

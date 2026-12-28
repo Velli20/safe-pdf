@@ -89,8 +89,8 @@ class PdfViewer {
     this.elements = Object.fromEntries(
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
-        'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'remove', 'insert', 'insert-tool',
-        'add-tools', 'new-image', 'outline', 'bookmarks',
+        'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
+        'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
         const element = document.getElementById(id);
@@ -233,6 +233,10 @@ class PdfViewer {
       this.editTarget?.page.editor?.crop();
       this.elements.status.textContent = 'Drag over the part of the image to keep';
     }));
+    const { duplicate, forward, backward } = this.elements;
+    duplicate.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.duplicate()));
+    forward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('forward')));
+    backward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('backward')));
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
     insert.addEventListener('change', this.handle(async () => {
       const selected = insert.files.item(0);
@@ -354,6 +358,7 @@ class PdfViewer {
     image.disabled = item?.kind !== 'image';
     crop.disabled = item?.kind !== 'image';
     turn.disabled = !item;
+    for (const name of ['duplicate', 'forward', 'backward']) this.elements[name].disabled = !item;
     remove.disabled = !item;
   }
 

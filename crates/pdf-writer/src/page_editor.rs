@@ -106,7 +106,9 @@ impl PageEditor<'_> {
         let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
 
         let assets = &mut self.document.assets;
-        let mut editor = PageContentEditor::new(&content, assets, marked_page, resources, rotation);
+        let tagged = &effects.tagged;
+        let mut editor =
+            PageContentEditor::new(&content, assets, marked_page, resources, rotation, tagged);
         let result = edit(&mut editor);
         let mut changes = editor.into_changes();
         let written = result.and_then(|result| {
@@ -116,8 +118,14 @@ impl PageEditor<'_> {
                     resources: &mut changes.resources,
                     fonts,
                 };
-                let rewriter = ContentRewriter::new(&content, context);
-                let rewritten = rewriter.apply(&changes.objects)?;
+                let mut rewriter = ContentRewriter::new(&content, context);
+                rewriter.apply(&changes.objects, &effects.tagged)?;
+                let rewritten = rewriter.assemble()?;
+                let effects = if rewriter.undoes_effects() {
+                    effects.undone()
+                } else {
+                    effects
+                };
                 let rewritten = effects.follow(rewritten, &changes.added)?;
                 self.replace_content(object, entries, rewritten, &changes.resources)?;
             }

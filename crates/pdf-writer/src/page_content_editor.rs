@@ -1,6 +1,6 @@
 //! Changes to what an existing page draws.
 
-use std::{collections::BTreeMap, ops::Range};
+use std::{collections::BTreeSet, ops::Range};
 
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
@@ -17,6 +17,7 @@ use crate::{
     content_canvas::ContentCanvas,
     displayed_box::DisplayedBox,
     document_assets::DocumentAssets,
+    drawing_order::{DrawingOrder, ObjectArranger, ObjectChanges, ObjectCopy},
     error::{WriteError, WriteResult},
     marked_page::MarkedPage,
     new_text::NewText,
@@ -35,6 +36,8 @@ pub struct PageContentEditor<'a> {
     assets: &'a mut DocumentAssets,
     /// The clockwise turn the page is displayed with.
     rotation: QuarterTurn,
+    /// The operators that begin tagged content.
+    tagged: &'a BTreeSet<usize>,
     /// The changes.
     changes: PageChanges,
 }
@@ -42,7 +45,7 @@ pub struct PageContentEditor<'a> {
 /// The changes to the content of a page.
 pub(crate) struct PageChanges {
     /// Those to existing objects.
-    pub(crate) objects: BTreeMap<PageObjectId, ObjectEdit>,
+    pub(crate) objects: ObjectChanges,
     /// What is drawn above the existing content.
     pub(crate) added: ContentBuilder,
     /// The resources of the page, including those of `added`.
@@ -66,20 +69,22 @@ struct GlyphRun {
 
 impl<'a> PageContentEditor<'a> {
     /// Starts without changes to `content`, that of the page `page`, which has `resources` and is
-    /// displayed turned by `rotation`.
+    /// displayed turned by `rotation`. The operators at `tagged` begin tagged content.
     pub(crate) fn new(
         content: &'a PageContent,
         assets: &'a mut DocumentAssets,
         page: MarkedPage,
         resources: ResourceBuilder,
         rotation: QuarterTurn,
+        tagged: &'a BTreeSet<usize>,
     ) -> Self {
         Self {
             content,
             assets,
             rotation,
+            tagged,
             changes: PageChanges {
-                objects: BTreeMap::new(),
+                objects: ObjectChanges::default(),
                 added: ContentBuilder::new(Some(page)),
                 resources,
             },
@@ -196,20 +201,64 @@ impl<'a> PageContentEditor<'a> {
     /// Fails when the page has no such object, or `matrix` or the transform the object is drawn
     /// with cannot be inverted.
     pub fn transform(&mut self, id: PageObjectId, matrix: &Transform) -> WriteResult<()> {
-        let object = self.object(id)?;
-        let text_matrix = match &object.kind {
-            PageObjectKind::Text(text) => text.start.matrix,
-            _ => Transform::identity(),
-        };
-        let mut transforms = [matrix, &object.transform, &text_matrix].into_iter();
-        if transforms.any(|transform| transform.try_inverse().is_err()) {
-            return Err(WriteError::UnusableTransform);
-        }
+        check_transform(self.object(id)?, matrix)?;
         let transform = self
             .edit(id)
             .transform
             .get_or_insert_with(Transform::identity);
         transform.concat(matrix);
+        Ok(())
+    }
+
+    /// Draws copies of objects above everything on the page, mapped through `matrix`, which works
+    /// in page space. They cover each other as the originals do.
+    ///
+    /// They look as the originals did before the changes, are on the same layers, and are not in
+    /// [`Self::content`], but can be changed in later edits. In a tagged document, they are not
+    /// tagged.
+    ///
+    /// # Errors
+    /// Fails without copying anything when the page has no such object, one is clipped by text,
+    /// or `matrix` or the transform an object is drawn with cannot be inverted.
+    pub fn duplicate(&mut self, ids: &[PageObjectId], matrix: &Transform) -> WriteResult<()> {
+        let ids: BTreeSet<PageObjectId> = ids.iter().copied().collect();
+        let arranger = ObjectArranger::new(self.content, self.tagged);
+        for id in &ids {
+            let object = self.object(*id)?;
+            check_transform(object, matrix)?;
+            arranger.check_copyable(object)?;
+        }
+        let copies = ids.into_iter().map(|object| ObjectCopy {
+            object,
+            edit: ObjectEdit {
+                transform: Some(*matrix),
+                ..ObjectEdit::default()
+            },
+        });
+        self.changes.objects.copies.extend(copies);
+        Ok(())
+    }
+
+    /// Moves objects in the drawing order. They keep covering each other as they do, and nothing
+    /// changes when they are where `order` says.
+    ///
+    /// `order` refers to [`Self::content`]. When an object is reordered twice in one edit, the
+    /// last time counts. A text object and content that is tagged together are not divided, so
+    /// passing one object can mean passing those that are drawn together with it.
+    ///
+    /// # Errors
+    /// Fails without moving anything when the page has no such object, one is tagged together with
+    /// others that are not moved, or text used as a clip is involved.
+    pub fn reorder(&mut self, ids: &[PageObjectId], order: DrawingOrder) -> WriteResult<()> {
+        let ids: BTreeSet<PageObjectId> = ids.iter().copied().collect();
+        for id in &ids {
+            self.object(*id)?;
+        }
+        let place = ObjectArranger::new(self.content, self.tagged).place(&ids, order)?;
+        if let Some(place) = place {
+            let moves = ids.into_iter().map(|id| (id, place));
+            self.changes.objects.moves.extend(moves);
+        }
         Ok(())
     }
 
@@ -276,7 +325,7 @@ impl<'a> PageContentEditor<'a> {
         if !visible.normalized().is_valid() {
             return Err(WriteError::InvalidCrop);
         }
-        let edit = self.changes.objects.get(&id);
+        let edit = self.changes.objects.edits.get(&id);
         let shown = edit.and_then(|edit| edit.crop).unwrap_or(Rect::UNIT_RECT);
         let crop = shown.intersection(visible).ok_or(WriteError::InvalidCrop)?;
         self.edit(id).crop = Some(crop);
@@ -388,7 +437,7 @@ impl<'a> PageContentEditor<'a> {
         let overlaps = |other: &TextEdit| {
             other.glyphs.start == start || (other.glyphs.start < end && start < other.glyphs.end)
         };
-        let edited = self.changes.objects.get(&run.object);
+        let edited = self.changes.objects.edits.get(&run.object);
         if edited.is_some_and(|edited| edited.text.iter().any(overlaps)) {
             return Err(WriteError::OverlappingTextEdits);
         }
@@ -414,8 +463,21 @@ impl<'a> PageContentEditor<'a> {
 
     /// The changes to the object `id`.
     fn edit(&mut self, id: PageObjectId) -> &mut ObjectEdit {
-        self.changes.objects.entry(id).or_default()
+        self.changes.objects.edits.entry(id).or_default()
     }
+}
+
+/// Fails when `matrix` or the transform that `object` is drawn with cannot be inverted.
+fn check_transform(object: &PageObject, matrix: &Transform) -> WriteResult<()> {
+    let text_matrix = match &object.kind {
+        PageObjectKind::Text(text) => text.start.matrix,
+        _ => Transform::identity(),
+    };
+    let mut transforms = [matrix, &object.transform, &text_matrix].into_iter();
+    if transforms.any(|transform| transform.try_inverse().is_err()) {
+        return Err(WriteError::UnusableTransform);
+    }
+    Ok(())
 }
 
 /// The characters that old and new text have in common.

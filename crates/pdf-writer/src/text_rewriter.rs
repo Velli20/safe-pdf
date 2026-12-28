@@ -5,7 +5,7 @@ use std::{mem, sync::Arc};
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
 use pdf_font::{Standard14Font, pdf_font_handle::PdfFontHandle};
 use pdf_font_embedding::{EmbeddedFont, StandardFont};
-use pdf_graphics::point::Point;
+use pdf_graphics::{point::Point, transform::Transform};
 use pdf_object_reader::{
     inline_bytes::InlineBytes, object_variant::ObjectVariant, pdf_name::PdfName,
 };
@@ -44,11 +44,11 @@ pub(crate) struct TextRewriter<'a, 'patch, 'context> {
     /// What they use.
     context: &'patch mut RewriteContext<'context>,
     /// The object.
-    object: &'a PageObject,
+    object: &'patch PageObject,
     /// Its text.
-    text: &'a TextObject,
+    text: &'patch TextObject,
     /// The changes.
-    edit: &'a ObjectEdit,
+    edit: &'patch ObjectEdit,
     /// The strings and adjustments not written yet.
     items: Vec<PdfTextItem>,
 }
@@ -58,9 +58,9 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
     pub(crate) fn new(
         patch: &'patch mut ContentPatch<'a>,
         context: &'patch mut RewriteContext<'context>,
-        object: &'a PageObject,
-        text: &'a TextObject,
-        edit: &'a ObjectEdit,
+        object: &'patch PageObject,
+        text: &'patch TextObject,
+        edit: &'patch ObjectEdit,
     ) -> Self {
         Self {
             patch,
@@ -80,8 +80,15 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let Some(operator) = self.patch.existing(self.object.operators.start) else {
             return Ok(());
         };
-        self.prepare_state(operator);
-        let items = operator.shown_text().unwrap_or_default();
+        self.set_spacing(operator);
+        let moves_to_next_line = matches!(
+            operator,
+            PdfOperatorVariant::MoveNextLineShowText { .. }
+                | PdfOperatorVariant::SetSpacingMoveShowText { .. }
+        );
+        if moves_to_next_line {
+            self.patch.push(PdfOperatorVariant::MoveToNextLine);
+        }
         if self.edit.is_deleted {
             // The font keeps its size, since nothing is shown in a new one.
             self.push_adjustment(self.shown_distance(), self.text.style.font_size);
@@ -89,23 +96,59 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             return Ok(());
         }
 
-        // A transform of the whole scope moves the text along with its clip.
-        let own_transform = match self.object.scope {
-            Some(_) => None,
-            None => self.edit.transform_within(&self.object.transform)?,
-        };
+        let own_transform = self.own_transform()?;
         if let Some(transform) = own_transform {
             let matrix = transform.post_concatenated(&self.text.start.matrix);
             self.patch
                 .push(PdfOperatorVariant::SetTextMatrix { matrix });
         }
+        self.show_changed(operator)?;
+        if own_transform.is_some() {
+            self.return_to_end()?;
+        }
+        Ok(())
+    }
+
+    /// Writes a text object that shows the text, for a place where the graphics state is the same.
+    ///
+    /// # Errors
+    /// Fails when no font can draw the new text or an operand cannot be written.
+    pub(crate) fn draw_apart(mut self) -> WriteResult<()> {
+        let Some(operator) = self.patch.existing(self.object.operators.start) else {
+            return Ok(());
+        };
+        let start = self.text.start.matrix;
+        let matrix = match self.own_transform()? {
+            Some(transform) => transform.post_concatenated(&start),
+            None => start,
+        };
+        self.patch.push(PdfOperatorVariant::BeginText);
+        self.set_spacing(operator);
+        self.patch
+            .push(PdfOperatorVariant::SetTextMatrix { matrix });
+        self.show_changed(operator)?;
+        self.patch.push(PdfOperatorVariant::EndText);
+        Ok(())
+    }
+
+    /// The matrix that moves the text itself. A transform of its whole scope moves it along with
+    /// its clip instead.
+    fn own_transform(&self) -> WriteResult<Option<Transform>> {
+        match self.object.scope {
+            Some(_) => Ok(None),
+            None => self.edit.transform_within(&self.object.transform),
+        }
+    }
+
+    /// Shows what `operator` does in the new look, and returns to the old one.
+    fn show_changed(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
         let style = &self.edit.style;
         self.patch.select_colors(style, self.context.resources);
         if style.font_size.is_some() {
             self.select_own_font()?;
         }
 
-        self.show(items)?;
+        self.show(operator.shown_text().unwrap_or_default())?;
 
         if style.fill.is_some() {
             self.patch.restore_color(self.object.fill, ColorUse::Fill);
@@ -117,32 +160,23 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         if let (Some(_), Some(font)) = (style.font_size, &self.text.font) {
             self.patch.repeat_one(font.operator);
         }
-        if own_transform.is_some() {
-            self.return_to_end()?;
-        }
         Ok(())
     }
 
-    /// Writes what `operator` does before it shows text.
-    fn prepare_state(&mut self, operator: &PdfOperatorVariant) {
-        match operator {
-            PdfOperatorVariant::MoveNextLineShowText { .. } => {
-                self.patch.push(PdfOperatorVariant::MoveToNextLine);
-            }
-            PdfOperatorVariant::SetSpacingMoveShowText {
-                word_spacing,
-                char_spacing,
-                ..
-            } => {
-                self.patch.push(PdfOperatorVariant::SetWordSpacing {
-                    spacing: *word_spacing,
-                });
-                self.patch.push(PdfOperatorVariant::SetCharacterSpacing {
-                    spacing: *char_spacing,
-                });
-                self.patch.push(PdfOperatorVariant::MoveToNextLine);
-            }
-            _ => {}
+    /// Sets the spacing that `operator` sets before it shows text, if it does.
+    fn set_spacing(&mut self, operator: &PdfOperatorVariant) {
+        if let PdfOperatorVariant::SetSpacingMoveShowText {
+            word_spacing,
+            char_spacing,
+            ..
+        } = operator
+        {
+            self.patch.push(PdfOperatorVariant::SetWordSpacing {
+                spacing: *word_spacing,
+            });
+            self.patch.push(PdfOperatorVariant::SetCharacterSpacing {
+                spacing: *char_spacing,
+            });
         }
     }
 
@@ -272,7 +306,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
     }
 
     /// The font the text is shown in.
-    fn own_font(&self) -> WriteResult<&'a TextFont> {
+    fn own_font(&self) -> WriteResult<&'patch TextFont> {
         self.text.font.as_ref().ok_or(WriteError::UnknownText)
     }
 

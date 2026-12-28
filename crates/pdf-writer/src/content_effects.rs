@@ -25,6 +25,8 @@ pub(crate) struct ContentEffects {
     marked_content_ends: usize,
     /// The marked-content identifiers in use.
     pub(crate) marked_content: BTreeSet<u32>,
+    /// The operators that begin content with such an identifier or a text stated for it.
+    pub(crate) tagged: BTreeSet<usize>,
 }
 
 impl ContentEffects {
@@ -38,9 +40,10 @@ impl ContentEffects {
         let mut unmatched_restores = 0_usize;
         let mut open_marked_content = 0_usize;
         let mut marked_content = BTreeSet::new();
+        let mut tagged = BTreeSet::new();
         // Whether anything outside of saves and restores can change the graphics state.
         let mut is_exposed = false;
-        for operator in operators {
+        for (index, operator) in operators.iter().enumerate() {
             match operator {
                 PdfOperatorVariant::SaveGraphicsState => {
                     open_saves = open_saves.saturating_add(1);
@@ -63,9 +66,15 @@ impl ContentEffects {
                             .and_then(|properties| reader.read(properties).ok()),
                         None => None,
                     };
-                    let identifier: Option<Option<u32>> = properties
-                        .and_then(|properties| reader.optional(&properties, b"MCID").ok());
-                    marked_content.extend(identifier.flatten());
+                    let Some(properties) = properties else {
+                        continue;
+                    };
+                    let identifier: Option<u32> =
+                        reader.optional(&properties, b"MCID").ok().flatten();
+                    if identifier.is_some() || properties.get(b"ActualText").is_some() {
+                        tagged.insert(index);
+                    }
+                    marked_content.extend(identifier);
                 }
                 PdfOperatorVariant::EndMarkedContent => {
                     open_marked_content = open_marked_content.saturating_sub(1);
@@ -81,6 +90,17 @@ impl ContentEffects {
             restores: open_saves.saturating_add(enclosing),
             marked_content_ends: open_marked_content,
             marked_content,
+            tagged,
+        }
+    }
+
+    /// The effects once the content also returns to the state before it.
+    pub(crate) fn undone(self) -> Self {
+        Self {
+            saves: 0,
+            restores: 0,
+            marked_content_ends: 0,
+            ..self
         }
     }
 
