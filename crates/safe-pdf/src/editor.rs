@@ -3,6 +3,7 @@
 use std::{io, sync::Arc};
 
 use pdf_font::{FontSource, font::FontProgramFormat};
+use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::BoxedError;
 use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
@@ -67,6 +68,28 @@ impl Editor {
             .editor
             .replace_text(index, text, replacement, fallback)?;
         Ok(replaced)
+    }
+
+    /// Moves the page at `from` so that its index becomes `to`. Links and bookmarks to it still
+    /// lead to it.
+    pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), Error> {
+        Ok(self.editor.move_page(from, to)?)
+    }
+
+    /// Turns the page at `index` clockwise by `turn` from how it is displayed now.
+    pub fn rotate_page(&mut self, index: usize, turn: QuarterTurn) -> Result<(), Error> {
+        Ok(self.editor.rotate_page(index, turn)?)
+    }
+
+    /// Shows only the part of the page at `index` within `bounds`, in its unrotated coordinates.
+    /// The rest is hidden, not removed.
+    pub fn crop_page(&mut self, index: usize, bounds: Rect) -> Result<(), Error> {
+        Ok(self.editor.crop_page(index, bounds)?)
+    }
+
+    /// Removes the page at `index`. Links and bookmarks to it lead nowhere afterwards.
+    pub fn remove_page(&mut self, index: usize) -> Result<(), Error> {
+        Ok(self.editor.remove_page(index)?)
     }
 
     /// Embeds a TrueType or OpenType font file for new text.

@@ -6,6 +6,7 @@ use std::{
     str::FromStr,
 };
 
+use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_writer::ColorSpec;
 
 use crate::{
@@ -27,6 +28,11 @@ usage:
                          [--fill RRGGBB] [--stroke RRGGBB] [--font-size S]
   safe-pdf replace-image <file.pdf> <out.pdf> <image> --object ID [--page N] [--stretch]
 
+  safe-pdf move-page   <file.pdf> <out.pdf> --to N [--page N]
+  safe-pdf rotate-page <file.pdf> <out.pdf> --degrees D [--page N]
+  safe-pdf crop-page   <file.pdf> <out.pdf> --box LEFT,BOTTOM,RIGHT,TOP [--page N]
+  safe-pdf remove-page <file.pdf> <out.pdf> [--page N]
+
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 144 DPI).
@@ -37,6 +43,10 @@ right and up, in points. New images are JPEG or JPEG 2000 files and keep their
 proportions unless --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
 --font, or else a standard font.
+
+`move-page` makes the page number N of the result. Pages turn clockwise by D, a
+multiple of 90. Crop boxes are in points in the coordinates of the unrotated
+page, and what is outside is hidden, not removed.
 
 Edited files are written anew, without what was removed. Encrypted ones are
 updated instead, which keeps them encrypted, but what was removed can be
@@ -144,6 +154,12 @@ impl Arguments {
         }
     }
 
+    /// Takes the value of `flag`, which has to be given.
+    fn required<T: FromStr>(&mut self, flag: &str) -> Result<T, CliError> {
+        self.option(flag)?
+            .ok_or_else(|| CliError::Usage(format!("missing {flag}")))
+    }
+
     /// Takes the switch `flag`, and tells whether it is given.
     fn switch(&mut self, flag: &str) -> bool {
         self.options.remove(flag).is_some()
@@ -151,7 +167,12 @@ impl Arguments {
 
     /// Takes the zero-based index of the page.
     fn page(&mut self) -> Result<Option<usize>, CliError> {
-        let Some(number) = self.option::<usize>("--page")? else {
+        self.page_index("--page")
+    }
+
+    /// Takes the page number that follows `flag`, as a zero-based index.
+    fn page_index(&mut self, flag: &str) -> Result<Option<usize>, CliError> {
+        let Some(number) = self.option::<usize>(flag)? else {
             return Ok(None);
         };
         match number.checked_sub(1) {
@@ -193,6 +214,23 @@ impl Arguments {
                     font: self.option("--font")?,
                 });
             }
+            EditKind::MovePage => {
+                let to = self.page_index("--to")?;
+                return to
+                    .map(PageEdit::Move)
+                    .ok_or_else(|| CliError::Usage("missing --to".into()));
+            }
+            EditKind::RotatePage => {
+                let degrees = self.required("--degrees")?;
+                let turn = QuarterTurn::from_degrees(degrees)
+                    .ok_or_else(|| CliError::Usage("--degrees needs a multiple of 90".into()))?;
+                return Ok(PageEdit::Rotate(turn));
+            }
+            EditKind::CropPage => {
+                let CropBox(bounds) = self.required("--box")?;
+                return Ok(PageEdit::Crop(bounds));
+            }
+            EditKind::RemovePage => return Ok(PageEdit::Remove),
             EditKind::DeleteObject => ObjectChange::Delete,
             EditKind::MoveObject => {
                 let by: Option<Offset> = self.option("--by")?;
@@ -220,9 +258,7 @@ impl Arguments {
                 is_stretched: self.switch("--stretch"),
             },
         };
-        let object = self
-            .option("--object")?
-            .ok_or_else(|| CliError::Usage("missing --object".into()))?;
+        let object = self.required("--object")?;
         Ok(PageEdit::ChangeObject { object, change })
     }
 
@@ -246,6 +282,10 @@ enum EditKind {
     MoveObject,
     StyleObject,
     ReplaceImage,
+    MovePage,
+    RotatePage,
+    CropPage,
+    RemovePage,
 }
 
 impl EditKind {
@@ -257,6 +297,10 @@ impl EditKind {
             "move-object" => Self::MoveObject,
             "style-object" => Self::StyleObject,
             "replace-image" => Self::ReplaceImage,
+            "move-page" => Self::MovePage,
+            "rotate-page" => Self::RotatePage,
+            "crop-page" => Self::CropPage,
+            "remove-page" => Self::RemovePage,
             _ => return None,
         })
     }
@@ -278,6 +322,25 @@ impl FromStr for Offset {
             x: x.trim().parse()?,
             y: y.trim().parse()?,
         })
+    }
+}
+
+/// A rectangle written as `LEFT,BOTTOM,RIGHT,TOP`.
+struct CropBox(Rect);
+
+impl FromStr for CropBox {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let edges = text
+            .split(',')
+            .map(|edge| edge.trim().parse::<f32>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        let edges: [f32; 4] = edges
+            .try_into()
+            .map_err(|_| format!("{text} is not a rectangle"))?;
+        Ok(Self(Rect::from(edges)))
     }
 }
 

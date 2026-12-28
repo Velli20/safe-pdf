@@ -25,10 +25,7 @@ impl Invocation {
     fn check_page(&self, document: &Document) -> Result<(), CliError> {
         let count = document.page_count();
         match self.page {
-            Some(index) if index >= count => Err(CliError::Usage(format!(
-                "page {} does not exist; the document has {count} pages",
-                index.saturating_add(1),
-            ))),
+            Some(index) if index >= count => Err(CliError::NoSuchPage { index, count }),
             _ => Ok(()),
         }
     }

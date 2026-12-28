@@ -34,6 +34,13 @@ impl QuarterTurn {
         }
     }
 
+    /// Returns this rotation followed by `turn`.
+    #[must_use]
+    pub fn then(self, turn: Self) -> Self {
+        let degrees = self.degrees().saturating_add(turn.degrees());
+        Self::from_count(i32::from(degrees / 90))
+    }
+
     /// Returns the clockwise rotation in degrees, from 0 to 270.
     pub const fn degrees(self) -> u16 {
         match self {

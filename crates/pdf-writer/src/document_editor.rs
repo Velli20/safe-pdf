@@ -6,6 +6,7 @@ use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::Exp
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
+use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_page_content::PageContent;
@@ -196,6 +197,40 @@ impl DocumentEditor {
     /// Fails when there is no such page.
     pub fn remove_page(&mut self, index: usize) -> WriteResult<()> {
         self.pages()?.remove(index)
+    }
+
+    /// Moves the page at `from` so that its index becomes `to`.
+    ///
+    /// Links, bookmarks, form fields and tags stay with the page. Page labels belong to
+    /// positions, so the page gets the one of its new position. The reading order of a tagged
+    /// document stays as it was.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no page at either index, or the page cannot
+    /// be read.
+    pub fn move_page(&mut self, from: usize, to: usize) -> WriteResult<()> {
+        self.pages()?.relocate(from, to)
+    }
+
+    /// Turns the page at `index` clockwise by `turn` from how it is displayed now. Its
+    /// coordinates stay the same.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page or it cannot be read.
+    pub fn rotate_page(&mut self, index: usize, turn: QuarterTurn) -> WriteResult<()> {
+        self.pages()?.rotate(index, turn)
+    }
+
+    /// Shows only the part of the page at `index` within `bounds`, in its unrotated coordinates.
+    /// Bounds that contain the whole medium undo earlier cropping.
+    ///
+    /// The rest is hidden, not removed, and can be recovered from the document.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page, it cannot be read, or nothing
+    /// of its medium is within `bounds`.
+    pub fn crop_page(&mut self, index: usize, bounds: Rect) -> WriteResult<()> {
+        self.pages()?.crop(index, bounds)
     }
 
     /// Adds `links` to `page`, and returns their objects in the same order.

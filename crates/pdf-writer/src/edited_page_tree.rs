@@ -20,6 +20,9 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NodeIndex(pub(crate) usize);
 
+/// The entries besides `/Resources` that a page takes from the nodes above it.
+const INHERITED_GEOMETRY: [&[u8]; 3] = [b"MediaBox", b"CropBox", b"Rotate"];
+
 /// The root is loaded first.
 const ROOT: NodeIndex = NodeIndex(0);
 
@@ -162,6 +165,19 @@ impl EditedPageTree {
     pub(crate) fn ancestry(&self, node: NodeIndex) -> impl Iterator<Item = &Dictionary> {
         iter::successors(self.node(node), |node| self.node(node.parent?))
             .map(|node| &node.dictionary)
+    }
+
+    /// Adds the boxes and rotation that a page below `node` inherits to its `entries`.
+    pub(crate) fn inherit_geometry(&self, node: NodeIndex, entries: &mut Dictionary) {
+        for ancestor in self.ancestry(node) {
+            for key in INHERITED_GEOMETRY {
+                if entries.get(key).is_none()
+                    && let Some(inherited) = ancestor.get(key)
+                {
+                    entries.insert(key, inherited.clone());
+                }
+            }
+        }
     }
 
     /// Lists `page` at `position`.
