@@ -179,6 +179,7 @@ fn inherited_resources_and_media_box_apply_to_leaf_pages() {
     ));
 
     let media_box = page
+        .geometry
         .media_box
         .as_ref()
         .expect("page should inherit media box");
@@ -234,6 +235,7 @@ fn child_resources_keep_their_own_entries_while_inheriting_missing_ones() {
     ));
 
     let media_box = page
+        .geometry
         .media_box
         .as_ref()
         .expect("page should keep own media box");

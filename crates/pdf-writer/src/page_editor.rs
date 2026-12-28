@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_content_stream::ContentStream;
-use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
+use pdf_document::{document::PdfDocument, page_geometry::PageGeometry, revised_page::RevisedPage};
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -373,9 +373,10 @@ impl PageEditor<'_> {
     /// Turns the page at `index` clockwise from how it is displayed now.
     pub(crate) fn rotate(self, index: usize, turn: QuarterTurn) -> WriteResult<()> {
         let page = self.find(index)?;
-        let degrees = self.rotation(&page)?.then(turn).degrees();
+        let rotation = self.rotation(&page)?.then(turn);
+        let rotation = rotation.to_pdf_object(&mut self.document.assets.objects)?;
         self.document.edit_dictionary(page.object, |page| {
-            page.insert(b"Rotate", ObjectVariant::Integer(i64::from(degrees)));
+            page.insert(b"Rotate", rotation);
         })
     }
 
@@ -411,11 +412,11 @@ impl PageEditor<'_> {
     /// The bounds of the medium of a page with `geometry`. They are those of US Letter when it
     /// has no usable ones, as when the page is drawn.
     fn medium(&self, geometry: &Dictionary) -> Rect {
-        let media_box: Option<Rect> = self.document.reader().lenient(geometry, b"MediaBox");
-        media_box
-            .map(|media_box| media_box.normalized())
-            .filter(|bounds| bounds.is_valid())
-            .unwrap_or(PdfPage::LETTER)
+        let geometry = PageGeometry {
+            media_box: self.document.reader().lenient(geometry, b"MediaBox"),
+            ..PageGeometry::default()
+        };
+        geometry.usable_media_box().unwrap_or(PageGeometry::LETTER)
     }
 
     /// Reads the entries of the page at `index` so that they mean the same below any node.

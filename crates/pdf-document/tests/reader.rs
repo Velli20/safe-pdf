@@ -1274,6 +1274,7 @@ fn test_cyclic_page_tree_does_not_overflow() {
     assert_eq!(doc.page_count(), 1);
     let page = doc.get_page(0).expect("page 0 should exist");
     let mb = page
+        .geometry
         .media_box
         .as_ref()
         .expect("page should inherit MediaBox from parent /Pages");

@@ -689,6 +689,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
 #[cfg(test)]
 mod tests {
     use pdf_document::page::PdfPage;
+    use pdf_document::page_geometry::PageGeometry;
     use pdf_text_engine::FontSystem;
 
     use super::PdfCanvas;
@@ -700,10 +701,8 @@ mod tests {
             object_id: None,
             contents: None,
             annotations: None,
-            media_box: None,
-            crop_box: None,
+            geometry: PageGeometry::default(),
             resources: None,
-            rotation: None,
         }
     }
 

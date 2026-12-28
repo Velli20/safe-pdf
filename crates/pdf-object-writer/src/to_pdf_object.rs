@@ -1,6 +1,6 @@
 //! Conversion of values into PDF objects.
 
-use pdf_graphics::{BlendMode, rect::Rect, transform::Transform};
+use pdf_graphics::{BlendMode, QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     stream::StreamObject, string_kind::StringKind, text_string,
@@ -147,6 +147,13 @@ impl ToPdfObject for Rect {
 impl ToPdfObject for Transform {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         self.to_row().as_slice().to_pdf_object(objects)
+    }
+}
+
+/// The turn in degrees, as `/Rotate` gives it.
+impl ToPdfObject for QuarterTurn {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        i64::from(self.degrees()).to_pdf_object(objects)
     }
 }
 

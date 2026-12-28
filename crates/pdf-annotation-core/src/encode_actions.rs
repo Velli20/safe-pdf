@@ -2,7 +2,7 @@
 
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
-    ByteString, DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject,
+    ByteString, DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfEntries, ToPdfObject,
 };
 
 use crate::{
@@ -43,8 +43,7 @@ impl ToPdfObject for ActionStep<'_> {
     }
 }
 
-impl ActionStep<'_> {
-    /// Adds the entries of the action to `dictionary`.
+impl ToPdfEntries for ActionStep<'_> {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         match self.0 {
             AnnotationAction::GoTo { destination } => {

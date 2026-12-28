@@ -17,12 +17,12 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
+    ToPdfObject,
 };
 
 use crate::{
     annotation_appearance::AnnotationAppearance,
-    annotation_entries::AnnotationEntries,
     appearance_frame::AppearanceStreams,
     document_assets::DocumentAssets,
     error::WriteResult,

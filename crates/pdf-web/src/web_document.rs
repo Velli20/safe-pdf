@@ -334,7 +334,7 @@ impl WebDocument {
         let viewport = page.and_then(|p| self.viewports.get(&p));
         let bounds = page
             .and_then(|p| self.renderer.page(p).ok())
-            .and_then(|p| p.crop_box.or(p.media_box))
+            .and_then(|p| p.geometry.crop_box.or(p.geometry.media_box))
             .map(|r| r.normalized());
         let receipt = self
             .edits
