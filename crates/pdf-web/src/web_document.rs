@@ -12,6 +12,7 @@ use crate::{
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
+    text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
 };
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
@@ -249,6 +250,24 @@ impl WebDocument {
             placed.extend([point.x, point.y]);
         }
         Ok(placed)
+    }
+
+    /// Searches the text of a page, as edited so far, for a JSON `WebTextQuery`. Returns a JSON
+    /// array of `WebTextMatch` values in the order the page draws them. The page does not have to
+    /// be mounted. To search the document, call it for each number in `page_order`, which lets the
+    /// host show progress or stop in between.
+    ///
+    /// Text that continues on another line is not found, nor is that of annotations and fields.
+    /// The positions are valid until the page changes.
+    pub fn find_text(&self, page: u32, query: &str) -> Result<String, JsValue> {
+        let query = WebTextQuery::from_json(query).map_err(error)?;
+        self.page(page)?;
+        let found = self
+            .renderer
+            .find_text(page, &query.into())
+            .map_err(error)?;
+        let found: Vec<WebTextMatch> = found.into_iter().map(WebTextMatch::from).collect();
+        serde_json::to_string(&found).map_err(error)
     }
 
     /// Returns the bookmarks as a JSON array of `WebBookmark` values, each followed by those

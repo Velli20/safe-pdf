@@ -11,6 +11,7 @@ workspace = true
 pdf-cmap = { path = "../pdf-cmap" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
+pdf-document = { path = "../pdf-document" }
 pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }

@@ -17,7 +17,7 @@ use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::PageContent;
+use pdf_page_content::{PageContent, PageText, TextQuery};
 use pdf_text_engine::FontSystem;
 
 use crate::{
@@ -196,6 +196,18 @@ impl DocumentEditor {
         self.pages()?.content(index, &fonts)
     }
 
+    /// The text of the page at `index` as edited so far, including that in form XObjects, for
+    /// searching it. A page without a usable page box has none.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_text(&mut self, index: usize) -> WriteResult<PageText> {
+        let revised = self.revised_page(index)?;
+        let content = revised.content_stream()?;
+        let fonts = &self.font_system;
+        Ok(PageText::read(revised.page(), content.as_ref(), fonts))
+    }
+
     /// The page at `index` as edited so far, for drawing it without writing the document.
     ///
     /// Later changes do not affect it.
@@ -235,7 +247,7 @@ impl DocumentEditor {
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> WriteResult<usize> {
         self.edit_page_content(index, |page| {
-            let found = page.content().find(text);
+            let found = page.content().find(&TextQuery::exact(text));
             for span in &found {
                 page.replace_text(span, replacement, fallback)?;
             }

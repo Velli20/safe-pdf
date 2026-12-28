@@ -8,6 +8,7 @@ use std::{
 
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_writer::ColorSpec;
+use safe_pdf::TextQuery;
 
 use crate::{
     cli_error::CliError,
@@ -21,6 +22,7 @@ usage:
   safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
   safe-pdf objects <file.pdf> [--page N]
   safe-pdf outline <file.pdf>
+  safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
@@ -43,6 +45,8 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 144 DPI).
 
 `outline` lists the bookmarks with the pages they lead to.
+
+`find` lists where the text occurs within a line, between the text around it.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
@@ -68,7 +72,12 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 2] = ["--incremental", "--stretch"];
+const SWITCHES: [&str; 4] = [
+    "--ignore-case",
+    "--incremental",
+    "--stretch",
+    "--whole-words",
+];
 
 /// The subcommand and its own arguments.
 pub(crate) enum Command {
@@ -78,6 +87,7 @@ pub(crate) enum Command {
     Render { output: PathBuf, scale: f32 },
     Objects,
     Outline,
+    Find(TextQuery),
     Edit(EditCommand),
 }
 
@@ -220,6 +230,17 @@ impl Arguments {
             "text" => Command::Text,
             "objects" => Command::Objects,
             "outline" => Command::Outline,
+            "find" => {
+                let text = self.positional("text to find")?;
+                if text.is_empty() {
+                    return Err(CliError::Usage("the text to find is empty".into()));
+                }
+                Command::Find(TextQuery {
+                    text,
+                    matches_case: !self.switch("--ignore-case"),
+                    whole_words: self.switch("--whole-words"),
+                })
+            }
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
                 scale: self.option("--scale")?.unwrap_or(2.0),

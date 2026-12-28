@@ -9,6 +9,7 @@ use crate::{
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId},
     text_line::{TextLine, TextSpan},
+    text_query::TextQuery,
 };
 
 /// The content of a page, with the objects it paints.
@@ -43,16 +44,14 @@ impl PageContent {
         self.objects.get(id.0)
     }
 
-    /// Where `text` occurs, without overlaps. It is only found within lines; a space in it
-    /// matches any gap between words.
+    /// Where `query` occurs, without overlaps. It is only found within lines, and not in form
+    /// XObjects, whose text cannot be changed. [`PageText`](crate::PageText) has that too.
     #[must_use]
-    pub fn find(&self, text: &str) -> Vec<TextSpan> {
-        // Several spaces match the same gap as one.
-        let mut needle: Vec<char> = text.chars().collect();
-        needle.dedup_by(|next, previous| next.is_whitespace() && previous.is_whitespace());
+    pub fn find(&self, query: &TextQuery) -> Vec<TextSpan> {
+        let needle = query.needle();
         let spans = |(line, content): (usize, &TextLine)| {
-            content
-                .occurrences(&needle)
+            needle
+                .occurrences(content)
                 .into_iter()
                 .map(move |characters| TextSpan { line, characters })
                 .collect::<Vec<_>>()

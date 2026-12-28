@@ -20,6 +20,26 @@ pub struct Quad<T = f32> {
     pub corners: [Point<T>; 4],
 }
 
+impl From<Rect> for Quad<f32> {
+    /// The corners of the rectangle, starting at `left` and `top` and continuing along `top`.
+    fn from(rect: Rect) -> Self {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = rect;
+        Self {
+            corners: [
+                Point::new(left, top),
+                Point::new(right, top),
+                Point::new(right, bottom),
+                Point::new(left, bottom),
+            ],
+        }
+    }
+}
+
 impl<T: Copy> From<&Quad<T>> for Polyline<T> {
     /// The four corners as a closed outline, in perimeter order.
     fn from(quad: &Quad<T>) -> Self {

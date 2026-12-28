@@ -77,7 +77,9 @@ pub struct TextGlyph {
     pub offset: Point,
     /// The distance to the end of the glyph, in text space.
     pub advance: Point,
-    /// Its cell in page space.
+    /// Its cell in text space, with the origin where the text starts.
+    pub cell: Rect,
+    /// The rectangle around its cell in page space.
     pub bounds: Rect,
 }
 
