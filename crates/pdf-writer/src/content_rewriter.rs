@@ -6,17 +6,14 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
-use pdf_graphics::{Size, transform::Transform};
-use pdf_image::ImageXObject;
-use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
-use pdf_object_writer::ObjectRef;
+use pdf_object_reader::pdf_name::PdfName;
 use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind};
 
 use crate::{
     content_builder::ContentBuilder,
     content_patch::ContentPatch,
     error::{WriteError, WriteResult},
-    object_edit::{ImageFit, ImageReplacement, ObjectEdit},
+    object_edit::{ImageReplacement, ObjectEdit},
     operator_encoder::OperatorEncoder,
     text_rewriter::{RewriteContext, TextRewriter},
 };
@@ -151,28 +148,12 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
         replacement: ImageReplacement,
     ) {
         let ImageReplacement { image, fit } = replacement;
-        if fit == ImageFit::Contain
-            && let Some(size) = self.image_size(image)
-        {
-            let matrix = contained(size, &object.transform);
+        let size = self.context.assets.image_size(image);
+        if let Some(matrix) = fit.placement(size, &object.transform) {
             patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
         }
         let name = self.context.resources.name(image);
         patch.push(PdfOperatorVariant::InvokeXObject { name });
-    }
-
-    /// The size of `image` in pixels.
-    fn image_size(&self, image: ObjectRef<ImageXObject>) -> Option<Size> {
-        let ObjectVariant::Stream(stream) = self.context.assets.objects.get(image.id().number)?
-        else {
-            return None;
-        };
-        let extent = |key: &[u8]| match stream.dictionary.get(key) {
-            Some(ObjectVariant::Integer(extent)) => num_traits::ToPrimitive::to_f32(extent),
-            _ => None,
-        };
-        let size = Size::new(extent(b"Width")?, extent(b"Height")?);
-        size.validate().then_some(size)
     }
 
     /// Puts `patch` in the place of `operators`.
@@ -225,24 +206,4 @@ fn leave_state(patch: &mut ContentPatch<'_>, object: &PageObject, clips: bool) {
             patch.repeat_one(index);
         }
     }
-}
-
-/// The matrix that shrinks the unit square, which `to_page` maps to the place of an image, so
-/// that an image of `size` keeps its proportions in the middle of it.
-fn contained(size: Size, to_page: &Transform) -> Transform {
-    let place = to_page.axis_scales();
-    let scale = (place.width / size.width).min(place.height / size.height);
-    let width = scale * size.width / place.width;
-    let height = scale * size.height / place.height;
-    if !width.is_finite() || !height.is_finite() {
-        return Transform::identity();
-    }
-    Transform::from_row(
-        width,
-        0.0,
-        0.0,
-        height,
-        (1.0 - width) / 2.0,
-        (1.0 - height) / 2.0,
-    )
 }

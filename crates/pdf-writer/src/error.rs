@@ -119,6 +119,12 @@ pub enum WriteError {
     /// An object was to be transformed by a matrix that cannot be inverted, or is drawn with one.
     #[error("the object cannot be transformed by a matrix without an inverse")]
     UnusableTransform,
+    /// Content was to be added in an area that is empty or not finite.
+    #[error("content cannot be added in an area that is empty or not finite")]
+    InvalidPlacement,
+    /// Text was to be added in a size that is not positive.
+    #[error("text cannot have the font size {0}")]
+    InvalidFontSize(f32),
     /// The same text was replaced twice in one edit.
     #[error("two replacements overlap in the text")]
     OverlappingTextEdits,

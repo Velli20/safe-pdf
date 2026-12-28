@@ -1,8 +1,9 @@
 //! The part of a page that content is arranged in.
 
-use pdf_graphics::{QuarterTurn, Size, transform::Transform};
+use pdf_graphics::{Size, transform::Transform};
 
 use crate::{
+    displayed_box::DisplayedBox,
     error::{WriteError, WriteResult},
     layout_flow::Margins,
     page::PageSetup,
@@ -38,40 +39,18 @@ impl ContentArea {
             .crop_box
             .and_then(|crop| crop.normalized().intersection(&media))
             .unwrap_or(media);
-        let is_sideways = matches!(
-            setup.rotation,
-            QuarterTurn::Clockwise90 | QuarterTurn::Clockwise270
-        );
-        let displayed = if is_sideways {
-            Size {
-                width: page.height(),
-                height: page.width(),
-            }
-        } else {
-            page.size()
-        };
-        // The bottom edge of a rectangle is the one with the greater y.
-        let matrix = match setup.rotation {
-            QuarterTurn::None => Transform::from_translate(page.left, page.top),
-            QuarterTurn::Clockwise90 => {
-                Transform::from_row(0.0, 1.0, -1.0, 0.0, page.right, page.top)
-            }
-            QuarterTurn::Half => Transform::from_row(-1.0, 0.0, 0.0, -1.0, page.right, page.bottom),
-            QuarterTurn::Clockwise270 => {
-                Transform::from_row(0.0, -1.0, 1.0, 0.0, page.left, page.bottom)
-            }
-        };
+        let displayed = DisplayedBox::new(&page, setup.rotation);
         let size = Size {
-            width: displayed.width - margins.left - margins.right,
-            height: displayed.height - margins.top - margins.bottom,
+            width: displayed.size.width - margins.left - margins.right,
+            height: displayed.size.height - margins.top - margins.bottom,
         };
         if size.width > 0.0 && size.height > 0.0 {
             return Ok(Self {
                 size,
                 left: margins.left,
-                top: displayed.height - margins.top,
+                top: displayed.size.height - margins.top,
                 margins: *margins,
-                matrix,
+                matrix: displayed.matrix,
             });
         }
         Err(WriteError::ContentTooLarge("the margins leave no space"))

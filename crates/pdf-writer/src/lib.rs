@@ -38,7 +38,8 @@
 //! - [`PageContentEditor`] collects changes to the objects of a
 //!   [`PageContent`](pdf_page_content::PageContent), which are then applied together. The
 //!   operators of other objects are kept, but all are written anew: comments and operators that
-//!   are not understood are lost.
+//!   are not understood are lost. It also draws new content above the existing one, such as
+//!   [`NewText`] and images that are upright as the page is displayed.
 //! - [`DocumentEditor::revised_page`] reads a changed page back for drawing it, without writing a
 //!   file. [`EditHistory`] makes [`DocumentChange`]s and edits of annotations and fields that can
 //!   be undone in one order.
@@ -225,6 +226,7 @@ mod conformance_objects;
 mod conformance_structure;
 mod content_builder;
 mod content_canvas;
+mod content_effects;
 mod content_patch;
 mod content_rewriter;
 mod copied_annotation;
@@ -233,6 +235,7 @@ mod copied_form_fonts;
 mod copied_layers;
 mod cross_reference_writer;
 mod destination;
+mod displayed_box;
 mod document_assets;
 mod document_builder;
 mod document_destinations;
@@ -292,6 +295,7 @@ mod layout_text_drawing;
 mod marked_page;
 mod metadata;
 mod name_tree;
+mod new_text;
 mod object_copier;
 mod object_edit;
 mod object_serializer;
@@ -351,6 +355,7 @@ pub use content_canvas::ContentCanvas;
 pub use path_paint::{PathFill, PathPaint, PathStroke};
 
 // Existing content.
+pub use new_text::NewText;
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 

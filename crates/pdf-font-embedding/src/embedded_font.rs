@@ -92,7 +92,8 @@ pub struct FontSet {
 
 impl FontSet {
     /// Loads a font program to embed: an OpenType file with TrueType or CFF outlines. A
-    /// variable font is embedded as its default instance.
+    /// variable font is embedded as its default instance. A program that was embedded before is
+    /// not embedded again.
     ///
     /// # Errors
     /// Fails when the program cannot be loaded, or its license bits forbid embedding.
@@ -101,6 +102,10 @@ impl FontSet {
         source: FontSource,
         objects: &mut ObjectStore,
     ) -> FontEmbeddingResult<ObjectRef<EmbeddedFont>> {
+        let mut fonts = self.fonts.iter();
+        if let Some((known, _)) = fonts.find(|(_, font)| font.program.is_from(&source)) {
+            return Ok(ObjectRef::from_id(*known));
+        }
         let program = Arc::new(FontProgram::load(source)?);
         let reference = objects.reserve()?;
         self.fonts.insert(

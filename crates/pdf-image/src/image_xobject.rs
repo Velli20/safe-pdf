@@ -12,7 +12,10 @@ use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
 
-use crate::error::ImageFileError;
+use crate::{
+    error::ImageFileError,
+    png_image::{PNG_SIGNATURE, PngImage},
+};
 
 /// The color of pixels that are only a coverage.
 const BLACK: u8 = 0;
@@ -36,14 +39,16 @@ enum ImageData {
 }
 
 impl ImageXObject {
-    /// Embeds a JPEG or JPEG 2000 file as it is.
+    /// Embeds a JPEG or JPEG 2000 file as it is, or the pixels of a PNG file.
     ///
     /// # Errors
-    /// Fails as [`Self::from_jpeg`] and [`Self::from_jpeg_2000`] do.
+    /// Fails as [`Self::from_jpeg`], [`Self::from_jpeg_2000`] and [`Self::from_png`] do.
     pub fn from_file(file: Bytes) -> Result<Self, ImageFileError> {
         const JPEG_SIGNATURE: &[u8] = &[0xff, 0xd8];
         if file.starts_with(JPEG_SIGNATURE) {
             Self::from_jpeg(file)
+        } else if file.starts_with(PNG_SIGNATURE) {
+            Self::from_png(file)
         } else {
             Self::from_jpeg_2000(file)
         }
@@ -68,6 +73,17 @@ impl ImageXObject {
         Jpeg2000Image::new(file).map(|image| Self {
             data: ImageData::Jpeg2000(image),
         })
+    }
+
+    /// Embeds the pixels of a PNG file, with their opacity.
+    ///
+    /// Samples of 16 bits are reduced to 8. A color profile or gamma in the file is ignored, and
+    /// of an animation only the default image is used.
+    ///
+    /// # Errors
+    /// Fails when `file` is malformed or its pixels do not fit in memory.
+    pub fn from_png(file: Bytes) -> Result<Self, ImageFileError> {
+        Self::from_pixels(PngImage::decode(file)?.into_image()?)
     }
 
     /// Embeds pixels.

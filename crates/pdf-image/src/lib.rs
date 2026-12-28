@@ -8,6 +8,7 @@ mod inline_image_samples;
 mod jpx_image;
 mod matte;
 pub mod pdf_image;
+mod png_image;
 pub mod raster;
 mod reduced_image;
 mod sample_format;

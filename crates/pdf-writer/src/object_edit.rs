@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{point::Point, transform::Transform};
+use pdf_graphics::{Size, point::Point, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::TextObject;
@@ -32,6 +32,29 @@ pub enum ImageFit {
     Contain,
     /// Is stretched over all of it.
     Fill,
+}
+
+impl ImageFit {
+    /// The matrix that shrinks the unit square, which `to_page` maps to the place of an image,
+    /// to what an image of `size` fills of it. `None` when it fills all of it.
+    pub(crate) fn placement(self, size: Option<Size>, to_page: &Transform) -> Option<Transform> {
+        let size = size.filter(|_| self == Self::Contain)?;
+        let place = to_page.axis_scales();
+        let scale = (place.width / size.width).min(place.height / size.height);
+        let width = scale * size.width / place.width;
+        let height = scale * size.height / place.height;
+        if !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        Some(Transform::from_row(
+            width,
+            0.0,
+            0.0,
+            height,
+            (1.0 - width) / 2.0,
+            (1.0 - height) / 2.0,
+        ))
+    }
 }
 
 /// The changes to one object.

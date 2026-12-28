@@ -121,6 +121,8 @@ pub struct FontProgram {
     name: String,
     /// Thousandths of an em per design unit.
     scale: f32,
+    /// The index of the face in its file.
+    face_index: u32,
 }
 
 impl FontProgram {
@@ -176,7 +178,18 @@ impl FontProgram {
             name,
             scale: GLYPH_SPACE_UNITS / f32::from(units_per_em),
             cell,
+            face_index,
         })
+    }
+
+    /// Whether this is the program of `source`.
+    pub(crate) fn is_from(&self, source: &FontSource) -> bool {
+        match source {
+            FontSource::Memory {
+                data, face_index, ..
+            } => self.face_index == *face_index && self.cell.borrow_owner() == data,
+            _ => false,
+        }
     }
 
     /// The parsed program.

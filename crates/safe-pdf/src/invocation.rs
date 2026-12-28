@@ -43,8 +43,8 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
-right and up, in points. New images are JPEG or JPEG 2000 files and keep their
-proportions unless --stretch is given. Font sizes are in points on the page.
+right and up, in points. New images are JPEG, JPEG 2000 or PNG files and keep
+their proportions unless --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
 --font, or else a standard font.
 
