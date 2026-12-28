@@ -329,6 +329,24 @@ export class ContentEditor {
     if (this.selected) this.host.onCommand({ restyle: { objects: this.selected.item.objects, ...style } });
   }
 
+  /** Turns the selected item clockwise around its center. @param {number} degrees */
+  rotate(degrees) {
+    if (!this.selected) return;
+    const { objects, bounds: [left, top, right, bottom] } = this.selected.item;
+    const center = [(left + right) / 2, (top + bottom) / 2];
+    this.host.onCommand({ rotate: { objects, degrees, center } });
+  }
+
+  /** Lets the user drag out the part of the selected image that stays visible. */
+  crop() {
+    if (this.selected?.item.kind !== 'image') return;
+    const [object] = this.selected.item.objects;
+    this.requestArea('box', bounds => {
+      this.cancelArea();
+      this.host.onCommand({ crop: { object, bounds } });
+    });
+  }
+
   /** Shows an input over a line of text. @param {ContentItem} item */
   editText(item) {
     if (item.line === null) return;

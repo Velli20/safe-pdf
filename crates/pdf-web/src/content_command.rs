@@ -89,6 +89,23 @@ pub enum WebContentCommand {
         /// The edges it is moved to.
         to: [f32; 4],
     },
+    /// Turns objects.
+    Rotate {
+        /// The objects.
+        objects: Vec<usize>,
+        /// The clockwise angle as the page is displayed, in degrees.
+        degrees: f32,
+        /// The point that stays in its place, in device coordinates.
+        center: [f32; 2],
+    },
+    /// Shows only a part of an image. The rest is hidden, not removed.
+    Crop {
+        /// The image.
+        object: usize,
+        /// The left, top, right and bottom edges of that part in device coordinates. An image
+        /// that is not upright shows all of the smallest part along its own edges that covers it.
+        bounds: [f32; 4],
+    },
     /// Removes objects.
     Delete {
         /// The objects.
@@ -167,11 +184,29 @@ impl WebContentCommand {
                 page.replace_text(&span, text, None)
             }
             Self::Place { objects, from, to } => {
-                let matrix =
-                    placement(*from, *to, page_to_device).ok_or(WriteError::UnusableTransform)?;
-                objects
-                    .iter()
-                    .try_for_each(|id| page.transform(PageObjectId(*id), &matrix))
+                let placement = Rect::from(*from).transform_onto(&Rect::from(*to));
+                let placement = placement.ok_or(WriteError::UnusableTransform)?;
+                transform_displayed(page, objects, &placement, page_to_device)
+            }
+            Self::Rotate {
+                objects,
+                degrees,
+                center: [x, y],
+            } => {
+                // Device coordinates grow downwards, which makes positive angles clockwise.
+                let mut turn = Transform::from_translate(-x, -y);
+                turn.rotate(degrees.to_radians()).translate(*x, *y);
+                transform_displayed(page, objects, &turn, page_to_device)
+            }
+            Self::Crop { object, bounds } => {
+                let id = PageObjectId(*object);
+                let image = page.content().object(id);
+                let image = image.ok_or(WriteError::UnknownPageObject(id))?;
+                let image_to_device = page_to_device.post_concatenated(&image.transform);
+                let visible = image_to_device
+                    .inverse_map_rect(&Rect::from(*bounds))
+                    .map_err(|_| WriteError::InvalidCrop)?;
+                page.crop_image(id, &visible)
             }
             Self::Delete { objects } => objects
                 .iter()
@@ -232,20 +267,22 @@ impl WebContentCommand {
     }
 }
 
-/// The matrix in page space that maps the rectangle with the edges `from` in device coordinates
-/// onto the one with the edges `to`, or `None` when there is none.
-fn placement(from: [f32; 4], to: [f32; 4], page_to_device: &Transform) -> Option<Transform> {
-    let rect = |[left, top, right, bottom]: [f32; 4]| Rect {
-        left,
-        top,
-        right,
-        bottom,
-    };
-    let mut matrix = *page_to_device;
-    matrix
-        .concat(&rect(from).transform_onto(&rect(to))?)
-        .concat(&page_to_device.try_inverse().ok()?);
-    Some(matrix)
+/// Maps `objects` of `page` through `matrix`, which works in the device coordinates that
+/// `page_to_device` places the page in.
+fn transform_displayed(
+    page: &mut PageContentEditor<'_>,
+    objects: &[usize],
+    matrix: &Transform,
+    page_to_device: &Transform,
+) -> WriteResult<()> {
+    let device_to_page = page_to_device
+        .try_inverse()
+        .map_err(|_| WriteError::UnusableTransform)?;
+    let mut in_page = *page_to_device;
+    in_page.concat(matrix).concat(&device_to_page);
+    objects
+        .iter()
+        .try_for_each(|id| page.transform(PageObjectId(*id), &in_page))
 }
 
 /// Whether `object` is a path or text without a painted interior.

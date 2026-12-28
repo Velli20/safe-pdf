@@ -27,9 +27,11 @@ usage:
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
+                         [--rotate D]
   safe-pdf style-object  <file.pdf> <out.pdf> --object ID [--page N]
                          [--fill RRGGBB] [--stroke RRGGBB] [--font-size S]
   safe-pdf replace-image <file.pdf> <out.pdf> <image> --object ID [--page N] [--stretch]
+  safe-pdf crop-image    <file.pdf> <out.pdf> --object ID --box LEFT,BOTTOM,RIGHT,TOP [--page N]
 
   safe-pdf move-page   <file.pdf> <out.pdf> --to N [--page N]
   safe-pdf rotate-page <file.pdf> <out.pdf> --degrees D [--page N]
@@ -50,7 +52,9 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
-right and up, in points. New images are JPEG, JPEG 2000 or PNG files and keep
+right and up, in points. Objects turn clockwise by D degrees around their center.
+`crop-image` takes fractions of the image, so 0,0,1,0.5 shows its lower half; the
+rest is hidden, not removed. New images are JPEG, JPEG 2000 or PNG files and keep
 their proportions unless --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
 --font, or else a standard font.
@@ -299,11 +303,18 @@ impl Arguments {
             EditKind::MoveObject => {
                 let by: Option<Offset> = self.option("--by")?;
                 let scale = self.option("--scale")?;
-                if by.is_none() && scale.is_none() {
-                    return Err(CliError::Usage("missing --by or --scale".into()));
+                let rotation = self.option("--rotate")?;
+                if by.is_none() && scale.is_none() && rotation.is_none() {
+                    let message = "missing --by, --scale or --rotate";
+                    return Err(CliError::Usage(message.into()));
                 }
                 let Offset { x, y } = by.unwrap_or_default();
-                ObjectChange::Move { x, y, scale }
+                ObjectChange::Move {
+                    x,
+                    y,
+                    scale,
+                    rotation,
+                }
             }
             EditKind::StyleObject => {
                 let style = pdf_writer::ObjectStyle {
@@ -321,6 +332,10 @@ impl Arguments {
                 file: self.positional("new image")?.into(),
                 is_stretched: self.switch("--stretch"),
             },
+            EditKind::CropImage => {
+                let CropBox(visible) = self.required("--box")?;
+                ObjectChange::Crop(visible)
+            }
         };
         let object = self.required("--object")?;
         Ok(PageEdit::ChangeObject { object, change })
@@ -346,6 +361,7 @@ enum EditKind {
     MoveObject,
     StyleObject,
     ReplaceImage,
+    CropImage,
     MovePage,
     RotatePage,
     CropPage,
@@ -364,6 +380,7 @@ impl EditKind {
             "move-object" => Self::MoveObject,
             "style-object" => Self::StyleObject,
             "replace-image" => Self::ReplaceImage,
+            "crop-image" => Self::CropImage,
             "move-page" => Self::MovePage,
             "rotate-page" => Self::RotatePage,
             "crop-page" => Self::CropPage,

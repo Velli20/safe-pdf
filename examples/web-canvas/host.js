@@ -89,7 +89,7 @@ class PdfViewer {
     this.elements = Object.fromEntries(
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
-        'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
+        'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'remove', 'insert', 'insert-tool',
         'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
@@ -187,7 +187,7 @@ class PdfViewer {
   }
 
   bindEditingEvents() {
-    const { edit, undo, redo, download, color, size, image, remove, insert } = this.elements;
+    const { edit, undo, redo, download, color, size, image, turn, crop, remove, insert } = this.elements;
     edit.addEventListener('click', this.handle(() => this.setEditing(!this.isEditing)));
     undo.addEventListener('click', this.handle(() => this.travel(this.pdf.undo())));
     redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
@@ -224,8 +224,15 @@ class PdfViewer {
       if (pdf === this.pdf && this.isEditing) this.startAdding({ kind: 'image', file });
     }));
     window.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && this.addition) this.startAdding(undefined);
+      if (event.key !== 'Escape' || !this.isEditing) return;
+      if (this.addition) this.startAdding(undefined);
+      else for (const page of this.pages.values()) page.editor?.cancelArea();
     });
+    turn.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.rotate(15)));
+    crop.addEventListener('click', this.handle(() => {
+      this.editTarget?.page.editor?.crop();
+      this.elements.status.textContent = 'Drag over the part of the image to keep';
+    }));
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
     insert.addEventListener('change', this.handle(async () => {
       const selected = insert.files.item(0);
@@ -336,7 +343,7 @@ class PdfViewer {
   }
 
   updateEditingControls() {
-    const { undo, redo, color, size, image, remove } = this.elements;
+    const { undo, redo, color, size, image, turn, crop, remove } = this.elements;
     undo.disabled = !this.pdf?.can_undo();
     redo.disabled = !this.pdf?.can_redo();
     const item = this.editTarget?.item;
@@ -345,6 +352,8 @@ class PdfViewer {
     size.disabled = Boolean(item) && item.kind !== 'text';
     if (item) size.value = item.font_size ? String(Math.round(item.font_size * 10) / 10) : '';
     image.disabled = item?.kind !== 'image';
+    crop.disabled = item?.kind !== 'image';
+    turn.disabled = !item;
     remove.disabled = !item;
   }
 

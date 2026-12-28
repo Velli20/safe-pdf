@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
+use pdf_graphics::rect::Rect;
 use pdf_page_content::ColorSource;
 
 use crate::{
@@ -47,6 +48,18 @@ impl<'a> ContentPatch<'a> {
     pub(crate) fn repeat(&mut self, operators: Range<usize>) {
         let repeated = self.source.operators.get(operators).unwrap_or_default();
         self.content.extend_from_slice(repeated);
+    }
+
+    /// Restricts what follows to `area`, which is normalized.
+    pub(crate) fn clip_to(&mut self, area: &Rect) {
+        self.push(PdfOperatorVariant::Rectangle {
+            x: area.left,
+            y: area.top,
+            width: area.width(),
+            height: area.height(),
+        });
+        self.push(PdfOperatorVariant::ClipNonZero);
+        self.push(PdfOperatorVariant::EndPath);
     }
 
     /// Selects the colors that `style` has.

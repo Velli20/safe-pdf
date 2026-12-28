@@ -127,6 +127,9 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
             {
                 patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
             }
+            if let Some(crop) = &edit.crop {
+                patch.clip_to(crop);
+            }
             patch.select_colors(&edit.style, self.context.resources);
             match edit.image {
                 Some(replacement) => self.draw_image(patch, object, replacement),

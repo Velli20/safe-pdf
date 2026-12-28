@@ -259,6 +259,30 @@ impl<'a> PageContentEditor<'a> {
         Ok(())
     }
 
+    /// Shows only the part of the image `id` within `visible`, and of the image that replaces it.
+    ///
+    /// `visible` is in the unit square that the image fills: its corners (0, 0) and (1, 1) are the
+    /// lower left and upper right ones of the image, however it is turned on the page. What is
+    /// outside the square is ignored. The rest of the image is hidden, not removed, and moves
+    /// along with it later. Cropping again can only hide more.
+    ///
+    /// # Errors
+    /// Fails when the page has no such object, it is not an image, or `visible` is not finite or
+    /// shows nothing of it.
+    pub fn crop_image(&mut self, id: PageObjectId, visible: &Rect) -> WriteResult<()> {
+        if !matches!(self.object(id)?.kind, PageObjectKind::Image) {
+            return Err(WriteError::UneditableObject("it is not an image"));
+        }
+        if !visible.normalized().is_valid() {
+            return Err(WriteError::InvalidCrop);
+        }
+        let edit = self.changes.objects.get(&id);
+        let shown = edit.and_then(|edit| edit.crop).unwrap_or(Rect::UNIT_RECT);
+        let crop = shown.intersection(visible).ok_or(WriteError::InvalidCrop)?;
+        self.edit(id).crop = Some(crop);
+        Ok(())
+    }
+
     /// Replaces the characters of `span` by `replacement`. An empty span inserts it.
     ///
     /// What both have in common at the start and the end is left as it is.

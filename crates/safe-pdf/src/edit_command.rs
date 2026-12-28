@@ -69,7 +69,7 @@ pub(crate) enum PageEdit {
 pub(crate) enum ObjectChange {
     /// Removes it.
     Delete,
-    /// Moves and scales it.
+    /// Moves, scales and turns it.
     Move {
         /// The distance to the right.
         x: f32,
@@ -77,6 +77,8 @@ pub(crate) enum ObjectChange {
         y: f32,
         /// The factor it grows by around its center.
         scale: Option<f32>,
+        /// The clockwise angle it turns by around its center, in degrees.
+        rotation: Option<f32>,
     },
     /// Changes its look.
     Style(ObjectStyle),
@@ -87,6 +89,8 @@ pub(crate) enum ObjectChange {
         /// Whether it fills the place without keeping its proportions.
         is_stretched: bool,
     },
+    /// Shows only this part of an image, in the unit square that it fills.
+    Crop(Rect),
 }
 
 impl EditCommand {
@@ -218,9 +222,14 @@ impl ObjectChange {
             Self::Style(style) => {
                 editor.edit_page(page, |page| page.restyle(id, style.clone()))?;
             }
-            Self::Move { x, y, scale } => {
+            Self::Move {
+                x,
+                y,
+                scale,
+                rotation,
+            } => {
                 let mut matrix = Transform::identity();
-                if let Some(scale) = *scale {
+                if scale.is_some() || rotation.is_some() {
                     let content = editor.page_content(page)?;
                     let found = content
                         .object(id)
@@ -229,12 +238,18 @@ impl ObjectChange {
                     let x = f32::midpoint(bounds.left, bounds.right);
                     let y = f32::midpoint(bounds.top, bounds.bottom);
                     matrix = Transform::from_translate(-x, -y);
+                    let scale = scale.unwrap_or(1.0);
+                    // Page coordinates grow upwards, which makes positive angles counterclockwise.
                     matrix
-                        .concat(&Transform::from_scale(scale, scale))
-                        .concat(&Transform::from_translate(x, y));
+                        .scale(scale, scale)
+                        .rotate(-rotation.unwrap_or_default().to_radians())
+                        .translate(x, y);
                 }
                 matrix.concat(&Transform::from_translate(*x, *y));
                 editor.edit_page(page, |page| page.transform(id, &matrix))?;
+            }
+            Self::Crop(visible) => {
+                editor.edit_page(page, |page| page.crop_image(id, visible))?;
             }
             Self::ReplaceImage { file, is_stretched } => {
                 let image = editor.add_image(read_file(file)?)?;

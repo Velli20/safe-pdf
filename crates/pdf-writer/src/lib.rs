@@ -53,7 +53,7 @@
 //! shares a clip with others stays clipped by it. Replacing the recognized text of a scanned
 //! page does not change the scan.
 //!
-//! This is not redaction. An incremental update keeps the original content in the file, and
+//! This is not redaction. A cropped image keeps the pixels that are hidden. An incremental update keeps the original content in the file, and
 //! even in a rewritten one the removed text can remain in metadata, attachments, structure
 //! elements, annotations and other pages. Changes also break existing signatures, or are shown
 //! as made after signing.
