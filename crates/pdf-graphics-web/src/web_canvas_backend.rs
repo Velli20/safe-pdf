@@ -388,7 +388,7 @@ struct PreparedPath<'a> {
     context: &'a CanvasRenderingContext2d,
     viewport: &'a CanvasViewport,
     geometry: Path2d,
-    paint: PathPaint,
+    paint: CompositedSource,
     /// Stroke transform applied on top of the device mapping, when the geometry is in
     /// stroke space rather than device space.
     transform: Option<Transform>,
@@ -405,7 +405,8 @@ impl<'a> PreparedPath<'a> {
         region: Option<&Rect>,
     ) -> WebResult<Self> {
         let geometry = web_path::prepare(path)?;
-        let paint = PathPaint::new(backend, color, shader, mode, transform.as_ref(), region)?;
+        let paint =
+            CompositedSource::new(backend, color, shader, mode, transform.as_ref(), region)?;
         Ok(Self {
             context: &backend.context,
             viewport: &backend.viewport,
@@ -468,8 +469,8 @@ impl<'a> PreparedPath<'a> {
     }
 }
 
-/// Paint owns both the source and its compositing operation.
-struct PathPaint {
+/// What a path paints with, and how it is composited with the destination.
+struct CompositedSource {
     source: PathSource,
     composite: &'static str,
 }
@@ -484,7 +485,7 @@ enum PathSource {
     },
 }
 
-impl PathPaint {
+impl CompositedSource {
     fn new(
         backend: &WebCanvasBackend,
         color: Color,

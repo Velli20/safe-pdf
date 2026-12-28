@@ -19,7 +19,7 @@ use crate::{
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    path_paint::PathPaint,
+    path_paint::{PathFill, PathPaint, PathStroke},
 };
 
 /// The width of the outline of a stamp.
@@ -122,8 +122,11 @@ impl<'a> AnnotationAppearance<'a> {
     /// Draws a speech bubble with lines of writing, in the annotation's color on white.
     fn draw_note(&self, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
         let paint = PathPaint {
-            fill: PathPaint::filled(ColorSpec::Gray(1.0)).fill,
-            ..PathPaint::stroked(self.content.style.color, LineStyle::default())
+            fill: Some(PathFill::winding(ColorSpec::Gray(1.0))),
+            stroke: Some(PathStroke {
+                color: self.content.style.color.into(),
+                line: LineStyle::default(),
+            }),
         };
         canvas.scoped(|canvas| {
             if let Some(placement) = NoteIcon::BOUNDS.transform_onto(&self.bounds) {

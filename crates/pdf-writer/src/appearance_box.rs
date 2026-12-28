@@ -81,10 +81,7 @@ impl AppearanceBox<'_> {
 
     /// The paint of the background and border.
     fn paint(&self) -> WriteResult<PathPaint> {
-        let fill = self.style.background.map(|color| PathFill {
-            color: color.into(),
-            rule: PathFillType::Winding,
-        });
+        let fill = self.style.background.map(PathFill::winding);
         let Some(color) = self
             .style
             .border_color
