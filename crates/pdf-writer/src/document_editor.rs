@@ -9,6 +9,7 @@ use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
+use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
 
@@ -123,15 +124,28 @@ impl DocumentEditor {
         self.pages()?.draw_over(index, draw)
     }
 
-    /// The index that each page had when the document was read, in their current order; `None`
-    /// for pages added since.
+    /// The numbers of the pages in their current order.
     ///
-    /// Annotations and [`Self::apply_annotations`] identify pages by these indices.
+    /// The number of a page is the index it had when the document was read. Pages added since
+    /// have the numbers after those, in the order they were added. Pages keep their numbers when
+    /// others are moved or removed.
+    ///
+    /// Annotations and [`Self::apply_annotations`] identify pages by these numbers.
     ///
     /// # Errors
     /// Fails when the page tree cannot be read or no object numbers are left.
-    pub fn source_page_order(&mut self) -> WriteResult<Vec<Option<usize>>> {
-        Ok(self.pages()?.tree.source_order())
+    pub fn page_numbers(&mut self) -> WriteResult<Vec<usize>> {
+        Ok(self.pages()?.tree.page_numbers())
+    }
+
+    /// The optional content that the document declares now, including that of imported pages.
+    /// `None` when there is none or its declaration cannot be read.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub fn optional_content(&self) -> WriteResult<Option<OptionalContentProperties>> {
+        let catalog = self.document.catalog()?;
+        Ok(self.document.reader().lenient(&catalog, b"OCProperties"))
     }
 
     /// The objects and lines of text that the page at `index` draws, as edited so far.
@@ -342,7 +356,8 @@ impl DocumentEditor {
     }
 
     /// Writes the annotations and field values of `snapshot`, the edited state of the
-    /// annotations read from this document. Its pages are those the document was read with.
+    /// annotations read from this document. It gives pages by their [`Self::page_numbers`], and
+    /// has to have adopted the pages added to the document that it has annotations on.
     ///
     /// What was not edited keeps its original objects. What was keeps the entries the
     /// annotation model does not represent, and its appearance as long as that still fits.
@@ -361,7 +376,7 @@ impl DocumentEditor {
         if self.has_applied_annotations {
             return Err(WriteError::AnnotationsAlreadyApplied);
         }
-        let baseline = AnnotationBaseline::read(&self.document.source)?;
+        let baseline = AnnotationBaseline::read(&self.document.source, snapshot.adopted_pages())?;
         let edits = EditedAnnotations::new(&baseline, snapshot.data())?;
         self.has_applied_annotations = true;
         let PageEditor { document, tree } = self.pages()?;

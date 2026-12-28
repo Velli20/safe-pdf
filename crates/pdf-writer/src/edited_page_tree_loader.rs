@@ -27,7 +27,7 @@ impl<'a> EditedPageTreeLoader<'a> {
         Self {
             tree: EditedPageTree {
                 nodes: Vec::new(),
-                source_pages: Vec::new(),
+                numbered_pages: Vec::new(),
             },
             loaded: BTreeSet::new(),
             objects,
@@ -114,7 +114,7 @@ impl<'a> EditedPageTreeLoader<'a> {
             self.objects
                 .replace(object, ObjectVariant::Dictionary(dictionary));
         }
-        self.tree.source_pages.push(object);
+        self.tree.numbered_pages.push(object);
         self.link(parent, Kid::Page(object), 1, renamed);
         Ok(())
     }

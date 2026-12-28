@@ -4,6 +4,15 @@ use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle
 use pdf_resources::resources::Resources;
 use std::sync::Arc;
 
+/// The interactive form of a catalog, read without the rest of it.
+pub(crate) struct CatalogForm(pub(crate) Option<InteractiveForm>);
+
+impl FromPdfObject for CatalogForm {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        Ok(Self(context.dictionary()?.lenient(b"AcroForm")))
+    }
+}
+
 /// The document's interactive form, as far as drawing its widgets needs it.
 pub struct InteractiveForm {
     /// `/DR`: the form's default resources, where a field's `/DA` font is defined and

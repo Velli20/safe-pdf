@@ -54,6 +54,7 @@ impl CopiedAnnotation {
         }
         if is_widget {
             fonts.adapt(&mut entries, copier, document)?;
+            fonts.copy_appearances(&entries, copier, document)?;
         }
         let objects = &mut document.assets.objects;
         let mut copy = copier.copy_dictionary(&entries, objects)?;

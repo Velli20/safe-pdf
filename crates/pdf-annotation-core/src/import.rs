@@ -22,12 +22,23 @@ pub(crate) type Engine = AnnotationEngine<SessionStore>;
 /// under its page and source identity.
 type SourceFieldKey = (Option<u32>, u32, usize);
 
+/// Where a source annotation is in the document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourcePlace {
+    /// The number of its page.
+    pub page: u32,
+    /// Its position in the page's source traversal.
+    pub position: usize,
+}
+
 pub(crate) struct ImportedDocument {
     pub engine: Engine,
-    /// Position of each adopted annotation in its page's source traversal, by identity, for
-    /// stable presentation order.
-    pub order: BTreeMap<u32, usize>,
+    /// Place of each adopted annotation by identity, for stable presentation order. Those of
+    /// deleted annotations stay.
+    pub places: BTreeMap<AnnotationId, SourcePlace>,
     pub diagnostics: Vec<PdfReadDiagnostic>,
+    /// The interactive form's `/DA`.
+    form_appearance: Option<DefaultAppearance>,
 }
 
 /// One source annotation at its position in the page's traversal.
@@ -51,12 +62,10 @@ impl SourceRecord<'_> {
     }
 }
 
-/// Adopts one document's sources in three passes: standalone annotations first, then
+/// Adopts the sources of pages in three passes: standalone annotations first, then
 /// field groups, then popups, which need their parents' Core identities.
 struct Importer<'a> {
-    engine: Engine,
-    order: BTreeMap<u32, usize>,
-    diagnostics: Vec<PdfReadDiagnostic>,
+    document: &'a mut ImportedDocument,
     /// Core identity of each adopted source by page and object number, for popup parents.
     objects: BTreeMap<(u32, u32), AnnotationId>,
     groups: BTreeMap<SourceFieldKey, Vec<SourceRecord<'a>>>,
@@ -64,24 +73,19 @@ struct Importer<'a> {
 }
 
 impl<'a> Importer<'a> {
-    fn new(descriptor: DocumentDescriptor) -> AnnotationLayerResult<Self> {
-        Ok(Self {
-            engine: Engine::new(descriptor, SessionStore)?,
-            order: BTreeMap::new(),
-            diagnostics: Vec::new(),
+    fn new(document: &'a mut ImportedDocument) -> Self {
+        Self {
+            document,
             objects: BTreeMap::new(),
             groups: BTreeMap::new(),
             popups: Vec::new(),
-        })
+        }
     }
 
-    /// Adopts every standalone source and queues widgets and popups for later passes.
-    fn collect(
-        &mut self,
-        pages: &'a [Vec<Cow<'a, SourceAnnotation>>],
-    ) -> AnnotationLayerResult<()> {
-        for (page, sources) in pages.iter().enumerate() {
-            let page = u32::try_from(page).map_err(|_| AnnotationLayerError::ResourceLimit)?;
+    /// Adopts every standalone source and queues widgets and popups for later passes. The
+    /// pages have the numbers from `first` on.
+    fn collect(&mut self, first: u32, pages: &'a [Vec<Cow<'a, SourceAnnotation>>]) {
+        for (page, sources) in (first..).zip(pages) {
             for (order, source) in sources.iter().enumerate() {
                 let record = SourceRecord {
                     page,
@@ -100,7 +104,6 @@ impl<'a> Importer<'a> {
                 }
             }
         }
-        Ok(())
     }
 
     /// Inserts one source, retaining its identity or the reason it was rejected.
@@ -110,9 +113,9 @@ impl<'a> Importer<'a> {
         binding: Option<WidgetBinding>,
         parent: Option<AnnotationId>,
     ) {
-        match insert(&mut self.engine, record, binding, parent) {
+        match insert(&mut self.document.engine, record, binding, parent) {
             Ok(id) => self.remember(record, id),
-            Err(error) => self.diagnostics.push(record.reject(error)),
+            Err(error) => self.document.diagnostics.push(record.reject(error)),
         }
     }
 
@@ -120,7 +123,11 @@ impl<'a> Importer<'a> {
         if let Some(object) = record.source.object_number {
             self.objects.insert((record.page, object), id);
         }
-        self.order.insert(id.0, record.order);
+        let place = SourcePlace {
+            page: record.page,
+            position: record.order,
+        };
+        self.document.places.insert(id, place);
     }
 
     /// Creates each queued field group, or rejects all of its members together.
@@ -131,7 +138,8 @@ impl<'a> Importer<'a> {
             let adopted = SourceFieldGroup::try_from(sources.as_slice())
                 .map_err(AnnotationLayerError::from)
                 .and_then(|group| {
-                    self.engine
+                    self.document
+                        .engine
                         .append_atomically(|engine| insert_group(engine, members, group))
                 });
             match adopted {
@@ -141,6 +149,7 @@ impl<'a> Importer<'a> {
                     }
                 }
                 Err(error) => self
+                    .document
                     .diagnostics
                     .extend(members.iter().map(|record| record.reject(&error))),
             }
@@ -154,7 +163,8 @@ impl<'a> Importer<'a> {
                 Some(object) => match self.objects.get(&(record.page, object)) {
                     Some(id) => Some(*id),
                     None => {
-                        self.diagnostics
+                        self.document
+                            .diagnostics
                             .push(record.reject("popup parent was not imported on this page"));
                         continue;
                     }
@@ -164,43 +174,77 @@ impl<'a> Importer<'a> {
             self.adopt(record, None, parent);
         }
     }
-
-    fn finish(mut self) -> ImportedDocument {
-        self.diagnostics
-            .sort_by_key(|diagnostic| (diagnostic.page, diagnostic.object));
-        ImportedDocument {
-            engine: self.engine,
-            order: self.order,
-            diagnostics: self.diagnostics,
-        }
-    }
 }
 
-/// Adopts one source annotation slice per page, in page order. A widget whose field
-/// hierarchy has no `/DA` takes `form_appearance`, the interactive form's `/DA`.
-pub(crate) fn import<'a>(
-    pages: impl IntoIterator<Item = &'a [SourceAnnotation]>,
-    form_appearance: Option<&[u8]>,
-) -> AnnotationLayerResult<ImportedDocument> {
-    let form_appearance = form_appearance.map(DefaultAppearance::parse);
-    let pages = pages
-        .into_iter()
-        .map(|sources| {
-            sources
-                .iter()
-                .map(|source| source.with_form_appearance(form_appearance.as_ref()))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let descriptor = DocumentDescriptor {
-        id: DocumentId("session".into()),
-        page_count: u32::try_from(pages.len()).map_err(|_| AnnotationLayerError::ResourceLimit)?,
-    };
-    let mut importer = Importer::new(descriptor)?;
-    importer.collect(&pages)?;
-    importer.import_groups();
-    importer.import_popups();
-    Ok(importer.finish())
+impl ImportedDocument {
+    /// Adopts one source annotation slice per page, in page order. A widget whose field
+    /// hierarchy has no `/DA` takes `form_appearance`, the interactive form's `/DA`.
+    pub(crate) fn new(
+        pages: &[&[SourceAnnotation]],
+        form_appearance: Option<&[u8]>,
+    ) -> AnnotationLayerResult<Self> {
+        let page_count =
+            u32::try_from(pages.len()).map_err(|_| AnnotationLayerError::ResourceLimit)?;
+        let descriptor = DocumentDescriptor {
+            id: DocumentId("session".into()),
+            page_count,
+        };
+        let mut document = Self {
+            engine: Engine::new(descriptor, SessionStore)?,
+            places: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            form_appearance: form_appearance.map(DefaultAppearance::parse),
+        };
+        document.import(0, pages);
+        Ok(document)
+    }
+
+    /// Adopts the annotations of pages added at the end, and returns the number of the first.
+    /// The pages of an undone addition can have had the same numbers.
+    ///
+    /// # Errors
+    /// Fails when there are too many pages.
+    pub(crate) fn adopt_pages(
+        &mut self,
+        pages: &[&[SourceAnnotation]],
+    ) -> AnnotationLayerResult<u32> {
+        let count = u32::try_from(pages.len()).map_err(|_| AnnotationLayerError::ResourceLimit)?;
+        let first = self.engine.add_pages(count)?;
+        self.diagnostics
+            .retain(|diagnostic| diagnostic.page.is_none_or(|page| page < first));
+        self.import(first, pages);
+        let places = &self.places;
+        self.engine
+            .finish_adoption(|id| places.get(&id).map(|place| place.position));
+        Ok(first)
+    }
+
+    /// The annotation read from the source annotation at `place`, which can be deleted.
+    pub(crate) fn annotation_at(&self, place: SourcePlace) -> Option<AnnotationId> {
+        // An undone addition can have had a page with the same number earlier.
+        let mut places = self.places.iter().rev();
+        places.find_map(|(id, other)| (*other == place).then_some(*id))
+    }
+
+    /// Adopts the annotations of `pages`, which have the numbers from `first` on.
+    fn import(&mut self, first: u32, pages: &[&[SourceAnnotation]]) {
+        let form_appearance = self.form_appearance.clone();
+        let pages: Vec<Vec<_>> = pages
+            .iter()
+            .map(|sources| {
+                sources
+                    .iter()
+                    .map(|source| source.with_form_appearance(form_appearance.as_ref()))
+                    .collect()
+            })
+            .collect();
+        let mut importer = Importer::new(self);
+        importer.collect(first, &pages);
+        importer.import_groups();
+        importer.import_popups();
+        self.diagnostics
+            .sort_by_key(|diagnostic| (diagnostic.page, diagnostic.object));
+    }
 }
 
 impl SourceAnnotation {

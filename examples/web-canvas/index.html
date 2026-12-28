@@ -33,6 +33,7 @@
       h1 { margin: 0; font-size: 18px; }
       button, select, input { font: inherit; }
       label { display: flex; align-items: center; gap: 6px; }
+      label[hidden] { display: none; }
       input[type="file"] { max-width: 100%; min-width: 0; }
 
       button {
@@ -137,6 +138,9 @@
         </label>
         <button id="remove" type="button" disabled>Delete</button>
       </div>
+      <label id="insert-tool" for="insert" hidden>Insert PDF
+        <input id="insert" type="file" accept="application/pdf,.pdf">
+      </label>
       <span id="status" role="status">Loading…</span>
       <a class="reports" href="https://velli20.github.io/pdf-conformance/">Conformance reports</a>
     </header>

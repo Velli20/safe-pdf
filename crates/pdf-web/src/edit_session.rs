@@ -3,7 +3,8 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{
-    ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationReceipt, models::AnnotationId,
+    ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
+    SourceAnnotation, commands::Operation, models::AnnotationId,
 };
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
 use pdf_font::{
@@ -11,18 +12,20 @@ use pdf_font::{
     simple_font_spec::SimpleFontSpec,
 };
 use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont, ImageFit,
-    ImageXObject, ObjectRef, SaveOptions, WriteError, WriteResult,
+    AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
+    ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     browser_entropy::BrowserEntropy,
     content_command::WebContentCommand,
-    error::WebResult,
+    copied_pages::CopiedPages,
+    error::{WebError, WebResult},
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
     viewport::WebViewport,
@@ -40,8 +43,8 @@ pub struct EditSession {
     history: EditHistory<DocumentEdit>,
     /// The pages as they are now.
     order: PageOrder,
-    /// The numbers of the pages that were ever changed, including by undone changes. All others
-    /// are as they were read.
+    /// The numbers of the pages that were ever changed or added, including by undone changes. All
+    /// others are as they were read.
     edited: BTreeSet<u32>,
     /// Loads the fonts of the document.
     fonts: Arc<FontSystem>,
@@ -64,6 +67,15 @@ enum DocumentEdit {
     },
     /// The pages themselves.
     Arrangement(PageArrangement),
+    /// A copy of a page follows it.
+    Duplicate { page: usize },
+    /// Copies of the pages of `source` at the indices `pages` are inserted before the page at
+    /// `index`, or at the end.
+    Import {
+        index: usize,
+        source: Arc<PdfDocument>,
+        pages: Vec<usize>,
+    },
 }
 
 /// The pages that a change, or undoing it or making it again, affected.
@@ -73,10 +85,26 @@ pub struct EditedPages {
     pub content: Vec<EditedPage>,
     /// The numbers of those with other annotations or field values.
     pub annotations: Vec<u32>,
-    /// The numbers of those that were removed before and are back.
+    /// The numbers of those that are new, or were removed before and are back.
     pub restored: Vec<u32>,
-    /// The order of all pages, if it may have changed.
-    pub order: Option<PageOrder>,
+    /// All pages, if they may have changed.
+    pub listing: Option<PageListing>,
+}
+
+/// The pages of a document and the layers they can be on.
+pub struct PageListing {
+    /// The order of the pages.
+    pub order: PageOrder,
+    /// The declared optional content.
+    pub layers: OptionalContentProperties,
+}
+
+/// The pages after others were added as copies.
+pub struct AddedPages {
+    /// The pages that the step affected.
+    pub edited: EditedPages,
+    /// The copies.
+    pub copies: CopiedPages,
 }
 
 /// A page after a change to it was made or undone.
@@ -162,6 +190,7 @@ impl EditSession {
     /// Fails without changing anything when the change is not possible.
     pub fn change_pages(
         &mut self,
+        overlay: &mut WebAnnotationOverlay,
         command: &WebPageCommand,
         page_to_device: Option<&Transform>,
     ) -> WebResult<EditedPages> {
@@ -175,14 +204,115 @@ impl EditSession {
             EditedPages::read(editor, changed, order, edited)
         })?;
         self.edited.extend(command.redrawn_pages());
-        self.follow(&pages);
+        self.follow(&pages, overlay);
         Ok(pages)
     }
 
-    /// Takes over the order of the pages after a step.
-    fn follow(&mut self, pages: &EditedPages) {
-        if let Some(order) = &pages.order {
-            self.order = order.clone();
+    /// Inserts a copy of the page `page` after it. Its annotations and fields are as they are in
+    /// `overlay` now, but the fields are independent of the originals.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page or it cannot be read.
+    pub fn duplicate_page(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        page: u32,
+    ) -> WebResult<AddedPages> {
+        let edit = DocumentEdit::Duplicate {
+            page: self.order.position(page)?,
+        };
+        self.add_pages(overlay, edit, 1, |annotations, sources| {
+            let copy = sources.first().copied().unwrap_or_default();
+            Ok(annotations.adopt_copy(copy, page)?)
+        })
+    }
+
+    /// Inserts copies of the pages of `source` at the indices `pages`, or of all, before the
+    /// page at the current index `index`, or at the end when `index` is the page count.
+    /// `source` is kept as long as the step can be undone or made again.
+    ///
+    /// # Errors
+    /// Fails without changing anything when `index` is past the end, `source` has no such page
+    /// or it is listed twice, or something cannot be read.
+    pub fn import_pages(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        index: usize,
+        source: Arc<PdfDocument>,
+        pages: Option<Vec<usize>>,
+    ) -> WebResult<AddedPages> {
+        let pages = pages.unwrap_or_else(|| (0..source.page_count()).collect());
+        if pages.is_empty() {
+            return Err(WebError::InvalidInput("no pages"));
+        }
+        let count = pages.len();
+        let edit = DocumentEdit::Import {
+            index,
+            source,
+            pages,
+        };
+        self.add_pages(overlay, edit, count, |annotations, sources| {
+            Ok(annotations.adopt_pages(sources.iter().copied())?)
+        })
+    }
+
+    /// Makes `edit`, which adds `count` pages. `adopt` adds their annotations, given in the
+    /// order of the pages, to the annotations, and returns the number it gave the first page.
+    fn add_pages(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        edit: DocumentEdit,
+        count: usize,
+        adopt: impl FnOnce(&mut AnnotationOverlay, &[&[SourceAnnotation]]) -> WebResult<u32>,
+    ) -> WebResult<AddedPages> {
+        let first = overlay.core_mut().page_count();
+        let end = u32::try_from(count)
+            .ok()
+            .and_then(|count| first.checked_add(count))
+            .ok_or(WebError::ResourceLimit)?;
+        let added = first..end;
+        // Numbers of undone or failed additions may stay here.
+        self.edited.extend(added.clone());
+
+        let (order, edited) = (&self.order, &self.edited);
+        let pages = self.history.apply_with_annotations(
+            edit,
+            overlay.core_mut(),
+            |applied, annotations| {
+                let AppliedChange {
+                    editor,
+                    pages,
+                    outcome,
+                } = applied;
+                let edited = EditedPages::read(editor, pages, order, edited)?;
+                let copies: Vec<_> = edited
+                    .content
+                    .iter()
+                    .filter(|page| added.contains(&page.number))
+                    .collect();
+                let sources: Vec<_> = copies.iter().map(|page| page.annotations()).collect();
+                let numbers = copies.iter().map(|page| page.number);
+                if sources.len() != count
+                    || !numbers.clone().eq(added.clone())
+                    || adopt(annotations, &sources)? != first
+                {
+                    return Err(WebError::InvalidInput("page numbers"));
+                }
+                let copies = CopiedPages::new(numbers.collect(), outcome.unwrap_or_default());
+                Ok(AddedPages { edited, copies })
+            },
+        )?;
+        self.follow(&pages.edited, overlay);
+        Ok(pages)
+    }
+
+    /// Takes over the pages, and their layers in `overlay`, after a step.
+    fn follow(&mut self, pages: &EditedPages, overlay: &mut WebAnnotationOverlay) {
+        if let Some(listing) = &pages.listing {
+            self.order = listing.order.clone();
+            overlay
+                .core_mut()
+                .redeclare_optional_content(&listing.layers);
         }
     }
 
@@ -191,7 +321,8 @@ impl EditSession {
     /// it is kept in.
     ///
     /// # Errors
-    /// Fails without changing anything when the request is outdated or the edit not possible.
+    /// Fails without changing anything when the request is outdated, the edit is not possible or
+    /// a new annotation is for a page that the document does not have.
     pub fn edit_annotation(
         &mut self,
         overlay: &mut WebAnnotationOverlay,
@@ -199,6 +330,9 @@ impl EditSession {
         viewport: Option<&WebViewport>,
         page_bounds: Option<Rect>,
     ) -> WebResult<AnnotationReceipt> {
+        if let Operation::Create { annotation } = &request.command.operation {
+            self.order.position(annotation.page.0)?;
+        }
         let viewport_revision = viewport.map(WebViewport::revision);
         let mut receipt: AnnotationReceipt =
             self.history
@@ -265,7 +399,7 @@ impl EditSession {
             EditedPages::read(editor, changed, order, edited)
         })?;
         if let Some(pages) = &pages {
-            self.follow(pages);
+            self.follow(pages, overlay);
         }
         Ok(pages)
     }
@@ -280,7 +414,7 @@ impl EditSession {
             EditedPages::read(editor, changed, order, edited)
         })?;
         if let Some(pages) = &pages {
-            self.follow(pages);
+            self.follow(pages, overlay);
         }
         Ok(pages)
     }
@@ -349,16 +483,19 @@ impl EditedPages {
         order: &PageOrder,
         edited: &BTreeSet<u32>,
     ) -> WebResult<Self> {
-        let moved = match changed.first_moved() {
-            Some(_) => Some(PageOrder::read(editor)?),
+        let listing = match changed.first_moved() {
+            Some(_) => Some(PageListing {
+                order: PageOrder::read(editor)?,
+                layers: editor.optional_content()?.unwrap_or_default(),
+            }),
             None => None,
         };
-        let is_changed = |position: usize, number: u32| match moved {
+        let is_changed = |position: usize, number: u32| match listing {
             // The step can have changed pages while they were at other indices.
             Some(_) => edited.contains(&number),
             None => changed.changed_content().any(|index| index == position),
         };
-        let current = moved.as_ref().unwrap_or(order);
+        let current = listing.as_ref().map_or(order, |listing| &listing.order);
         let content = current
             .numbers()
             .iter()
@@ -376,7 +513,7 @@ impl EditedPages {
             content,
             annotations,
             restored,
-            order: moved,
+            listing,
         })
     }
 }
@@ -387,16 +524,24 @@ impl EditedPage {
         let page = editor.revised_page(position)?;
         Ok(Self { number, page })
     }
+
+    /// The annotations it was read with.
+    fn annotations(&self) -> &[SourceAnnotation] {
+        self.page.page().annotations.as_deref().unwrap_or_default()
+    }
 }
 
 impl DocumentChange for DocumentEdit {
-    fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<()> {
+    /// What is not the same on copied pages.
+    type Outcome = Option<PageCopyReport>;
+
+    fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<Self::Outcome> {
         match self {
             Self::Content {
                 page,
                 command,
                 page_to_device,
-            } => editor.edit_page_content(*page, |page| command.apply(page, page_to_device)),
+            } => editor.edit_page_content(*page, |page| command.apply(page, page_to_device))?,
             Self::Image {
                 page,
                 object,
@@ -405,16 +550,28 @@ impl DocumentChange for DocumentEdit {
                 let image = editor.assets().objects.add(image.as_ref())?;
                 editor.edit_page_content(*page, |page| {
                     page.replace_image(PageObjectId(*object), image, ImageFit::Contain)
-                })
+                })?;
             }
-            Self::Arrangement(arrangement) => arrangement.apply(editor),
+            Self::Arrangement(arrangement) => arrangement.apply(editor)?,
+            Self::Duplicate { page } => return editor.duplicate_page(*page).map(Some),
+            Self::Import {
+                index,
+                source,
+                pages,
+            } => {
+                let source = Arc::clone(source);
+                return editor.import_pages(*index, source, pages).map(Some);
+            }
         }
+        Ok(None)
     }
 
     fn changed_pages(&self) -> ChangedPages {
         match self {
             Self::Content { page, .. } | Self::Image { page, .. } => ChangedPages::content(*page),
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
+            Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
+            Self::Import { index, .. } => ChangedPages::moved_from(*index),
         }
     }
 }

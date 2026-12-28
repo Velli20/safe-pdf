@@ -180,7 +180,7 @@ impl PageEditor<'_> {
             annotations: Vec::new(),
         };
         self.document.assets.objects.fill(page, &inserted)?;
-        self.tree.insert(position, page);
+        self.tree.add(position, page);
         Ok(page)
     }
 
@@ -329,7 +329,7 @@ impl PageEditor<'_> {
             }
             copied.push(source_page);
         }
-        let destinations = DocumentDestinations::read(&source, &tree.source_pages)?;
+        let destinations = DocumentDestinations::read(&source, &tree.numbered_pages)?;
         PageCopier::new(&source, Some(&destinations), self.document, self.tree).copy(copied, index)
     }
 

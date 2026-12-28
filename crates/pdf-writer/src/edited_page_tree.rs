@@ -70,8 +70,9 @@ pub(crate) struct TreeNode {
 pub(crate) struct EditedPageTree {
     /// The intermediate nodes. Removed ones stay, unlinked.
     pub(crate) nodes: Vec<TreeNode>,
-    /// The pages in the order they had when the tree was read.
-    pub(crate) source_pages: Vec<ObjectId>,
+    /// The pages by their numbers: those the tree was read with, in their order then, followed
+    /// by the added ones. Removed ones stay.
+    pub(crate) numbered_pages: Vec<ObjectId>,
 }
 
 impl EditedPageTree {
@@ -183,7 +184,13 @@ impl EditedPageTree {
         }
     }
 
-    /// Lists `page` at `position`.
+    /// Lists the new `page` at `position`, and gives it the next number.
+    pub(crate) fn add(&mut self, position: KidPosition, page: ObjectRef<Page>) {
+        self.numbered_pages.push(page.id());
+        self.insert(position, page);
+    }
+
+    /// Lists `page`, which has a number, at `position`.
     pub(crate) fn insert(&mut self, position: KidPosition, page: ObjectRef<Page>) {
         let KidPosition { parent, position } = position;
         let Some(node) = self.nodes.get_mut(parent.0) else {
@@ -223,16 +230,16 @@ impl EditedPageTree {
         pages
     }
 
-    /// The index that each page had when the tree was read, in their current order; `None` for
-    /// added pages. Entries for the same page object are told apart by their order.
-    pub(crate) fn source_order(&self) -> Vec<Option<usize>> {
-        let mut sources: HashMap<ObjectId, VecDeque<usize>> = HashMap::new();
-        for (index, page) in self.source_pages.iter().enumerate() {
-            sources.entry(*page).or_default().push_back(index);
+    /// The numbers of the pages in their current order. Entries for the same page object are
+    /// told apart by their order.
+    pub(crate) fn page_numbers(&self) -> Vec<usize> {
+        let mut numbers: HashMap<ObjectId, VecDeque<usize>> = HashMap::new();
+        for (number, page) in self.numbered_pages.iter().enumerate() {
+            numbers.entry(*page).or_default().push_back(number);
         }
         self.pages()
             .iter()
-            .map(|page| sources.get_mut(page)?.pop_front())
+            .filter_map(|page| numbers.get_mut(page)?.pop_front())
             .collect()
     }
 

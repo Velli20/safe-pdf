@@ -22,6 +22,7 @@ pub mod store;
 /// Bindings of page-level widgets to document-level fields.
 pub mod widgets;
 
+mod adopted_pages;
 mod annotation_content;
 /// Annotation payload vocabulary.
 pub mod kind;
@@ -59,6 +60,7 @@ pub mod annotation_edit;
 mod annotation_source;
 /// Source appearances hosts paint on the page canvas.
 pub mod appearance_paint;
+mod copied_page;
 mod document_lookup;
 mod document_validation;
 mod encode_actions;
@@ -92,6 +94,7 @@ pub mod variable_text;
 mod widget_control;
 
 pub use actions::ActionTrigger;
+pub use adopted_pages::AdoptedPages;
 pub use annotation_edit::AnnotationEdit;
 pub use appearance_paint::{PaintedAppearance, PresentationState};
 pub use entry::{AnnotationEntry, ControlContent, WidgetControl};

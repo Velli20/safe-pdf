@@ -69,7 +69,7 @@ impl<'a> AnnotationStore<'a> {
         annotation: &Annotation,
     ) -> WriteResult<&mut EditedAnnotationList> {
         let index = AnnotationBaseline::page_index(annotation);
-        let page = self.tree.source_pages.get(index);
+        let page = self.tree.numbered_pages.get(index);
         let page = *page.ok_or(WriteError::PageOutOfRange(index))?;
         Ok(self.lists.entry(page).or_insert_with(|| {
             EditedAnnotationList::load(page, self.tree.lists(page), self.document)

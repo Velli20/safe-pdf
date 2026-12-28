@@ -133,23 +133,20 @@ impl PdfRenderer {
         self.document
     }
 
-    /// Draws `page` instead of the page at zero-based `page_index` from now on.
+    /// Draws `page` instead of the page at zero-based `page_index` from now on. An index after
+    /// those of the document stands for a page added to it.
     ///
     /// Recordings made of the page before, such as those in a [`PageRecordingCache`], are out of
     /// date afterwards.
-    ///
-    /// # Errors
-    /// Fails when the document has no such page.
-    pub fn revise_page(
-        &mut self,
-        page_index: usize,
-        page: RevisedPage,
-    ) -> Result<(), PdfRendererError> {
-        if page_index >= self.document.page_count() {
-            return Err(PdfRendererError::PageNotFound(page_index));
-        }
+    pub fn revise_page(&mut self, page_index: usize, page: RevisedPage) {
         self.revised_pages.insert(page_index, page);
-        Ok(())
+    }
+
+    /// Returns the page at `page_index` if it was added to the document.
+    fn added_page(&self, page_index: usize) -> Option<&RevisedPage> {
+        self.revised_pages
+            .get(&page_index)
+            .filter(|_| self.document.get_page(page_index).is_none())
     }
 
     /// Renders page content only; native annotations are presented separately.

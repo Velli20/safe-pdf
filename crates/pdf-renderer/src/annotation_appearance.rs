@@ -39,9 +39,9 @@ impl PdfRenderer {
         )?
         .with_image_cache(Arc::clone(&self.image_cache))
         .with_optional_content(optional_content)
-        .with_fallback_fonts(self.form_resources().cloned());
+        .with_fallback_fonts(self.form_resources(page_index).cloned());
         for appearance in appearances {
-            let Some(form) = self.appearance_form(appearance) else {
+            let Some(form) = self.appearance_form(page_index, appearance) else {
                 continue;
             };
             let Some(matrix) = appearance_matrix(&form, &appearance.rect) else {
@@ -74,22 +74,28 @@ impl PdfRenderer {
             .or_else(|| page.resources.clone()))
     }
 
-    /// The interactive form's `/DR`, where widget appearances find fonts their own
-    /// resources lack.
-    pub(crate) fn form_resources(&self) -> Option<&Arc<Resources>> {
-        self.document
-            .interactive_form
-            .as_ref()?
-            .default_resources
-            .as_ref()
+    /// The interactive form's `/DR`, where widget appearances on page `page_index` find fonts
+    /// their own resources lack. Those of an added page can be added fonts.
+    pub(crate) fn form_resources(&self, page_index: usize) -> Option<&Arc<Resources>> {
+        let form = match self.added_page(page_index) {
+            Some(added) => added.interactive_form(),
+            None => self.document.interactive_form.as_ref(),
+        };
+        form?.default_resources.as_ref()
     }
 
-    /// Loads the form XObject of `appearance`'s stream, decoding it on first use.
+    /// Loads the form XObject of the stream of `appearance` on page `page_index`, decoding it on
+    /// first use.
     pub(crate) fn appearance_form(
         &self,
+        page_index: usize,
         appearance: &PaintedAppearance,
     ) -> Option<Arc<FormXObject>> {
-        appearance.stream.load(self.document.objects()).ok()
+        let form = match self.added_page(page_index) {
+            Some(added) => appearance.stream.load(added.objects()),
+            None => appearance.stream.load(self.document.objects()),
+        };
+        form.ok()
     }
 }
 

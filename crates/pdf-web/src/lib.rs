@@ -10,6 +10,8 @@ pub mod annotation_overlay;
 mod browser_entropy;
 /// Requests to change what pages draw, and what can be changed.
 pub mod content_command;
+/// Copies of pages that were added to a document.
+pub mod copied_pages;
 /// Changes to a document that can be undone and saved.
 pub mod edit_session;
 /// Browser integration errors.
@@ -30,6 +32,7 @@ pub mod web_document;
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
 pub use content_command::{ContentItem, WebContentCommand};
+pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use edit_session::EditSession;
 pub use error::WebError;
 pub use page_command::WebPageCommand;

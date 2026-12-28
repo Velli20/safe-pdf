@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, mem};
 
 use crate::{
+    adopted_pages::AdoptedPages,
     commands::Operation,
     fields::{Field, FieldId},
     models::{Annotation, AnnotationId, DocumentData},
@@ -30,6 +31,14 @@ impl Record for Field {
 
     fn id(&self) -> FieldId {
         self.id
+    }
+}
+
+impl Record for AdoptedPages {
+    type Id = u32;
+
+    fn id(&self) -> u32 {
+        self.first
     }
 }
 
@@ -85,19 +94,22 @@ pub struct AnnotationEdit {
     annotations: ReplacedRecords<Annotation>,
     /// The fields.
     fields: ReplacedRecords<Field>,
+    /// The pages that were adopted.
+    pages: ReplacedRecords<AdoptedPages>,
 }
 
 impl AnnotationEdit {
     /// Whether nothing was edited.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.annotations.0.is_empty() && self.fields.0.is_empty()
+        self.annotations.0.is_empty() && self.fields.0.is_empty() && self.pages.0.is_empty()
     }
 
     /// Adds an edit made after this one, so that both are undone together.
     pub fn append(&mut self, later: Self) {
         self.annotations.append(later.annotations);
         self.fields.append(later.fields);
+        self.pages.append(later.pages);
     }
 
     /// Keeps what `operation` is about to change in `data`.
@@ -128,6 +140,21 @@ impl AnnotationEdit {
         }
     }
 
+    /// Keeps the annotation `id` of `data`, which is about to change.
+    pub(crate) fn keep_annotation(&mut self, id: AnnotationId, data: &DocumentData) {
+        self.annotations.keep(id, data.annotation(id));
+    }
+
+    /// Keeps the field `id` of `data`, which is about to change.
+    pub(crate) fn keep_field(&mut self, id: FieldId, data: &DocumentData) {
+        self.fields.keep(id, data.field(id));
+    }
+
+    /// Records that the pages from the number `first` on are about to be adopted.
+    pub(crate) fn keep_pages(&mut self, first: u32) {
+        self.pages.keep(first, None);
+    }
+
     /// Drops what is in `data` as it was before.
     pub(crate) fn drop_unchanged(&mut self, data: &DocumentData) {
         self.annotations
@@ -138,10 +165,18 @@ impl AnnotationEdit {
             .retain(|id, before| data.field(*id) != before.as_ref());
     }
 
-    /// Swaps the annotations and fields with those in `data`.
-    pub(crate) fn exchange(&mut self, data: &mut DocumentData) {
+    /// Swaps the annotations and fields with those in `data`, and the adopted pages with those in
+    /// `adopted`.
+    pub(crate) fn exchange(&mut self, data: &mut DocumentData, adopted: &mut Vec<AdoptedPages>) {
         self.annotations.exchange(&mut data.annotations);
         self.fields.exchange(&mut data.fields);
+        let page_count = |adopted: &[AdoptedPages]| -> u32 {
+            let counts = adopted.iter().map(|pages| pages.count);
+            counts.fold(0, u32::saturating_add)
+        };
+        let opened = data.document.page_count.saturating_sub(page_count(adopted));
+        self.pages.exchange(adopted);
+        data.document.page_count = opened.saturating_add(page_count(adopted));
     }
 
     /// Whether the edit changes how the live `annotation` looks, itself or through its field.
