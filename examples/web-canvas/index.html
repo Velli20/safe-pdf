@@ -163,6 +163,12 @@
       </label>
       <button id="rotate" type="button" aria-label="Rotate clockwise 90 degrees" disabled>Rotate</button>
       <button id="copy" type="button" disabled>Copy selection</button>
+      <div id="mark" class="edit-tools" role="group" aria-label="Mark selection" hidden>
+        <button type="button" data-kind="highlight" data-color="1,0.85,0">Highlight</button>
+        <button type="button" data-kind="underline" data-color="0,0.5,0.2">Underline</button>
+        <button type="button" data-kind="squiggly" data-color="0.85,0.1,0.1">Squiggly</button>
+        <button type="button" data-kind="strike_out" data-color="0.85,0.1,0.1">Strike out</button>
+      </div>
       <button id="edit" type="button" aria-pressed="false" disabled>Edit</button>
       <button id="undo" type="button" disabled>Undo</button>
       <button id="redo" type="button" disabled>Redo</button>

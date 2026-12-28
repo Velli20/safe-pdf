@@ -2,7 +2,7 @@
 
 use pdf_cmap::WritingMode;
 use pdf_font::PDF_GLYPH_SPACE_UNITS_PER_EM;
-use pdf_graphics::point::Point;
+use pdf_graphics::{point::Point, quad::Quad, rect::Rect};
 
 /// Style and PDF text-state values that affect layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +75,33 @@ impl TextStyle {
         };
         let adjustment = -distance * PDF_GLYPH_SPACE_UNITS_PER_EM / unit;
         adjustment.is_finite().then_some(adjustment)
+    }
+
+    /// The area `cell` of a glyph in text space, in reading order: along the ascender side from
+    /// where the glyph starts to where it ends, then back along the descender side.
+    ///
+    /// Vertical text runs down, with the right side in the place of the ascender side. A negative
+    /// size or horizontal scale turns or mirrors the glyph.
+    #[must_use]
+    pub fn reading_quad(&self, cell: &Rect, mode: WritingMode) -> Quad {
+        let (mut left, mut right) = (cell.left, cell.right);
+        let (mut upper, mut lower) = (cell.bottom, cell.top);
+        if self.font_size * self.horizontal_scale < 0.0 {
+            std::mem::swap(&mut left, &mut right);
+        }
+        if self.font_size < 0.0 {
+            std::mem::swap(&mut upper, &mut lower);
+        }
+        let upper_left = Point::new(left, upper);
+        let upper_right = Point::new(right, upper);
+        let lower_right = Point::new(right, lower);
+        let lower_left = Point::new(left, lower);
+        Quad {
+            corners: match mode {
+                WritingMode::Horizontal => [upper_left, upper_right, lower_right, lower_left],
+                WritingMode::Vertical => [upper_right, lower_right, lower_left, upper_left],
+            },
+        }
     }
 }
 

@@ -12,6 +12,7 @@ use crate::{
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
+    text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
     text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
 };
@@ -315,6 +316,34 @@ impl WebDocument {
         self.selection.selected_text()
     }
 
+    /// Returns where the selected text is, as a JSON array with a `WebPageTextArea` for each page
+    /// it is on. A line has one area, or several when wide gaps divide it. An empty selection
+    /// has none.
+    ///
+    /// Fails when the text changed since it was selected or one of the pages is not mounted.
+    pub fn selection_quads(&self) -> Result<String, JsValue> {
+        let areas = self.selected_areas()?.into_iter();
+        let areas: Vec<_> = areas.map(WebPageTextArea::from).collect();
+        serde_json::to_string(&areas).map_err(error)
+    }
+
+    /// Marks the selected text as the JSON `WebTextMarkup` says, with one annotation on each page
+    /// it is on. All of them are one step to undo. Returns a JSON array of `CreatedMarkup`
+    /// values, which is empty when nothing is selected. The host requests the annotations of the
+    /// pages in it again. A failed change has no effect.
+    ///
+    /// Fails when `selection_quads` does. Annotation commands sent afterwards have to expect the
+    /// new `annotation_revision`.
+    pub fn mark_selection(&mut self, markup: &str) -> Result<String, JsValue> {
+        let markup = WebTextMarkup::from_json(markup).map_err(error)?;
+        let areas = self.selected_areas()?;
+        let created = self
+            .edits
+            .mark_text(&mut self.overlay, &markup, areas)
+            .map_err(error)?;
+        serde_json::to_string(&created).map_err(error)
+    }
+
     /// Returns fresh annotations without rendering page pixels or extracting text.
     pub fn annotations(&mut self, page_index: u32) -> Result<WebAnnotationSnapshot, JsValue> {
         let viewport = self
@@ -611,6 +640,25 @@ impl WebDocument {
             self.evict_page(page)?;
         }
         Ok(())
+    }
+
+    /// The areas of the selected text on each page, in page space.
+    fn selected_areas(&self) -> Result<Vec<PageTextArea>, JsValue> {
+        let mut areas = Vec::new();
+        for lines in self.selection.selected_lines().map_err(error)? {
+            // A page that is placed in another way now is not mounted until it is rendered.
+            self.viewport(lines.page)?;
+            // It can be mounted in another size than its text was recorded in.
+            let viewport = self
+                .page(lines.page)?
+                .viewport(None, lines.device_size)
+                .map_err(error)?;
+            areas.push(PageTextArea {
+                page: lines.page,
+                quads: lines.page_quads(&viewport).map_err(error)?,
+            });
+        }
+        Ok(areas)
     }
 
     /// Describes places in the document as it is now.

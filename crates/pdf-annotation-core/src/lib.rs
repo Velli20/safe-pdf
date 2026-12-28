@@ -90,6 +90,8 @@ pub mod requests;
 pub mod session_store;
 /// Local-unit outlines for annotations drawn by hosts.
 pub mod shapes;
+/// Annotations that mark text.
+pub mod text_markup;
 mod validate;
 pub mod variable_text;
 mod widget_control;
@@ -104,5 +106,6 @@ pub use overlay::{AnnotationOverlay, PreparedAnnotations};
 pub use requests::{ActionReceipt, AnnotationCommandRequest, AnnotationReceipt, AnnotationTarget};
 pub use session_store::{SessionStorageError, SessionStore};
 pub use shapes::{Shape, ShapePaint};
+pub use text_markup::TextMarkup;
 pub use validate::Validate;
 pub use variable_text::VariableText;

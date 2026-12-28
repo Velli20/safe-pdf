@@ -4,7 +4,11 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{
     ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
-    SourceAnnotation, commands::Operation, models::AnnotationId, pdf_data::AnnotationDestination,
+    SourceAnnotation,
+    commands::{AnnotationCommand, Operation},
+    events::Change,
+    models::{AnnotationId, PageIndex},
+    pdf_data::AnnotationDestination,
 };
 use pdf_document::{
     document::PdfDocument, document_destinations::ResolvedDestination,
@@ -29,6 +33,7 @@ use crate::{
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
+    text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
     viewport::WebViewport,
 };
 
@@ -410,6 +415,46 @@ impl EditSession {
                 })?;
         receipt.pages.retain(|page| self.order.contains(*page));
         Ok(receipt)
+    }
+
+    /// Marks the text in `areas` as `markup` says, with one annotation on each page. All of them
+    /// are one step to undo. Without areas nothing changes.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the document does not have one of the pages, or an
+    /// annotation is not valid.
+    pub fn mark_text(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        markup: &WebTextMarkup,
+        areas: Vec<PageTextArea>,
+    ) -> WebResult<Vec<CreatedMarkup>> {
+        for area in &areas {
+            self.order.position(area.page)?;
+        }
+        self.history
+            .edit_annotations(overlay.core_mut(), |annotations| {
+                let mut created = Vec::with_capacity(areas.len());
+                for PageTextArea { page, quads } in areas {
+                    let color = markup.color();
+                    let annotation =
+                        markup
+                            .kind
+                            .annotation(PageIndex(page), quads, color, markup.opacity);
+                    let request = AnnotationCommandRequest {
+                        target: None,
+                        command: AnnotationCommand {
+                            expected_revision: annotations.revision(),
+                            operation: Operation::Create { annotation },
+                        },
+                    };
+                    let receipt = annotations.accept_event(request, None, None)?;
+                    if let Change::Created(id) = receipt.event.change {
+                        created.push(CreatedMarkup { page, id });
+                    }
+                }
+                Ok(created)
+            })
     }
 
     /// Runs the action that `trigger` selects on the annotation `id` of `overlay`. The

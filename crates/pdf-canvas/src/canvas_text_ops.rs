@@ -5,11 +5,15 @@ use crate::error::PdfCanvasError;
 use crate::pdf_canvas::PdfCanvas;
 use crate::prepared_paint::PreparedPaint;
 use crate::text::TextGlyph;
+use pdf_cmap::WritingMode;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_font::{FontFace, GlyphId};
+use pdf_graphics::geometry::Bounds;
+use pdf_graphics::rect::Rect;
 use pdf_graphics::transform::Transform;
 use pdf_graphics::{PathFillType, TextRenderingMode};
 use pdf_text_engine::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
+use pdf_text_engine::text_style::TextStyle;
 use std::sync::Arc;
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
@@ -146,18 +150,27 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         }
     }
 
-    /// Records `glyph`'s text and device bounds when text recording is enabled and the
-    /// content is visible.
-    fn record_text_glyph(&mut self, glyph: PositionedGlyph, base_transform: &Transform) {
+    /// Records the text and device area of `glyph`, shown in `style` and `writing_mode`, when
+    /// text recording is enabled and the content is visible.
+    fn record_text_glyph(
+        &mut self,
+        glyph: PositionedGlyph,
+        style: &TextStyle,
+        writing_mode: WritingMode,
+        base_transform: &Transform,
+    ) {
         let hidden = self.content_hidden();
         let Some(recorded) = self.text_glyphs.as_mut().filter(|_| !hidden) else {
             return;
         };
-        let bounds = base_transform.map_rect(&glyph.bounds).normalized();
-        if bounds.is_valid() {
+        let cell = style
+            .reading_quad(&glyph.bounds, writing_mode)
+            .transformed(base_transform);
+        if let Some(bounds) = cell.bounds().filter(Rect::<f32>::is_valid) {
             recorded.push(TextGlyph {
                 unicode: glyph.unicode,
                 bounds,
+                cell,
             });
         }
     }
@@ -235,6 +248,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let mut base_transform = state.text_state.position.matrix;
         base_transform.concat(&state.transform);
         let font_system = Arc::clone(&self.font_system);
+        let writing_mode = font.spec().writing_mode();
         let glyph_paint = self.prepare_glyph_paint(font.spec().is_type3())?;
         let advance = font_system.visit_pdf(
             &PdfTextRun {
@@ -246,7 +260,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 let mut transform = glyph.local_transform;
                 transform.concat(&base_transform);
                 self.paint_glyph(&glyph_paint, face.as_ref(), glyph.glyph_id, &transform)?;
-                self.record_text_glyph(glyph, &base_transform);
+                self.record_text_glyph(glyph, &style, writing_mode, &base_transform);
                 Ok::<(), PdfCanvasError>(())
             },
         )?;

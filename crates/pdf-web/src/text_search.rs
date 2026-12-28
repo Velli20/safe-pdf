@@ -1,10 +1,9 @@
 //! Searches that the browser host requests, and what they find.
 
-use pdf_graphics::quad::Quad;
 use pdf_page_content::{TextMatch, TextQuery};
 use serde::{Deserialize, Serialize};
 
-use crate::error::WebResult;
+use crate::{error::WebResult, web_quad::WebQuad};
 
 /// Text to search for, as the host sends it in JSON.
 #[derive(Debug, Clone, Deserialize)]
@@ -53,9 +52,8 @@ pub struct WebTextMatch {
     pub before: String,
     /// The nearest text after it on its line.
     pub after: String,
-    /// The areas it covers. Each has the horizontal and vertical coordinates of four corners in
-    /// page space, which `page_to_device` places on a mounted page.
-    pub quads: Vec<[f32; 8]>,
+    /// The areas it covers.
+    pub quads: Vec<WebQuad>,
 }
 
 impl From<TextMatch> for WebTextMatch {
@@ -66,15 +64,11 @@ impl From<TextMatch> for WebTextMatch {
             after,
             quads,
         } = found;
-        let coordinates = |quad: Quad| {
-            let [a, b, c, d] = quad.corners;
-            [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y]
-        };
         Self {
             text,
             before,
             after,
-            quads: quads.into_iter().map(coordinates).collect(),
+            quads: quads.into_iter().map(WebQuad::from).collect(),
         }
     }
 }

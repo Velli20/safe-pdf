@@ -28,12 +28,16 @@ pub mod page_command;
 pub mod page_order;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
+/// Requests to mark the selected text, and what they create.
+pub mod text_markup_command;
 /// Requests to search pages, and what was found.
 pub mod text_search;
 /// CSS layout around shared page and canvas viewports.
 pub mod viewport;
 /// The document that a browser host opens, renders, edits and saves.
 pub mod web_document;
+/// Areas of text on pages.
+pub mod web_quad;
 
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
@@ -46,6 +50,8 @@ pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
+pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;
 pub use web_document::WebDocument;
+pub use web_quad::WebQuad;

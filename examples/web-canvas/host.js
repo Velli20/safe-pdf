@@ -88,7 +88,7 @@ class PdfViewer {
   constructor() {
     this.elements = Object.fromEntries(
       [
-        'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'edit', 'undo', 'redo',
+        'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
         'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
         'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
@@ -142,10 +142,11 @@ class PdfViewer {
 
   setDocumentControlsEnabled(enabled) {
     for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find']) this.elements[name].disabled = !enabled;
+    this.elements.mark.hidden = !enabled;
   }
 
   bindEvents() {
-    const { pages, file, zoom, rotate, copy } = this.elements;
+    const { pages, file, zoom, rotate, copy, mark } = this.elements;
     file.addEventListener('change', this.handle(async () => {
       const selected = file.files.item(0);
       if (!selected) return;
@@ -162,6 +163,10 @@ class PdfViewer {
       const text = this.pdf.selected_text();
       await navigator.clipboard.writeText(text);
       this.elements.status.textContent = `Copied ${text.length} characters`;
+    }));
+    mark.addEventListener('click', this.handle(event => {
+      const { kind, color } = event.target.dataset;
+      if (kind && this.pdf) this.markSelection(kind, color.split(',').map(Number));
     }));
     this.bindEditingEvents();
     pages.addEventListener('pointerdown', this.handle(event => this.startSelection(event)));
@@ -722,6 +727,18 @@ class PdfViewer {
     if (!focus) return;
     this.pdf.select([...this.drag.anchor, ...focus]);
     this.scheduleSelection();
+  }
+
+  // Adds annotations of the given kind to the selected text, and ends the selection.
+  markSelection(kind, color) {
+    const created = JSON.parse(this.pdf.mark_selection(JSON.stringify({ kind, color })));
+    if (!created.length) {
+      this.elements.status.textContent = 'Select text to mark first';
+      return;
+    }
+    this.pdf.select([]);
+    this.scheduleSelection();
+    this.refreshAnnotations(created.map(({ page }) => page));
   }
 
   scheduleSelection(full = false) {
