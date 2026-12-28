@@ -173,7 +173,8 @@ The `examples` workspace member contains the currently supported demos.
   Opens the native Skia viewer.
 - `cargo xtask web-canvas --profile debug --serve --port 8080`
   Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>. Its edit mode
-  changes page content, and Download saves that along with annotations and form fields.
+  changes page content, selected text can be highlighted, underlined or struck out, and Download
+  saves that along with annotations and form fields.
 - `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`

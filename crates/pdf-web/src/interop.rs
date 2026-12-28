@@ -9,7 +9,8 @@ use crate::{
 use pdf_annotation_core::AnnotationCommandRequest;
 use pdf_graphics::size::Size;
 use pdf_renderer::{
-    DocumentTextSelection, PageTextLayout, SelectionBatch, SelectionPoint, SelectionSpan,
+    DocumentTextSelection, PageTextLayout, SelectedLines, SelectionBatch, SelectionPoint,
+    SelectionSpan,
 };
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -145,6 +146,11 @@ impl WebSelectionController {
         self.selection
             .installed_revision(page)
             .map_err(WebError::from)
+    }
+
+    /// Returns the lines of the selected text on each page.
+    pub fn selected_lines(&self) -> WebResult<Vec<SelectedLines>> {
+        self.selection.selected_lines().map_err(WebError::from)
     }
 }
 

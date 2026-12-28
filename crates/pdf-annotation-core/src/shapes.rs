@@ -9,6 +9,7 @@ use crate::{
     models::{AnnotationContent, Point, Quad},
     pdf_data::{LineEndingStyle, PathGeometry},
     style::ResolvedStyle,
+    text_markup::TextMarkup,
 };
 use pdf_graphics::{
     color::Color, polyline::Polyline, rect::Rect, size::Size, transform::Transform,
@@ -90,10 +91,10 @@ impl AnnotationContent {
         let style = &self.style;
         let local = Transform::page_to_local(Point::new(bounds.left, bounds.bottom));
         Some(match &self.payload {
-            Kind::Highlight(quads) => QuadMark::Highlight.shapes(quads, style, &local),
-            Kind::Underline(quads) => QuadMark::Underline.shapes(quads, style, &local),
-            Kind::Squiggly(quads) => QuadMark::Squiggly.shapes(quads, style, &local),
-            Kind::StrikeOut(quads) => QuadMark::StrikeOut.shapes(quads, style, &local),
+            Kind::Highlight(quads) => TextMarkup::Highlight.shapes(quads, style, &local),
+            Kind::Underline(quads) => TextMarkup::Underline.shapes(quads, style, &local),
+            Kind::Squiggly(quads) => TextMarkup::Squiggly.shapes(quads, style, &local),
+            Kind::StrikeOut(quads) => TextMarkup::StrikeOut.shapes(quads, style, &local),
             Kind::Ink(strokes) => {
                 let paint = ShapePaint {
                     round: true,
@@ -121,20 +122,7 @@ impl AnnotationContent {
     }
 }
 
-/// How a text-markup kind presents each of its quads, whose corners run top-left,
-/// top-right, bottom-right, bottom-left.
-enum QuadMark {
-    /// Translucent fill of the whole quad.
-    Highlight,
-    /// Line along the bottom edge.
-    Underline,
-    /// Zigzag along the bottom edge.
-    Squiggly,
-    /// Line through the middle.
-    StrikeOut,
-}
-
-impl QuadMark {
+impl TextMarkup {
     /// One shape per quad, each in local units with this mark's paint.
     fn shapes(&self, quads: &[Quad], style: &ResolvedStyle, local: &Transform) -> Vec<Shape> {
         let paint = self.paint(style);

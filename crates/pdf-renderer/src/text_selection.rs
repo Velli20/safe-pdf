@@ -1,7 +1,12 @@
 //! Page text hit testing, selection geometry, and Unicode copying.
 
-use pdf_graphics::{point::Point, rect::Rect};
+use pdf_graphics::{point::Point, quad::Quad, rect::Rect};
 use std::sync::OnceLock;
+
+use crate::{
+    line_frame::LineFrame,
+    selected_lines::{LineCollector, is_other_line},
+};
 
 pub use pdf_canvas::text::TextGlyph;
 
@@ -146,6 +151,17 @@ impl PageTextLayout {
             })
     }
 
+    /// Returns the device-space areas of the selected lines, as [`SelectedLines`] describes them.
+    ///
+    /// [`SelectedLines`]: crate::SelectedLines
+    pub fn selected_lines(&self, selection: TextSelection) -> Vec<Quad> {
+        let mut lines = LineCollector::default();
+        for (_, glyph) in self.selected_glyphs(selection) {
+            lines.add(glyph);
+        }
+        lines.finish()
+    }
+
     /// Iterates the clamped inclusive selection, preserving original glyph indices.
     fn selected_glyphs(
         &self,
@@ -262,18 +278,16 @@ impl TextHit {
     }
 }
 
-/// Fraction of the shorter glyph's height two glyphs must share vertically to be on one
-/// line. Half tolerates superscripts and mixed font sizes while separating wrapped lines,
-/// whose ascender-to-descender cells touch or overlap only slightly.
-const SAME_LINE_OVERLAP: f32 = 0.5;
-
-/// Detects a line break when two consecutive glyphs barely overlap vertically, in either
-/// direction, so wrapped lines and column jumps both start a new line.
+/// Detects a line break when two consecutive glyphs barely overlap across the direction of the
+/// text, to either side, so wrapped lines and column jumps both start a new line.
 fn is_new_line(previous: &TextGlyph, current: &TextGlyph) -> bool {
-    let overlap = previous.bounds.bottom.min(current.bounds.bottom)
-        - previous.bounds.top.max(current.bounds.top);
-    let shorter = previous.bounds.height().min(current.bounds.height());
-    overlap < shorter * SAME_LINE_OVERLAP
+    if let Some(frame) = LineFrame::of(&previous.cell)
+        && let Some(previous) = frame.extent(&previous.cell)
+        && let Some(current) = frame.extent(&current.cell)
+    {
+        return is_other_line(&previous, &current);
+    }
+    is_other_line(&previous.bounds, &current.bounds)
 }
 
 #[cfg(test)]
@@ -286,14 +300,16 @@ mod tests {
 
     /// Creates a glyph with the supplied Unicode text and bounds.
     fn glyph(text: &str, left: f32, top: f32, right: f32, bottom: f32) -> TextGlyph {
+        let bounds = Rect {
+            left,
+            top,
+            right,
+            bottom,
+        };
         TextGlyph {
             unicode: UnicodeSequence::from_shared(Arc::from(text.chars().collect::<Vec<_>>())),
-            bounds: Rect {
-                left,
-                top,
-                right,
-                bottom,
-            },
+            bounds,
+            cell: Quad::from(bounds),
         }
     }
 

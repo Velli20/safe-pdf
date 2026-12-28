@@ -18,7 +18,10 @@
 //! }
 //! ```
 
-use crate::text_selection::{PageTextLayout, TextSelection};
+use crate::{
+    selected_lines::SelectedLines,
+    text_selection::{PageTextLayout, TextSelection},
+};
 use pdf_graphics::{point::Point, rect::Rect, size::Size};
 use std::sync::Arc;
 use thiserror::Error;
@@ -211,6 +214,7 @@ impl PageSlot {
 /// A page whose layout is installed.
 struct InstalledPage<'a> {
     revision: u32,
+    device_size: Size,
     layout: &'a PageTextLayout,
     selection: Option<TextSelection>,
 }
@@ -407,15 +411,31 @@ impl DocumentTextSelection {
         Ok(batches)
     }
 
+    /// Returns the lines of the selected text on each page it covers, in the order of the pages.
+    /// Pages without any are left out.
+    pub fn selected_lines(&self) -> TextSelectionResult<Vec<SelectedLines>> {
+        let mut pages = Vec::new();
+        for &page in self.covered_pages()? {
+            let installed = self.installed(page)?;
+            let Some(selection) = installed.selection else {
+                continue;
+            };
+            let quads = installed.layout.selected_lines(selection);
+            if !quads.is_empty() {
+                pages.push(SelectedLines {
+                    page,
+                    device_size: installed.device_size,
+                    quads,
+                });
+            }
+        }
+        Ok(pages)
+    }
+
     /// Returns the selected text, with a newline between pages.
     pub fn selected_text(&self) -> TextSelectionResult<String> {
-        let span = match &self.state {
-            SelectionState::Empty => return Ok(String::new()),
-            SelectionState::Invalidated => return Err(TextSelectionError::SelectionInvalidated),
-            SelectionState::Active(span) => span,
-        };
-        let pages = span
-            .pages
+        let pages = self
+            .covered_pages()?
             .iter()
             .map(|&page| {
                 let installed = self.installed(page)?;
@@ -440,6 +460,15 @@ impl DocumentTextSelection {
         }
         self.revision = next;
         Ok(())
+    }
+
+    /// Returns the pages that the selection covers, in order.
+    fn covered_pages(&self) -> TextSelectionResult<&[u32]> {
+        match &self.state {
+            SelectionState::Empty => Ok(&[]),
+            SelectionState::Invalidated => Err(TextSelectionError::SelectionInvalidated),
+            SelectionState::Active(span) => Ok(&span.pages),
+        }
     }
 
     /// Returns `page`'s index into the page slots.
@@ -467,6 +496,7 @@ impl DocumentTextSelection {
             .ok_or(TextSelectionError::LayoutUnavailable(page))?;
         Ok(InstalledPage {
             revision: slot.revision,
+            device_size: slot.device_size,
             layout,
             selection: slot.selection,
         })
@@ -545,14 +575,18 @@ mod tests {
         Arc::new(PageTextLayout::new(
             text.chars()
                 .enumerate()
-                .map(|(i, c)| crate::TextGlyph {
-                    unicode: pdf_cmap::UnicodeSequence::from_shared(Arc::from(vec![c])),
-                    bounds: Rect {
+                .map(|(i, c)| {
+                    let bounds = Rect {
                         left: f32::from(u16::try_from(i).unwrap()) * 12.0,
                         top: 0.0,
                         right: f32::from(u16::try_from(i).unwrap()) * 12.0 + 10.0,
                         bottom: 10.0,
-                    },
+                    };
+                    crate::TextGlyph {
+                        unicode: pdf_cmap::UnicodeSequence::from_shared(Arc::from(vec![c])),
+                        bounds,
+                        cell: bounds.into(),
+                    }
                 })
                 .collect(),
         ))

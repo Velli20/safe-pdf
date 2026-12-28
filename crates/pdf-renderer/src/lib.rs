@@ -13,7 +13,9 @@ use thiserror::Error;
 
 mod annotation_appearance;
 mod document_text_selection;
+mod line_frame;
 pub mod page_cache;
+mod selected_lines;
 pub mod text_selection;
 mod variable_text;
 
@@ -22,6 +24,7 @@ pub use document_text_selection::{
     TextSelectionError, TextSelectionResult,
 };
 pub use page_cache::PageRecordingCache;
+pub use selected_lines::SelectedLines;
 pub use text_selection::{GlyphBounds, PageTextLayout, TextGlyph, TextHit, TextSelection};
 
 /// A page's drawing commands and selectable text captured in one render pass.
