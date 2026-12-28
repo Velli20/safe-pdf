@@ -19,10 +19,7 @@ impl PathPaint {
     #[must_use]
     pub fn filled(color: impl Into<ColorSpec>) -> Self {
         Self {
-            fill: Some(PathFill {
-                color: color.into(),
-                rule: PathFillType::Winding,
-            }),
+            fill: Some(PathFill::winding(color)),
             stroke: None,
         }
     }
@@ -64,6 +61,17 @@ pub struct PathFill {
     pub color: ColorSpec,
     /// What counts as the interior.
     pub rule: PathFillType,
+}
+
+impl PathFill {
+    /// A fill by the nonzero winding rule.
+    #[must_use]
+    pub fn winding(color: impl Into<ColorSpec>) -> Self {
+        Self {
+            color: color.into(),
+            rule: PathFillType::Winding,
+        }
+    }
 }
 
 /// The stroke of a path's outline.
