@@ -1,6 +1,6 @@
 //! The changes made to an open document.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{
     ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationReceipt, models::AnnotationId,
@@ -19,8 +19,13 @@ use pdf_writer::{
 };
 
 use crate::{
-    annotation_overlay::WebAnnotationOverlay, browser_entropy::BrowserEntropy,
-    content_command::WebContentCommand, error::WebResult, viewport::WebViewport,
+    annotation_overlay::WebAnnotationOverlay,
+    browser_entropy::BrowserEntropy,
+    content_command::WebContentCommand,
+    error::WebResult,
+    page_command::{PageArrangement, WebPageCommand},
+    page_order::PageOrder,
+    viewport::WebViewport,
 };
 
 /// Remembers the changes to the pages, annotations and fields of a document in one order.
@@ -28,60 +33,79 @@ use crate::{
 /// Pages are changed in one live document, of which only the changed ones are read again.
 /// Annotations and fields are kept in a [`WebAnnotationOverlay`], which has to be the same one in
 /// every call. A file is written only when saving.
+///
+/// Pages are given by their numbers, which [`PageOrder`] describes.
 pub struct EditSession {
     /// The document and the changes.
-    history: EditHistory<PageEdit>,
+    history: EditHistory<DocumentEdit>,
+    /// The pages as they are now.
+    order: PageOrder,
+    /// The numbers of the pages that were ever changed, including by undone changes. All others
+    /// are as they were read.
+    edited: BTreeSet<u32>,
     /// Loads the fonts of the document.
     fonts: Arc<FontSystem>,
 }
 
-/// A change to one page.
-struct PageEdit {
-    /// The index of the page.
-    page: u32,
-    /// The change.
-    change: PageChange,
-}
-
-/// What is changed on a page.
-enum PageChange {
-    /// Its objects, as the host requested.
+/// A change to the document, with pages given by the index they had then.
+enum DocumentEdit {
+    /// The objects of a page, as the host requested.
     Content {
+        page: usize,
         command: WebContentCommand,
         /// Where the page was displayed then.
         page_to_device: Transform,
     },
-    /// An image is drawn instead of the one with this identity.
+    /// An image is drawn on a page instead of the one with the identity `object`.
     Image {
+        page: usize,
         object: usize,
         image: Box<ImageXObject>,
     },
+    /// The pages themselves.
+    Arrangement(PageArrangement),
 }
 
-/// The pages that undoing a step or making it again changed.
+/// The pages that a change, or undoing it or making it again, affected.
+#[derive(Default)]
 pub struct EditedPages {
     /// Those that draw something else.
     pub content: Vec<EditedPage>,
-    /// The indices of those with other annotations or field values.
+    /// The numbers of those with other annotations or field values.
     pub annotations: Vec<u32>,
+    /// The numbers of those that were removed before and are back.
+    pub restored: Vec<u32>,
+    /// The order of all pages, if it may have changed.
+    pub order: Option<PageOrder>,
 }
 
 /// A page after a change to it was made or undone.
 pub struct EditedPage {
-    /// The index of the page.
-    pub index: u32,
+    /// The number of the page.
+    pub number: u32,
     /// The page as it is now.
     pub page: RevisedPage,
 }
 
 impl EditSession {
     /// Starts without changes to `document`.
-    pub fn new(document: Arc<PdfDocument>, fonts: Arc<FontSystem>) -> Self {
+    ///
+    /// # Errors
+    /// Fails when it has too many pages.
+    pub fn new(document: Arc<PdfDocument>, fonts: Arc<FontSystem>) -> WebResult<Self> {
+        let count = u32::try_from(document.page_count()).map_err(WriteError::from)?;
         let editor = DocumentEditor::new(document).with_font_system(Arc::clone(&fonts));
-        Self {
+        Ok(Self {
             history: EditHistory::new(editor),
+            order: PageOrder::unchanged(count),
+            edited: BTreeSet::new(),
             fonts,
-        }
+        })
+    }
+
+    /// The pages as they are now.
+    pub fn page_order(&self) -> &PageOrder {
+        &self.order
     }
 
     /// Changes the page `page`, which `page_to_device` places in device coordinates.
@@ -94,11 +118,12 @@ impl EditSession {
         command: WebContentCommand,
         page_to_device: &Transform,
     ) -> WebResult<EditedPage> {
-        let change = PageChange::Content {
+        let edit = DocumentEdit::Content {
+            page: self.order.position(page)?,
             command,
             page_to_device: *page_to_device,
         };
-        self.change_page(PageEdit { page, change })
+        self.change_page(page, edit)
     }
 
     /// Draws the JPEG or JPEG 2000 `file` in the place of the image `object` on `page`.
@@ -112,15 +137,53 @@ impl EditSession {
         file: Vec<u8>,
     ) -> WebResult<EditedPage> {
         let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
-        let change = PageChange::Image { object, image };
-        self.change_page(PageEdit { page, change })
+        let edit = DocumentEdit::Image {
+            page: self.order.position(page)?,
+            object,
+            image,
+        };
+        self.change_page(page, edit)
     }
 
-    /// Makes `edit`, and reads the page it changes.
-    fn change_page(&mut self, edit: PageEdit) -> WebResult<EditedPage> {
-        let index = edit.page;
-        self.history
-            .apply(edit, |editor, _| EditedPage::read(editor, index))
+    /// Makes `edit`, and reads the page `number` that it changes.
+    fn change_page(&mut self, number: u32, edit: DocumentEdit) -> WebResult<EditedPage> {
+        let position = self.order.position(number)?;
+        let page = self
+            .history
+            .apply(edit, |editor, _| EditedPage::read(editor, number, position))?;
+        self.edited.insert(number);
+        Ok(page)
+    }
+
+    /// Moves, turns, crops or removes pages. `page_to_device` places the page that a crop is
+    /// for. A command that leaves everything as it is is no step to undo.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the change is not possible.
+    pub fn change_pages(
+        &mut self,
+        command: &WebPageCommand,
+        page_to_device: Option<&Transform>,
+    ) -> WebResult<EditedPages> {
+        let arrangement = command.arrangement(&self.order, page_to_device)?;
+        if arrangement.is_empty() {
+            return Ok(EditedPages::default());
+        }
+        let edit = DocumentEdit::Arrangement(arrangement);
+        let (order, edited) = (&self.order, &self.edited);
+        let pages = self.history.apply(edit, |editor, changed| {
+            EditedPages::read(editor, changed, order, edited)
+        })?;
+        self.edited.extend(command.redrawn_pages());
+        self.follow(&pages);
+        Ok(pages)
+    }
+
+    /// Takes over the order of the pages after a step.
+    fn follow(&mut self, pages: &EditedPages) {
+        if let Some(order) = &pages.order {
+            self.order = order.clone();
+        }
     }
 
     /// Makes one edit of an annotation or field in `overlay`. One from a control on a page needs
@@ -137,10 +200,17 @@ impl EditSession {
         page_bounds: Option<Rect>,
     ) -> WebResult<AnnotationReceipt> {
         let viewport_revision = viewport.map(WebViewport::revision);
-        self.history
-            .edit_annotations(overlay.core_mut(), |annotations| {
-                Ok(annotations.accept_event(request, viewport_revision, page_bounds)?)
-            })
+        let mut receipt: AnnotationReceipt =
+            self.history
+                .edit_annotations(overlay.core_mut(), |annotations| {
+                    WebResult::Ok(annotations.accept_event(
+                        request,
+                        viewport_revision,
+                        page_bounds,
+                    )?)
+                })?;
+        receipt.pages.retain(|page| self.order.contains(*page));
+        Ok(receipt)
     }
 
     /// Runs the action that `trigger` selects on the annotation `id` of `overlay`. The
@@ -155,10 +225,13 @@ impl EditSession {
         id: AnnotationId,
         trigger: ActionTrigger,
     ) -> WebResult<ActionReceipt> {
-        self.history
+        let mut receipt: ActionReceipt = self
+            .history
             .edit_annotations(overlay.core_mut(), |annotations| {
-                Ok(annotations.perform_action(id, trigger)?)
-            })
+                WebResult::Ok(annotations.perform_action(id, trigger)?)
+            })?;
+        receipt.pages.retain(|page| self.order.contains(*page));
+        Ok(receipt)
     }
 
     /// Makes the changes from now on one step to undo, until [`Self::end_group`], or a step is
@@ -187,7 +260,14 @@ impl EditSession {
     /// # Errors
     /// Fails without undoing it when a page cannot be read.
     pub fn undo(&mut self, overlay: &mut WebAnnotationOverlay) -> WebResult<Option<EditedPages>> {
-        self.history.undo(overlay.core_mut(), EditedPages::read)
+        let (order, edited) = (&self.order, &self.edited);
+        let pages = self.history.undo(overlay.core_mut(), |editor, changed| {
+            EditedPages::read(editor, changed, order, edited)
+        })?;
+        if let Some(pages) = &pages {
+            self.follow(pages);
+        }
+        Ok(pages)
     }
 
     /// Makes the step again that was undone last; `None` when there is none.
@@ -195,7 +275,14 @@ impl EditSession {
     /// # Errors
     /// Fails without changing anything when a page cannot be read.
     pub fn redo(&mut self, overlay: &mut WebAnnotationOverlay) -> WebResult<Option<EditedPages>> {
-        self.history.redo(overlay.core_mut(), EditedPages::read)
+        let (order, edited) = (&self.order, &self.edited);
+        let pages = self.history.redo(overlay.core_mut(), |editor, changed| {
+            EditedPages::read(editor, changed, order, edited)
+        })?;
+        if let Some(pages) = &pages {
+            self.follow(pages);
+        }
+        Ok(pages)
     }
 
     /// Writes the document with its changes and the annotations and field values of `overlay`.
@@ -254,56 +341,80 @@ pub struct SavedDocument {
 }
 
 impl EditedPages {
-    /// Reads the `changed` pages from the document of `editor`. No [`PageEdit`] moves pages.
-    fn read(editor: &mut DocumentEditor, changed: &ChangedPages) -> WebResult<Self> {
-        let content = changed.changed_content().map(|index| {
-            let index = u32::try_from(index).map_err(WriteError::from)?;
-            EditedPage::read(editor, index)
-        });
+    /// Reads the `changed` pages from the document of `editor`. `order` is that of the pages
+    /// before, and `edited` are the numbers of those that can differ from how they were opened.
+    fn read(
+        editor: &mut DocumentEditor,
+        changed: &ChangedPages,
+        order: &PageOrder,
+        edited: &BTreeSet<u32>,
+    ) -> WebResult<Self> {
+        let moved = match changed.first_moved() {
+            Some(_) => Some(PageOrder::read(editor)?),
+            None => None,
+        };
+        let is_changed = |position: usize, number: u32| match moved {
+            // The step can have changed pages while they were at other indices.
+            Some(_) => edited.contains(&number),
+            None => changed.changed_content().any(|index| index == position),
+        };
+        let current = moved.as_ref().unwrap_or(order);
+        let content = current
+            .numbers()
+            .iter()
+            .enumerate()
+            .filter(|(position, number)| is_changed(*position, **number))
+            .map(|(position, number)| EditedPage::read(editor, *number, position))
+            .collect::<WebResult<_>>()?;
+        let numbers = current.numbers().iter().copied();
+        let restored = numbers.filter(|page| !order.contains(*page)).collect();
+        let annotations = changed
+            .changed_annotations()
+            .filter(|page| current.contains(*page))
+            .collect();
         Ok(Self {
-            content: content.collect::<WebResult<_>>()?,
-            annotations: changed.changed_annotations().collect(),
+            content,
+            annotations,
+            restored,
+            order: moved,
         })
     }
 }
 
 impl EditedPage {
-    /// Reads the page at `index` from the document of `editor`.
-    fn read(editor: &mut DocumentEditor, index: u32) -> WebResult<Self> {
-        let position = usize::try_from(index).map_err(WriteError::from)?;
+    /// Reads the page `number`, which is at `position` in the document of `editor`.
+    fn read(editor: &mut DocumentEditor, number: u32, position: usize) -> WebResult<Self> {
         let page = editor.revised_page(position)?;
-        Ok(Self { index, page })
+        Ok(Self { number, page })
     }
 }
 
-impl PageEdit {
-    /// The index of the page in the document.
-    fn page_index(&self) -> WriteResult<usize> {
-        Ok(usize::try_from(self.page)?)
-    }
-}
-
-impl DocumentChange for PageEdit {
+impl DocumentChange for DocumentEdit {
     fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<()> {
-        let page = self.page_index()?;
-        match &self.change {
-            PageChange::Content {
+        match self {
+            Self::Content {
+                page,
                 command,
                 page_to_device,
-            } => editor.edit_page_content(page, |page| command.apply(page, page_to_device)),
-            PageChange::Image { object, image } => {
+            } => editor.edit_page_content(*page, |page| command.apply(page, page_to_device)),
+            Self::Image {
+                page,
+                object,
+                image,
+            } => {
                 let image = editor.assets().objects.add(image.as_ref())?;
-                editor.edit_page_content(page, |page| {
+                editor.edit_page_content(*page, |page| {
                     page.replace_image(PageObjectId(*object), image, ImageFit::Contain)
                 })
             }
+            Self::Arrangement(arrangement) => arrangement.apply(editor),
         }
     }
 
     fn changed_pages(&self) -> ChangedPages {
-        // An index that is out of range fails to be changed.
-        self.page_index()
-            .map(ChangedPages::content)
-            .unwrap_or_default()
+        match self {
+            Self::Content { page, .. } | Self::Image { page, .. } => ChangedPages::content(*page),
+            Self::Arrangement(arrangement) => arrangement.changed_pages(),
+        }
     }
 }

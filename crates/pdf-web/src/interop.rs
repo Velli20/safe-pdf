@@ -135,6 +135,11 @@ impl WebSelectionController {
             .map_err(WebError::from)
     }
 
+    /// Makes selections run through the pages as `order` lists them.
+    pub fn set_page_order(&mut self, order: &[u32]) -> WebResult<()> {
+        self.selection.set_page_order(order).map_err(WebError::from)
+    }
+
     /// Returns the revision of `page`'s installed layout, or `None` when it has none.
     pub fn installed_revision(&self, page: u32) -> WebResult<Option<u32>> {
         self.selection

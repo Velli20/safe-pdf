@@ -85,6 +85,18 @@
       .selection { z-index: 2; pointer-events: none; }
       .content-editor { z-index: 3; }
 
+      .page-tools {
+        position: absolute;
+        bottom: 100%;
+        right: 0;
+        z-index: 4;
+        display: flex;
+        gap: 4px;
+      }
+
+      .page-tools[hidden] { display: none; }
+      .page-tools button { padding: 0 6px; white-space: nowrap; font-size: 12px; line-height: 20px; }
+
       .highlight {
         position: absolute;
         background: #378deb55;
