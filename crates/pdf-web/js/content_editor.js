@@ -348,7 +348,7 @@ export class ContentEditor {
   /**
    * Shows `input` within `bounds` and focuses it. `commit` runs once it is closed, unless that is
    * with Escape. Enter closes it if it has one line.
-   * @param {HTMLInputElement | HTMLTextAreaElement} input @param {number[]} bounds
+   * @param {HTMLElement} input @param {number[]} bounds
    * @param {() => void} commit
    */
   openInput(input, bounds, commit) {
