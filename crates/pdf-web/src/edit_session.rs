@@ -4,9 +4,12 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{
     ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
-    SourceAnnotation, commands::Operation, models::AnnotationId,
+    SourceAnnotation, commands::Operation, models::AnnotationId, pdf_data::AnnotationDestination,
 };
-use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
+use pdf_document::{
+    document::PdfDocument, document_destinations::ResolvedDestination,
+    document_outline::DocumentOutline, revised_page::RevisedPage,
+};
 use pdf_font::{FontSource, Standard14Font};
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
@@ -140,6 +143,29 @@ impl EditSession {
     /// The pages as they are now.
     pub fn page_order(&self) -> &PageOrder {
         &self.order
+    }
+
+    /// The bookmarks of the document as it is now, with the current indices of the pages they
+    /// lead to.
+    ///
+    /// # Errors
+    /// Fails when the catalog or page tree cannot be read.
+    pub fn outline(&self) -> WebResult<DocumentOutline> {
+        // Reading does not change the document, but can load its page tree.
+        Ok(self.history.editor().clone().outline()?)
+    }
+
+    /// The place that `destination` stands for in the document as it is now, with the current
+    /// index of its page; `None` when there is no such place, or not any more.
+    ///
+    /// # Errors
+    /// Fails when the catalog or page tree cannot be read.
+    pub fn resolve_destination(
+        &self,
+        destination: &AnnotationDestination,
+    ) -> WebResult<Option<ResolvedDestination>> {
+        let mut editor = self.history.editor().clone();
+        Ok(editor.resolve_destination(destination)?)
     }
 
     /// Adds a TrueType or OpenType font `file` for new text, and returns the number that

@@ -1,5 +1,6 @@
 //! Copies of pages, within a document or from another one.
 
+use pdf_document::document_destinations::LinkTarget;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
@@ -10,8 +11,8 @@ use crate::{
     copied_fields::CopiedFields,
     copied_form_fonts::CopiedFormFonts,
     copied_layers::CopiedLayers,
-    document_destinations::{DocumentDestinations, LinkTarget},
     edited_document::EditedDocument,
+    edited_document::EditedPlaces,
     edited_form::EditedForm,
     edited_outline::EditedOutline,
     edited_page_tree::EditedPageTree,
@@ -46,7 +47,7 @@ pub(crate) struct PageCopier<'a> {
     /// The document copied from. For copies within a document, this is its earlier state.
     source: &'a EditedDocument,
     /// Finds places in the source, when that is another document.
-    destinations: Option<&'a DocumentDestinations<'a>>,
+    destinations: Option<&'a EditedPlaces<'a>>,
     /// Copies the objects.
     copier: ObjectCopier<'a>,
     /// The document copied to.
@@ -63,7 +64,7 @@ impl<'a> PageCopier<'a> {
     /// and other resources with the originals when it is not.
     pub(crate) fn new(
         source: &'a EditedDocument,
-        destinations: Option<&'a DocumentDestinations<'a>>,
+        destinations: Option<&'a EditedPlaces<'a>>,
         document: &'a mut EditedDocument,
         tree: &'a mut EditedPageTree,
     ) -> Self {
@@ -211,7 +212,7 @@ impl<'a> PageCopier<'a> {
 
     /// Makes references to the pages and fields that are not copied lead nowhere, since they
     /// lead to everything else in the other document.
-    fn leave_out_rest(&mut self, form: &EditedForm, destinations: &DocumentDestinations<'_>) {
+    fn leave_out_rest(&mut self, form: &EditedForm, destinations: &EditedPlaces<'_>) {
         for page in destinations.pages() {
             self.copier.leave_out(*page);
         }
@@ -224,7 +225,7 @@ impl<'a> PageCopier<'a> {
     fn count_lost_links(
         &mut self,
         annotations: &[CopiedAnnotation],
-        destinations: &DocumentDestinations<'_>,
+        destinations: &EditedPlaces<'_>,
     ) {
         self.report.lost_links = annotations
             .iter()
@@ -264,7 +265,7 @@ impl<'a> PageCopier<'a> {
     }
 
     /// Copies the bookmarks that lead to the copied pages.
-    fn copy_outline(&mut self, destinations: &DocumentDestinations<'_>) -> WriteResult<()> {
+    fn copy_outline(&mut self, destinations: &EditedPlaces<'_>) -> WriteResult<()> {
         let source = EditedOutline::read(self.source)?;
         if source.is_empty() {
             return Ok(());

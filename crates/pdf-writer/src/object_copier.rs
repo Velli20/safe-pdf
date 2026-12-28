@@ -9,7 +9,7 @@ use pdf_object_reader::{
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
 use crate::{
-    document_destinations::DocumentDestinations, edited_objects::EditedObjects, error::WriteResult,
+    edited_document::EditedPlaces, edited_objects::EditedObjects, error::WriteResult,
     file_writer::DocumentRoots,
 };
 
@@ -41,7 +41,7 @@ pub(crate) enum CopyScope<'a> {
     Assigned,
     /// They are copied into another document. Named places of the source, which are not known
     /// there, are replaced by explicit ones, and entries for its logical structure are left out.
-    Import(&'a DocumentDestinations<'a>),
+    Import(&'a EditedPlaces<'a>),
 }
 
 /// Copies objects along with what they refer to, numbering them anew.

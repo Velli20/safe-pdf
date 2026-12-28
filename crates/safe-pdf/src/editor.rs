@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, io, sync::Arc};
 
+use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_font::{FontSource, font::FontProgramFormat};
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::BoxedError;
@@ -12,7 +13,7 @@ use pdf_writer::{
     PageCopyReport, SaveOptions, WriteError, WriteResult,
 };
 
-use crate::{Document, Error};
+use crate::{Document, DocumentOutline, Error, ResolvedDestination};
 use pdf_document::document::PdfDocument;
 
 /// How an edited document is written.
@@ -38,6 +39,21 @@ impl Editor {
         Self {
             editor: DocumentEditor::new(document).with_font_system(font_system),
         }
+    }
+
+    /// Reads the bookmarks as edited so far, with the current indices of the pages they lead to.
+    /// What is damaged is left out.
+    pub fn outline(&mut self) -> Result<DocumentOutline, Error> {
+        Ok(self.editor.outline()?)
+    }
+
+    /// Finds the place that `destination`, as a link or action states it, stands for in the
+    /// document as edited so far. `None` when it has no such place, or not any more.
+    pub fn resolve_destination(
+        &mut self,
+        destination: &AnnotationDestination,
+    ) -> Result<Option<ResolvedDestination>, Error> {
+        Ok(self.editor.resolve_destination(destination)?)
     }
 
     /// The objects and lines of text on the page at `index`, as edited so far.

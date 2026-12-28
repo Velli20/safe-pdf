@@ -2,8 +2,15 @@
 
 use std::{collections::BTreeSet, io, mem, sync::Arc};
 
-use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
-use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
+use pdf_annotation_core::{
+    engine::Snapshot,
+    models::NewAnnotation,
+    pdf_data::{AnnotationDestination, ExplicitDestination},
+};
+use pdf_document::{
+    document::PdfDocument, document_destinations::ResolvedDestination,
+    document_outline::DocumentOutline, revised_page::RevisedPage,
+};
 use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{QuarterTurn, rect::Rect};
@@ -21,7 +28,7 @@ use crate::{
     document_assets::DocumentAssets,
     edited_annotations::EditedAnnotations,
     edited_destinations::EditedDestinations,
-    edited_document::EditedDocument,
+    edited_document::{EditedDocument, EditedPlaces},
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
@@ -146,6 +153,38 @@ impl DocumentEditor {
     pub fn optional_content(&self) -> WriteResult<Option<OptionalContentProperties>> {
         let catalog = self.document.catalog()?;
         Ok(self.document.reader().lenient(&catalog, b"OCProperties"))
+    }
+
+    /// The bookmarks as edited so far, with the current indices of the pages they lead to. What
+    /// is damaged is left out.
+    ///
+    /// # Errors
+    /// Fails when the catalog or page tree cannot be read or no object numbers are left.
+    pub fn outline(&mut self) -> WriteResult<DocumentOutline> {
+        let catalog = self.document.catalog()?;
+        Ok(DocumentOutline::read(&catalog, &self.places()?))
+    }
+
+    /// The place that `destination`, as a link or action states it, stands for in the document as
+    /// edited so far. `None` when there is no such place, or not any more.
+    ///
+    /// # Errors
+    /// Fails as [`Self::outline`] does.
+    pub fn resolve_destination(
+        &mut self,
+        destination: &AnnotationDestination,
+    ) -> WriteResult<Option<ResolvedDestination>> {
+        Ok(self.places()?.resolve(destination))
+    }
+
+    /// The places that links and bookmarks can lead to now.
+    fn places(&mut self) -> WriteResult<EditedPlaces<'_>> {
+        let pages = self.pages()?.tree.pages();
+        let mut places = self.document.destinations(pages)?;
+        // Those that were added are not in the catalog yet.
+        let named = self.destinations.iter().flat_map(EditedDestinations::iter);
+        places.add_named(named.map(|(name, place)| (name.clone(), place.clone())));
+        Ok(places)
     }
 
     /// The objects and lines of text that the page at `index` draws, as edited so far.

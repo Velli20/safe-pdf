@@ -1,8 +1,11 @@
 //! An existing document together with the changes made to it.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
-use pdf_document::{document::PdfDocument, revised_page::RevisedObjects};
+use pdf_document::{
+    document::PdfDocument, document_destinations::DocumentDestinations,
+    revised_page::RevisedObjects,
+};
 use pdf_object_reader::{
     ObjectReadError, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, stream::StreamObject,
@@ -10,6 +13,9 @@ use pdf_object_reader::{
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
 use crate::{document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult};
+
+/// The places in an edited document.
+pub(crate) type EditedPlaces<'a> = DocumentDestinations<'a, EditedObjects<'a>>;
 
 /// A document as edited so far.
 #[derive(Clone)]
@@ -151,6 +157,18 @@ impl EditedDocument {
     /// Fails as [`Self::catalog_object`] does, or when the catalog is not a dictionary.
     pub(crate) fn catalog(&self) -> WriteResult<Dictionary> {
         Ok(self.reader().read_indirect(self.catalog_object()?)?)
+    }
+
+    /// The places that links and bookmarks can lead to, on the pages `pages`.
+    ///
+    /// # Errors
+    /// Fails as [`Self::catalog`] does.
+    pub(crate) fn destinations<'a>(
+        &'a self,
+        pages: impl Into<Cow<'a, [ObjectId]>>,
+    ) -> WriteResult<EditedPlaces<'a>> {
+        let catalog = self.catalog()?;
+        Ok(DocumentDestinations::read(self.reader(), &catalog, pages))
     }
 
     /// Changes the entries of the catalog.

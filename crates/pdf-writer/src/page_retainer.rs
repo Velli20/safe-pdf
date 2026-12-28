@@ -2,18 +2,15 @@
 
 use std::collections::BTreeSet;
 
+use pdf_document::document_destinations::LinkTarget;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 
 use crate::{
-    document_destinations::{DocumentDestinations, LinkTarget},
-    edited_destinations::EditedDestinations,
-    edited_document::EditedDocument,
-    edited_form::EditedForm,
-    edited_outline::EditedOutline,
-    error::WriteResult,
-    structure_pruner::StructurePruner,
+    edited_destinations::EditedDestinations, edited_document::EditedDocument,
+    edited_document::EditedPlaces, edited_form::EditedForm, edited_outline::EditedOutline,
+    error::WriteResult, structure_pruner::StructurePruner,
 };
 
 /// Removes what belongs only to removed pages.
@@ -81,7 +78,7 @@ impl<'a> PageRetainer<'a> {
         document: &mut EditedDocument,
         named: &mut Option<EditedDestinations>,
     ) -> WriteResult<()> {
-        let destinations = DocumentDestinations::read(self.before, self.pages)?;
+        let destinations = self.before.destinations(self.pages)?;
         self.prune_named(&destinations, document, named)?;
         self.prune_outline(&destinations, document)?;
         self.prune_fields(document)?;
@@ -100,7 +97,7 @@ impl<'a> PageRetainer<'a> {
     /// Removes the names of places on removed pages.
     fn prune_named(
         &self,
-        destinations: &DocumentDestinations<'_>,
+        destinations: &EditedPlaces<'_>,
         document: &mut EditedDocument,
         named: &mut Option<EditedDestinations>,
     ) -> WriteResult<()> {
@@ -135,7 +132,7 @@ impl<'a> PageRetainer<'a> {
     /// Removes the bookmarks that lead to removed pages, unless they hold others.
     fn prune_outline(
         &self,
-        destinations: &DocumentDestinations<'_>,
+        destinations: &EditedPlaces<'_>,
         document: &mut EditedDocument,
     ) -> WriteResult<()> {
         let mut outline = EditedOutline::read(document)?;

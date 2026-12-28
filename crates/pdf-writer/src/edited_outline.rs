@@ -1,32 +1,20 @@
 //! Changes to the bookmarks of an existing document.
 
-use std::collections::BTreeSet;
-
+use pdf_document::{
+    document_destinations::LinkTarget,
+    stored_outline::{StoredBookmark, StoredOutline},
+};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
-    document_destinations::{DocumentDestinations, LinkTarget},
-    edited_document::EditedDocument,
-    error::WriteResult,
+    edited_document::EditedDocument, edited_document::EditedPlaces, error::WriteResult,
     object_copier::ObjectCopier,
 };
 
 /// The entries that link a bookmark to others.
 const LINK_ENTRIES: [&[u8]; 6] = [b"Parent", b"Prev", b"Next", b"First", b"Last", b"Count"];
-
-/// A bookmark with every entry it has.
-struct EditedBookmark {
-    /// The object holding it.
-    object: ObjectId,
-    /// The index of the bookmark above; `None` at the top level.
-    parent: Option<usize>,
-    /// The entries. Those that link it to others are brought up to date on writing.
-    entries: Dictionary,
-    /// Whether the bookmarks below are shown when the document opens.
-    is_expanded: bool,
-}
 
 /// The bookmarks around one in the hierarchy.
 #[derive(Clone, Default)]
@@ -43,14 +31,6 @@ struct BookmarkLinks {
     shown: i64,
 }
 
-/// A bookmark that has not been read yet.
-struct PendingBookmark {
-    /// The object holding it.
-    object: ObjectId,
-    /// The index of the bookmark above.
-    parent: Option<usize>,
-}
-
 /// The bookmarks of a document.
 pub(crate) struct EditedOutline {
     /// The object above all bookmarks, if the document has one.
@@ -59,7 +39,7 @@ pub(crate) struct EditedOutline {
     entries: Dictionary,
     /// The bookmarks, each after the one above it, and in order among those with the same
     /// parent.
-    bookmarks: Vec<EditedBookmark>,
+    bookmarks: Vec<StoredBookmark>,
 }
 
 impl EditedOutline {
@@ -68,51 +48,11 @@ impl EditedOutline {
     /// # Errors
     /// Fails when the catalog cannot be read.
     pub(crate) fn read(document: &EditedDocument) -> WriteResult<Self> {
-        let catalog = document.catalog()?;
-        let reader = document.reader();
-        let entries: Option<Dictionary> = reader.lenient(&catalog, b"Outlines");
-        let root = match catalog.get(b"Outlines") {
-            Some(ObjectVariant::Reference(id)) if entries.is_some() => Some(*id),
-            _ => None,
-        };
-        let entries = entries.unwrap_or_default();
-
-        let mut bookmarks: Vec<EditedBookmark> = Vec::new();
-        let mut visited = BTreeSet::new();
-        let mut pending = Vec::new();
-        if let Some(ObjectVariant::Reference(first)) = entries.get(b"First") {
-            pending.push(PendingBookmark {
-                object: *first,
-                parent: None,
-            });
-        }
-        while let Some(PendingBookmark { object, parent }) = pending.pop() {
-            if !visited.insert(object.number) {
-                continue;
-            }
-            let Ok(entries) = reader.read_indirect::<Dictionary>(object) else {
-                continue;
-            };
-            if let Some(ObjectVariant::Reference(next)) = entries.get(b"Next") {
-                pending.push(PendingBookmark {
-                    object: *next,
-                    parent,
-                });
-            }
-            if let Some(ObjectVariant::Reference(first)) = entries.get(b"First") {
-                pending.push(PendingBookmark {
-                    object: *first,
-                    parent: Some(bookmarks.len()),
-                });
-            }
-            let count: Option<i64> = reader.lenient(&entries, b"Count");
-            bookmarks.push(EditedBookmark {
-                object,
-                parent,
-                entries,
-                is_expanded: count.is_some_and(|count| count.is_positive()),
-            });
-        }
+        let StoredOutline {
+            root,
+            entries,
+            bookmarks,
+        } = StoredOutline::read(&document.reader(), &document.catalog()?);
         Ok(Self {
             root,
             entries,
@@ -166,7 +106,7 @@ impl EditedOutline {
     pub(crate) fn append(
         &mut self,
         mut other: Self,
-        destinations: &DocumentDestinations<'_>,
+        destinations: &EditedPlaces<'_>,
         copier: &mut ObjectCopier<'_>,
         document: &mut EditedDocument,
     ) -> WriteResult<()> {
@@ -190,7 +130,7 @@ impl EditedOutline {
                 bookmark.entries.take(b"A");
             }
             bookmark.entries.take(b"SE");
-            self.bookmarks.push(EditedBookmark {
+            self.bookmarks.push(StoredBookmark {
                 object: objects.allocate()?,
                 parent: bookmark.parent.map(|parent| parent.saturating_add(start)),
                 entries: copier.copy_dictionary(&bookmark.entries, objects)?,

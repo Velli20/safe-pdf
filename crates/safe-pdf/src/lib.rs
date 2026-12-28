@@ -66,7 +66,13 @@ pub use document::Document;
 pub use editor::{Editor, SaveMode};
 pub use error::Error;
 pub use page::{Page, PageSize};
+pub use pdf_annotation_core as annotation;
 pub use pdf_canvas::canvas_backend::CanvasBackend;
+pub use pdf_document::{
+    destination_view::{DestinationPoint, DestinationView},
+    document_destinations::ResolvedDestination,
+    document_outline::{Bookmark, BookmarkStyle, BookmarkTarget, DocumentOutline},
+};
 pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
 pub use pdf_writer as writer;

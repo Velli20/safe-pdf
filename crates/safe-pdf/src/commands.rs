@@ -3,7 +3,7 @@
 use std::{io::Write, path::Path};
 
 use pdf_page_content::PageObjectKind;
-use safe_pdf::{Document, Page};
+use safe_pdf::{BookmarkTarget, Document, Page, annotation::pdf_data::AnnotationAction};
 
 use crate::{
     cli_error::{CliError, open_document, write_file},
@@ -45,6 +45,7 @@ impl Invocation {
             Command::Text => self.text(&document, out),
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
             Command::Objects => self.objects(document, out),
+            Command::Outline => Self::outline(&document, out),
             Command::Edit(command) => {
                 self.check_page(&document)?;
                 let page_count = document.page_count();
@@ -78,6 +79,34 @@ impl Invocation {
                 write!(out, "\x0c")?;
             }
             writeln!(out, "{}", page?.text()?)?;
+        }
+        Ok(())
+    }
+
+    /// Lists the bookmarks, indented by their level, with where they lead.
+    fn outline(document: &Document, out: &mut impl Write) -> Result<(), CliError> {
+        /// Bookmarks of damaged files can be nested without limit.
+        const DEEPEST_INDENT: usize = 32;
+
+        let mut levels: Vec<usize> = Vec::new();
+        for bookmark in document.outline()?.items {
+            let above = bookmark.parent.and_then(|parent| levels.get(parent));
+            let level = above.map_or(0, |above| above.saturating_add(1));
+            levels.push(level);
+
+            let indent = "  ".repeat(level.min(DEEPEST_INDENT));
+            let title = bookmark.title.replace(char::is_control, " ");
+            write!(out, "{indent}{title}")?;
+            match bookmark.target {
+                BookmarkTarget::Destination(place) => {
+                    write!(out, " (page {})", place.page.saturating_add(1))?;
+                }
+                BookmarkTarget::Action(AnnotationAction::Uri { uri, .. }) => {
+                    write!(out, " ({})", uri.escape_ascii())?;
+                }
+                BookmarkTarget::Action(_) | BookmarkTarget::Missing => {}
+            }
+            writeln!(out)?;
         }
         Ok(())
     }
