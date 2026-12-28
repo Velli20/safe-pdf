@@ -4,15 +4,19 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
+use pdf_filter::filter::DecodedStream;
 use pdf_object_reader::{
-    ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
-    pdf_string::PdfString, string_kind::StringKind,
+    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
 
 use crate::{
     content_builder::ContentBuilder, edited_document::EditedDocument, edited_form::EditedForm,
     edited_objects::EditedObjects, error::WriteResult, object_copier::ObjectCopier,
 };
+
+/// The entries of an appearance dictionary.
+const APPEARANCES: [&[u8]; 3] = [b"N", b"R", b"D"];
 
 /// The fonts of the form that fields are copied from, and those of the one they are added to.
 ///
@@ -84,6 +88,90 @@ impl<'a> CopiedFormFonts<'a> {
             entries.insert(b"DA", appearance);
         }
         Ok(())
+    }
+
+    /// Copies the appearance streams of the widget with the `entries` that take fonts from the
+    /// form instead of their own resources. The copies have those fonts themselves, since the
+    /// form of the target can have others with their names.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn copy_appearances(
+        &self,
+        entries: &Dictionary,
+        copier: &mut ObjectCopier<'_>,
+        document: &mut EditedDocument,
+    ) -> WriteResult<()> {
+        if self.source.is_empty() {
+            return Ok(());
+        }
+        for id in self.appearance_streams(entries) {
+            if copier.copy_of(id).is_some() {
+                continue;
+            }
+            let Some(stream) = self.completed_appearance(id) else {
+                continue;
+            };
+            let objects = &mut document.assets.objects;
+            let target = objects.allocate()?;
+            copier.assign(id, target);
+            let copy = copier.copy_value(&ObjectVariant::Stream(stream), objects)?;
+            objects.replace(target, copy);
+        }
+        Ok(())
+    }
+
+    /// The appearance streams of the widget with the `entries`, in all its states.
+    fn appearance_streams(&self, entries: &Dictionary) -> Vec<ObjectId> {
+        let appearances: Dictionary = self.reader.lenient(entries, b"AP").unwrap_or_default();
+        let mut streams = Vec::new();
+        for key in APPEARANCES {
+            // This is either one stream or a dictionary of those for each state.
+            let states: Option<Dictionary> = self.reader.lenient(&appearances, key);
+            let values = match &states {
+                Some(states) => states.iter().map(|(_, value)| value).collect(),
+                None => Vec::from_iter(appearances.get(key)),
+            };
+            streams.extend(values.into_iter().filter_map(|value| match value {
+                ObjectVariant::Reference(id) => Some(*id),
+                _ => None,
+            }));
+        }
+        streams
+    }
+
+    /// The appearance stream `id` with the fonts it takes from the form added to its resources;
+    /// `None` when it takes none or cannot be read.
+    fn completed_appearance(&self, id: ObjectId) -> Option<StreamObject> {
+        let reference = ObjectVariant::Reference(id);
+        let mut stream: StreamObject = self.reader.read(&reference).ok()?;
+        let mut resources: Dictionary = self
+            .reader
+            .lenient(&stream.dictionary, b"Resources")
+            .unwrap_or_default();
+        let mut fonts: Dictionary = self.reader.lenient(&resources, b"Font").unwrap_or_default();
+        let count = fonts.len();
+
+        let DecodedStream(content) = self.reader.read(&reference).ok()?;
+        for operator in ContentStream::parse(&content).operators {
+            let PdfOperatorVariant::SetFont { name, .. } = operator else {
+                continue;
+            };
+            if fonts.get(name.as_bytes()).is_some() {
+                continue;
+            }
+            if let Some(font) = self.source.get(name.as_bytes()) {
+                fonts.insert(name.as_bytes(), font.clone());
+            }
+        }
+        if fonts.len() == count {
+            return None;
+        }
+        resources.insert(b"Font", ObjectVariant::Dictionary(fonts));
+        stream
+            .dictionary
+            .insert(b"Resources", ObjectVariant::Dictionary(resources));
+        Some(stream)
     }
 
     /// The name in the target of the font that is called `name` in the source.

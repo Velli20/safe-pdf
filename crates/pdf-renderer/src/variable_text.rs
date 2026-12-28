@@ -64,14 +64,14 @@ impl PdfRenderer {
         let Some(text) = &appearance.text else {
             return Ok(None);
         };
-        let Some(form) = self.appearance_form(appearance) else {
+        let Some(form) = self.appearance_form(page_index, appearance) else {
             return Ok(None);
         };
         let resources = self.appearance_resources(&form, self.page(page_index)?)?;
         let selection = FontSelection::new(
             &text.font,
             resources.as_deref(),
-            self.form_resources().map(AsRef::as_ref),
+            self.form_resources(page_index).map(AsRef::as_ref),
         );
         let family = String::from_utf8_lossy(&text.font);
         // The cell in thousandths of an em, the unit of PDF glyph widths.

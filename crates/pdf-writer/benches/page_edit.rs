@@ -40,6 +40,8 @@ struct Move {
 }
 
 impl DocumentChange for Move {
+    type Outcome = ();
+
     fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<()> {
         editor.edit_page_content(self.page, |page| {
             page.transform(PageObjectId(0), &Transform::from_translate(1.0, 1.0))

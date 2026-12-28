@@ -1,6 +1,9 @@
 //! A page that was changed since its document was read.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use pdf_content_stream::ContentStream;
 use pdf_object_reader::{
@@ -8,7 +11,11 @@ use pdf_object_reader::{
     object_id::ObjectId, object_variant::ObjectVariant, pdf_object::PdfObject,
 };
 
-use crate::{document::PdfDocument, page::PdfPage};
+use crate::{
+    document::PdfDocument,
+    interactive_form::{CatalogForm, InteractiveForm},
+    page::PdfPage,
+};
 
 /// The objects of a document after changes to it.
 ///
@@ -47,6 +54,10 @@ pub struct RevisedPage {
     page: PdfPage,
     /// The objects it was read from.
     objects: ObjectReader<RevisedObjects>,
+    /// The object of the catalog, if it is one.
+    catalog: Option<ObjectId>,
+    /// The interactive form, read once it is needed.
+    interactive_form: OnceLock<Option<InteractiveForm>>,
 }
 
 impl RevisedPage {
@@ -60,15 +71,40 @@ impl RevisedPage {
         entries: Dictionary,
         objects: RevisedObjects,
     ) -> ReadResult<Self> {
+        let trailer = &objects.document.origin().trailer().dictionary;
+        let catalog = match trailer.get(b"Root") {
+            Some(ObjectVariant::Reference(catalog)) => Some(*catalog),
+            _ => None,
+        };
         let objects = ObjectReader::new(objects);
         let mut page: PdfPage = objects.read(&ObjectVariant::Dictionary(entries))?;
         page.object_id = Some(object_id);
-        Ok(Self { page, objects })
+        Ok(Self {
+            page,
+            objects,
+            catalog,
+            interactive_form: OnceLock::new(),
+        })
     }
 
     /// The page.
     pub fn page(&self) -> &PdfPage {
         &self.page
+    }
+
+    /// The objects it was read from, which its annotations refer to.
+    pub fn objects(&self) -> &ObjectReader<RevisedObjects> {
+        &self.objects
+    }
+
+    /// The interactive form of the document after the changes; `None` when there is none or it
+    /// cannot be read.
+    pub fn interactive_form(&self) -> Option<&InteractiveForm> {
+        let form = self.interactive_form.get_or_init(|| {
+            let CatalogForm(form) = self.objects.read_indirect(self.catalog?).ok()?;
+            form
+        });
+        form.as_ref()
     }
 
     /// Parses the operators of the page's content stream, or returns `None` when the page has no

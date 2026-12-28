@@ -3,7 +3,7 @@
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     content_command::WebContentCommand,
-    edit_session::{EditSession, EditedPage, EditedPages},
+    edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
         WebSelectionBatch, WebSelectionController,
@@ -27,8 +27,9 @@ use wasm_bindgen::prelude::*;
 /// An open document with its mounted pages, annotations, text selection and changes.
 ///
 /// Pages are given by their numbers: the zero-based indices they had when the document was
-/// opened. A page keeps its number when pages are moved or removed, and `page_order` lists the
-/// numbers as the pages are ordered now.
+/// opened, and the numbers after those for pages added since. A page keeps its number when pages
+/// are moved or removed, and `page_order` lists the numbers as the pages are ordered now. The
+/// number of an added page can be given to another one once adding it was undone.
 #[wasm_bindgen]
 pub struct WebDocument {
     renderer: WebPageRenderer,
@@ -363,9 +364,47 @@ impl WebDocument {
         };
         let edited = self
             .edits
-            .change_pages(&command, page_to_device.as_ref())
+            .change_pages(&mut self.overlay, &command, page_to_device.as_ref())
             .map_err(error)?;
         self.show_all(edited)
+    }
+
+    /// Inserts a copy of a page after it, with its annotations and field values as they are now.
+    /// The fields of the copy are independent of the originals. Returns the `CopiedPages` as
+    /// JSON; the host renders the pages in it with `render`. A failed change has no effect.
+    ///
+    /// Annotation commands sent afterwards have to expect the new `annotation_revision`.
+    pub fn duplicate_page(&mut self, page: u32) -> Result<String, JsValue> {
+        let added = self
+            .edits
+            .duplicate_page(&mut self.overlay, page)
+            .map_err(error)?;
+        self.show_added(added)
+    }
+
+    /// Inserts pages of another PDF file before the page at the current index `to`, or at the
+    /// end when `to` is the page count. `password` opens an encrypted file. `pages` are the
+    /// zero-based indices of the pages in that file, in the order to insert them; all when left
+    /// out. Returns the `CopiedPages` as `duplicate_page` does. A failed change has no effect.
+    ///
+    /// Tags, page labels and attachments are not copied. The file stays in memory as long as the
+    /// step can be undone or made again. Saving fails when a field created here before has the
+    /// name that a copied field got.
+    pub fn import_pages(
+        &mut self,
+        file: Vec<u8>,
+        password: Option<String>,
+        to: usize,
+        pages: Option<Vec<usize>>,
+    ) -> Result<String, JsValue> {
+        let source = PdfReader
+            .read_from_bytes(file, password.as_deref().map(str::as_bytes))
+            .map_err(error)?;
+        let added = self
+            .edits
+            .import_pages(&mut self.overlay, to, Arc::new(source), pages)
+            .map_err(error)?;
+        self.show_added(added)
     }
 
     /// Makes the changes from now on one step to undo, until `end_change_group`, `undo` or
@@ -423,6 +462,13 @@ impl WebDocument {
 }
 
 impl WebDocument {
+    /// Shows the pages after copies were added, and describes the copies as JSON.
+    fn show_added(&mut self, added: AddedPages) -> Result<String, JsValue> {
+        let AddedPages { edited, copies } = added;
+        self.show_all(edited)?;
+        copies.to_json().map_err(error)
+    }
+
     /// Shows pages as they are after a step, and returns the numbers of those to render again,
     /// in ascending order.
     fn show_all(&mut self, edited: EditedPages) -> Result<Vec<u32>, JsValue> {
@@ -430,15 +476,15 @@ impl WebDocument {
             content,
             annotations,
             restored,
-            order,
+            listing,
         } = edited;
         let mut pages = BTreeSet::from_iter(annotations);
         pages.extend(restored);
         for page in content {
             pages.insert(self.show(page)?);
         }
-        if let Some(order) = order {
-            self.arrange(&order)?;
+        if let Some(listing) = listing {
+            self.arrange(&listing.order)?;
         }
         Ok(pages.into_iter().collect())
     }

@@ -22,6 +22,7 @@ pdf-graphics = { path = "../pdf-graphics" }
 pdf-image = { path = "../pdf-image" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-object-writer = { path = "../pdf-object-writer" }
+pdf-optional-content = { path = "../pdf-optional-content" }
 pdf-page-content = { path = "../pdf-page-content" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 pdf-resources = { path = "../pdf-resources" }

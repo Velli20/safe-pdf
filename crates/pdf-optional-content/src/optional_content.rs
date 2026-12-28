@@ -157,6 +157,8 @@ pub struct OptionalContentState {
     /// direct dictionary can reach groups the catalog declared by object number.
     /// One name may legitimately map to several groups.
     named: BTreeMap<Vec<u8>, Vec<OptionalContentGroupId>>,
+    /// The groups tracked because the document declares them.
+    declared: BTreeSet<OptionalContentGroupId>,
 }
 
 impl OptionalContentState {
@@ -186,7 +188,21 @@ impl OptionalContentState {
         for id in &configuration.off {
             state.visible.insert(id.clone(), false);
         }
+        state.declared = state.visible.keys().cloned().collect();
         state
+    }
+
+    /// Follows a change of the groups that the document declares, as when pages of another one
+    /// are added. Groups declared before keep their visibility, new ones start as `properties`
+    /// say, and those no longer declared are forgotten.
+    pub fn redeclare(&mut self, properties: &OptionalContentProperties) {
+        let mut state = Self::from_properties(properties);
+        for (id, visible) in &self.visible {
+            if state.declared.contains(id) || !self.declared.contains(id) {
+                state.visible.insert(id.clone(), *visible);
+            }
+        }
+        *self = state;
     }
 
     /// Whether content depending on `content` is currently displayed.

@@ -252,17 +252,26 @@ impl DocumentTextSelection {
     }
 
     /// Makes selections run through the pages with the numbers in `order`. Pages keep their
-    /// numbers and layouts, and those not in `order` cannot be selected.
+    /// numbers and layouts, and those not in `order` cannot be selected. Pages added to the
+    /// document have the numbers after the known ones.
     ///
     /// Another order than before invalidates the selection.
     pub fn set_page_order(&mut self, order: &[u32]) -> TextSelectionResult<()> {
         if self.order == order {
             return Ok(());
         }
-        order
-            .iter()
-            .try_for_each(|page| self.index(*page).map(drop))?;
+        // More pages than are listed cannot have been added.
+        let limit = self.pages.len().saturating_add(order.len());
+        let mut page_count = self.pages.len();
+        for page in order {
+            let index = usize::try_from(*page)
+                .ok()
+                .filter(|index| *index < limit)
+                .ok_or(TextSelectionError::UnknownPage(*page))?;
+            page_count = page_count.max(index.saturating_add(1));
+        }
         let next = self.next_revision()?;
+        self.pages.resize_with(page_count, || None);
         self.invalidate(next);
         self.order = order.to_vec();
         self.revision = next;

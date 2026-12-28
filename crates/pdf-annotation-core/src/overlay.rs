@@ -4,10 +4,11 @@ use crate::{
     annotation_edit::AnnotationEdit,
     appearance_paint::{PaintedAppearance, PresentationState},
     commands::{AnnotationCommand, Operation},
+    copied_page::CopiedPage,
     engine::{DocumentView, Snapshot, Unsaved},
     entry::AnnotationEntry,
     events::{Change, Event},
-    import::{self, ImportedDocument},
+    import::ImportedDocument,
     layer_error::{AnnotationLayerError, AnnotationLayerResult},
     metadata::AnnotationFlags,
     models::{Annotation, AnnotationId, Point, Revision},
@@ -91,7 +92,8 @@ impl AnnotationOverlay {
         optional_content: Option<&OptionalContentProperties>,
         form_appearance: Option<&[u8]>,
     ) -> AnnotationLayerResult<Self> {
-        let mut document = import::import(pages, form_appearance)?;
+        let pages: Vec<_> = pages.into_iter().collect();
+        let mut document = ImportedDocument::new(&pages, form_appearance)?;
         document.engine.forget_edit();
         let imported = document.engine.view().data().revision;
         Ok(Self {
@@ -109,6 +111,55 @@ impl AnnotationOverlay {
     /// Returns the runtime optional content visibility shared with page content.
     pub fn optional_content(&self) -> &OptionalContentState {
         &self.optional_content
+    }
+
+    /// Follows a change of the optional content that the document declares, as when pages of
+    /// another one are added. Groups declared before keep their visibility.
+    pub fn redeclare_optional_content(&mut self, properties: &OptionalContentProperties) {
+        self.optional_content.redeclare(properties);
+    }
+
+    /// Returns the number of pages, including adopted ones. The next adopted page gets it as its
+    /// number.
+    pub fn page_count(&self) -> u32 {
+        self.document.engine.view().data().document.page_count
+    }
+
+    /// Adopts the annotations and fields of pages that were added to the document, given by one
+    /// source annotation slice per page, and returns the number of the first. The others have
+    /// the numbers after it.
+    ///
+    /// This is an edit that [`Self::take_edit`] returns, also when it fails. Undoing it frees the
+    /// numbers. Bad source records are retained as diagnostics.
+    ///
+    /// # Errors
+    /// Fails when there are too many pages or revisions.
+    pub fn adopt_pages<'a>(
+        &mut self,
+        pages: impl IntoIterator<Item = &'a [SourceAnnotation]>,
+    ) -> AnnotationLayerResult<u32> {
+        let pages: Vec<_> = pages.into_iter().collect();
+        let first = self.document.adopt_pages(&pages)?;
+        self.invalidate(&BTreeSet::new(), self.revision());
+        Ok(first)
+    }
+
+    /// Adopts a copy of the page `original` as [`Self::adopt_pages`] does. `sources` are the
+    /// annotations of the copy, which have to be those the original was read with, in the same
+    /// order. What was edited on the original since is edited on the copy as well.
+    ///
+    /// # Errors
+    /// Fails as [`Self::adopt_pages`] does, or when there is no page `original`.
+    pub fn adopt_copy(
+        &mut self,
+        sources: &[SourceAnnotation],
+        original: u32,
+    ) -> AnnotationLayerResult<u32> {
+        self.page_view(original)?;
+        let number = self.document.adopt_pages(&[sources])?;
+        CopiedPage::new(&mut self.document, original, number).edit_like_original()?;
+        self.invalidate(&BTreeSet::new(), self.revision());
+        Ok(number)
     }
 
     /// Returns import diagnostics ordered by page and object; does not mutate state.
@@ -131,7 +182,7 @@ impl AnnotationOverlay {
     /// annotations; `None` for one created or deleted since.
     pub fn source_position(&self, id: AnnotationId) -> Option<usize> {
         self.annotation(id)?;
-        self.document.order.get(&id.0).copied()
+        Some(self.document.places.get(&id)?.position)
     }
 
     /// Projects a complete page from borrowed Core state through `viewport`, the
@@ -473,12 +524,8 @@ impl AnnotationOverlay {
             .filter(|annotation| annotation.page.0 == page)
             .collect::<Vec<_>>();
         annotations.sort_by_key(|annotation| {
-            let order = self
-                .document
-                .order
-                .get(&annotation.id.0)
-                .copied()
-                .unwrap_or(usize::MAX);
+            let place = self.document.places.get(&annotation.id);
+            let order = place.map_or(usize::MAX, |place| place.position);
             (order, annotation.id.0)
         });
         annotations

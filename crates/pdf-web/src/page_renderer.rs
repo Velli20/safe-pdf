@@ -64,13 +64,14 @@ impl WebPageRenderer {
         Ok(self.renderer.page(index)?)
     }
 
-    /// Draws `page` instead of page `page_index` from now on.
+    /// Draws `page` instead of page `page_index`, or as that page if it was added, from now on.
     ///
     /// # Errors
-    /// Fails when there is no such page.
+    /// Fails when the number of the page is not supported.
     pub fn revise_page(&mut self, page_index: u32, page: RevisedPage) -> WebResult<()> {
         let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
-        Ok(self.renderer.revise_page(index, page)?)
+        self.renderer.revise_page(index, page);
+        Ok(())
     }
 
     /// Returns what can be changed on page `page_index`, placed in `viewport`.

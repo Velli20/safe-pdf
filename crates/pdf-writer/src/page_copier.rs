@@ -258,7 +258,7 @@ impl<'a> PageCopier<'a> {
                 copy.insert(b"Annots", ObjectVariant::Array(annotations.collect()));
             }
             objects.replace(page.target, ObjectVariant::Dictionary(copy));
-            self.tree.insert(position, ObjectRef::from_id(page.target));
+            self.tree.add(position, ObjectRef::from_id(page.target));
         }
         Ok(())
     }

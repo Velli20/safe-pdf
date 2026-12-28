@@ -82,7 +82,7 @@ class PdfViewer {
     this.elements = Object.fromEntries(
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'edit', 'undo', 'redo',
-        'download', 'tools', 'color', 'size', 'image', 'remove',
+        'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -170,7 +170,7 @@ class PdfViewer {
   }
 
   bindEditingEvents() {
-    const { edit, undo, redo, download, color, size, image, remove } = this.elements;
+    const { edit, undo, redo, download, color, size, image, remove, insert } = this.elements;
     edit.addEventListener('click', this.handle(() => this.setEditing(!this.isEditing)));
     undo.addEventListener('click', this.handle(() => this.travel(this.pdf.undo())));
     redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
@@ -194,6 +194,16 @@ class PdfViewer {
       this.showEditedPage(target.index);
     }));
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
+    insert.addEventListener('change', this.handle(async () => {
+      const selected = insert.files.item(0);
+      const pdf = this.pdf;
+      if (!selected || !pdf) return;
+      const bytes = new Uint8Array(await selected.arrayBuffer());
+      insert.value = '';
+      // Another document may have been opened while the file was read.
+      if (pdf !== this.pdf) return;
+      this.showCopies(pdf.import_pages(bytes, undefined, pdf.page_count()));
+    }));
   }
 
   // Editing content replaces selecting text and using annotations.
@@ -201,6 +211,7 @@ class PdfViewer {
     this.isEditing = isEditing;
     this.elements.edit.setAttribute('aria-pressed', String(isEditing));
     this.elements.tools.hidden = !isEditing;
+    this.elements['insert-tool'].hidden = !isEditing;
     if (isEditing && this.pdf) {
       this.pdf.select([]);
       this.scheduleSelection();
@@ -275,6 +286,17 @@ class PdfViewer {
     this.scheduleSelection(true);
   }
 
+  // Shows pages that were added as copies, given by the JSON that describes them.
+  showCopies(json) {
+    const copies = JSON.parse(json);
+    this.travel(copies.pages);
+    const notes = copies.renamed_fields.map(({ from, to }) => `field "${from}" is now "${to}"`);
+    if (copies.unsigned_fields.length) notes.push(`${copies.unsigned_fields.length} signatures left out`);
+    if (copies.lost_links) notes.push(`${copies.lost_links} links lead nowhere`);
+    if (copies.lost_tags) notes.push('tags left out');
+    if (notes.length) this.elements.status.textContent = `Copied pages: ${notes.join(', ')}`;
+  }
+
   // Creates, removes and orders the page elements as the document lists its pages. A page keeps
   // its number and element when it moves.
   arrangePages() {
@@ -317,19 +339,21 @@ class PdfViewer {
       const position = this.pdf.page_order().indexOf(index);
       return { move: { page: index, to: position + offset } };
     };
+    const change = command => () => {
+      this.travel(this.pdf.change_pages(JSON.stringify(command())));
+    };
     const tools = [
-      ['Move up', move(-1)],
-      ['Move down', move(1)],
-      ['Rotate page', () => ({ rotate: { pages: [index], degrees: 90 } })],
-      ['Remove page', () => ({ remove: { pages: [index] } })],
+      ['Move up', change(move(-1))],
+      ['Move down', change(move(1))],
+      ['Rotate page', change(() => ({ rotate: { pages: [index], degrees: 90 } }))],
+      ['Remove page', change(() => ({ remove: { pages: [index] } }))],
+      ['Duplicate page', () => this.showCopies(this.pdf.duplicate_page(index))],
     ];
-    for (const [label, command] of tools) {
+    for (const [label, act] of tools) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
-      button.addEventListener('click', this.handle(() => {
-        this.travel(this.pdf.change_pages(JSON.stringify(command())));
-      }));
+      button.addEventListener('click', this.handle(act));
       page.tools.append(button);
     }
   }

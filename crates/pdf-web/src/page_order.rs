@@ -8,8 +8,8 @@ use crate::error::{WebError, WebResult};
 
 /// The numbers of the pages in their current order.
 ///
-/// The number of a page is the index it had when the document was opened. It stays the same when
-/// pages are moved or removed.
+/// The number of a page is the index it had when the document was opened. Added pages have the
+/// numbers after those. The number of a page stays the same when pages are moved or removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageOrder(Vec<u32>);
 
@@ -21,11 +21,12 @@ impl PageOrder {
 
     /// Reads the order of the pages in the document of `editor`.
     pub(crate) fn read(editor: &mut DocumentEditor) -> WebResult<Self> {
-        let numbers = editor.source_page_order()?.into_iter().map(|source| {
-            let index = source.ok_or(WebError::InvalidInput("page without a number"))?;
-            Ok(u32::try_from(index).map_err(WriteError::from)?)
-        });
-        Ok(Self(numbers.collect::<WebResult<_>>()?))
+        let numbers = editor.page_numbers()?.into_iter().map(u32::try_from);
+        Ok(Self(
+            numbers
+                .collect::<Result<_, _>>()
+                .map_err(WriteError::from)?,
+        ))
     }
 
     /// The numbers, in order.

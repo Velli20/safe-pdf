@@ -13,7 +13,7 @@ use crate::{
 
 /// A change to the pages of a document, as the host sends it in JSON.
 ///
-/// Pages are given by their numbers, which are the indices they had when the document was opened.
+/// Pages are given by their numbers, which [`PageOrder`] describes.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebPageCommand {

@@ -13,15 +13,28 @@ const CHECKPOINT_INTERVAL: usize = 8;
 
 /// A change to a document that can be made again.
 pub trait DocumentChange {
+    /// What making the change tells about it.
+    type Outcome;
+
     /// Makes the change to the document of `editor`. The same change to the same document has
     /// to have the same result every time.
     ///
     /// # Errors
     /// Fails when the change is not possible. What it did to `editor` until then is discarded.
-    fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<()>;
+    fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<Self::Outcome>;
 
     /// The pages that making or undoing the change affects.
     fn changed_pages(&self) -> ChangedPages;
+}
+
+/// A change that was made and can still be given up.
+pub struct AppliedChange<'a, T> {
+    /// The document with the change.
+    pub editor: &'a mut DocumentEditor,
+    /// The pages that the change affects.
+    pub pages: &'a ChangedPages,
+    /// What making the change told about it.
+    pub outcome: T,
 }
 
 /// Which step the next change belongs to.
@@ -43,7 +56,7 @@ enum Grouping {
 ///
 /// Annotations and field values are edited in an [`AnnotationOverlay`], which the caller keeps
 /// and draws from. Every call has to be given the same one, and it must only be edited through
-/// [`Self::edit_annotations`]. [`DocumentEditor::apply_annotations`] writes them to a clone of
+/// [`Self::edit_annotations`] and [`Self::apply_with_annotations`]. [`DocumentEditor::apply_annotations`] writes them to a clone of
 /// [`Self::editor`] when saving. Until then the annotations of a removed page stay in the
 /// overlay, and are there again once the removal is undone.
 ///
@@ -138,18 +151,51 @@ impl<C: DocumentChange> EditHistory<C> {
         change.apply(&mut editor)?;
         let result = read(&mut editor, &pages)?;
 
-        self.record(EditStep {
+        let step = EditStep {
             changes: 1,
             pages,
             ..EditStep::default()
-        });
-        self.changes.push(change);
-        self.applied = self.applied.saturating_add(1);
-        if self.applied.is_multiple_of(CHECKPOINT_INTERVAL) {
-            self.checkpoints.push(editor.clone());
-        }
-        self.editor = editor;
+        };
+        self.commit(change, editor, step);
         Ok(result)
+    }
+
+    /// Makes `change` in the place of undone ones together with the edits of `annotations` that
+    /// `edit` makes for it, and returns what `edit` does. Both are one step. Pages that the
+    /// change adds need this, since `annotations` has to adopt them.
+    ///
+    /// # Errors
+    /// Fails without changing the document, an annotation or a field when `change` or `edit`
+    /// does.
+    pub fn apply_with_annotations<T, E: From<WriteError>>(
+        &mut self,
+        change: C,
+        annotations: &mut AnnotationOverlay,
+        edit: impl FnOnce(AppliedChange<'_, C::Outcome>, &mut AnnotationOverlay) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let pages = change.changed_pages();
+        let mut editor = self.editor.clone();
+        let outcome = change.apply(&mut editor)?;
+        let applied = AppliedChange {
+            editor: &mut editor,
+            pages: &pages,
+            outcome,
+        };
+        let result = edit(applied, annotations);
+        let mut edited = annotations.take_edit();
+        if result.is_err() {
+            annotations
+                .exchange(&mut edited)
+                .map_err(WriteError::from)?;
+            return result;
+        }
+        let step = EditStep {
+            changes: 1,
+            pages: pages.and(ChangedPages::annotations(annotations.edited_pages(&edited))),
+            annotations: edited,
+        };
+        self.commit(change, editor, step);
+        result
     }
 
     /// Edits `annotations` in the place of undone changes, and returns what `edit` does. An
@@ -259,6 +305,17 @@ impl<C: DocumentChange> EditHistory<C> {
         self.applied_steps = applied_steps;
         self.end_group();
         Ok(Some(result))
+    }
+
+    /// Takes over `editor`, the document after `change`, which `step` consists of.
+    fn commit(&mut self, change: C, editor: DocumentEditor, step: EditStep) {
+        self.record(step);
+        self.changes.push(change);
+        self.applied = self.applied.saturating_add(1);
+        if self.applied.is_multiple_of(CHECKPOINT_INTERVAL) {
+            self.checkpoints.push(editor.clone());
+        }
+        self.editor = editor;
     }
 
     /// Adds `step`, which was just made, in the place of undone ones.

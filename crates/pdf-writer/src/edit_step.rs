@@ -70,8 +70,8 @@ impl ChangedPages {
 
     /// The pages with other annotations or field values, in order.
     ///
-    /// As in the annotations themselves, these are the indices that the pages had when the
-    /// document was read.
+    /// As in the annotations themselves, these are
+    /// [page numbers](crate::DocumentEditor::page_numbers), not current indices.
     pub fn changed_annotations(&self) -> impl Iterator<Item = u32> {
         self.annotations.iter().copied()
     }

@@ -172,8 +172,13 @@ impl AnnotationKind {
 
     /// Field a widget is bound to; `None` for every other payload.
     pub fn bound_field(&self) -> Option<FieldId> {
+        self.binding().map(WidgetBinding::field)
+    }
+
+    /// What a widget displays; `None` for every other payload.
+    pub(crate) fn binding(&self) -> Option<WidgetBinding> {
         match self {
-            Self::Widget(binding) => Some(binding.field()),
+            Self::Widget(binding) => Some(*binding),
             _ => None,
         }
     }

@@ -334,7 +334,7 @@ mod xmp_packet;
 pub use document_assets::DocumentAssets;
 pub use document_builder::DocumentBuilder;
 pub use document_editor::DocumentEditor;
-pub use edit_history::{DocumentChange, EditHistory};
+pub use edit_history::{AppliedChange, DocumentChange, EditHistory};
 pub use edit_step::ChangedPages;
 pub use error::{WriteError, WriteResult};
 pub use metadata::DocumentMetadata;

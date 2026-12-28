@@ -1,5 +1,7 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 
+use crate::adopted_pages::AdoptedPages;
 use crate::annotation_edit::AnnotationEdit;
 use crate::commands::{AnnotationCommand, Operation};
 use crate::error::{CoreError, ValidationError};
@@ -32,7 +34,7 @@ pub enum Persisted {}
 /// use pdf_annotation_core::engine::{Persisted, Snapshot};
 /// use pdf_annotation_core::models::DocumentData;
 /// fn forge(data: DocumentData) -> Snapshot<Persisted> {
-///     Snapshot { data, state: std::marker::PhantomData }
+///     Snapshot { data, adopted: Vec::new(), state: std::marker::PhantomData }
 /// }
 /// ```
 ///
@@ -47,6 +49,7 @@ pub enum Persisted {}
 #[derive(Debug)]
 pub struct Snapshot<State> {
     data: DocumentData,
+    adopted: Vec<AdoptedPages>,
     state: PhantomData<State>,
 }
 
@@ -54,6 +57,17 @@ impl<State> Snapshot<State> {
     /// Borrow snapshot data for serialization or inspection without mutation.
     pub fn data(&self) -> &DocumentData {
         &self.data
+    }
+
+    /// Takes the snapshot data.
+    pub fn into_data(self) -> DocumentData {
+        self.data
+    }
+
+    /// The pages added after the document was imported, as they were read, in the order of
+    /// their numbers.
+    pub fn adopted_pages(&self) -> &[AdoptedPages] {
+        &self.adopted
     }
 }
 
@@ -131,6 +145,8 @@ pub struct AnnotationEngine<S: AnnotationStore> {
     store: S,
     data: DocumentData,
     last_saved_revision: Option<Revision>,
+    /// The pages added since the document was imported.
+    adopted: Vec<AdoptedPages>,
     /// What accepted commands changed since it was last taken.
     edit: AnnotationEdit,
 }
@@ -161,6 +177,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
                 annotations: Vec::new(),
             },
             last_saved_revision: None,
+            adopted: Vec::new(),
             edit: AnnotationEdit::default(),
         })
     }
@@ -204,6 +221,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         data.validate()?;
         self.last_saved_revision = Some(data.revision);
         self.data = data;
+        self.adopted.clear();
         self.edit = AnnotationEdit::default();
         Ok(())
     }
@@ -284,8 +302,98 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
     /// revisions left.
     pub fn exchange(&mut self, edit: &mut AnnotationEdit) -> Result<Revision, CoreError<S::Error>> {
         self.data.revision = Revision(next_counter(self.data.revision.0)?);
-        edit.exchange(&mut self.data);
+        edit.exchange(&mut self.data, &mut self.adopted);
         Ok(self.data.revision)
+    }
+
+    /// Makes room for the annotations of `count` new pages, and returns the number of the first.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::CounterExhausted`] without changing anything when there are too many
+    /// pages.
+    pub(crate) fn add_pages(&mut self, count: u32) -> Result<u32, CoreError<S::Error>> {
+        let first = self.data.document.page_count;
+        let page_count = first
+            .checked_add(count)
+            .ok_or(CoreError::CounterExhausted)?;
+        self.edit.keep_pages(first);
+        self.adopted.push(AdoptedPages {
+            first,
+            count,
+            annotations: Vec::new(),
+            fields: Vec::new(),
+            positions: BTreeMap::new(),
+        });
+        self.data.document.page_count = page_count;
+        Ok(first)
+    }
+
+    /// Takes the annotations and fields of the pages added last as those that were read.
+    /// `position` finds the place of an annotation on its page.
+    pub(crate) fn finish_adoption(&mut self, position: impl Fn(AnnotationId) -> Option<usize>) {
+        let Some(pages) = self.adopted.last_mut() else {
+            return;
+        };
+        let annotations = self.data.annotations.iter();
+        pages.annotations = annotations
+            .filter(|annotation| annotation.page.0 >= pages.first)
+            .cloned()
+            .collect();
+        let displayed: BTreeSet<_> = pages
+            .annotations
+            .iter()
+            .filter_map(|annotation| annotation.content.payload.bound_field())
+            .collect();
+        let fields = self.data.fields.iter();
+        pages.fields = fields
+            .filter(|field| displayed.contains(&field.id))
+            .cloned()
+            .collect();
+        pages.positions = pages
+            .annotations
+            .iter()
+            .filter_map(|annotation| Some((annotation.id, position(annotation.id)?)))
+            .collect();
+    }
+
+    /// Changes the annotation `id`, whatever its flags permit. `revise` has to keep it valid.
+    pub(crate) fn revise_annotation(
+        &mut self,
+        id: AnnotationId,
+        revise: impl FnOnce(&mut Annotation),
+    ) {
+        self.edit.keep_annotation(id, &self.data);
+        if let Some(annotation) = self.data.annotation_mut(id) {
+            revise(annotation);
+        }
+    }
+
+    /// Changes the content of the field `id`, even if it is read-only. `revise` has to keep it
+    /// valid.
+    pub(crate) fn revise_field(&mut self, id: FieldId, revise: impl FnOnce(&mut FieldKind)) {
+        self.edit.keep_field(id, &self.data);
+        if let Some(field) = self.data.field_mut(id) {
+            revise(&mut field.definition.content);
+        }
+    }
+
+    /// Removes `annotations`, whatever their flags permit, and the fields that only they
+    /// display. No other annotation may refer to them.
+    pub(crate) fn discard(&mut self, annotations: &BTreeSet<AnnotationId>) {
+        let mut fields = BTreeSet::new();
+        for id in annotations {
+            self.edit.keep_annotation(*id, &self.data);
+            let annotation = self.data.annotation(*id);
+            fields.extend(annotation.and_then(|found| found.content.payload.bound_field()));
+        }
+        self.data
+            .annotations
+            .retain(|annotation| !annotations.contains(&annotation.id));
+        fields.retain(|field| self.bound_widgets(*field).next().is_none());
+        for id in &fields {
+            self.edit.keep_field(*id, &self.data);
+        }
+        self.data.fields.retain(|field| !fields.contains(&field.id));
     }
 
     /// Runs `create`, restoring the document if it fails, so a group of creations is
@@ -326,6 +434,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
     pub fn snapshot(&self) -> Snapshot<Unsaved> {
         Snapshot {
             data: self.data.clone(),
+            adopted: self.adopted.clone(),
             state: PhantomData,
         }
     }
@@ -351,6 +460,7 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
         self.last_saved_revision = Some(snapshot.data.revision);
         Ok(Snapshot {
             data: snapshot.data,
+            adopted: snapshot.adopted,
             state: PhantomData,
         })
     }
