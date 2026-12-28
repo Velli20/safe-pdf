@@ -71,6 +71,11 @@ impl ParentTree {
         self.page_keys.insert(page, key);
     }
 
+    /// Keeps the entries for which `keep` returns `true`.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&ObjectVariant) -> bool) {
+        self.entries.retain(|_, parents| keep(parents));
+    }
+
     /// Adds the pages and annotations in `parents`, and gives a key to those without one.
     ///
     /// # Errors

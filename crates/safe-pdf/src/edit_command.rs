@@ -4,10 +4,13 @@ use std::{io::Write, path::PathBuf};
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ImageFit, ObjectStyle, WriteError};
+use pdf_writer::{ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError};
 use safe_pdf::{Editor, SaveMode};
 
-use crate::cli_error::{CliError, read_file, write_file};
+use crate::{
+    cli_error::{CliError, open_document, read_file, write_file},
+    page_list::PageList,
+};
 
 /// A command that writes an edited document.
 pub(crate) struct EditCommand {
@@ -39,6 +42,21 @@ pub(crate) enum PageEdit {
     },
     /// Moves the page to this index.
     Move(usize),
+    /// Removes all other pages.
+    Extract(PageList),
+    /// Inserts a copy of the page after it.
+    Duplicate,
+    /// Inserts pages of another document.
+    Merge {
+        /// The file of the other document.
+        file: PathBuf,
+        /// The password it opens with.
+        password: Option<String>,
+        /// Its pages to insert; all of them when `None`.
+        pages: Option<PageList>,
+        /// The index of the page to insert them before; at the end when `None`.
+        before: Option<usize>,
+    },
     /// Turns the page clockwise.
     Rotate(QuarterTurn),
     /// Shows only this part of the page.
@@ -107,6 +125,42 @@ impl EditCommand {
                 });
             }
             PageEdit::Move(to) => editor.move_page(page.unwrap_or_default(), *to)?,
+            PageEdit::Extract(pages) => {
+                // An update would keep the other pages in the file.
+                if self.is_incremental || editor.default_save_mode() == SaveMode::Incremental {
+                    return Err(CliError::IncrementalExtraction);
+                }
+                let pages = pages.within(page_count)?.into_iter().collect();
+                editor.retain_pages(&pages)?;
+            }
+            PageEdit::Duplicate => {
+                let report = editor.duplicate_page(page.unwrap_or_default())?;
+                print_report(&report, out)?;
+            }
+            PageEdit::Merge {
+                before: Some(index),
+                ..
+            } if *index >= page_count => {
+                return Err(CliError::NoSuchPage {
+                    index: *index,
+                    count: page_count,
+                });
+            }
+            PageEdit::Merge {
+                file,
+                password,
+                pages,
+                before,
+            } => {
+                let source = open_document(file, password.as_deref())?;
+                let pages = match pages {
+                    Some(pages) => pages.within(source.page_count())?,
+                    None => (0..source.page_count()).collect(),
+                };
+                let report = editor.import_pages(before.unwrap_or(page_count), source, &pages)?;
+                writeln!(out, "inserted {} pages", pages.len())?;
+                print_report(&report, out)?;
+            }
             PageEdit::Rotate(turn) => editor.rotate_page(page.unwrap_or_default(), *turn)?,
             PageEdit::Crop(bounds) => editor.crop_page(page.unwrap_or_default(), *bounds)?,
             PageEdit::Remove => editor.remove_page(page.unwrap_or_default())?,
@@ -129,6 +183,30 @@ impl EditCommand {
         }
         Ok(())
     }
+}
+
+/// Tells what is not the same on copied pages.
+fn print_report(report: &PageCopyReport, out: &mut impl Write) -> Result<(), CliError> {
+    for RenamedField { from, to } in &report.renamed_fields {
+        writeln!(
+            out,
+            "note: the copy of form field {from:?} is called {to:?}"
+        )?;
+    }
+    for field in &report.unsigned_fields {
+        writeln!(out, "note: the signature in {field:?} was not copied")?;
+    }
+    if report.lost_links > 0 {
+        writeln!(
+            out,
+            "note: {} links lead to pages that were not copied",
+            report.lost_links
+        )?;
+    }
+    if report.lost_tags {
+        writeln!(out, "note: the tags of the pages were not copied")?;
+    }
+    Ok(())
 }
 
 impl ObjectChange {

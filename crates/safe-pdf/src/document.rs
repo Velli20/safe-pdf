@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{Editor, Error, Page, PageSize};
-use pdf_document::reader::PdfReader;
+use pdf_document::{document::PdfDocument, reader::PdfReader};
 use pdf_renderer::PdfRenderer;
 
 /// An opened PDF document, ready to inspect and render.
@@ -60,6 +60,11 @@ impl Document {
     pub fn edit(self) -> Editor {
         let font_system = Arc::clone(self.renderer.font_system());
         Editor::new(self.renderer.into_document(), font_system)
+    }
+
+    /// The document as it was read.
+    pub(crate) fn into_document(self) -> Arc<PdfDocument> {
+        self.renderer.into_document()
     }
 
     /// Returns the underlying renderer, for access to the lower-level crates.

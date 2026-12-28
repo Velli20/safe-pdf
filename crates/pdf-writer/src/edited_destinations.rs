@@ -59,6 +59,13 @@ impl EditedDestinations {
         Ok(())
     }
 
+    /// Keeps the destinations for which `keep` returns `true`, and tells whether some were not.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&ObjectVariant) -> bool) -> bool {
+        let count = self.entries.len();
+        self.entries.retain(|_, destination| keep(destination));
+        self.entries.len() < count
+    }
+
     /// Makes these the destinations of `document`.
     ///
     /// # Errors

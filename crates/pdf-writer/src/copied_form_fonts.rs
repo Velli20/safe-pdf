@@ -1,0 +1,163 @@
+//! The fonts that the text of copied form fields names.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use pdf_content_stream::ContentStream;
+use pdf_content_stream_operators::variants::PdfOperatorVariant;
+use pdf_object_reader::{
+    ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
+    pdf_string::PdfString, string_kind::StringKind,
+};
+
+use crate::{
+    content_builder::ContentBuilder, edited_document::EditedDocument, edited_form::EditedForm,
+    edited_objects::EditedObjects, error::WriteResult, object_copier::ObjectCopier,
+};
+
+/// The fonts of the form that fields are copied from, and those of the one they are added to.
+///
+/// Fields name the font of their text, so one that stands for another font there gets a new name.
+pub(crate) struct CopiedFormFonts<'a> {
+    /// The document copied from.
+    reader: ObjectReader<EditedObjects<'a>>,
+    /// The fonts of its form. Empty for copies within a form, whose fonts keep their names.
+    source: Dictionary,
+    /// The fonts of the form added to.
+    target: Dictionary,
+    /// The names used in the target, by those in the source.
+    names: BTreeMap<Vec<u8>, PdfName>,
+    /// Whether fonts were added to the target.
+    is_changed: bool,
+}
+
+impl<'a> CopiedFormFonts<'a> {
+    /// Prepares to copy fields from a form with the fonts `source`, which `reader` reads, to one
+    /// with the fonts `target`.
+    pub(crate) fn new(
+        reader: ObjectReader<EditedObjects<'a>>,
+        source: Dictionary,
+        target: Dictionary,
+    ) -> Self {
+        Self {
+            reader,
+            source,
+            target,
+            names: BTreeMap::new(),
+            is_changed: false,
+        }
+    }
+
+    /// Makes the default appearance among the `entries` of a field or widget name the fonts of
+    /// the target.
+    ///
+    /// # Errors
+    /// Fails when it cannot be written or no object numbers are left.
+    pub(crate) fn adapt(
+        &mut self,
+        entries: &mut Dictionary,
+        copier: &mut ObjectCopier<'_>,
+        document: &mut EditedDocument,
+    ) -> WriteResult<()> {
+        let appearance: Option<Arc<[u8]>> = self.reader.lenient(entries, b"DA");
+        let Some(appearance) = appearance.filter(|_| !self.source.is_empty()) else {
+            return Ok(());
+        };
+        let mut content = ContentBuilder::default();
+        let mut is_renamed = false;
+        for operator in ContentStream::parse(&appearance).operators {
+            let operator = match operator {
+                PdfOperatorVariant::SetFont { name, size } => {
+                    let new_name = self.name(&name, copier, document)?;
+                    is_renamed |= new_name != name;
+                    PdfOperatorVariant::SetFont {
+                        name: new_name,
+                        size,
+                    }
+                }
+                operator => operator,
+            };
+            content.push(operator);
+        }
+        if is_renamed {
+            let operators = content.encode()?;
+            let appearance = PdfString::from(operators.trim_ascii_end(), StringKind::Literal);
+            entries.insert(b"DA", appearance);
+        }
+        Ok(())
+    }
+
+    /// The name in the target of the font that is called `name` in the source.
+    fn name(
+        &mut self,
+        name: &PdfName,
+        copier: &mut ObjectCopier<'_>,
+        document: &mut EditedDocument,
+    ) -> WriteResult<PdfName> {
+        if let Some(known) = self.names.get(name.as_bytes()) {
+            return Ok(known.clone());
+        }
+        let Some(font) = self.source.get(name.as_bytes()) else {
+            return Ok(name.clone());
+        };
+        let mut new_name = name.clone();
+        let mut number = 2_u64;
+        let is_known = loop {
+            let Some(existing) = self.target.get(new_name.as_bytes()) else {
+                break false;
+            };
+            if self.is_same_font(font, existing, document) {
+                break true;
+            }
+            let suffix = format!("_{number}");
+            new_name = PdfName::from_bytes([name.as_bytes(), suffix.as_bytes()].concat());
+            number = number.saturating_add(1);
+        };
+        if !is_known {
+            let font = copier.copy_value(font, &mut document.assets.objects)?;
+            self.target.insert(new_name.as_bytes(), font);
+            self.is_changed = true;
+        }
+        self.names
+            .insert(name.as_bytes().to_vec(), new_name.clone());
+        Ok(new_name)
+    }
+
+    /// Whether `font` of the source and `existing` of `document` are described alike, without
+    /// objects that would have to be compared as well.
+    fn is_same_font(
+        &self,
+        font: &ObjectVariant,
+        existing: &ObjectVariant,
+        document: &EditedDocument,
+    ) -> bool {
+        let font = self.reader.read::<Dictionary>(font);
+        let existing = document.reader().read::<Dictionary>(existing);
+        let (Ok(font), Ok(existing)) = (font, existing) else {
+            return false;
+        };
+        let is_simple = |value: &ObjectVariant| {
+            !matches!(
+                value,
+                ObjectVariant::Reference(_)
+                    | ObjectVariant::Array(_)
+                    | ObjectVariant::Dictionary(_)
+            )
+        };
+        font.iter().all(|(_, value)| is_simple(value)) && font.iter().eq(existing.iter())
+    }
+
+    /// Adds the fonts to `form`, the one of the target.
+    ///
+    /// # Errors
+    /// Fails when the resources of `form` cannot be read.
+    pub(crate) fn finish(
+        self,
+        form: &mut EditedForm,
+        document: &EditedDocument,
+    ) -> WriteResult<()> {
+        if self.is_changed {
+            form.set_fonts(self.target, document)?;
+        }
+        Ok(())
+    }
+}

@@ -1,6 +1,6 @@
 //! Changes to existing documents.
 
-use std::{io, mem, sync::Arc};
+use std::{collections::BTreeSet, io, mem, sync::Arc};
 
 use pdf_annotation_core::{engine::Snapshot, models::NewAnnotation, pdf_data::ExplicitDestination};
 use pdf_document::{document::PdfDocument, revised_page::RevisedPage};
@@ -26,9 +26,10 @@ use crate::{
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
-    object_copier::{CopiedDocument, ObjectCopier},
+    object_copier::{CopiedDocument, CopyScope, ObjectCopier},
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
+    page_copy_report::PageCopyReport,
     page_editor::PageEditor,
     save_options::SaveOptions,
     signature::SignatureRequest,
@@ -199,6 +200,27 @@ impl DocumentEditor {
         self.pages()?.remove(index)
     }
 
+    /// Removes the pages at all indices but `pages`, for a document of only those.
+    ///
+    /// Annotations, form fields, bookmarks, named destinations and tags that belong only to
+    /// removed pages are removed too. Bookmarks that hold others which stay are kept.
+    ///
+    /// This is not redaction. Metadata, attachments, scripts and resources shared by pages stay,
+    /// as do elements that were added to the structure with this editor. Only
+    /// [`Self::save_rewritten`] writes a file without what was removed.
+    ///
+    /// # Errors
+    /// Fails without changing anything when `pages` is empty, there is no page at one of the
+    /// indices, something cannot be read or no object numbers are left.
+    pub fn retain_pages(&mut self, pages: &BTreeSet<usize>) -> WriteResult<()> {
+        let mut edited = self.clone();
+        let mut named = edited.destinations.take();
+        edited.pages()?.retain(pages, &mut named)?;
+        edited.destinations = named;
+        *self = edited;
+        Ok(())
+    }
+
     /// Moves the page at `from` so that its index becomes `to`.
     ///
     /// Links, bookmarks, form fields and tags stay with the page. Page labels belong to
@@ -210,6 +232,52 @@ impl DocumentEditor {
     /// be read.
     pub fn move_page(&mut self, from: usize, to: usize) -> WriteResult<()> {
         self.pages()?.relocate(from, to)
+    }
+
+    /// Inserts a copy of the page at `index` after it, and returns what is not the same on it.
+    ///
+    /// The copy shares its fonts and images with the original, but either can be changed without
+    /// the other. Its form fields are fields of their own with the same values. It is not tagged.
+    /// Annotations and values that [`Self::apply_annotations`] has not written yet are not on
+    /// it.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page, it cannot be read or no
+    /// object numbers are left.
+    pub fn duplicate_page(&mut self, index: usize) -> WriteResult<PageCopyReport> {
+        self.copy_pages(|pages| pages.duplicate(index))
+    }
+
+    /// Inserts copies of the pages of `source` at the indices `pages`, in that order, before the
+    /// page at `index`, or at the end when `index` is the page count. Returns what is not the
+    /// same on them.
+    ///
+    /// Annotations, links between the pages, form fields, layers and the bookmarks that lead to
+    /// the pages are copied too. The bookmarks follow those the document has. Tags, page labels,
+    /// attachments and the order in which fields are calculated are not copied, and scripts still
+    /// use the names that renamed fields had.
+    ///
+    /// # Errors
+    /// Fails without changing anything when `index` is past the end, `source` has no such page
+    /// or it is listed twice, something cannot be read or no object numbers are left.
+    pub fn import_pages(
+        &mut self,
+        index: usize,
+        source: impl Into<Arc<PdfDocument>>,
+        pages: &[usize],
+    ) -> WriteResult<PageCopyReport> {
+        self.copy_pages(|editor| editor.import(index, source.into(), pages))
+    }
+
+    /// Lets `copy` add pages to a clone, which replaces this once it succeeds.
+    fn copy_pages(
+        &mut self,
+        copy: impl FnOnce(PageEditor<'_>) -> WriteResult<PageCopyReport>,
+    ) -> WriteResult<PageCopyReport> {
+        let mut edited = self.clone();
+        let report = copy(edited.pages()?)?;
+        *self = edited;
+        Ok(report)
     }
 
     /// Turns the page at `index` clockwise by `turn` from how it is displayed now. Its
@@ -403,8 +471,8 @@ impl DocumentEditor {
         })?;
 
         let roots = self.finish()?;
-        let copier = ObjectCopier::new(self.document.objects());
-        let CopiedDocument { objects, roots } = copier.copy(roots)?;
+        let copier = ObjectCopier::new(self.document.objects(), CopyScope::Document);
+        let CopiedDocument { objects, roots } = copier.copy_document(roots)?;
         FileWriter::new(FileRevision::Complete(options), entropy)
             .write(objects, roots, None, output)
     }

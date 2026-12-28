@@ -6,21 +6,11 @@ use pdf_page_content::PageObjectKind;
 use safe_pdf::{Document, Page};
 
 use crate::{
-    cli_error::{CliError, read_file, write_file},
+    cli_error::{CliError, open_document, write_file},
     invocation::{Command, Invocation, USAGE},
 };
 
 impl Invocation {
-    /// Opens the input document.
-    fn open(&self) -> Result<Document, CliError> {
-        let bytes = read_file(&self.input)?;
-        let document = match &self.password {
-            Some(password) => Document::open_with_password(bytes, password.as_bytes())?,
-            None => Document::open(bytes)?,
-        };
-        Ok(document)
-    }
-
     /// Fails when the selected page does not exist.
     fn check_page(&self, document: &Document) -> Result<(), CliError> {
         let count = document.page_count();
@@ -48,7 +38,7 @@ impl Invocation {
             writeln!(out, "{USAGE}")?;
             return Ok(());
         }
-        let document = self.open()?;
+        let document = open_document(&self.input, self.password.as_deref())?;
         match &self.command {
             Command::Help => Ok(()),
             Command::Info => self.info(&document, out),

@@ -159,6 +159,12 @@ pub enum WriteError {
     /// The page index is past the end of the document.
     #[error("the document has no page at index {0}")]
     PageOutOfRange(usize),
+    /// The same page was to be copied twice at once, so that links to it would be ambiguous.
+    #[error("the page at index {0} is listed twice")]
+    PageCopiedTwice(usize),
+    /// All pages were to be removed, but a document needs one.
+    #[error("no pages were chosen to keep")]
+    NoPagesKept,
     /// A page was to be cropped to an area that is empty, not finite or outside its medium.
     #[error("the page cannot be cropped to an area that shows nothing of it")]
     InvalidCropBox,

@@ -47,7 +47,7 @@ impl EditedDocument {
 
     /// The root of the structure tree, if the document has one. One held by the catalog
     /// becomes an object.
-    fn structure_node(&mut self) -> WriteResult<Option<StructureNode>> {
+    pub(crate) fn structure_node(&mut self) -> WriteResult<Option<StructureNode>> {
         let catalog = self.catalog()?;
         let Some(entries) = self.reader().lenient(&catalog, b"StructTreeRoot") else {
             return Ok(None);

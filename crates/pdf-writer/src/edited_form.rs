@@ -62,12 +62,7 @@ impl EditedForm {
         fonts: &BTreeSet<FormFont>,
         document: &mut EditedDocument,
     ) -> WriteResult<()> {
-        let reader = document.reader();
-        let mut resources: Dictionary = reader
-            .optional(&self.dictionary, b"DR")?
-            .unwrap_or_default();
-        let mut known: Dictionary = reader.optional(&resources, b"Font")?.unwrap_or_default();
-        drop(reader);
+        let mut known = self.fonts(document)?;
         let count = known.len();
         for font in fonts {
             if known.get(font.resource_name()).is_none() {
@@ -78,14 +73,72 @@ impl EditedForm {
                 );
             }
         }
-        if known.len() == count {
-            return Ok(());
+        if known.len() > count {
+            self.set_fonts(known, document)?;
         }
-        resources.insert(b"Font", ObjectVariant::Dictionary(known));
+        Ok(())
+    }
+
+    /// The fonts that the appearances of fields can name.
+    ///
+    /// # Errors
+    /// Fails when the resources of the form cannot be read.
+    pub(crate) fn fonts(&self, document: &EditedDocument) -> WriteResult<Dictionary> {
+        let reader = document.reader();
+        let resources: Option<Dictionary> = reader.optional(&self.dictionary, b"DR")?;
+        let fonts = resources.map(|resources| reader.optional(&resources, b"Font"));
+        Ok(fonts.transpose()?.flatten().unwrap_or_default())
+    }
+
+    /// Replaces the fonts that the appearances of fields can name.
+    ///
+    /// # Errors
+    /// Fails when the resources of the form cannot be read.
+    pub(crate) fn set_fonts(
+        &mut self,
+        fonts: Dictionary,
+        document: &EditedDocument,
+    ) -> WriteResult<()> {
+        let resources: Option<Dictionary> = document.reader().optional(&self.dictionary, b"DR")?;
+        let mut resources = resources.unwrap_or_default();
+        resources.insert(b"Font", ObjectVariant::Dictionary(fonts));
         self.dictionary
             .insert(b"DR", ObjectVariant::Dictionary(resources));
         self.changed = true;
         Ok(())
+    }
+
+    /// The entries of the form.
+    pub(crate) fn entries(&self) -> &Dictionary {
+        &self.dictionary
+    }
+
+    /// Makes viewers draw the fields anew when they open the document.
+    pub(crate) fn request_appearances(&mut self) {
+        self.dictionary
+            .insert(b"NeedAppearances", ObjectVariant::Boolean(true));
+        self.changed = true;
+    }
+
+    /// The objects of all fields, groups and widgets the form lists.
+    pub(crate) fn nodes(&self, document: &EditedDocument) -> BTreeSet<ObjectId> {
+        let reader = document.reader();
+        let mut nodes = BTreeSet::new();
+        let mut pending: Vec<PdfArray> = reader
+            .lenient(&self.dictionary, b"Fields")
+            .into_iter()
+            .collect();
+        while let Some(members) = pending.pop() {
+            for member in members {
+                if let ObjectVariant::Reference(id) = member
+                    && nodes.insert(id)
+                    && let Ok(node) = reader.read_indirect::<Dictionary>(id)
+                {
+                    pending.extend(reader.lenient::<PdfArray>(&node, b"Kids"));
+                }
+            }
+        }
+        nodes
     }
 
     /// Writes the fields of `added` and lists them, in the groups the form already has where
@@ -216,7 +269,7 @@ impl EditedForm {
     }
 
     /// The fields and groups in `group`, or those in none.
-    fn members(
+    pub(crate) fn members(
         &self,
         group: Option<ObjectId>,
         document: &EditedDocument,
@@ -232,7 +285,7 @@ impl EditedForm {
     }
 
     /// Replaces the fields and groups in `group`, or those in none.
-    fn set_members(
+    pub(crate) fn set_members(
         &mut self,
         group: Option<ObjectId>,
         members: Vec<ObjectVariant>,
@@ -337,16 +390,16 @@ impl ExistingField {
 }
 
 /// A field or group of the source document.
-struct ExistingNode {
+pub(crate) struct ExistingNode {
     /// The part of its full name that the groups above do not state.
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// The object holding the node, if fields can be added to it.
-    group: Option<ObjectId>,
+    pub(crate) group: Option<ObjectId>,
 }
 
 impl ExistingNode {
     /// Reads the element `member` of a list of fields. An unreadable one has no name.
-    fn read(member: &ObjectVariant, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
+    pub(crate) fn read(member: &ObjectVariant, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
         let node: Dictionary = reader.read(member).unwrap_or_default();
         let name: Option<Arc<[u8]>> = reader.lenient(&node, b"T");
         // What has a type is a field, whose kids are widgets.

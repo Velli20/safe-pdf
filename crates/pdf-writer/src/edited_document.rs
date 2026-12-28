@@ -39,6 +39,12 @@ impl EditedDocument {
         EditedObjects::new(&self.source, &self.assets.objects)
     }
 
+    /// Whether there is an object `id` that is not null.
+    pub(crate) fn has_object(&self, id: ObjectId) -> bool {
+        let object = self.objects().get(id.number);
+        object.is_some_and(|object| *object != ObjectVariant::Null)
+    }
+
     /// A reader of the current objects.
     pub(crate) fn reader(&self) -> ObjectReader<EditedObjects<'_>> {
         self.objects().reader()
@@ -114,6 +120,14 @@ impl EditedDocument {
             .objects
             .replace(id, ObjectVariant::Dictionary(dictionary));
         Ok(())
+    }
+
+    /// Makes `entries` the dictionary `id`, unless it is the same already.
+    pub(crate) fn replace_if_changed(&mut self, id: ObjectId, entries: Dictionary) {
+        let entries = ObjectVariant::Dictionary(entries);
+        if self.objects().get(id.number) != Some(&entries) {
+            self.assets.objects.replace(id, entries);
+        }
     }
 
     /// The object holding the catalog.

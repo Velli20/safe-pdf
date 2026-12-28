@@ -204,6 +204,22 @@ impl EditedPageTree {
         }
     }
 
+    /// The pages in their current order.
+    pub(crate) fn pages(&self) -> Vec<ObjectId> {
+        let mut pages = Vec::new();
+        let mut pending = vec![Kid::Branch(ROOT)];
+        while let Some(kid) = pending.pop() {
+            match kid {
+                Kid::Page(page) => pages.push(page),
+                Kid::Branch(branch) => {
+                    let kids = self.node(branch).map(|node| node.kids.iter().rev());
+                    pending.extend(kids.into_iter().flatten().copied());
+                }
+            }
+        }
+        pages
+    }
+
     /// Whether the page `object` is listed anywhere.
     pub(crate) fn lists(&self, object: ObjectId) -> bool {
         self.nodes

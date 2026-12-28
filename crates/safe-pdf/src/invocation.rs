@@ -32,6 +32,10 @@ usage:
   safe-pdf rotate-page <file.pdf> <out.pdf> --degrees D [--page N]
   safe-pdf crop-page   <file.pdf> <out.pdf> --box LEFT,BOTTOM,RIGHT,TOP [--page N]
   safe-pdf remove-page <file.pdf> <out.pdf> [--page N]
+  safe-pdf duplicate-page <file.pdf> <out.pdf> [--page N]
+  safe-pdf extract-pages <file.pdf> <out.pdf> --pages LIST
+  safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
+                 [--other-password P]
 
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
@@ -48,6 +52,14 @@ Text that the font of the page cannot show uses the TrueType or OpenType file
 multiple of 90. Crop boxes are in points in the coordinates of the unrotated
 page, and what is outside is hidden, not removed.
 
+`extract-pages` keeps only the pages in LIST, such as 1-3,7, in the order they
+have. Metadata and attachments stay in the file.
+
+`duplicate-page` inserts a copy after the page. `merge` inserts pages of
+<other.pdf>, all or those in LIST such as 1-3,7, before page N or at the end.
+Form fields on copied pages keep their values, but are renamed when the name is
+taken.
+
 Edited files are written anew, without what was removed. Encrypted ones are
 updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
@@ -63,6 +75,17 @@ pub(crate) enum Command {
     Render { output: PathBuf, scale: f32 },
     Objects,
     Edit(EditCommand),
+}
+
+impl Command {
+    /// Whether the command is not about one page or all of them.
+    fn takes_no_page(&self) -> bool {
+        matches!(
+            self,
+            Self::Edit(command)
+                if matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
+        )
+    }
 }
 
 /// A parsed command line.
@@ -93,6 +116,9 @@ impl Invocation {
         let page = arguments.page()?;
         let password = arguments.option("--password")?;
         let command = arguments.command(&name)?;
+        if page.is_some() && command.takes_no_page() {
+            return Err(CliError::Usage(format!("{name} does not take --page")));
+        }
         arguments.finish()?;
         Ok(Self {
             command,
@@ -231,6 +257,16 @@ impl Arguments {
                 return Ok(PageEdit::Crop(bounds));
             }
             EditKind::RemovePage => return Ok(PageEdit::Remove),
+            EditKind::ExtractPages => return Ok(PageEdit::Extract(self.required("--pages")?)),
+            EditKind::DuplicatePage => return Ok(PageEdit::Duplicate),
+            EditKind::Merge => {
+                return Ok(PageEdit::Merge {
+                    file: self.positional("other document")?.into(),
+                    password: self.option("--other-password")?,
+                    pages: self.option("--pages")?,
+                    before: self.page_index("--at")?,
+                });
+            }
             EditKind::DeleteObject => ObjectChange::Delete,
             EditKind::MoveObject => {
                 let by: Option<Offset> = self.option("--by")?;
@@ -286,6 +322,9 @@ enum EditKind {
     RotatePage,
     CropPage,
     RemovePage,
+    ExtractPages,
+    DuplicatePage,
+    Merge,
 }
 
 impl EditKind {
@@ -301,6 +340,9 @@ impl EditKind {
             "rotate-page" => Self::RotatePage,
             "crop-page" => Self::CropPage,
             "remove-page" => Self::RemovePage,
+            "extract-pages" => Self::ExtractPages,
+            "duplicate-page" => Self::DuplicatePage,
+            "merge" => Self::Merge,
             _ => return None,
         })
     }
