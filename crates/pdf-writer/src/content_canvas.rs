@@ -95,15 +95,15 @@ impl<'a> ContentCanvas<'a> {
     /// Fails when an operand cannot be written or no object numbers are left.
     pub(crate) fn draw_pasted(&mut self, pasted: &PastedObjects<'_>) -> WriteResult<()> {
         let defaults = pasted.resources.default_color_spaces();
-        if !pasted.lends_resources && defaults == self.resources.default_color_spaces() {
+        if !pasted.copied.lends_resources && defaults == self.resources.default_color_spaces() {
             let operators = pasted.renamed_for(self.resources);
             self.content.extend_from_slice(&operators);
             return Ok(());
         }
         let mut content = ContentBuilder::default();
-        content.extend_from_slice(pasted.operators);
+        content.extend_from_slice(&pasted.copied.operators);
         let form = self.assets.objects.add(&FormXObject {
-            bounds: pasted.bounds,
+            bounds: pasted.copied.bounds,
             group: None,
             content: DrawnContent {
                 operators: content.encode()?.into(),

@@ -2,7 +2,10 @@
 
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{PaintMode, rect::Rect, transform::Transform};
-use pdf_object_reader::object_id::ObjectId;
+use pdf_object_reader::{
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
+    object_id::ObjectId, pdf_name::PdfName,
+};
 use pdf_page_content::{ColorSource, PageContent, PageObject, PageObjectId, PageObjectKind};
 use pdf_text_engine::FontSystem;
 
@@ -13,11 +16,12 @@ use crate::{
     edited_document::EditedDocument,
     error::{WriteError, WriteResult},
     form_editor::DrawnObjects,
+    named_resource::NamedResource,
     object_changes::{ObjectChanges, ObjectCopy},
     object_edit::ObjectEdit,
     object_relocation::ObjectRelocation,
     object_writer::ObjectWriter,
-    resource_builder::ResourceBuilder,
+    resource_builder::{ResourceBuilder, ResourceCategory},
     text_rewriter::RewriteContext,
 };
 
@@ -28,7 +32,8 @@ const UNKNOWN_BOUNDS: Rect = Rect {
     right: 14_400.0,
     bottom: 14_400.0,
 };
-/// How far objects can reach out of their known bounds, as italic glyphs and mitered corners do.
+/// How far objects can at least reach out of their known bounds, as italic glyphs and mitered
+/// corners do.
 const OVERHANG: f32 = 36.0;
 
 /// Objects of a page or form XObject, as they looked when they were copied with
@@ -40,8 +45,14 @@ const OVERHANG: f32 = 36.0;
 pub struct CopiedObjects {
     /// Draws them in page space, in the graphics state a page starts with.
     pub(crate) operators: Vec<PdfOperatorVariant>,
-    /// The resources of the content they are from, which the operators name.
+    /// What the operators name, and the color spaces that stand for those of devices. All
+    /// resources of the content they are from when `lends_resources`.
     pub(crate) resources: ResourceBuilder,
+    /// Whether something they draw finds its resources in those of the content around it, so that
+    /// the names have to stay.
+    pub(crate) lends_resources: bool,
+    /// Whether one of them is a form XObject.
+    pub(crate) has_form: bool,
     /// The document they are from, as it was then.
     pub(crate) source: EditedDocument,
     /// Its pages.
@@ -75,6 +86,8 @@ impl CopiedObjects {
             check_own_colors(&content, object)?;
         }
         let bounds = visible_bounds(&arranger.objects);
+        let mut objects = arranger.objects.iter();
+        let has_form = objects.any(|object| matches!(object.kind, PageObjectKind::Form));
         let copies = arranger.ids.into_iter().map(|object| ObjectCopy {
             object,
             edit: ObjectEdit::default(),
@@ -96,9 +109,14 @@ impl CopiedObjects {
             drawing.push(PdfOperatorVariant::ConcatMatrix { matrix: place });
         }
         drawing.extend_from_slice(copies.operators());
+        let mut operators = drawing.operators().to_vec();
+        let used = resources.keep_used(&mut operators);
+        let lends_resources = used.lends_resources(&source);
         Ok(Self {
-            operators: drawing.operators().to_vec(),
-            resources,
+            operators,
+            resources: if lends_resources { resources } else { used },
+            lends_resources,
+            has_form,
             source,
             pages,
             bounds,
@@ -112,33 +130,83 @@ fn visible_bounds(objects: &[&PageObject]) -> Rect {
     let bounds = bounds.unwrap_or_default().into_iter();
     bounds
         .reduce(|bounds, other| bounds.union(&other))
-        .map_or(UNKNOWN_BOUNDS, |bounds| bounds.inset(-OVERHANG))
+        .map_or(UNKNOWN_BOUNDS, |bounds| {
+            // Glyphs reach further the larger they are.
+            bounds.inset(-OVERHANG.max(bounds.height()))
+        })
 }
 
 /// Fails when `object` of `content` is painted in a color that was set outside of the form it is
 /// in, and so is not known.
 fn check_own_colors(content: &PageContent, object: &PageObject) -> WriteResult<()> {
     let is_inherited = |source: ColorSource| source.space.is_none() && !content.place.starts_black;
-    let fills = match &object.kind {
-        PageObjectKind::Text(text) => text
-            .rendering_mode
-            .paint_mode()
-            .is_some_and(PaintMode::fills),
-        PageObjectKind::Path(path) => path.is_filled,
-        _ => false,
-    };
-    let strokes = match &object.kind {
-        PageObjectKind::Text(text) => text
-            .rendering_mode
-            .paint_mode()
-            .is_some_and(PaintMode::strokes),
-        PageObjectKind::Path(path) => path.is_stroked,
-        _ => false,
-    };
+    let mode = object.kind.paint_mode();
+    let fills = mode.is_some_and(PaintMode::fills);
+    let strokes = mode.is_some_and(PaintMode::strokes);
     if (fills && is_inherited(object.fill)) || (strokes && is_inherited(object.stroke)) {
         return Err(WriteError::UneditableObject(
             "its color is set outside of the form",
         ));
     }
     Ok(())
+}
+
+/// The entries that tell whether an object draws with the resources of the content around it.
+struct ResourceKind {
+    /// Its `/Subtype`.
+    subtype: Option<PdfName>,
+    /// Whether it has `/Resources`.
+    has_resources: bool,
+}
+
+impl FromPdfObject for ResourceKind {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let mut entries = context.entries()?;
+        Ok(Self {
+            subtype: entries.lenient(b"Subtype"),
+            has_resources: entries.lenient::<Dictionary>(b"Resources").is_some(),
+        })
+    }
+}
+
+impl ResourceBuilder {
+    /// The resources that `operators` name, and the color spaces that stand for those of devices.
+    /// Operators whose resource is missing have no effect and are removed.
+    fn keep_used(&self, operators: &mut Vec<PdfOperatorVariant>) -> Self {
+        let mut used = self.default_color_spaces();
+        operators.retain_mut(|operator| {
+            let Some(NamedResource { category, name }) = NamedResource::of(operator) else {
+                return true;
+            };
+            if let Some(resource) = self.get(category, name) {
+                used.insert(category, name.clone(), resource.clone());
+                return true;
+            }
+            let PdfOperatorVariant::BeginMarkedContentWithProps(begin) = operator else {
+                return false;
+            };
+            // What ends it stays.
+            let tag = PdfName::from_bytes(begin.tag());
+            *operator = PdfOperatorVariant::BeginMarkedContent { tag };
+            true
+        });
+        used
+    }
+
+    /// Whether a form or Type 3 font among these, which are of `document`, has no resources of its
+    /// own.
+    fn lends_resources(&self, document: &EditedDocument) -> bool {
+        let reader = document.reader();
+        let borrows = |category, subtype: &[u8]| {
+            self.of_category(category).any(|resource| {
+                reader.read(resource).is_ok_and(|kind: ResourceKind| {
+                    let own = kind.subtype.as_ref().map(PdfName::as_bytes);
+                    own == Some(subtype) && !kind.has_resources
+                })
+            })
+        };
+        borrows(ResourceCategory::XObject, b"Form") || borrows(ResourceCategory::Font, b"Type3")
+    }
 }

@@ -147,6 +147,15 @@ impl ResourceBuilder {
         self.categories.get(&category)?.get(name.as_bytes())
     }
 
+    /// The resources of `category`.
+    pub(crate) fn of_category(
+        &self,
+        category: ResourceCategory,
+    ) -> impl Iterator<Item = &ObjectVariant> {
+        let named = self.categories.get(&category).into_iter();
+        named.flat_map(|named| named.iter().map(|(_, resource)| resource))
+    }
+
     /// Makes `resource` the one of `category` called `name`.
     pub(crate) fn insert(
         &mut self,
@@ -174,13 +183,13 @@ impl ResourceBuilder {
     /// # Errors
     /// Fails when `map` does.
     pub(crate) fn try_map(
-        self,
+        &self,
         mut map: impl FnMut(&ObjectVariant) -> WriteResult<ObjectVariant>,
     ) -> WriteResult<Self> {
         let mut mapped = Self::default();
-        for (category, named) in self.categories {
-            for (name, resource) in named {
-                mapped.insert(category, name, map(&resource)?);
+        for (category, named) in &self.categories {
+            for (name, resource) in named.iter() {
+                mapped.insert(*category, PdfName::from_bytes(name), map(resource)?);
             }
         }
         Ok(mapped)

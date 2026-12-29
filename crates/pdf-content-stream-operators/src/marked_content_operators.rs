@@ -59,4 +59,9 @@ impl BeginMarkedContentWithProps {
     pub fn property_list(&self) -> Option<&MarkedContentProperties> {
         self.properties.as_ref()
     }
+
+    /// The property list, as [`Self::property_list`], for changing it.
+    pub fn property_list_mut(&mut self) -> Option<&mut MarkedContentProperties> {
+        self.properties.as_mut()
+    }
 }

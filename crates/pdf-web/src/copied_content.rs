@@ -37,7 +37,7 @@ impl WebCopiedContent {
     /// so that they are displayed upright and `offset` away from where they were.
     ///
     /// # Errors
-    /// Fails when `offset` is not finite or `page_to_device` cannot be inverted.
+    /// Fails when `page_to_device` cannot be inverted.
     pub(crate) fn placement(
         &self,
         offset: Point,
@@ -47,8 +47,6 @@ impl WebCopiedContent {
         matrix
             .concat(&Transform::from_translate(offset.x, offset.y))
             .concat(&page_to_device.try_inverse()?);
-        // Fails when it is not finite.
-        matrix.try_inverse()?;
         Ok(matrix)
     }
 }

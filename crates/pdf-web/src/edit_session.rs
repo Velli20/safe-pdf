@@ -111,8 +111,8 @@ pub struct EditedPages {
     pub restored: Vec<u32>,
     /// The order of the pages, if it may have changed.
     pub order: Option<PageOrder>,
-    /// The declared optional content, if it may have changed.
-    pub layers: Option<OptionalContentProperties>,
+    /// The declared optional content.
+    pub layers: OptionalContentProperties,
 }
 
 /// The pages after others were added as copies.
@@ -455,9 +455,7 @@ impl EditSession {
         if let Some(order) = &pages.order {
             self.order = order.clone();
         }
-        if let Some(layers) = &pages.layers {
-            overlay.core_mut().redeclare_optional_content(layers);
-        }
+        overlay.core_mut().redeclare_optional_content(&pages.layers);
     }
 
     /// Makes one edit of an annotation or field in `overlay`. One from a control on a page needs
@@ -661,11 +659,6 @@ impl EditedPages {
             Some(_) => Some(PageOrder::read(editor)?),
             None => None,
         };
-        let layers = if changed.changes_layers() {
-            Some(editor.optional_content()?.unwrap_or_default())
-        } else {
-            None
-        };
         let is_changed = |position: usize, number: u32| match moved {
             // The step can have changed pages while they were at other indices.
             Some(_) => edited.contains(&number),
@@ -690,7 +683,7 @@ impl EditedPages {
             annotations,
             restored,
             order: moved,
-            layers,
+            layers: editor.optional_content()?.unwrap_or_default(),
         })
     }
 }
@@ -787,8 +780,8 @@ impl DocumentChange for DocumentEdit {
         match self {
             Self::Content { content, .. }
             | Self::Image { content, .. }
-            | Self::NewImage { content, .. } => content.changed_pages(),
-            Self::Paste { content, .. } => content.changed_pages().with_layers(),
+            | Self::NewImage { content, .. }
+            | Self::Paste { content, .. } => content.changed_pages(),
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),

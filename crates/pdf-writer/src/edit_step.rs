@@ -13,8 +13,6 @@ pub struct ChangedPages {
     first_moved: Option<usize>,
     /// The pages with other annotations or field values.
     annotations: BTreeSet<u32>,
-    /// Whether the document may declare other layers than before.
-    layers: bool,
 }
 
 impl ChangedPages {
@@ -45,16 +43,6 @@ impl ChangedPages {
         }
     }
 
-    /// The document may also declare other layers than before, as after
-    /// [`DocumentEditor::paste_objects`](crate::DocumentEditor::paste_objects).
-    #[must_use]
-    pub fn with_layers(self) -> Self {
-        Self {
-            layers: true,
-            ..self
-        }
-    }
-
     /// Only the annotations or field values of `pages` changed.
     pub(crate) fn annotations(pages: BTreeSet<u32>) -> Self {
         Self {
@@ -68,7 +56,6 @@ impl ChangedPages {
     pub fn and(mut self, other: Self) -> Self {
         self.content.extend(other.content);
         self.annotations.extend(other.annotations);
-        self.layers |= other.layers;
         self.first_moved = match (self.first_moved, other.first_moved) {
             (Some(first), Some(second)) => Some(first.min(second)),
             (first, second) => first.or(second),
@@ -88,13 +75,6 @@ impl ChangedPages {
     #[must_use]
     pub fn first_moved(&self) -> Option<usize> {
         self.first_moved
-    }
-
-    /// Whether [`DocumentEditor::optional_content`](crate::DocumentEditor::optional_content) may
-    /// have changed. It may also have when pages moved.
-    #[must_use]
-    pub fn changes_layers(&self) -> bool {
-        self.layers || self.first_moved.is_some()
     }
 
     /// The pages with other annotations or field values, in order.

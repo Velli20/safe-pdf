@@ -207,16 +207,19 @@ impl FontSet {
         self.fonts.iter().map(|(id, font)| (*id, font))
     }
 
+    /// The font that is written as the object `number`.
+    fn written_as(&self, number: u32) -> Option<&EmbeddedFont> {
+        let ids = ObjectId::new(number, 0)..=ObjectId::new(number, u16::MAX);
+        self.fonts.range(ids).next().map(|(_, font)| font)
+    }
+
     /// Whether the font of `other` that is written as the object `number` is the same here, with at
     /// least the same glyphs in use; `None` when neither has one.
     pub fn provides(&self, other: &Self, number: u32) -> Option<bool> {
-        let written_as = |set: &'_ Self| {
-            let ids = ObjectId::new(number, 0)..=ObjectId::new(number, u16::MAX);
-            set.fonts.range(ids).next().map(|(_, font)| font.clone())
-        };
-        match written_as(other) {
-            Some(needed) => Some(written_as(self).is_some_and(|font| font.covers(&needed))),
-            None => written_as(self).map(|_| false),
+        match (self.written_as(number), other.written_as(number)) {
+            (None, None) => None,
+            (Some(font), Some(needed)) => Some(font.covers(needed)),
+            _ => Some(false),
         }
     }
 

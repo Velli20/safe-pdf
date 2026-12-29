@@ -343,9 +343,5 @@ fn transform_all(
 
 /// Whether `object` is a path or text without a painted interior.
 fn is_only_stroked(object: &PageObject) -> bool {
-    match &object.kind {
-        PageObjectKind::Path(path) => !path.is_filled,
-        PageObjectKind::Text(text) => text.rendering_mode.paint_mode() == Some(PaintMode::Stroke),
-        _ => false,
-    }
+    object.kind.paint_mode() == Some(PaintMode::Stroke)
 }

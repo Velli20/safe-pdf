@@ -309,6 +309,7 @@ mod layout_text_drawing;
 mod marked_page;
 mod metadata;
 mod name_tree;
+mod named_resource;
 mod new_text;
 mod object_changes;
 mod object_copier;

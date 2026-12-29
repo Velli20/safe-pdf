@@ -166,6 +166,10 @@ impl PageEditor<'_> {
     ) -> WriteResult<()> {
         let open = OpenForm::open(&self, index, path, fonts)?;
         let pasted = PastedObjects::add(copied, self.document, &open.objects())?;
+        if copied.has_form {
+            // It can be drawn elsewhere too.
+            self.document.single_use_forms.clear();
+        }
         open.edit(self.document, uses, fonts, |page| {
             page.paste(&pasted, matrix)
         })
