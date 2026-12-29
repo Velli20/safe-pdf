@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
+use pdf_graphics::{QuarterTurn, Size, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
@@ -166,14 +166,12 @@ impl<'a> PageContentEditor<'a> {
         bounds: &Rect,
         fit: ImageFit,
     ) -> WriteResult<()> {
-        let DisplayedBox { size, matrix } = self.displayed(bounds)?;
-        let place = Transform::from_scale(size.width, size.height);
-        let placed = match fit.placement(self.assets.image_size(image), &place) {
-            Some(placement) => place.post_concatenated(&placement),
-            None => place,
-        };
-        self.draw(|canvas| {
-            canvas.transform(&matrix);
+        self.draw_displayed(bounds, |size, canvas| {
+            let place = Transform::from_scale(size.width, size.height);
+            let placed = match fit.placement(canvas.assets().image_size(image), &place) {
+                Some(placement) => place.post_concatenated(&placement),
+                None => place,
+            };
             canvas.draw_image(image, &placed.map_rect(&Rect::new(1.0, 1.0)));
             Ok(())
         })
@@ -189,11 +187,7 @@ impl<'a> PageContentEditor<'a> {
     /// Fails without adding anything when `bounds` are empty or not finite, the font size is not
     /// positive, a font is not one of the document, or none of them has some of the characters.
     pub fn add_text(&mut self, bounds: &Rect, text: &NewText) -> WriteResult<()> {
-        let DisplayedBox { size, matrix } = self.displayed(bounds)?;
-        self.draw(|canvas| {
-            canvas.transform(&matrix);
-            text.draw(size, canvas)
-        })
+        self.draw_displayed(bounds, |size, canvas| text.draw(size, canvas))
     }
 
     /// Draws `pasted` above everything, mapped through `matrix`, which works in page space.
@@ -214,13 +208,25 @@ impl<'a> PageContentEditor<'a> {
         })
     }
 
-    /// The part `bounds` of the page as it is displayed.
-    fn displayed(&self, bounds: &Rect) -> WriteResult<DisplayedBox> {
+    /// Draws upright, as the page is displayed, in the part `bounds` of it. `draw` gets the
+    /// displayed size of that part, and draws with the origin at its bottom left corner.
+    ///
+    /// # Errors
+    /// Fails when `bounds` are empty or not finite, or [`Self::draw`] does.
+    fn draw_displayed(
+        &mut self,
+        bounds: &Rect,
+        draw: impl FnOnce(Size, &mut ContentCanvas<'_>) -> WriteResult<()>,
+    ) -> WriteResult<()> {
         let bounds = bounds.normalized();
         if !bounds.is_valid() {
             return Err(WriteError::InvalidPlacement);
         }
-        Ok(DisplayedBox::new(&bounds, self.rotation))
+        let DisplayedBox { size, matrix } = DisplayedBox::new(&bounds, self.rotation);
+        self.draw(|canvas| {
+            canvas.transform(&matrix);
+            draw(size, canvas)
+        })
     }
 
     /// Removes an object. Nothing else moves, except that the space it leaves is not kept

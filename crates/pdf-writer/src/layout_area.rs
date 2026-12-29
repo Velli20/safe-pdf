@@ -33,12 +33,10 @@ impl ContentArea {
     /// # Errors
     /// Fails when they leave nothing.
     pub(crate) fn new(setup: &PageSetup, margins: &Margins) -> WriteResult<Self> {
-        let media = setup.media_box.normalized();
-        // Viewers ignore a crop box outside the medium.
-        let page = setup
-            .crop_box
-            .and_then(|crop| crop.normalized().intersection(&media))
-            .unwrap_or(media);
+        let no_space = WriteError::ContentTooLarge("the margins leave no space");
+        let Some(page) = setup.geometry().visible_box() else {
+            return Err(no_space);
+        };
         let displayed = DisplayedBox::new(&page, setup.rotation);
         let size = Size {
             width: displayed.size.width - margins.left - margins.right,
@@ -53,6 +51,6 @@ impl ContentArea {
                 matrix: displayed.matrix,
             });
         }
-        Err(WriteError::ContentTooLarge("the margins leave no space"))
+        Err(no_space)
     }
 }
