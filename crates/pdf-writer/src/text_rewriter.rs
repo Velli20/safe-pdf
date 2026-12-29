@@ -15,8 +15,10 @@ use pdf_text_engine::{FontSystem, text_parameters::TextParameters};
 
 use crate::{
     content_patch::ContentPatch,
+    divided_text::FontRun,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
+    fallback_fonts::FallbackFonts,
     object_edit::{CodeBoundary, ObjectEdit, TextEdit},
     resource_builder::{ResourceBuilder, ResourceCategory},
     text_operators::TextOperators,
@@ -240,7 +242,8 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         }
     }
 
-    /// Shows the new text of `edit` in the first font that has all its characters.
+    /// Shows the new text of `edit` in the first font that has all its characters, or else in
+    /// several.
     fn show_replacement(&mut self, edit: &TextEdit) -> WriteResult<()> {
         let text = edit.replacement.replace(char::is_whitespace, " ");
         if text.is_empty() {
@@ -257,24 +260,97 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             }
         }
         let standard = self.standard_font(&own.handle)?;
-        if self.show_standard(&standard, &text)? || self.show_fallback(&text)? {
+        if self.show_standard(&standard, &text)? {
             return self.select_own_font();
         }
-        Err(self.undrawable(&standard.handle, &text))
+        let fallback = FallbackFonts::load(self.context.fonts, &text);
+        if let Some(index) = fallback.covering(&text)?
+            && self.show_fallback(&fallback, index, &text)?
+        {
+            return self.select_own_font();
+        }
+        self.show_divided(&text, edit, &standard, &fallback)
     }
 
-    /// Shows `text` in the first fallback font that has all its characters, if there is one.
-    fn show_fallback(&mut self, text: &str) -> WriteResult<bool> {
-        for source in self.context.fonts.fallback_fonts_for(text) {
-            // The license of a font for viewing can forbid to embed it.
-            let Ok(font) = self.context.assets.embed_font(source) else {
-                continue;
+    /// Shows `text`, which no font has all characters of, in several fonts.
+    fn show_divided(
+        &mut self,
+        text: &str,
+        edit: &TextEdit,
+        standard: &LoadedStandardFont,
+        fallback: &FallbackFonts,
+    ) -> WriteResult<()> {
+        let own = self.own_font()?;
+        let embedded = self.own_embedded_font().into_iter().chain(edit.fallback);
+        let mut fonts = vec![RunFont::Own];
+        fonts.extend(embedded.map(RunFont::Embedded));
+        fonts.push(RunFont::Standard);
+        let runs = FontRun::divide(text, |cluster, previous| {
+            // Spaces do not divide words of the same font.
+            let previous = previous.filter(|_| cluster == " ");
+            for font in previous.into_iter().chain(&fonts).copied() {
+                let has_cluster = match font {
+                    RunFont::Own => self.can_show(&own.handle, cluster)?,
+                    RunFont::Standard => self.can_show(&standard.handle, cluster)?,
+                    RunFont::Embedded(font) => {
+                        let shaped = self.context.assets.shape(font, self.font_size(), cluster)?;
+                        shaped.is_complete()
+                    }
+                    RunFont::Fallback(index) => fallback.has(index, cluster)?,
+                };
+                if has_cluster {
+                    return Ok(Some(font));
+                }
+            }
+            Ok(fallback.covering(cluster)?.map(RunFont::Fallback))
+        })?;
+        for run in &runs {
+            let is_shown = match run.font {
+                RunFont::Own => self.show_own(&run.text)?,
+                RunFont::Embedded(font) => self.show_embedded(font, &run.text)?,
+                RunFont::Standard => self.show_standard(standard, &run.text)?,
+                RunFont::Fallback(index) => self.show_fallback(fallback, index, &run.text)?,
             };
-            if self.show_embedded(font, text)? {
-                return Ok(true);
+            if !is_shown {
+                return Err(WriteError::UndrawableText(run.text.clone()));
             }
         }
-        Ok(false)
+        if runs.last().is_some_and(|run| run.font != RunFont::Own) {
+            self.select_own_font()?;
+        }
+        Ok(())
+    }
+
+    /// Whether `font`, which is not embedded while editing, has all of `text`.
+    fn can_show(&self, font: &PdfFontHandle, text: &str) -> WriteResult<bool> {
+        Ok(self.context.fonts.show_in(font, text)?.is_some())
+    }
+
+    /// Embeds the font of `fallback` at `index` and shows `text` in it, unless it lacks a
+    /// character.
+    fn show_fallback(
+        &mut self,
+        fallback: &FallbackFonts,
+        index: usize,
+        text: &str,
+    ) -> WriteResult<bool> {
+        let Some(source) = fallback.source(index) else {
+            return Ok(false);
+        };
+        let font = self.context.assets.embed_font(source.clone())?;
+        self.show_embedded(font, text)
+    }
+
+    /// Selects the font of the text and shows `text` in it, unless it lacks a character.
+    fn show_own(&mut self, text: &str) -> WriteResult<bool> {
+        let own = self.own_font()?;
+        let Some(items) = self.context.fonts.show_in(&own.handle, text)? else {
+            return Ok(false);
+        };
+        self.flush();
+        self.select_own_font()?;
+        self.items.extend(items);
+        Ok(true)
     }
 
     /// Shows `text` in the embedded font `font`, unless it lacks a character.
@@ -320,18 +396,6 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         self.items.extend(items);
         self.flush();
         Ok(true)
-    }
-
-    /// The error for `text`, naming the characters that `font`, tried last, lacks.
-    fn undrawable(&self, font: &PdfFontHandle, text: &str) -> WriteError {
-        let lacks = |character: &char| {
-            let encoded = self
-                .context
-                .fonts
-                .encode_drawable(font, character.encode_utf8(&mut [0; 4]));
-            !matches!(encoded, Ok(Some(_)))
-        };
-        WriteError::UndrawableText(text.chars().filter(lacks).collect())
     }
 
     /// The font the text is shown in.
@@ -437,6 +501,19 @@ struct LoadedStandardFont {
     font: Standard14Font,
     /// The font as it is drawn.
     handle: PdfFontHandle,
+}
+
+/// A font that part of new text is shown in.
+#[derive(Clone, Copy, PartialEq)]
+enum RunFont {
+    /// The one the text had.
+    Own,
+    /// One embedded while editing.
+    Embedded(ObjectRef<EmbeddedFont>),
+    /// The standard font that looks most like that of the text.
+    Standard,
+    /// The one of the [`FallbackFonts`] at this index.
+    Fallback(usize),
 }
 
 /// Showing new text in fonts of the document.

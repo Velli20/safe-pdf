@@ -150,7 +150,8 @@ impl FontSystem {
     /// Adds the face at `face_index` of the TrueType or OpenType font or collection `file`, for
     /// characters that the other fonts lack. If it is made for Chinese, Japanese or Korean, it
     /// also stands in for such fonts that a document does not embed. The font added last is
-    /// tried first.
+    /// tried first, but one that only has the characters of a language comes after those made for
+    /// it. A font that was added before is not kept twice.
     ///
     /// Text drawn or read from now on uses it. Fonts loaded before keep the face that stands in
     /// for them, and recordings of pages keep their glyphs.
@@ -163,6 +164,9 @@ impl FontSystem {
         face_index: u32,
     ) -> Result<(), pdf_font::FontError> {
         let source = FontSource::from_file(file.into(), face_index);
+        if self.script_fonts.promote(&source) {
+            return Ok(());
+        }
         let face = self.load_fallback_face(FallbackCandidate {
             source: source.clone(),
         })?;
@@ -170,18 +174,23 @@ impl FontSystem {
         Ok(())
     }
 
-    /// The characters of `text` that can neither be typed in a standard font nor be drawn with a
-    /// fallback font.
+    /// The characters of `text` that can neither be typed in a standard font nor be drawn with
+    /// one of the fallback fonts that `can_use` accepts, such as those that may be embedded.
     ///
     /// # Errors
     /// Fails when the standard font cannot be loaded.
-    pub fn missing_characters(&self, text: &str) -> Result<MissingCharacters, TextError> {
+    pub fn missing_characters(
+        &self,
+        text: &str,
+        can_use: impl Fn(&FontSource) -> bool,
+    ) -> Result<MissingCharacters, TextError> {
         let spec = SimpleFontSpec::win_ansi(Standard14Font::Helvetica);
         let standard = PdfTextEncoder::new(&PdfFontSpec::Simple(spec))?;
         let faces: Vec<_> = self
             .script_fonts
             .all()
             .into_iter()
+            .filter(|candidate| can_use(&candidate.source))
             .filter_map(|candidate| self.load_fallback_face(candidate).ok())
             .collect();
         let mut missing = MissingCharacters::default();
@@ -194,15 +203,16 @@ impl FontSystem {
         Ok(missing)
     }
 
-    /// The fallback fonts that have at least one of the characters of `text`, in the order they
-    /// are tried.
+    /// The fallback fonts that have at least one of the characters of `text`, not counting
+    /// spaces, in the order they are tried.
     #[must_use]
     pub fn fallback_fonts_for(&self, text: &str) -> Vec<FontSource> {
+        let shown = text.chars().filter(|character| !character.is_whitespace());
         let candidates = self.script_fonts.all().into_iter();
         candidates
             .filter(|candidate| {
                 let face = self.load_fallback_face(candidate.clone());
-                face.is_ok_and(|face| text.chars().any(|c| face.glyph_for_char(c).is_some()))
+                face.is_ok_and(|face| shown.clone().any(|c| face.glyph_for_char(c).is_some()))
             })
             .map(|candidate| candidate.source)
             .collect()
@@ -213,18 +223,15 @@ impl FontSystem {
         &self,
         request: &GlyphFallbackRequest<'_>,
     ) -> Result<Vec<FallbackCandidate>, pdf_font::FontError> {
-        let provided = self.fallback.glyph_candidates(request)?;
+        let mut candidates = self.fallback.glyph_candidates(request)?;
         let script = self.script_fonts.all();
         let is_cjk = request
             .pdf_font
             .is_some_and(|font| font.cjk_collection().is_some());
-        let (mut first, last) = if is_cjk {
-            (script, provided)
-        } else {
-            (provided, script)
-        };
-        first.extend(last);
-        Ok(first)
+        // Fonts for these languages draw them better than the Latin ones of the provider.
+        let position = if is_cjk { 0 } else { candidates.len() };
+        candidates.splice(position..position, script);
+        Ok(candidates)
     }
 
     /// Loads a normalized PDF font, applying whole-font substitution if necessary.

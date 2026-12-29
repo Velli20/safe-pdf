@@ -1,6 +1,8 @@
 //! The predefined CJK character collections.
 
-use crate::font::FontFace;
+use read_fonts::{FontRef, TableProvider};
+
+use crate::font::{FontFace, FontSource};
 
 /// A character collection that Adobe defines for Chinese, Japanese or Korean fonts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +30,31 @@ impl CjkCollection {
         }
     }
 
-    /// Whether `face` is made for text of this collection: it has common characters that fonts
-    /// for the other ones often lack.
+    /// Whether the font file `source` states that it is made for text of this collection.
+    #[must_use]
+    pub fn is_declared_by(self, source: &FontSource) -> bool {
+        let FontSource::Memory {
+            data, face_index, ..
+        } = source
+        else {
+            return false;
+        };
+        // The bits of the code pages in the `OS/2` table. Korean has two.
+        let code_pages: u32 = match self {
+            Self::Japan1 => 1 << 17,
+            Self::Gb1 => 1 << 18,
+            Self::Cns1 => 1 << 20,
+            Self::Korea1 => 1 << 19 | 1 << 21,
+        };
+        FontRef::from_index(data, *face_index)
+            .and_then(|font| font.os2())
+            .ok()
+            .and_then(|table| table.ul_code_page_range_1())
+            .is_some_and(|declared| declared & code_pages != 0)
+    }
+
+    /// Whether `face` has common characters of this collection. Fonts for another one can have
+    /// them too.
     #[must_use]
     pub fn is_covered_by(self, face: &dyn FontFace) -> bool {
         let typical = match self {

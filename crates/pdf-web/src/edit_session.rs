@@ -18,7 +18,7 @@ use pdf_font::{FontSource, Standard14Font};
 use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId};
-use pdf_text_engine::FontSystem;
+use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
     ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, WriteError, WriteResult,
@@ -182,6 +182,15 @@ impl EditSession {
     /// Fails when it cannot be embedded in documents.
     pub fn add_font(&mut self, file: Vec<u8>) -> WebResult<usize> {
         self.fonts.add(file)
+    }
+
+    /// The characters of `text` that new text cannot be drawn with: neither the bundled fonts
+    /// nor the fallback fonts that may be embedded have them.
+    ///
+    /// # Errors
+    /// Fails when a bundled font cannot be loaded.
+    pub fn missing_characters_in(&self, text: &str) -> WebResult<MissingCharacters> {
+        self.fonts.missing_characters(text)
     }
 
     /// The objects and lines of text that the form `target` on the page `page` draws now.

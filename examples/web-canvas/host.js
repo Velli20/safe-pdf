@@ -149,7 +149,7 @@ class PdfViewer {
   }
 
   setDocumentControlsEnabled(enabled) {
-    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find']) this.elements[name].disabled = !enabled;
+    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find', 'font']) this.elements[name].disabled = !enabled;
     this.elements.mark.hidden = !enabled;
   }
 
@@ -478,6 +478,7 @@ class PdfViewer {
       this.renderPage(index);
     }
     this.refreshAnnotations([]);
+    this.fallbackFonts.check(indices);
     this.search.repeat();
     this.scheduleSelection(true);
   }
@@ -486,7 +487,6 @@ class PdfViewer {
   showCopies(json) {
     const copies = JSON.parse(json);
     this.travel(copies.pages);
-    this.fallbackFonts.check().catch(error => this.showError(error));
     const notes = copies.renamed_fields.map(({ from, to }) => `field "${from}" is now "${to}"`);
     if (copies.unsigned_fields.length) notes.push(`${copies.unsigned_fields.length} signatures left out`);
     if (copies.lost_links) notes.push(`${copies.lost_links} links lead nowhere`);
@@ -671,7 +671,7 @@ class PdfViewer {
       this.arrangePages();
       this.renderPages();
       this.search.repeat();
-      this.fallbackFonts.check().catch(error => this.showError(error));
+      this.fallbackFonts.check();
       const diagnostics = JSON.parse(next.annotation_diagnostics());
       if (diagnostics.length) this.showError(diagnostics.map(d => `Page ${d.page + 1}${d.object ? `, object ${d.object.number}` : ''}: ${d.message}`).join('\n'));
     } catch (error) {
@@ -802,6 +802,7 @@ class PdfViewer {
 
   refreshAnnotations(changed) {
     this.updateEditingControls();
+    if (changed.length) this.fallbackFonts.check(changed);
     const revision = this.pdf.annotation_revision();
     for (const page of this.pages.values()) page.nativeLayer?.advanceRevision(revision);
     for (const index of changed) {

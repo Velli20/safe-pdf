@@ -299,9 +299,10 @@ impl WebDocument {
     }
 
     /// The characters of `text`, which is not in the document yet, that no available font can
-    /// draw, as `missing_characters` returns them. Fonts added with `add_font` do not count.
+    /// draw, as `missing_characters` returns them. Fonts added with `add_font` do not count, nor
+    /// do fallback fonts whose license forbids to embed them.
     pub fn missing_characters_in(&self, text: &str) -> Result<String, JsValue> {
-        let missing = self.renderer.font_system().missing_characters(text);
+        let missing = self.edits.missing_characters_in(text);
         serde_json::to_string(&missing.map_err(error)?.by_script()).map_err(error)
     }
 

@@ -7,7 +7,7 @@ use pdf_font::{
     simple_font_spec::SimpleFontSpec,
 };
 use pdf_graphics::{LineStyle, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform};
-use pdf_text_engine::{FontSystem, PdfTextEncoder};
+use pdf_text_engine::{FontSystem, MissingCharacters, PdfTextEncoder};
 use pdf_writer::{ColorSpec, DocumentAssets, PathFill, PathPaint, PathStroke};
 use serde::Deserialize;
 
@@ -240,8 +240,21 @@ impl NewTextFonts {
         let is_beyond = |character: &char| standard.code(*character).is_none();
         let beyond: String = text.chars().filter(is_beyond).collect();
         let mut fonts = self.system.fallback_fonts_for(&beyond);
-        let mut assets = DocumentAssets::default();
-        fonts.retain(|font| assets.embed_font(font.clone()).is_ok());
+        fonts.retain(Self::can_embed);
         Ok(fonts)
+    }
+
+    /// The characters of `text` that neither the standard fonts nor the fallback fonts that may
+    /// be embedded have.
+    ///
+    /// # Errors
+    /// Fails when the standard font cannot be loaded.
+    pub(crate) fn missing_characters(&self, text: &str) -> WebResult<MissingCharacters> {
+        Ok(self.system.missing_characters(text, Self::can_embed)?)
+    }
+
+    /// Whether `font` can be embedded in documents.
+    fn can_embed(font: &FontSource) -> bool {
+        DocumentAssets::default().embed_font(font.clone()).is_ok()
     }
 }

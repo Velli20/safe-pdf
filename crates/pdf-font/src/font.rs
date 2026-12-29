@@ -135,6 +135,19 @@ impl FontSource {
         }
     }
 
+    /// Whether this is the same face of the same file as `other`, both held in memory.
+    #[must_use]
+    pub fn is_same_file(&self, other: &Self) -> bool {
+        let Self::Memory {
+            data, face_index, ..
+        } = self
+        else {
+            return false;
+        };
+        matches!(other, Self::Memory { data: other, face_index: index, .. }
+            if index == face_index && other == data)
+    }
+
     /// The format of a program held in memory, such as one embedded in the PDF; `None` for
     /// external and Type 3 sources.
     pub(crate) fn embedded_format(&self) -> Option<FontProgramFormat> {
