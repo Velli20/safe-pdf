@@ -30,7 +30,7 @@ impl BudgetedImage {
 
 /// Shared byte accounting with automatic release through owned reservations.
 ///
-/// This main-thread counter owns no surfaces, so reservations can outlive the pool
+/// This single-threaded counter owns no surfaces, so reservations can outlive the pool
 /// without retaining its cache or creating a reference cycle. It tracks declared
 /// pixel storage; it does not measure browser allocations or allocator overhead.
 #[derive(Clone)]

@@ -250,7 +250,7 @@ mod tests {
             .unwrap()
             .create_element("canvas")
             .unwrap()
-            .dyn_into()
+            .dyn_into::<web_sys::HtmlCanvasElement>()
             .unwrap();
         let viewport = WebViewport::new(
             page.viewport(None, Size::new(size, size)).unwrap(),
@@ -262,8 +262,12 @@ mod tests {
             1,
         )
         .unwrap();
-        let mut backend =
-            WebCanvasBackend::new(canvas, *viewport.canvas(), WebCanvasOptions::default()).unwrap();
+        let mut backend = WebCanvasBackend::new(
+            canvas.into(),
+            *viewport.canvas(),
+            WebCanvasOptions::default(),
+        )
+        .unwrap();
         let mut overlay = WebAnnotationOverlay::new(renderer.document()).unwrap();
         let output = renderer
             .render(0, 1, &mut backend, &viewport, &mut overlay)

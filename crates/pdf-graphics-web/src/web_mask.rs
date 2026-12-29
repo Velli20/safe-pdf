@@ -2,6 +2,7 @@
 
 use crate::{
     budget::{BudgetedImage, Reservation},
+    canvas_2d::CanvasContext,
     canvas_state::Clip,
     error::{WebCanvasBackendError as Error, WebResult},
     surface::Surface,
@@ -16,7 +17,6 @@ use pdf_canvas::{
     mask_layer::{CoverageTarget, MaskLayer},
 };
 use pdf_graphics::{Image, pdf_path::PdfPath, rect::Rect, transform::Transform};
-use web_sys::CanvasRenderingContext2d;
 
 /// A mask's coverage and isolated child canvas, owned as one rendering operation.
 ///
@@ -89,7 +89,7 @@ impl<'a> IsolatedMask<'a> {
             web_sys::CanvasWindingRule::Nonzero,
             backend.viewport.device_to_backing(),
         )?;
-        backend.context.clip_with_path_2d(&clip.path);
+        backend.context.clip_path(&clip.path, clip.rule);
         // Retain the mask bounds when nested masks copy their inherited clipping.
         backend.state.clips.push(clip);
         Ok(backend)
@@ -145,7 +145,7 @@ impl CoverageTarget for MaskTarget<'_> {
 /// Resetting the transform prevents the device-to-backing mapping from being
 /// applied a second time.
 pub(crate) fn composite_surface(
-    context: &CanvasRenderingContext2d,
+    context: &CanvasContext,
     source: &Surface,
     alpha: f32,
     operation: &str,
@@ -154,6 +154,6 @@ pub(crate) fn composite_surface(
     web_paint::set_transform(context, &Transform::identity())?;
     context.set_global_alpha(f64::from(alpha.clamp(0.0, 1.0)));
     context.set_global_composite_operation(operation)?;
-    context.draw_image_with_html_canvas_element(source.canvas(), 0.0, 0.0)?;
+    context.draw_canvas(source.canvas(), 0.0, 0.0)?;
     Ok(())
 }

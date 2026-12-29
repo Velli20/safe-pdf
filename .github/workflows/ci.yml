@@ -149,7 +149,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           mkdir -p site
-          cp examples/web-canvas/index.html examples/web-canvas/*.js site/
+          cp examples/web-canvas/*.html examples/web-canvas/*.js site/
           cp -r examples/web-canvas/pkg site/pkg
 
       - name: Upload Pages artifact

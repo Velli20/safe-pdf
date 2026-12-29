@@ -38,6 +38,9 @@ The build compiles for `wasm32-unknown-unknown`, writes browser bindings to
 `http://127.0.0.1:8080`; rerun the command after Rust changes to rebuild. It requires
 the `wasm-bindgen-cli` version pinned by the workspace (`wasm-bindgen --version`).
 
+`index.html` is the viewer with editing, on the main thread. `worker.html` opens, renders and saves
+documents in a Web Worker (`render_worker.js`) with an `OffscreenCanvas` for each page.
+
 ## Workspace Lint Rules (Critical)
 
 These are enforced workspace-wide via `Cargo.toml` and will fail CI:
