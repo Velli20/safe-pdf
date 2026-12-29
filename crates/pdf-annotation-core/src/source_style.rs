@@ -68,16 +68,26 @@ impl SourceAnnotation {
     }
 
     /// The text or stroke color: the one `appearance` selects, else `/C`, else the
-    /// subtype's default.
+    /// subtype's default. The `/C` of free text is its background instead.
     fn text_color(&self, appearance: Option<&DefaultAppearance>) -> Option<Color> {
         let selected = appearance.and_then(|appearance| appearance.color);
+        if matches!(self.kind, NativeAnnotation::FreeText(_)) {
+            return selected;
+        }
         selected
             .or(self.color)
             .or_else(|| self.kind.default_color())
     }
 
-    /// The background and border colors: a widget's `/MK`, else `/IC` and `/C`.
-    fn box_colors(&self) -> BoxColors {
+    /// The background and border colors: a widget's `/MK`, else `/IC` and `/C`. Free text
+    /// is filled with `/C` and outlined in `text_color`.
+    fn box_colors(&self, text_color: Color) -> BoxColors {
+        if matches!(self.kind, NativeAnnotation::FreeText(_)) {
+            return BoxColors {
+                background: self.color.filter(|color| *color != Color::TRANSPARENT),
+                border: Some(text_color),
+            };
+        }
         let characteristics = self
             .widget()
             .and_then(|widget| widget.appearance_characteristics.as_ref());
@@ -128,7 +138,8 @@ impl ResolvedStyle {
     ///
     /// `/DA` colors the text, else `/C`; a highlight without either is yellow. The
     /// subtype's `/BS` takes precedence over the common `/Border`. A widget's `/MK` colors
-    /// its background and border; other records fill with `/IC` and outline in `/C`. `/DA`
+    /// its background and border; free text fills with `/C` and outlines in its text color;
+    /// other records fill with `/IC` and outline in `/C`. `/DA`
     /// selects the font, auto-sized for single-line widgets, and `/Q` the alignment; push
     /// buttons center their captions regardless of `/Q`, as viewers do.
     ///
@@ -139,10 +150,11 @@ impl ResolvedStyle {
     pub fn from_source(annotation: &SourceAnnotation) -> Result<Self, SourceAdoptionError> {
         let defaults = Self::default();
         let appearance = annotation.kind.default_appearance();
-        let colors = annotation.box_colors();
+        let color = annotation.text_color(appearance).unwrap_or(defaults.color);
+        let colors = annotation.box_colors(color);
         let border = annotation.stroked_border();
         let style = Self {
-            color: annotation.text_color(appearance).unwrap_or(defaults.color),
+            color,
             background: colors.background,
             border_color: colors.border,
             border_width: border.width,
