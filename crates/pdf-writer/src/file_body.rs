@@ -182,16 +182,21 @@ impl<'a> FileBody<'a> {
         let byte_offset = self.output.position()?;
         match self.layout {
             FileLayout::Classic => {
-                let trailer = trailer.finish(self.numbers.highest());
+                let highest_number = self.numbers.highest();
+                let trailer = trailer.finish(highest_number);
+                self.cross_references.fill_gaps(highest_number);
                 self.cross_references
                     .write_table(&trailer, self.output.buffer())?;
             }
             FileLayout::Compact => {
                 let id = self.numbers.allocate()?;
-                let trailer = trailer.finish(self.numbers.highest());
-                // The stream lists itself, so it is recorded before it is built.
-                self.cross_references.record(id, byte_offset);
-                let stream = self.compress(self.cross_references.to_stream(id, trailer)?)?;
+                let highest_number = self.numbers.highest();
+                let trailer = trailer.finish(highest_number);
+                self.cross_references.fill_gaps(highest_number);
+                let stream = self
+                    .cross_references
+                    .build_stream(id, byte_offset, trailer)?;
+                let stream = self.compress(stream)?;
                 ObjectSerializer::new(self.output.buffer())
                     .write_indirect_object(id, &ObjectVariant::Stream(stream))?;
             }

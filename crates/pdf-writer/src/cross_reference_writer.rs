@@ -16,8 +16,9 @@ const MAX_TABLE_OFFSET: u64 = 9_999_999_999;
 /// Where one object is.
 #[derive(Debug, Clone, Copy)]
 enum WrittenEntry {
-    /// The object 0, which heads the list of free objects.
-    FreeListHead,
+    /// No object has the number: the object 0, which heads the list of free objects, or a number
+    /// that was allocated but never used.
+    Free,
     /// The object stands on its own.
     Direct {
         /// Its position in the file.
@@ -49,7 +50,7 @@ impl TryFrom<WrittenEntry> for StreamRow {
 
     fn try_from(entry: WrittenEntry) -> WriteResult<Self> {
         Ok(match entry {
-            WrittenEntry::FreeListHead => Self {
+            WrittenEntry::Free => Self {
                 kind: 0,
                 location: 0,
                 detail: u16::MAX.into(),
@@ -113,7 +114,7 @@ impl CrossReferenceWriter {
     #[must_use]
     pub(crate) fn for_complete_file() -> Self {
         Self {
-            entries: BTreeMap::from([(0, WrittenEntry::FreeListHead)]),
+            entries: BTreeMap::from([(0, WrittenEntry::Free)]),
         }
     }
 
@@ -139,6 +140,17 @@ impl CrossReferenceWriter {
         );
     }
 
+    /// Lists the numbers up to `highest_number` that no object has as free, since the only section
+    /// of a complete file has to be without gaps. The section of an update stays as it is.
+    pub(crate) fn fill_gaps(&mut self, highest_number: u32) {
+        if !self.entries.contains_key(&0) {
+            return;
+        }
+        for number in 0..=highest_number {
+            self.entries.entry(number).or_insert(WrittenEntry::Free);
+        }
+    }
+
     /// Appends the section as a table, followed by `trailer`, to `output`.
     ///
     /// # Errors
@@ -154,9 +166,7 @@ impl CrossReferenceWriter {
             writeln!(output, "{} {}", subsection.first, subsection.entries.len())?;
             for entry in subsection.entries {
                 match *entry {
-                    WrittenEntry::FreeListHead => {
-                        output.extend_from_slice(b"0000000000 65535 f\r\n")
-                    }
+                    WrittenEntry::Free => output.extend_from_slice(b"0000000000 65535 f\r\n"),
                     WrittenEntry::Direct {
                         byte_offset,
                         generation,
@@ -178,18 +188,21 @@ impl CrossReferenceWriter {
         Ok(())
     }
 
-    /// The section as a cross-reference stream to be stored as the object `id`, not compressed
-    /// yet. The stream's dictionary extends `trailer`.
+    /// Builds the section as a cross-reference stream to be stored as the object `id` at
+    /// `byte_offset`, not compressed yet. The stream lists itself, and its dictionary extends
+    /// `trailer`.
     ///
-    /// The stream must have been recorded itself, and is never encrypted.
+    /// The stream is never encrypted.
     ///
     /// # Errors
     /// Fails when an object is too far into the file.
-    pub(crate) fn to_stream(
-        &self,
+    pub(crate) fn build_stream(
+        &mut self,
         id: ObjectId,
+        byte_offset: usize,
         mut trailer: Dictionary,
     ) -> WriteResult<StreamObject> {
+        self.record(id, byte_offset);
         let rows = self
             .entries
             .values()
