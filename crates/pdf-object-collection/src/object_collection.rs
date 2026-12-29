@@ -177,32 +177,6 @@ impl ObjectCollection {
                 });
                 json!({ "type": "HexString", "value": hex })
             }
-            ObjectVariant::Trailer(trailer) => {
-                json!({
-                    "type": "Trailer",
-                    "dictionary": Self::dictionary_to_json(trailer.dictionary.as_ref()),
-                    "offset": trailer.offset
-                })
-            }
-            ObjectVariant::CrossReferenceTable(xref) => {
-                let entries: serde_json::Map<String, JsonValue> = xref
-                    .entries
-                    .iter()
-                    .map(|(k, v)| {
-                        (
-                            k.to_string(),
-                            json!({
-                                "entry_type": format!("{v:?}")
-                            }),
-                        )
-                    })
-                    .collect();
-                json!({
-                    "type": "CrossReferenceTable",
-                    "entries": JsonValue::Object(entries),
-                    "trailer": Self::object_variant_to_json(&ObjectVariant::Trailer(xref.trailer.clone()))
-                })
-            }
             ObjectVariant::EndOfFile => json!({ "type": "EndOfFile" }),
             ObjectVariant::Reference(obj_num) => {
                 json!({ "type": "Reference", "object_number": obj_num.number, "generation": obj_num.generation })

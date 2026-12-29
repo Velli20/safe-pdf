@@ -72,9 +72,7 @@ impl<'a> ObjectSerializer<'a> {
             }
             ObjectVariant::Dictionary(dictionary) => self.write_dictionary(dictionary),
             ObjectVariant::Stream(stream) => self.write_stream(stream),
-            ObjectVariant::Trailer(_)
-            | ObjectVariant::CrossReferenceTable(_)
-            | ObjectVariant::EndOfFile => Err(ObjectWriteError::NotAnObject(object.kind())),
+            ObjectVariant::EndOfFile => Err(ObjectWriteError::NotAnObject(object.kind())),
         }
     }
 

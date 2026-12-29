@@ -16,6 +16,7 @@ use pdf_object_reader::{BoxedError, ObjectReadError, object_id::ObjectId, pdf_na
 use pdf_object_writer::ObjectWriteError;
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::TextError;
+use pdf_xref::error::XrefWriteError;
 use thiserror::Error;
 
 use crate::{conformance::ConformanceIssue, structure_tree::StructureElementId};
@@ -186,9 +187,9 @@ pub enum WriteError {
     /// The operators of a content stream could not be written.
     #[error(transparent)]
     Content(#[from] ContentEncodeError),
-    /// A cross-reference table cannot locate objects packed into object streams.
-    #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
-    PackedObjectInTable(u32),
+    /// The cross-reference section could not be written.
+    #[error(transparent)]
+    CrossReference(#[from] XrefWriteError),
     /// A length or offset does not fit in the file format.
     #[error("the file is too large")]
     FileTooLarge,

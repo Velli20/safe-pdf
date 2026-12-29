@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use pdf_encryption::DocumentDecryptor;
-use pdf_object_reader::trailer::Trailer;
+use pdf_xref::trailer::Trailer;
 
 /// The source file of a document, with the parts of its structure that decoding the
 /// document does not otherwise retain.

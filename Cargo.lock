@@ -2591,6 +2591,7 @@ dependencies = [
  "pdf-resources",
  "pdf-shading",
  "pdf-text-engine",
+ "pdf-xref",
  "thiserror 2.0.12",
  "unicode-bidi",
  "unicode-linebreak",
@@ -2605,6 +2606,7 @@ dependencies = [
  "flate2",
  "pdf-filter",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-parser",
  "thiserror 2.0.12",
 ]

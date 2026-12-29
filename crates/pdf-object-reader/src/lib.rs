@@ -182,8 +182,6 @@ pub use reader::{ObjectAccess, ObjectReader, ReadLimits, ReadSession};
 pub use resolved_object::ResolvedObject;
 pub use source::{EmptySource, ObjectSource};
 
-/// PDF cross reference table model and parsing operations.
-pub mod cross_reference_table;
 /// PDF dictionary model and parsing operations.
 pub mod dictionary;
 /// PDF object error model and parsing operations.
@@ -194,8 +192,6 @@ pub mod stream;
 pub mod text_encoding;
 /// PDF text string decoding into Unicode.
 pub mod text_string;
-/// PDF trailer model and parsing operations.
-pub mod trailer;
 /// PDF version model and parsing operations.
 pub mod version;
 

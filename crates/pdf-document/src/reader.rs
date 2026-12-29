@@ -10,9 +10,9 @@ use crate::error::PdfReaderError;
 use crate::object_loader::ObjectLoader;
 use crate::report::PdfReadReport;
 use pdf_object_collection::object_collection::ObjectCollection;
-use pdf_object_reader::{ObjectReader, cross_reference_table::CrossReferenceTable};
+use pdf_object_reader::ObjectReader;
 use pdf_parser::parser::PdfParser;
-use pdf_xref::xref_builder::XrefBuilder;
+use pdf_xref::{cross_reference_table::CrossReferenceTable, xref_builder::XrefBuilder};
 
 /// Reads PDF documents from byte buffers.
 ///

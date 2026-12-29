@@ -2,10 +2,7 @@ use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
 use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
-use crate::{
-    cross_reference_table::CrossReferenceTableError, header::HeaderError,
-    literal_string::LiteralStringObjectError, name::NameObjectError,
-};
+use crate::{header::HeaderError, literal_string::LiteralStringObjectError, name::NameObjectError};
 
 #[derive(Error, Debug, PartialEq)]
 pub enum ParserError {
@@ -17,8 +14,6 @@ pub enum ParserError {
     UnexpectedEndOfFile,
     #[error("Byte offset {offset} exceeds input length {input_length}")]
     InvalidOffset { offset: usize, input_length: usize },
-    #[error("Cross-reference table error: {0}")]
-    CrossReferenceTableError(#[from] CrossReferenceTableError),
     #[error("Invalid non-hex decimal character in the input: '{0}'")]
     NotHexDecimal(char),
     #[error("Name object error: {0}")]

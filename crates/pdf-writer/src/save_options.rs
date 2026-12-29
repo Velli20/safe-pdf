@@ -2,7 +2,8 @@
 
 use pdf_encryption::EncryptionSettings;
 use pdf_filter::encode::CompressionLevel;
-use pdf_object_reader::{object_variant::ObjectVariant, trailer::Trailer};
+use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_xref::trailer::Trailer;
 
 use crate::conformance::Conformance;
 

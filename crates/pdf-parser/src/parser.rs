@@ -277,9 +277,6 @@ impl<'a> PdfParser<'a> {
             TokenKind::Keyword(b"true") => ObjectVariant::Boolean(true),
             TokenKind::Keyword(b"false") => ObjectVariant::Boolean(false),
             TokenKind::Keyword(b"null") => ObjectVariant::Null,
-            TokenKind::Keyword(b"xref") => {
-                ObjectVariant::CrossReferenceTable(self.cross_reference_table_after_keyword()?)
-            }
             _ => return Err(unexpected_token(Some(token))),
         })
     }

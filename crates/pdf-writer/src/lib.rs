@@ -244,7 +244,6 @@ mod copied_fields;
 mod copied_form_fonts;
 mod copied_layers;
 mod copied_objects;
-mod cross_reference_writer;
 mod decoded_text;
 mod destination;
 mod displayed_box;

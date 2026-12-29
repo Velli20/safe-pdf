@@ -1,6 +1,10 @@
+//! The merged cross-reference table of a file and its entries.
+
 use std::collections::BTreeMap;
 
-use crate::{object_variant::ObjectVariant, trailer::Trailer};
+use pdf_object_reader::object_variant::ObjectVariant;
+
+use crate::trailer::Trailer;
 
 /// Represents a cross-reference table in a PDF file.
 /// The cross-reference table is used to quickly locate objects in the PDF file

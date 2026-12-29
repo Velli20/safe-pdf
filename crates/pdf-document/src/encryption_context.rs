@@ -7,8 +7,9 @@
 use pdf_encryption::{DecryptionError, DocumentDecryptor};
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, object_id::ObjectId,
-    object_variant::ObjectVariant, pdf_string::PdfString, trailer::Trailer,
+    object_variant::ObjectVariant, pdf_string::PdfString,
 };
+use pdf_xref::trailer::Trailer;
 
 use crate::diagnostic::PdfReadDiagnostic;
 use crate::encrypt_objects::EncryptObjectSource;
