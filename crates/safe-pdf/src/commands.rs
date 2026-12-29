@@ -49,7 +49,9 @@ impl Invocation {
             Command::Outline => Self::outline(&document, out),
             Command::Find(query) => self.find(&document, query, out),
             Command::Edit(command) => {
-                self.check_page(&document)?;
+                if !command.selects_other_document() {
+                    self.check_page(&document)?;
+                }
                 let page_count = document.page_count();
                 command.run(document.edit(), self.page, page_count, out)
             }

@@ -4,12 +4,12 @@ use std::{collections::BTreeSet, io, sync::Arc};
 
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_font::{FontSource, font::FontProgramFormat};
-use pdf_graphics::{QuarterTurn, rect::Rect};
+use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::BoxedError;
 use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    DocumentEditor, EmbeddedFont, EntropySource, FormUses, ImageXObject, ObjectRef,
+    CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses, ImageXObject, ObjectRef,
     PageContentEditor, PageCopyReport, SaveOptions, WriteError, WriteResult,
 };
 
@@ -98,6 +98,33 @@ impl Editor {
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> Result<T, Error> {
         Ok(self.editor.edit_form_content(index, form, uses, edit)?)
+    }
+
+    /// Copies the objects `ids` of the page at `index`, or of the form that `form` leads to as in
+    /// [`Self::form_content`], as edited so far. The document does not change.
+    pub fn copy_objects(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+        ids: &[PageObjectId],
+    ) -> Result<CopiedObjects, Error> {
+        Ok(self.editor.copy_objects(index, form, ids)?)
+    }
+
+    /// Draws `copied` above everything on the page at `index`, or in the form that `form` leads to.
+    /// The objects can be from another page or document. They are where they were on their page,
+    /// mapped through `matrix`. When this fails, the document stays as it was.
+    pub fn paste_objects(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+        uses: FormUses,
+        copied: &CopiedObjects,
+        matrix: &Transform,
+    ) -> Result<(), Error> {
+        Ok(self
+            .editor
+            .paste_objects(index, form, uses, copied, matrix)?)
     }
 
     /// Replaces `text` by `replacement` wherever it occurs within a line on the page at `index`,

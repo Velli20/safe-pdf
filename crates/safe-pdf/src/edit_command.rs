@@ -43,6 +43,19 @@ pub(crate) enum PageEdit {
         /// The change.
         change: ObjectChange,
     },
+    /// Draws a copy of an object above everything on another page.
+    CopyObject {
+        /// The object.
+        object: PageObjectId,
+        /// The form it is in, if any.
+        form: FormPath,
+        /// The document it is in, unless that is the edited one.
+        source: Option<OtherDocument>,
+        /// The index of the page to draw it on.
+        to: usize,
+        /// The distance it moves.
+        offset: Transform,
+    },
     /// Moves the page to this index.
     Move(usize),
     /// Removes all other pages.
@@ -66,6 +79,14 @@ pub(crate) enum PageEdit {
     Crop(Rect),
     /// Removes the page.
     Remove,
+}
+
+/// Another document than the edited one.
+pub(crate) struct OtherDocument {
+    /// Its file.
+    pub(crate) file: PathBuf,
+    /// The password it opens with.
+    pub(crate) password: Option<String>,
 }
 
 /// An object on a page or in a form.
@@ -116,6 +137,17 @@ pub(crate) enum ObjectChange {
 }
 
 impl EditCommand {
+    /// Whether the selected page is one of another document than the edited one.
+    pub(crate) fn selects_other_document(&self) -> bool {
+        matches!(
+            self.edit,
+            PageEdit::CopyObject {
+                source: Some(_),
+                ..
+            }
+        )
+    }
+
     /// Edits the page at `page`, or for text all pages, and writes the result.
     pub(crate) fn run(
         &self,
@@ -144,11 +176,33 @@ impl EditCommand {
             PageEdit::ChangeObject { target, change } => {
                 change.apply(&mut editor, page.unwrap_or_default(), target)?;
             }
-            PageEdit::Move(to) if *to >= page_count => {
+            PageEdit::Move(to) | PageEdit::CopyObject { to, .. } if *to >= page_count => {
                 return Err(CliError::NoSuchPage {
                     index: *to,
                     count: page_count,
                 });
+            }
+            PageEdit::CopyObject {
+                object,
+                form,
+                source,
+                to,
+                offset,
+            } => {
+                let page = page.unwrap_or_default();
+                let form = form.forms.as_slice();
+                let copied = match source {
+                    Some(OtherDocument { file, password }) => {
+                        let source = open_document(file, password.as_deref())?;
+                        let count = source.page_count();
+                        if page >= count {
+                            return Err(CliError::NoSuchPage { index: page, count });
+                        }
+                        source.edit().copy_objects(page, form, &[*object])?
+                    }
+                    None => editor.copy_objects(page, form, &[*object])?,
+                };
+                editor.paste_objects(*to, &[], FormUses::This, &copied, offset)?;
             }
             PageEdit::Move(to) => editor.move_page(page.unwrap_or_default(), *to)?,
             PageEdit::Extract(pages) => {

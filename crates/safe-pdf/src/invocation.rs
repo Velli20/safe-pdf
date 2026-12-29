@@ -6,13 +6,14 @@ use std::{
     str::FromStr,
 };
 
-use pdf_graphics::{QuarterTurn, rect::Rect};
+use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
+use pdf_page_content::PageObjectId;
 use pdf_writer::{ColorSpec, DrawingOrder, FormUses};
 use safe_pdf::TextQuery;
 
 use crate::{
     cli_error::CliError,
-    edit_command::{EditCommand, ObjectChange, ObjectTarget, PageEdit},
+    edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
     form_path::FormPath,
 };
 
@@ -30,13 +31,15 @@ usage:
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
                          [--rotate D]
   safe-pdf duplicate-object <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y]
+  safe-pdf copy-object <file.pdf> <out.pdf> --object ID --to-page M [--page N] [--by X,Y]
+                       [--in-form ID[,ID...]] [--from <other.pdf> [--other-password P]]
   safe-pdf arrange-object <file.pdf> <out.pdf> --object ID [--page N]
                          --to front|back|forward|backward
   safe-pdf style-object  <file.pdf> <out.pdf> --object ID [--page N]
                          [--fill RRGGBB] [--stroke RRGGBB] [--font-size S]
   safe-pdf replace-image <file.pdf> <out.pdf> <image> --object ID [--page N] [--stretch]
   safe-pdf crop-image    <file.pdf> <out.pdf> --object ID --box LEFT,BOTTOM,RIGHT,TOP [--page N]
-  The commands with --object also take [--in-form ID[,ID...] [--all-uses]]
+  The other commands with --object also take [--in-form ID[,ID...] [--all-uses]]
 
   safe-pdf move-page   <file.pdf> <out.pdf> --to N [--page N]
   safe-pdf rotate-page <file.pdf> <out.pdf> --degrees D [--page N]
@@ -65,6 +68,9 @@ New images are JPEG, JPEG 2000 or PNG files and keep their proportions unless
 --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
 --font, or else a standard font.
+
+`copy-object` draws a copy on page M, where the object is on page N. With --from,
+the object and page N are those of <other.pdf>.
 
 --in-form is about the objects that a form draws instead of those of the page. It
 takes the ID of a form on the page, followed by that of a form in it and so on.
@@ -285,6 +291,24 @@ impl Arguments {
                     font: self.option("--font")?,
                 });
             }
+            EditKind::CopyObject => {
+                let to = self.page_index("--to-page")?;
+                let Offset { x, y } = self.option("--by")?.unwrap_or_default();
+                let source = match self.option("--from")? {
+                    Some(file) => Some(OtherDocument {
+                        file,
+                        password: self.option("--other-password")?,
+                    }),
+                    None => None,
+                };
+                return Ok(PageEdit::CopyObject {
+                    object: PageObjectId(self.required("--object")?),
+                    form: self.option("--in-form")?.unwrap_or_default(),
+                    source,
+                    to: to.ok_or_else(|| CliError::Usage("missing --to-page".into()))?,
+                    offset: Transform::from_translate(x, y),
+                });
+            }
             EditKind::MovePage => {
                 let to = self.page_index("--to")?;
                 return to
@@ -394,6 +418,7 @@ enum EditKind {
     DeleteObject,
     MoveObject,
     DuplicateObject,
+    CopyObject,
     ArrangeObject,
     StyleObject,
     ReplaceImage,
@@ -415,6 +440,7 @@ impl EditKind {
             "delete-object" => Self::DeleteObject,
             "move-object" => Self::MoveObject,
             "duplicate-object" => Self::DuplicateObject,
+            "copy-object" => Self::CopyObject,
             "arrange-object" => Self::ArrangeObject,
             "style-object" => Self::StyleObject,
             "replace-image" => Self::ReplaceImage,
