@@ -138,6 +138,25 @@ impl ResourceBuilder {
         name
     }
 
+    /// Takes over the resource of `category` that `source` calls `name`, and changes `name` if it
+    /// stands for another one here. Returns whether `source` has it.
+    pub(crate) fn adopt(
+        &mut self,
+        category: ResourceCategory,
+        name: &mut PdfName,
+        source: &Self,
+    ) -> bool {
+        let Some(resource) = source.get(category, name) else {
+            return false;
+        };
+        match self.get(category, name) {
+            Some(known) if known == resource => {}
+            Some(_) => *name = self.add(category, resource.clone()),
+            None => self.insert(category, name.clone(), resource.clone()),
+        }
+        true
+    }
+
     /// The resource dictionary.
     pub(crate) fn dictionary(&self) -> ObjectVariant {
         let mut dictionary = self.other.clone();

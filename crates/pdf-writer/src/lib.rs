@@ -205,6 +205,7 @@
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
+mod adopted_operator;
 mod annotation_appearance;
 mod annotation_baseline;
 mod annotation_builder;
@@ -309,7 +310,6 @@ mod layout_text_drawing;
 mod marked_page;
 mod metadata;
 mod name_tree;
-mod named_resource;
 mod new_text;
 mod object_changes;
 mod object_copier;

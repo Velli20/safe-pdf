@@ -51,6 +51,11 @@ impl ContentBuilder {
         &self.operators
     }
 
+    /// The operators, without what was marked.
+    pub(crate) fn into_operators(self) -> Vec<PdfOperatorVariant> {
+        self.operators
+    }
+
     /// Appends copies of `operators`.
     pub(crate) fn extend_from_slice(&mut self, operators: &[PdfOperatorVariant]) {
         self.operators.extend_from_slice(operators);
