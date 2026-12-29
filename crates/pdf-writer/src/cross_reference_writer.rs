@@ -6,11 +6,9 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
+use pdf_object_writer::ObjectSerializer;
 
-use crate::{
-    error::{WriteError, WriteResult},
-    object_serializer::ObjectSerializer,
-};
+use crate::error::{WriteError, WriteResult};
 
 /// The largest offset the ten digits of a table row can hold.
 const MAX_TABLE_OFFSET: u64 = 9_999_999_999;

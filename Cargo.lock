@@ -2115,9 +2115,11 @@ dependencies = [
  "criterion",
  "num-traits",
  "pdf-content-stream-operators",
+ "pdf-filter",
  "pdf-graphics",
  "pdf-image",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-parser",
  "thiserror 2.0.12",
 ]
@@ -2399,8 +2401,10 @@ name = "pdf-object-writer"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "num-traits",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-tokenizer",
  "thiserror 2.0.12",
 ]
 
@@ -2587,7 +2591,6 @@ dependencies = [
  "pdf-resources",
  "pdf-shading",
  "pdf-text-engine",
- "pdf-tokenizer",
  "thiserror 2.0.12",
  "unicode-bidi",
  "unicode-linebreak",

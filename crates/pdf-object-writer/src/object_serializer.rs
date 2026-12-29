@@ -1,29 +1,25 @@
 //! PDF syntax for objects.
 
-use std::{fmt, io::Write, ops::Range};
+use std::{fmt, io::Write};
 
 use num_traits::Float;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
-use pdf_object_writer::ObjectWriteError;
 use pdf_tokenizer::character_class::is_pdf_regular_character;
 
-use crate::{
-    error::{WriteError, WriteResult},
-    signature_placeholder::{BYTE_RANGE_LEN, SignaturePlaceholder},
-};
+use crate::{ObjectWriteError, ObjectWriteResult};
 
 /// Writes objects in PDF syntax: the inverse of the parser.
-pub(crate) struct ObjectSerializer<'a> {
+pub struct ObjectSerializer<'a> {
     /// The bytes written so far.
     output: &'a mut Vec<u8>,
 }
 
 impl<'a> ObjectSerializer<'a> {
     /// Creates a serializer appending to `output`.
-    pub(crate) fn new(output: &'a mut Vec<u8>) -> Self {
+    pub fn new(output: &'a mut Vec<u8>) -> Self {
         Self { output }
     }
 
@@ -31,50 +27,15 @@ impl<'a> ObjectSerializer<'a> {
     ///
     /// # Errors
     /// Fails for a value PDF cannot represent.
-    pub(crate) fn write_indirect_object(
+    pub fn write_indirect_object(
         &mut self,
         id: ObjectId,
         object: &ObjectVariant,
-    ) -> WriteResult<()> {
+    ) -> ObjectWriteResult<()> {
         writeln!(self.output, "{} {} obj", id.number, id.generation)?;
         self.write_object(object)?;
         self.output.extend_from_slice(b"\nendobj\n");
         Ok(())
-    }
-
-    /// Writes the signature dictionary `dictionary` as an indirect object, and adds
-    /// `/ByteRange` and a `/Contents` of `reserved_len` zero bytes. Returns where in the
-    /// output they are.
-    ///
-    /// # Errors
-    /// Fails for a value PDF cannot represent.
-    pub(crate) fn write_signature(
-        &mut self,
-        id: ObjectId,
-        dictionary: &Dictionary,
-        reserved_len: usize,
-    ) -> WriteResult<SignaturePlaceholder> {
-        writeln!(self.output, "{} {} obj", id.number, id.generation)?;
-        self.output.extend_from_slice(b"<<");
-        self.write_entries(dictionary.iter())?;
-        self.write_name(b"ByteRange")?;
-        let byte_range = self.fill(b' ', BYTE_RANGE_LEN)?;
-        self.write_name(b"Contents")?;
-        self.output.push(b'<');
-        let digits_len = reserved_len
-            .checked_mul(2)
-            .ok_or(WriteError::FileTooLarge)?;
-        let digits = self.fill(b'0', digits_len)?;
-        self.output.extend_from_slice(b">>>\nendobj\n");
-        Ok(SignaturePlaceholder { byte_range, digits })
-    }
-
-    /// Writes `len` times `byte` and returns where.
-    fn fill(&mut self, byte: u8, len: usize) -> WriteResult<Range<usize>> {
-        let start = self.output.len();
-        let end = start.checked_add(len).ok_or(WriteError::FileTooLarge)?;
-        self.output.resize(end, byte);
-        Ok(start..end)
     }
 
     /// Writes a direct object, separated from the preceding token where syntax needs it.
@@ -82,39 +43,71 @@ impl<'a> ObjectSerializer<'a> {
     /// # Errors
     /// Fails for a non-finite number, and for the trailer, cross-reference and end-of-file
     /// variants, which are file structure rather than objects.
-    pub(crate) fn write_object(&mut self, object: &ObjectVariant) -> WriteResult<()> {
+    pub fn write_object(&mut self, object: &ObjectVariant) -> ObjectWriteResult<()> {
         match object {
-            ObjectVariant::Null => self.write_token(format_args!("null")),
-            ObjectVariant::Boolean(value) => self.write_token(format_args!("{value}")),
-            ObjectVariant::Integer(value) => self.write_token(format_args!("{value}")),
+            ObjectVariant::Null => {
+                self.write_token(b"null");
+                Ok(())
+            }
+            ObjectVariant::Boolean(value) => {
+                self.write_token(if *value { b"true" } else { b"false" });
+                Ok(())
+            }
+            ObjectVariant::Integer(value) => self.write_number(value),
             ObjectVariant::Real(value) => self.write_real(*value),
             ObjectVariant::Reference(id) => {
-                self.write_token(format_args!("{} {} R", id.number, id.generation))
+                self.write_number(id.number)?;
+                self.write_number(id.generation)?;
+                self.write_token(b"R");
+                Ok(())
             }
             ObjectVariant::String(string) => self.write_string(string),
             ObjectVariant::Array(array) => {
-                self.output.push(b'[');
+                self.begin_array();
                 for value in array {
                     self.write_object(value)?;
                 }
-                self.output.push(b']');
+                self.end_array();
                 Ok(())
             }
             ObjectVariant::Dictionary(dictionary) => self.write_dictionary(dictionary),
             ObjectVariant::Stream(stream) => self.write_stream(stream),
             ObjectVariant::Trailer(_)
             | ObjectVariant::CrossReferenceTable(_)
-            | ObjectVariant::EndOfFile => Err(WriteError::NotAnObject(object.kind())),
+            | ObjectVariant::EndOfFile => Err(ObjectWriteError::NotAnObject(object.kind())),
         }
     }
 
     /// Ends the line, to separate one operator from the next.
-    pub(crate) fn end_line(&mut self) {
+    pub fn end_line(&mut self) {
         self.output.push(b'\n');
     }
 
-    /// Writes a number, keyword or reference, which needs a space after another one.
-    pub(crate) fn write_token(&mut self, token: fmt::Arguments<'_>) -> WriteResult<()> {
+    /// Starts an array, whose values follow.
+    pub fn begin_array(&mut self) {
+        self.output.push(b'[');
+    }
+
+    /// Ends an array.
+    pub fn end_array(&mut self) {
+        self.output.push(b']');
+    }
+
+    /// Writes a keyword.
+    pub fn write_token(&mut self, token: &[u8]) {
+        self.separate();
+        self.output.extend_from_slice(token);
+    }
+
+    /// Writes a number that is displayed as PDF writes it.
+    pub fn write_number(&mut self, value: impl fmt::Display) -> ObjectWriteResult<()> {
+        self.separate();
+        write!(self.output, "{value}")?;
+        Ok(())
+    }
+
+    /// Writes the space a number or keyword needs after another one.
+    fn separate(&mut self) {
         if self
             .output
             .last()
@@ -122,27 +115,25 @@ impl<'a> ObjectSerializer<'a> {
         {
             self.output.push(b' ');
         }
-        self.output.write_fmt(token)?;
-        Ok(())
     }
 
     /// Writes a real number in its shortest decimal form; PDF has no exponents.
-    pub(crate) fn write_real(&mut self, value: impl Float + fmt::Display) -> WriteResult<()> {
+    pub fn write_real(&mut self, value: impl Float + fmt::Display) -> ObjectWriteResult<()> {
         if !value.is_finite() {
-            return Err(ObjectWriteError::NonFiniteNumber.into());
+            return Err(ObjectWriteError::NonFiniteNumber);
         }
         // Negative zero equals zero, and is written without its sign.
         if value.is_zero() {
-            return self.write_token(format_args!("0"));
+            return self.write_number(0);
         }
-        self.write_token(format_args!("{value}"))
+        self.write_number(value)
     }
 
     /// Writes a dictionary.
     ///
     /// # Errors
     /// Fails when one of its values cannot be written.
-    pub(crate) fn write_dictionary(&mut self, dictionary: &Dictionary) -> WriteResult<()> {
+    pub fn write_dictionary(&mut self, dictionary: &Dictionary) -> ObjectWriteResult<()> {
         self.output.extend_from_slice(b"<<");
         self.write_entries(dictionary.iter())?;
         self.output.extend_from_slice(b">>");
@@ -150,10 +141,10 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes the names and values of `entries`.
-    fn write_entries<'object>(
+    pub fn write_entries<'object>(
         &mut self,
         entries: impl Iterator<Item = (&'object [u8], &'object ObjectVariant)>,
-    ) -> WriteResult<()> {
+    ) -> ObjectWriteResult<()> {
         for (key, value) in entries {
             self.write_name(key)?;
             self.write_object(value)?;
@@ -162,7 +153,7 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes a name, literal string or hexadecimal string with the escapes it needs.
-    fn write_string(&mut self, string: &PdfString) -> WriteResult<()> {
+    fn write_string(&mut self, string: &PdfString) -> ObjectWriteResult<()> {
         match string.kind() {
             StringKind::Name => self.write_name(string.as_bytes()),
             StringKind::Literal => {
@@ -174,7 +165,7 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes a name, with `#xx` for each byte that cannot stand for itself.
-    pub(crate) fn write_name(&mut self, name: &[u8]) -> WriteResult<()> {
+    pub fn write_name(&mut self, name: &[u8]) -> ObjectWriteResult<()> {
         self.output.push(b'/');
         for &byte in name {
             if byte.is_ascii_graphic() && byte != b'#' && is_pdf_regular_character(byte) {
@@ -193,7 +184,7 @@ impl<'a> ObjectSerializer<'a> {
     /// Writes a string between parentheses.
     ///
     /// Line endings are escaped because a reader turns each unescaped one into a line feed.
-    pub(crate) fn write_literal_string(&mut self, bytes: &[u8]) {
+    pub fn write_literal_string(&mut self, bytes: &[u8]) {
         self.output.push(b'(');
         for &byte in bytes {
             match byte {
@@ -207,13 +198,13 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes a string as hexadecimal digits between angle brackets.
-    fn write_hexadecimal_string(&mut self, bytes: &[u8]) -> WriteResult<()> {
+    fn write_hexadecimal_string(&mut self, bytes: &[u8]) -> ObjectWriteResult<()> {
         self.output.push(b'<');
         self.write_hexadecimal_data(bytes)
     }
 
     /// Writes `bytes` as hexadecimal digits, through the `>` that ends them.
-    fn write_hexadecimal_data(&mut self, bytes: &[u8]) -> WriteResult<()> {
+    pub fn write_hexadecimal_data(&mut self, bytes: &[u8]) -> ObjectWriteResult<()> {
         for byte in bytes {
             write!(self.output, "{byte:02X}")?;
         }
@@ -221,30 +212,12 @@ impl<'a> ObjectSerializer<'a> {
         Ok(())
     }
 
-    /// Writes an inline image, from `BI` through `EI`. `data` is what remains to be encoded
-    /// with `ASCIIHexDecode`, the first filter that `dictionary` names.
-    ///
-    /// Hexadecimal digits cannot be mistaken for the `EI` that ends the image.
-    pub(crate) fn write_inline_image(
-        &mut self,
-        dictionary: &Dictionary,
-        data: &[u8],
-    ) -> WriteResult<()> {
-        self.write_token(format_args!("BI"))?;
-        self.write_entries(dictionary.iter())?;
-        self.write_token(format_args!("ID"))?;
-        self.end_line();
-        self.write_hexadecimal_data(data)?;
-        self.end_line();
-        self.write_token(format_args!("EI"))
-    }
-
     /// Writes a stream.
     ///
     /// A stream read from a file may hold decoded data while its dictionary still names
     /// the filters that were removed. When `filters_applied` is set, `/Filter` and
     /// `/DecodeParms` must be dropped, and `/Length` always follows the data written.
-    fn write_stream(&mut self, stream: &StreamObject) -> WriteResult<()> {
+    fn write_stream(&mut self, stream: &StreamObject) -> ObjectWriteResult<()> {
         let length = ObjectVariant::Integer(i64::try_from(stream.raw_data().len())?);
         let entries = stream
             .dictionary

@@ -2,6 +2,7 @@
 
 use std::iter;
 
+use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::pdf_path::PdfPath;
 
@@ -9,7 +10,6 @@ use crate::{
     color::{ColorSpec, ColorUse, SelectedColor},
     error::{WriteError, WriteResult},
     marked_page::{MarkedContent, MarkedPage},
-    operator_encoder::OperatorEncoder,
     resource_builder::ResourceBuilder,
 };
 
@@ -111,10 +111,7 @@ impl ContentBuilder {
     /// Fails when an operand cannot be written.
     pub(crate) fn encode(&self) -> WriteResult<Vec<u8>> {
         let mut output = Vec::new();
-        let mut encoder = OperatorEncoder::new(&mut output);
-        for operator in &self.operators {
-            encoder.write(operator)?;
-        }
+        OperatorEncoder::new(&mut output).write_all(&self.operators)?;
         Ok(output)
     }
 }

@@ -2,11 +2,10 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
+use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 
-use crate::{
-    content_builder::ContentBuilder, error::WriteResult, operator_encoder::OperatorEncoder,
-};
+use crate::{content_builder::ContentBuilder, error::WriteResult};
 
 /// Content that takes the place of some operators.
 struct Replacement {
@@ -79,9 +78,7 @@ impl<'a> ContentSplices<'a> {
                 continue;
             }
             self.write_kept(written..*start, &mut encoder)?;
-            for operator in replacement.content.operators() {
-                encoder.write(operator)?;
-            }
+            encoder.write_all(replacement.content.operators())?;
             written = replacement.operators.end;
         }
         self.write_kept(written..self.existing.len(), &mut encoder)?;
@@ -100,14 +97,11 @@ impl<'a> ContentSplices<'a> {
         let Range { mut start, end } = operators;
         for (place, inserted) in self.insertions.range(start..=end) {
             let kept = self.existing.get(start..*place).unwrap_or_default();
-            for operator in kept.iter().chain(inserted.operators()) {
-                encoder.write(operator)?;
-            }
+            encoder.write_all(kept)?;
+            encoder.write_all(inserted.operators())?;
             start = *place;
         }
-        for operator in self.existing.get(start..end).unwrap_or_default() {
-            encoder.write(operator)?;
-        }
+        encoder.write_all(self.existing.get(start..end).unwrap_or_default())?;
         Ok(())
     }
 }
