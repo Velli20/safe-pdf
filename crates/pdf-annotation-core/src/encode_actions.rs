@@ -2,7 +2,7 @@
 
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
-    ByteString, DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfEntries, ToPdfObject,
+    ByteString, DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
 
 use crate::{
@@ -13,29 +13,7 @@ use crate::{
     },
 };
 
-/// A sequence is written as its first action, with the others to follow it.
 impl ToPdfObject for AnnotationAction {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let mut steps = self.steps().iter().map(ActionStep);
-        let Some(first) = steps.next() else {
-            return Err(
-                AnnotationEncodeError::IncompleteAction("an empty sequence of actions").into(),
-            );
-        };
-        let mut dictionary = DictionaryEncoder::new(objects);
-        first.describe(&mut dictionary)?;
-        let following: Vec<_> = steps.collect();
-        if !following.is_empty() {
-            dictionary.entry(b"Next", following.as_slice())?;
-        }
-        Ok(dictionary.finish())
-    }
-}
-
-/// One action, without those that follow it.
-struct ActionStep<'a>(&'a AnnotationAction);
-
-impl ToPdfObject for ActionStep<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         self.describe(&mut dictionary)?;
@@ -43,14 +21,16 @@ impl ToPdfObject for ActionStep<'_> {
     }
 }
 
-impl ToPdfEntries for ActionStep<'_> {
+impl AnnotationAction {
+    /// Adds the entries of the action. A sequence is written as its first action, with the
+    /// others to follow it.
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        match self.0 {
-            AnnotationAction::GoTo { destination } => {
+        match self {
+            Self::GoTo { destination } => {
                 dictionary.name(b"S", b"GoTo");
                 dictionary.entry(b"D", destination)
             }
-            AnnotationAction::GoToRemote {
+            Self::GoToRemote {
                 file_specification,
                 destination,
                 new_window,
@@ -60,21 +40,21 @@ impl ToPdfEntries for ActionStep<'_> {
                 dictionary.optional(b"D", destination.as_ref())?;
                 dictionary.optional(b"NewWindow", *new_window)
             }
-            AnnotationAction::Uri { uri, is_map } => {
+            Self::Uri { uri, is_map } => {
                 dictionary.name(b"S", b"URI");
                 dictionary.entry(b"URI", &ByteString(uri))?;
                 dictionary.optional(b"IsMap", *is_map)
             }
-            AnnotationAction::Launch { file_specification } => {
+            Self::Launch { file_specification } => {
                 dictionary.name(b"S", b"Launch");
                 dictionary.optional(b"F", file_specification.as_ref())
             }
-            AnnotationAction::Named { name } => {
+            Self::Named { name } => {
                 dictionary.name(b"S", b"Named");
                 dictionary.name(b"N", name);
                 Ok(())
             }
-            AnnotationAction::SubmitForm {
+            Self::SubmitForm {
                 file_specification,
                 fields,
                 flags,
@@ -84,42 +64,61 @@ impl ToPdfEntries for ActionStep<'_> {
                 dictionary.optional(b"Fields", fields.as_deref().map(FieldNames))?;
                 dictionary.optional(b"Flags", flags.map(i64::from))
             }
-            AnnotationAction::ResetForm { fields, flags } => {
+            Self::ResetForm { fields, flags } => {
                 dictionary.name(b"S", b"ResetForm");
                 dictionary.optional(b"Fields", fields.as_deref().map(FieldNames))?;
                 dictionary.optional(b"Flags", flags.map(i64::from))
             }
-            AnnotationAction::ImportData { file_specification } => {
+            Self::ImportData { file_specification } => {
                 dictionary.name(b"S", b"ImportData");
                 dictionary.entry(b"F", file_specification)
             }
-            AnnotationAction::JavaScript { script } => {
+            Self::JavaScript { script } => {
                 dictionary.name(b"S", b"JavaScript");
                 dictionary.entry(b"JS", &ByteString(script))
             }
-            AnnotationAction::SetOCGState { state, preserve_rb } => {
+            Self::SetOCGState { state, preserve_rb } => {
                 dictionary.name(b"S", b"SetOCGState");
                 dictionary.entry(b"State", state)?;
                 dictionary.optional(b"PreserveRB", *preserve_rb)
             }
-            AnnotationAction::Hide { targets, hide } => {
+            Self::Hide { targets, hide } => {
                 dictionary.name(b"S", b"Hide");
                 dictionary.entry(b"T", targets.as_slice())?;
                 dictionary.entry(b"H", hide)
             }
-            AnnotationAction::Rendition { .. } => {
+            Self::Rendition { .. } => {
                 Err(AnnotationEncodeError::IncompleteAction("a rendition action").into())
             }
-            AnnotationAction::Trans { .. } => {
+            Self::Trans { .. } => {
                 Err(AnnotationEncodeError::IncompleteAction("a transition action").into())
             }
-            AnnotationAction::GoTo3DView => {
+            Self::GoTo3DView => {
                 Err(AnnotationEncodeError::IncompleteAction("a 3D view action").into())
             }
-            AnnotationAction::Sequence(_) => {
-                Err(AnnotationEncodeError::IncompleteAction("a nested sequence of actions").into())
+            Self::Sequence(actions) => {
+                if actions
+                    .iter()
+                    .any(|action| matches!(action, Self::Sequence(_)))
+                {
+                    return Err(AnnotationEncodeError::IncompleteAction(
+                        "a nested sequence of actions",
+                    )
+                    .into());
+                }
+                let Some((first, following)) = actions.split_first() else {
+                    return Err(AnnotationEncodeError::IncompleteAction(
+                        "an empty sequence of actions",
+                    )
+                    .into());
+                };
+                first.describe(dictionary)?;
+                if following.is_empty() {
+                    return Ok(());
+                }
+                dictionary.entry(b"Next", following)
             }
-            AnnotationAction::Unknown { .. } => {
+            Self::Unknown { .. } => {
                 Err(AnnotationEncodeError::IncompleteAction("an action of unknown type").into())
             }
         }
