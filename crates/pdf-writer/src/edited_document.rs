@@ -1,6 +1,10 @@
 //! An existing document together with the changes made to it.
 
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use pdf_document::{
     document::PdfDocument, document_destinations::DocumentDestinations,
@@ -27,6 +31,9 @@ pub(crate) struct EditedDocument {
     /// The streams that hold the rewritten content of pages, by the object of the page. Only
     /// that page uses them.
     pub(crate) rewritten_contents: BTreeMap<ObjectId, ObjectRef<StreamObject>>,
+    /// The form XObjects that were copied to change one use of them. Only one operator paints
+    /// each, in content that is itself drawn once.
+    pub(crate) single_use_forms: BTreeSet<ObjectId>,
 }
 
 impl EditedDocument {
@@ -37,6 +44,7 @@ impl EditedDocument {
             source,
             assets: DocumentAssets::new(objects),
             rewritten_contents: BTreeMap::new(),
+            single_use_forms: BTreeSet::new(),
         }
     }
 

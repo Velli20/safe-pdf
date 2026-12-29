@@ -115,6 +115,10 @@ pub enum WriteError {
     /// An object is of a kind that cannot be changed this way.
     #[error("the object cannot be changed: {0}")]
     UneditableObject(&'static str),
+    /// One use of a form XObject was to change, but the form has tags, which belong to the form
+    /// that all uses share. All of them can be changed instead.
+    #[error("one use of a tagged form cannot be changed apart from the others")]
+    TaggedForm,
     /// An object was to be transformed by a matrix that cannot be inverted, or is drawn with one.
     #[error("the object cannot be transformed by a matrix without an inverse")]
     UnusableTransform,

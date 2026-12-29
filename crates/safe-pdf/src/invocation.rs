@@ -7,12 +7,13 @@ use std::{
 };
 
 use pdf_graphics::{QuarterTurn, rect::Rect};
-use pdf_writer::{ColorSpec, DrawingOrder};
+use pdf_writer::{ColorSpec, DrawingOrder, FormUses};
 use safe_pdf::TextQuery;
 
 use crate::{
     cli_error::CliError,
-    edit_command::{EditCommand, ObjectChange, PageEdit},
+    edit_command::{EditCommand, ObjectChange, ObjectTarget, PageEdit},
+    form_path::FormPath,
 };
 
 pub(crate) const USAGE: &str = "\
@@ -20,7 +21,7 @@ usage:
   safe-pdf info    <file.pdf> [--page N]
   safe-pdf text    <file.pdf> [--page N]
   safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
-  safe-pdf objects <file.pdf> [--page N]
+  safe-pdf objects <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
 
@@ -35,6 +36,7 @@ usage:
                          [--fill RRGGBB] [--stroke RRGGBB] [--font-size S]
   safe-pdf replace-image <file.pdf> <out.pdf> <image> --object ID [--page N] [--stretch]
   safe-pdf crop-image    <file.pdf> <out.pdf> --object ID --box LEFT,BOTTOM,RIGHT,TOP [--page N]
+  The commands with --object also take [--in-form ID[,ID...] [--all-uses]]
 
   safe-pdf move-page   <file.pdf> <out.pdf> --to N [--page N]
   safe-pdf rotate-page <file.pdf> <out.pdf> --degrees D [--page N]
@@ -64,6 +66,11 @@ New images are JPEG, JPEG 2000 or PNG files and keep their proportions unless
 Text that the font of the page cannot show uses the TrueType or OpenType file
 --font, or else a standard font.
 
+--in-form is about the objects that a form draws instead of those of the page. It
+takes the ID of a form on the page, followed by that of a form in it and so on.
+Only that use of the form changes, unless --all-uses is given. What is outside
+the bounds of the form stays hidden.
+
 `move-page` makes the page number N of the result. Pages turn clockwise by D, a
 multiple of 90. Crop boxes are in points in the coordinates of the unrotated
 page, and what is outside is hidden, not removed.
@@ -81,7 +88,8 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 4] = [
+const SWITCHES: [&str; 5] = [
+    "--all-uses",
     "--ignore-case",
     "--incremental",
     "--stretch",
@@ -94,7 +102,7 @@ pub(crate) enum Command {
     Info,
     Text,
     Render { output: PathBuf, scale: f32 },
-    Objects,
+    Objects(FormPath),
     Outline,
     Find(TextQuery),
     Edit(EditCommand),
@@ -237,7 +245,7 @@ impl Arguments {
         Ok(match name {
             "info" => Command::Info,
             "text" => Command::Text,
-            "objects" => Command::Objects,
+            "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
             "find" => {
                 let text = self.positional("text to find")?;
@@ -350,8 +358,21 @@ impl Arguments {
                 ObjectChange::Crop(visible)
             }
         };
-        let object = self.required("--object")?;
-        Ok(PageEdit::ChangeObject { object, change })
+        let form: Option<FormPath> = self.option("--in-form")?;
+        let uses = if self.switch("--all-uses") {
+            FormUses::All
+        } else {
+            FormUses::This
+        };
+        if form.is_none() && uses == FormUses::All {
+            return Err(CliError::Usage("--all-uses needs --in-form".into()));
+        }
+        let target = ObjectTarget {
+            object: self.required("--object")?,
+            form: form.unwrap_or_default(),
+            uses,
+        };
+        Ok(PageEdit::ChangeObject { target, change })
     }
 
     /// Fails when an argument was not taken.

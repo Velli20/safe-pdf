@@ -7,8 +7,8 @@ use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
-    GlyphPosition, LineCharacter, PageContent, PageObject, PageObjectId, PageObjectKind, TextLine,
-    TextObject, TextSpan,
+    ColorSource, GlyphPosition, LineCharacter, PageContent, PageObject, PageObjectId,
+    PageObjectKind, TextLine, TextObject, TextSpan,
 };
 use unicode_bidi::BidiInfo;
 
@@ -27,7 +27,9 @@ use crate::{
     resource_builder::ResourceBuilder,
 };
 
-/// Changes the objects that a page draws, and adds others above them.
+/// Changes the objects that a page or form XObject draws, and adds others above them.
+///
+/// Positions and matrices are in page space, also for the objects of a form.
 ///
 /// The changes are applied together at the end, so [`Self::content`] and the identities in it
 /// stay the same until then.
@@ -70,13 +72,13 @@ struct GlyphRun {
 }
 
 impl<'a> PageContentEditor<'a> {
-    /// Starts without changes to `content`, which has these `sections` and is that of the page
-    /// `page`, which has `resources` and is displayed turned by `rotation`.
+    /// Starts without changes to `content`, which has these `sections` and uses `resources`. It is
+    /// that of `page`, or of a form without one, and displayed turned by `rotation`.
     pub(crate) fn new(
         content: &'a PageContent,
         sections: &'a ContentSections,
         assets: &'a mut DocumentAssets,
-        page: MarkedPage,
+        page: Option<MarkedPage>,
         resources: ResourceBuilder,
         rotation: QuarterTurn,
     ) -> Self {
@@ -87,7 +89,7 @@ impl<'a> PageContentEditor<'a> {
             rotation,
             changes: PageChanges {
                 objects: ObjectChanges::default(),
-                added: ContentBuilder::new(Some(page)),
+                added: ContentBuilder::new(page),
                 resources,
             },
         }
@@ -122,17 +124,28 @@ impl<'a> PageContentEditor<'a> {
     /// tagged document, `draw` should tag what it draws or mark it as an artifact.
     ///
     /// # Errors
-    /// Fails without drawing anything when `draw` does.
+    /// Fails without drawing anything when `draw` does, or when this is the content of a form that
+    /// is drawn with a transform that cannot be inverted.
     pub fn draw(
         &mut self,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
+        let place = &self.content.place.transform;
+        let from_page = place
+            .try_inverse()
+            .map_err(|_| WriteError::UnusableTransform)?;
+        let is_placed = *place != Transform::identity();
         let PageChanges {
             added, resources, ..
         } = &mut self.changes;
         let drawn = added.operators().len();
         let marked = added.marked().len();
-        let result = ContentCanvas::new(self.assets, added, resources).scoped(draw);
+        let result = ContentCanvas::new(self.assets, added, resources).scoped(|canvas| {
+            if is_placed {
+                canvas.transform(&from_page);
+            }
+            draw(canvas)
+        });
         if result.is_err() {
             added.truncate(drawn);
             let discarded = added.marked().get(marked..).unwrap_or_default();
@@ -271,7 +284,8 @@ impl<'a> PageContentEditor<'a> {
     /// Changes the look of text or a path.
     ///
     /// # Errors
-    /// Fails when the page has no such object, or it has nothing `style` can change.
+    /// Fails when the page has no such object, or it has nothing `style` can change. Also fails
+    /// for the color of text in a form that inherits its color from the content around the form.
     pub fn restyle(&mut self, id: PageObjectId, style: ObjectStyle) -> WriteResult<()> {
         let object = self.object(id)?;
         let font_size = match (&object.kind, style.font_size) {
@@ -290,6 +304,10 @@ impl<'a> PageContentEditor<'a> {
             }
             _ => return Err(WriteError::UneditableObject("it has no such style")),
         };
+        if matches!(object.kind, PageObjectKind::Text(_)) {
+            self.check_restorable(style.fill.is_some(), object.fill)?;
+            self.check_restorable(style.stroke.is_some(), object.stroke)?;
+        }
         let edited = &mut self.edit(id).style;
         edited.fill = style.fill.or_else(|| edited.fill.take());
         edited.stroke = style.stroke.or_else(|| edited.stroke.take());
@@ -446,6 +464,17 @@ impl<'a> PageContentEditor<'a> {
         let edited = self.changes.objects.edits.get(&run.object);
         if edited.is_some_and(|edited| edited.text.iter().any(overlaps)) {
             return Err(WriteError::OverlappingTextEdits);
+        }
+        Ok(())
+    }
+
+    /// Fails when a color `is_changed` for some text but the one before, which `source` set, cannot
+    /// be selected again for the text after it.
+    fn check_restorable(&self, is_changed: bool, source: ColorSource) -> WriteResult<()> {
+        if is_changed && source.space.is_none() && !self.content.place.starts_black {
+            return Err(WriteError::UneditableObject(
+                "its color is set outside of the form",
+            ));
         }
         Ok(())
     }

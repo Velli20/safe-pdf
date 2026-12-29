@@ -1,18 +1,19 @@
 //! The content of a page.
 
 use pdf_content_stream::ContentStream;
-use pdf_resources::resources::Resources;
+use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 use crate::{
     content_interpreter::ContentInterpreter,
+    content_place::ContentPlace,
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId},
     text_line::{TextLine, TextSpan},
     text_query::TextQuery,
 };
 
-/// The content of a page, with the objects it paints.
+/// The content of a page or form XObject, with the objects it paints.
 #[derive(Clone, Default)]
 pub struct PageContent {
     /// The operators.
@@ -21,6 +22,8 @@ pub struct PageContent {
     pub objects: Vec<PageObject>,
     /// The lines of text in drawing order.
     pub lines: Vec<TextLine>,
+    /// Where it is on the page.
+    pub place: ContentPlace,
 }
 
 impl PageContent {
@@ -29,12 +32,41 @@ impl PageContent {
     /// Like drawing, this is best-effort: operators that use missing resources paint nothing.
     #[must_use]
     pub fn read(stream: ContentStream, resources: &Resources, fonts: &FontSystem) -> Self {
-        let objects = ContentInterpreter::new(resources, fonts).interpret(&stream.operators);
+        Self::read_at(ContentPlace::default(), stream, resources, fonts)
+    }
+
+    /// Finds the objects that `form` paints with `resources`, where `object` of this content
+    /// paints it. Their positions are in page space too.
+    ///
+    /// A form without resources of its own uses those of the content that paints it.
+    #[must_use]
+    pub fn read_form(
+        &self,
+        object: &PageObject,
+        form: FormXObject,
+        resources: &Resources,
+        fonts: &FontSystem,
+    ) -> Self {
+        let place = self.place.of_form(object, &form);
+        Self::read_at(place, form.content_stream, resources, fonts)
+    }
+
+    /// Finds the objects that `stream` paints at `place`.
+    fn read_at(
+        place: ContentPlace,
+        stream: ContentStream,
+        resources: &Resources,
+        fonts: &FontSystem,
+    ) -> Self {
+        let objects = ContentInterpreter::new(resources, fonts)
+            .starting_at(&place)
+            .interpret(&stream.operators);
         let lines = LineBuilder::build(&objects);
         Self {
             stream,
             objects,
             lines,
+            place,
         }
     }
 

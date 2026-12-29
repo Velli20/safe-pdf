@@ -5,12 +5,13 @@ use std::{ops::Range, sync::Arc};
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
 use pdf_document::page::PdfPage;
-use pdf_graphics::{geometry::Bounds, quad::Quad, rect::Rect, transform::Transform};
+use pdf_graphics::{geometry::Bounds, quad::Quad};
 use pdf_resources::{form::FormXObject, resource::Resource, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 use crate::{
     content_interpreter::ContentInterpreter,
+    content_place::ContentPlace,
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId, PageObjectKind},
     text_line::{LineCharacter, TextLine},
@@ -52,11 +53,11 @@ impl PageText {
             open_forms: Vec::new(),
             forms_left: MOST_FORMS,
         };
-        let place = PartPlace {
-            transform: Transform::identity(),
-            visible,
-        };
-        reader.read(&content.operators, &resources, &place);
+        reader.read(
+            &content.operators,
+            &resources,
+            &ContentPlace::within(visible),
+        );
         Self {
             parts: reader.parts,
         }
@@ -85,8 +86,6 @@ struct TextPart {
     objects: Vec<PageObject>,
     /// The lines its text forms.
     lines: Vec<TextLine>,
-    /// Where it can be seen, in page space.
-    visible: Rect,
 }
 
 impl TextPart {
@@ -144,10 +143,8 @@ impl TextPart {
         let text_to_page = object.transform.post_concatenated(&text.start.matrix);
         let quad = Quad::from(cell).transformed(&text_to_page);
         // The bounds of the object are those of the part inside the clip.
-        let in_clip = object
+        let seen = object
             .bounds
-            .and_then(|bounds| self.visible.intersection(&bounds));
-        let seen = in_clip
             .zip(quad.bounds())
             .and_then(|(visible, bounds)| visible.intersection(&bounds));
         Some(MatchArea {
@@ -165,30 +162,6 @@ struct MatchArea {
     is_visible: bool,
 }
 
-/// Where the content of a page or form is.
-struct PartPlace {
-    /// Maps the user space it starts in to page space.
-    transform: Transform,
-    /// Where it can be seen, in page space.
-    visible: Rect,
-}
-
-impl PartPlace {
-    /// The place of `form`, which `object` in this one paints; `None` when it cannot be seen.
-    fn of_form(&self, object: &PageObject, form: &FormXObject) -> Option<Self> {
-        // The bounds of the object are those of its box inside the clip. Without a box they are
-        // not known.
-        let visible = match form.bbox {
-            Some(_) => self.visible.intersection(&object.bounds?)?,
-            None => self.visible,
-        };
-        Some(Self {
-            transform: object.transform.post_concatenated(&form.matrix),
-            visible,
-        })
-    }
-}
-
 /// Collects the text of a page and its forms.
 struct TextReader<'a> {
     /// Loads fonts and lays out text.
@@ -203,9 +176,9 @@ struct TextReader<'a> {
 
 impl TextReader<'_> {
     /// Reads the text that `operators` show at `place`, and then that of the forms they paint.
-    fn read(&mut self, operators: &[Operator], resources: &Resources, place: &PartPlace) {
+    fn read(&mut self, operators: &[Operator], resources: &Resources, place: &ContentPlace) {
         let objects = ContentInterpreter::new(resources, self.fonts)
-            .starting_with(place.transform)
+            .starting_at(place)
             .interpret(operators);
         let forms: Vec<PageObject> = objects
             .iter()
@@ -215,11 +188,7 @@ impl TextReader<'_> {
         let lines = LineBuilder::build(&objects);
         let lines: Vec<_> = lines.into_iter().map(TextLine::without_ligatures).collect();
         if !lines.is_empty() {
-            self.parts.push(TextPart {
-                objects,
-                lines,
-                visible: place.visible,
-            });
+            self.parts.push(TextPart { objects, lines });
         }
         for object in &forms {
             self.read_form(object, operators, resources, place);
@@ -233,7 +202,7 @@ impl TextReader<'_> {
         object: &PageObject,
         operators: &[Operator],
         resources: &Resources,
-        place: &PartPlace,
+        place: &ContentPlace,
     ) {
         let Some(forms_left) = self.forms_left.checked_sub(1) else {
             return;
@@ -256,9 +225,10 @@ impl TextReader<'_> {
         if is_open || self.open_forms.len() >= DEEPEST_FORM {
             return;
         }
-        let Some(place) = place.of_form(object, &form) else {
+        let place = place.of_form(object, &form);
+        if place.is_hidden() {
             return;
-        };
+        }
         // A form without resources uses those of the content that paints it.
         let own = form.resources.as_ref().and_then(|own| own.get().ok());
         let resources = own.as_deref().unwrap_or(resources);

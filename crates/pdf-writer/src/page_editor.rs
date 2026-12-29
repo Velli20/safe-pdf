@@ -10,16 +10,14 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore, ToPdfObject};
-use pdf_page_content::PageContent;
+use pdf_page_content::{PageContent, PageObjectId};
 use pdf_resources::resources::Resources;
 use pdf_text_engine::FontSystem;
 
 use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
-    content_effects::ContentEffects,
-    content_rewriter::ContentRewriter,
-    content_sections::ContentSections,
+    content_edit::EditedContent,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
     edited_destinations::EditedDestinations,
@@ -27,6 +25,8 @@ use crate::{
     edited_page_tree::{EditedPageTree, KidPosition},
     error::{WriteError, WriteResult},
     existing_content::ExistingContent,
+    form_editor::OpenForm,
+    form_uses::FormUses,
     marked_page::MarkedPage,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
@@ -34,7 +34,6 @@ use crate::{
     page_copy_report::PageCopyReport,
     page_retainer::PageRetainer,
     resource_builder::ResourceBuilder,
-    text_rewriter::RewriteContext,
 };
 
 /// Changes pages, by their index in the document as edited so far.
@@ -71,13 +70,12 @@ impl PageEditor<'_> {
         Ok(())
     }
 
-    /// Reads the objects that the page at `index` draws.
-    pub(crate) fn content(&self, index: usize, fonts: &FontSystem) -> WriteResult<PageContent> {
-        self.read_content(&self.entries(index)?, fonts)
-    }
-
     /// Reads the objects that `page` draws.
-    fn read_content(&self, page: &PageEntries, fonts: &FontSystem) -> WriteResult<PageContent> {
+    pub(crate) fn read_content(
+        &self,
+        page: &PageEntries,
+        fonts: &FontSystem,
+    ) -> WriteResult<PageContent> {
         let pending = self.document.pending_fonts()?;
         let reader = self.document.objects().with_pending(&pending).reader();
         let stream: Option<ContentStream> = reader.optional(&page.entries, b"Contents")?;
@@ -86,79 +84,29 @@ impl PageEditor<'_> {
         Ok(PageContent::read(stream, &resources, fonts))
     }
 
-    /// Changes what the page at `index` draws.
-    pub(crate) fn edit_content<T>(
-        mut self,
+    /// Reads the objects that a form draws, which `path` leads to from the page at `index`; those
+    /// that the page draws when the path is empty.
+    pub(crate) fn content(
+        &self,
         index: usize,
+        path: &[PageObjectId],
+        fonts: &FontSystem,
+    ) -> WriteResult<PageContent> {
+        Ok(OpenForm::open(self, index, path, fonts)?.into_content())
+    }
+
+    /// Changes what a form draws, which `path` leads to from the page at `index`, for `uses`; or
+    /// what the page draws when the path is empty.
+    pub(crate) fn edit_content<T>(
+        self,
+        index: usize,
+        path: &[PageObjectId],
+        uses: FormUses,
         fonts: &FontSystem,
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> WriteResult<T> {
-        let page = self.entries(index)?;
-        let content = self.read_content(&page, fonts)?;
-        let rotation = self.rotation(&self.find(index)?)?;
-        let PageEntries {
-            object,
-            entries,
-            resources,
-        } = page;
-        let operators = &content.stream.operators;
-        let sections = ContentSections::read(operators, &resources, &self.document.reader());
-        let effects = ContentEffects::of(&sections);
-        let used = effects.marked_content.clone();
-        let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
-
-        let assets = &mut self.document.assets;
-        let mut editor = PageContentEditor::new(
-            &content,
-            &sections,
-            assets,
-            marked_page,
-            resources,
-            rotation,
-        );
-        let result = edit(&mut editor);
-        let mut changes = editor.into_changes();
-        let written = result.and_then(|result| {
-            if !changes.is_empty() {
-                let context = RewriteContext {
-                    assets: &mut self.document.assets,
-                    resources: &mut changes.resources,
-                    fonts,
-                };
-                let rewriter = ContentRewriter::new(&content, &sections, context);
-                let rewritten = rewriter.rewrite(&changes.objects)?;
-                let effects = if rewritten.returns_to_start {
-                    effects.undone()
-                } else {
-                    effects
-                };
-                let rewritten = effects.follow(rewritten.bytes, &changes.added)?;
-                self.replace_content(object, entries, rewritten, &changes.resources)?;
-            }
-            Ok(result)
-        });
-        if written.is_err() {
-            let structure = &mut self.document.assets.structure;
-            structure.forget_marked(changes.added.marked());
-        }
-        written
-    }
-
-    /// Makes `content`, which uses `resources`, the content of the page `page` with `entries`.
-    /// Other pages can share its streams and resources, so it gets its own.
-    fn replace_content(
-        &mut self,
-        page: ObjectId,
-        mut entries: Dictionary,
-        content: Vec<u8>,
-        resources: &ResourceBuilder,
-    ) -> WriteResult<()> {
-        self.document
-            .rewrite_contents(page, &mut entries, content)?;
-        entries.insert(b"Resources", resources.dictionary());
-        let entries = ObjectVariant::Dictionary(entries);
-        self.document.assets.objects.replace(page, entries);
-        Ok(())
+        let open = OpenForm::open(&self, index, path, fonts)?;
+        open.edit(self.document, uses, fonts, edit)
     }
 
     /// Reads the page at `index` for drawing it.
@@ -176,7 +124,7 @@ impl PageEditor<'_> {
     }
 
     /// Reads the entries of the page at `index`, with the resources it inherits.
-    fn entries(&self, index: usize) -> WriteResult<PageEntries> {
+    pub(crate) fn entries(&self, index: usize) -> WriteResult<PageEntries> {
         let ListedPage { position, object } = self.find(index)?;
         let reader = self.document.reader();
         let entries: Dictionary = reader.read_indirect(object)?;
@@ -340,6 +288,7 @@ impl PageEditor<'_> {
         let page = self.source_page(index)?;
         // The copy shares the content, so that must not be replaced when either page changes.
         self.document.rewritten_contents.remove(&page.object);
+        self.document.single_use_forms.clear();
         let source = self.document.clone();
         PageCopier::new(&source, None, self.document, self.tree)
             .copy(vec![page], index.saturating_add(1))
@@ -406,6 +355,11 @@ impl PageEditor<'_> {
         self.document.edit_dictionary(page.object, |page| {
             page.insert(b"CropBox", crop_box);
         })
+    }
+
+    /// The clockwise turn that the page at `index` is displayed with.
+    pub(crate) fn displayed_rotation(&self, index: usize) -> WriteResult<QuarterTurn> {
+        self.rotation(&self.find(index)?)
     }
 
     /// The clockwise turn that `page` is displayed with.
@@ -475,13 +429,33 @@ impl PageEditor<'_> {
 }
 
 /// What the object of a page holds.
-struct PageEntries {
+pub(crate) struct PageEntries {
     /// The object.
-    object: ObjectId,
+    pub(crate) object: ObjectId,
     /// Its entries.
     entries: Dictionary,
     /// Its resources, including inherited ones.
-    resources: ResourceBuilder,
+    pub(crate) resources: ResourceBuilder,
+}
+
+impl PageEntries {
+    /// Makes `edited` the content of the page. Other pages can share its streams and resources,
+    /// so it gets its own.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn replace_content(
+        self,
+        document: &mut EditedDocument,
+        edited: EditedContent,
+    ) -> WriteResult<()> {
+        let mut entries = self.entries;
+        document.rewrite_contents(self.object, &mut entries, edited.operators)?;
+        entries.insert(b"Resources", edited.resources.dictionary());
+        let entries = ObjectVariant::Dictionary(entries);
+        document.assets.objects.replace(self.object, entries);
+        Ok(())
+    }
 }
 
 /// A page of the edited document.

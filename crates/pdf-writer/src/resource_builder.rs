@@ -96,7 +96,7 @@ impl Resource for StandardFont {
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ResourceBuilder {
     /// The named resources of each category.
     categories: BTreeMap<ResourceCategory, Dictionary>,

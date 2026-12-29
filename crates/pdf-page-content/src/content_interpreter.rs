@@ -17,6 +17,7 @@ use pdf_resources::{
 use pdf_text_engine::{FontSystem, TextError, text::PdfTextRun};
 
 use crate::{
+    content_place::ContentPlace,
     graphics_state::{ClipBounds, GraphicsState},
     page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject},
     text_object::{TextFont, TextGlyph, TextObject},
@@ -87,9 +88,10 @@ impl<'a> ContentInterpreter<'a> {
         }
     }
 
-    /// Starts in a user space that `transform` maps to page space.
-    pub(crate) fn starting_with(mut self, transform: Transform) -> Self {
-        self.state.transform = transform;
+    /// Starts in the state that content at `place` starts in.
+    pub(crate) fn starting_at(mut self, place: &ContentPlace) -> Self {
+        self.state.transform = place.transform;
+        self.state.clip = place.clip;
         self
     }
 

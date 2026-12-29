@@ -4,11 +4,14 @@ use std::{io::Write, path::PathBuf};
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{DrawingOrder, ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError};
+use pdf_writer::{
+    DrawingOrder, FormUses, ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError,
+};
 use safe_pdf::{Editor, SaveMode};
 
 use crate::{
     cli_error::{CliError, open_document, read_file, write_file},
+    form_path::FormPath,
     page_list::PageList,
 };
 
@@ -35,8 +38,8 @@ pub(crate) enum PageEdit {
     },
     /// Changes one object.
     ChangeObject {
-        /// The identity of the object on its page.
-        object: usize,
+        /// The object.
+        target: ObjectTarget,
         /// The change.
         change: ObjectChange,
     },
@@ -63,6 +66,16 @@ pub(crate) enum PageEdit {
     Crop(Rect),
     /// Removes the page.
     Remove,
+}
+
+/// An object on a page or in a form.
+pub(crate) struct ObjectTarget {
+    /// The identity of the object in the content that it is in.
+    pub(crate) object: usize,
+    /// The form it is in, if any.
+    pub(crate) form: FormPath,
+    /// The uses of that form that change.
+    pub(crate) uses: FormUses,
 }
 
 /// A change to one object.
@@ -128,8 +141,8 @@ impl EditCommand {
                 }
                 writeln!(out, "replaced {replaced} occurrences")?;
             }
-            PageEdit::ChangeObject { object, change } => {
-                change.apply(&mut editor, page.unwrap_or_default(), *object)?;
+            PageEdit::ChangeObject { target, change } => {
+                change.apply(&mut editor, page.unwrap_or_default(), target)?;
             }
             PageEdit::Move(to) if *to >= page_count => {
                 return Err(CliError::NoSuchPage {
@@ -223,13 +236,20 @@ fn print_report(report: &PageCopyReport, out: &mut impl Write) -> Result<(), Cli
 }
 
 impl ObjectChange {
-    /// Changes the object `object` on the page at `page`.
-    fn apply(&self, editor: &mut Editor, page: usize, object: usize) -> Result<(), CliError> {
-        let id = PageObjectId(object);
+    /// Changes the object `target` on the page at `page`.
+    fn apply(
+        &self,
+        editor: &mut Editor,
+        page: usize,
+        target: &ObjectTarget,
+    ) -> Result<(), CliError> {
+        let ObjectTarget { object, form, uses } = target;
+        let id = PageObjectId(*object);
+        let form = form.forms.as_slice();
         match self {
-            Self::Delete => editor.edit_page(page, |page| page.delete(id))?,
+            Self::Delete => editor.edit_form(page, form, *uses, |page| page.delete(id))?,
             Self::Style(style) => {
-                editor.edit_page(page, |page| page.restyle(id, style.clone()))?;
+                editor.edit_form(page, form, *uses, |page| page.restyle(id, style.clone()))?;
             }
             Self::Move {
                 x,
@@ -239,11 +259,11 @@ impl ObjectChange {
             } => {
                 let mut matrix = Transform::identity();
                 if scale.is_some() || rotation.is_some() {
-                    let content = editor.page_content(page)?;
+                    let content = editor.form_content(page, form)?;
                     let found = content
                         .object(id)
                         .ok_or_else(|| safe_pdf::Error::from(WriteError::UnknownPageObject(id)))?;
-                    let bounds = found.bounds.ok_or(CliError::InvisibleObject(object))?;
+                    let bounds = found.bounds.ok_or(CliError::InvisibleObject(*object))?;
                     let x = f32::midpoint(bounds.left, bounds.right);
                     let y = f32::midpoint(bounds.top, bounds.bottom);
                     matrix = Transform::from_translate(-x, -y);
@@ -255,17 +275,17 @@ impl ObjectChange {
                         .translate(x, y);
                 }
                 matrix.concat(&Transform::from_translate(*x, *y));
-                editor.edit_page(page, |page| page.transform(id, &matrix))?;
+                editor.edit_form(page, form, *uses, |page| page.transform(id, &matrix))?;
             }
             Self::Duplicate { x, y } => {
                 let offset = Transform::from_translate(*x, *y);
-                editor.edit_page(page, |page| page.duplicate(&[id], &offset))?;
+                editor.edit_form(page, form, *uses, |page| page.duplicate(&[id], &offset))?;
             }
             Self::Arrange(order) => {
-                editor.edit_page(page, |page| page.reorder(&[id], *order))?;
+                editor.edit_form(page, form, *uses, |page| page.reorder(&[id], *order))?;
             }
             Self::Crop(visible) => {
-                editor.edit_page(page, |page| page.crop_image(id, visible))?;
+                editor.edit_form(page, form, *uses, |page| page.crop_image(id, visible))?;
             }
             Self::ReplaceImage { file, is_stretched } => {
                 let image = editor.add_image(read_file(file)?)?;
@@ -274,7 +294,7 @@ impl ObjectChange {
                 } else {
                     ImageFit::Contain
                 };
-                editor.edit_page(page, |page| page.replace_image(id, image, fit))?;
+                editor.edit_form(page, form, *uses, |page| page.replace_image(id, image, fit))?;
             }
         }
         Ok(())
