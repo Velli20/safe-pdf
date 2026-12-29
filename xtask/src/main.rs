@@ -55,6 +55,9 @@ enum Commands {
         /// Build profile.
         #[arg(long, value_enum, default_value_t = BuildProfile::Release)]
         profile: BuildProfile,
+        /// Leave out the bundled CJK and Hebrew fonts, so that users add their own.
+        #[arg(long)]
+        no_script_fallback: bool,
         /// Serve the standalone example after building.
         #[arg(long)]
         serve: bool,
@@ -110,10 +113,11 @@ fn main() -> Result<()> {
         Commands::AnnotationTypes { check } => annotation_types::generate(check)?,
         Commands::WebCanvas {
             profile,
+            no_script_fallback,
             serve,
             port,
         } => {
-            build_web_canvas(profile)?;
+            build_web_canvas(profile, no_script_fallback)?;
             if serve {
                 let root = project_root()?.join("examples/web-canvas");
                 let status = Command::new("python3")
@@ -456,7 +460,7 @@ fn clean() -> Result<()> {
     Ok(())
 }
 
-fn build_web_canvas(profile: BuildProfile) -> Result<()> {
+fn build_web_canvas(profile: BuildProfile, no_script_fallback: bool) -> Result<()> {
     let root = project_root()?;
     let version = Command::new("wasm-bindgen")
         .arg("--version")
@@ -479,6 +483,9 @@ fn build_web_canvas(profile: BuildProfile) -> Result<()> {
     ]);
     if matches!(profile, BuildProfile::Release) {
         build.arg("--release");
+    }
+    if no_script_fallback {
+        build.arg("--no-default-features");
     }
     let status = build.status().context("building Canvas 2D example")?;
     if !status.success() {

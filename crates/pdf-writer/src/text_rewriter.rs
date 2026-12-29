@@ -256,8 +256,25 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
                 return self.select_own_font();
             }
         }
-        self.show_standard(&own.handle, &text)?;
-        self.select_own_font()
+        let standard = self.standard_font(&own.handle)?;
+        if self.show_standard(&standard, &text)? || self.show_fallback(&text)? {
+            return self.select_own_font();
+        }
+        Err(self.undrawable(&standard.handle, &text))
+    }
+
+    /// Shows `text` in the first fallback font that has all its characters, if there is one.
+    fn show_fallback(&mut self, text: &str) -> WriteResult<bool> {
+        for source in self.context.fonts.fallback_fonts_for(text) {
+            // The license of a font for viewing can forbid to embed it.
+            let Ok(font) = self.context.assets.embed_font(source) else {
+                continue;
+            };
+            if self.show_embedded(font, text)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Shows `text` in the embedded font `font`, unless it lacks a character.
@@ -278,8 +295,8 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         Ok(true)
     }
 
-    /// Shows `text` in the standard font that looks most like `own`.
-    fn show_standard(&mut self, own: &PdfFontHandle, text: &str) -> WriteResult<()> {
+    /// Loads the standard font that looks most like `own`.
+    fn standard_font(&self, own: &PdfFontHandle) -> WriteResult<LoadedStandardFont> {
         let font = match own.spec().substitute_standard14() {
             // They have no letters.
             Standard14Font::Symbol | Standard14Font::ZapfDingbats => Standard14Font::Helvetica,
@@ -287,17 +304,22 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         };
         let spec = Arc::new(StandardFont(font).spec()?);
         let handle = self.context.fonts.load_pdf_font(spec)?;
-        let Some(items) = self.context.fonts.show_in(&handle, text)? else {
-            return Err(self.undrawable(&handle, text));
+        Ok(LoadedStandardFont { font, handle })
+    }
+
+    /// Shows `text` in the font `standard`, unless it lacks a character.
+    fn show_standard(&mut self, standard: &LoadedStandardFont, text: &str) -> WriteResult<bool> {
+        let Some(items) = self.context.fonts.show_in(&standard.handle, text)? else {
+            return Ok(false);
         };
         self.flush();
         let assets = &mut *self.context.assets;
-        let font = assets.fonts.standard(font, &mut assets.objects)?;
+        let font = assets.fonts.standard(standard.font, &mut assets.objects)?;
         let name = self.context.resources.name(font);
         self.select_font(name);
         self.items.extend(items);
         self.flush();
-        Ok(())
+        Ok(true)
     }
 
     /// The error for `text`, naming the characters that `font`, tried last, lacks.
@@ -407,6 +429,14 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         self.patch
             .push(PdfOperatorVariant::ShowTextArray { elements });
     }
+}
+
+/// A standard font that new text can be shown in.
+struct LoadedStandardFont {
+    /// Which one it is.
+    font: Standard14Font,
+    /// The font as it is drawn.
+    handle: PdfFontHandle,
 }
 
 /// Showing new text in fonts of the document.

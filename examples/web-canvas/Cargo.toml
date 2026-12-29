@@ -11,5 +11,10 @@ workspace = true
 path = "lib.rs"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["script-fallback"]
+# Bundled Noto CJK and Hebrew fallback faces, about 16 MB.
+script-fallback = ["pdf-web/script-fallback"]
+
 [dependencies]
-pdf-web = { path = "../../crates/pdf-web" }
+pdf-web = { path = "../../crates/pdf-web", default-features = false }

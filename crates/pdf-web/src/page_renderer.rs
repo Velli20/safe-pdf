@@ -11,6 +11,7 @@ use pdf_graphics::size::Size;
 use pdf_graphics_web::WebCanvasBackend;
 use pdf_page_content::{PageContent, TextMatch, TextQuery};
 use pdf_renderer::{PageTextLayout, PdfRenderer};
+use pdf_text_engine::{FontSystem, MissingCharacters};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
@@ -93,6 +94,26 @@ impl WebPageRenderer {
     pub fn find_text(&self, page_index: u32, query: &TextQuery) -> WebResult<Vec<TextMatch>> {
         let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
         Ok(self.renderer.page_text(index)?.find(query))
+    }
+
+    /// The fonts that pages are drawn with.
+    pub fn font_system(&self) -> &FontSystem {
+        self.renderer.font_system()
+    }
+
+    /// The characters on page `page_index`, and in the annotations and fields of `overlay`
+    /// painted over it, that no available font can draw.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn missing_characters(
+        &self,
+        page_index: u32,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<MissingCharacters> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        let appearances = overlay.painted_appearances(page_index)?;
+        Ok(self.renderer.missing_characters(index, &appearances)?)
     }
 
     /// Renders page content via PdfRenderer, collects its existing TextGlyph output,

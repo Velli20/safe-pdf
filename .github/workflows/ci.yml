@@ -133,6 +133,9 @@ jobs:
           fi
           wasm-bindgen --version
 
+      - name: Check pdf-web without the bundled fallback fonts
+        run: cargo check -p pdf-web --no-default-features --target wasm32-unknown-unknown
+
       - name: Build web-canvas via cargo xtask
         run: cargo xtask web-canvas --profile release
 
