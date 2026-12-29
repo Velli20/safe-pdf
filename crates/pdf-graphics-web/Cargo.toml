@@ -16,7 +16,7 @@ thiserror = "2.0.12"
 num-traits = "0.2"
 js-sys = "=0.3.77"
 wasm-bindgen = "=0.2.100"
-web-sys = { version = "=0.3.77", features = ["Window", "Document", "Element", "HtmlCanvasElement", "CanvasRenderingContext2d", "Path2d", "CanvasGradient", "CanvasPattern", "ImageData", "CanvasWindingRule", "SvgMatrix", "SvgsvgElement"] }
+web-sys = { version = "=0.3.77", features = ["Window", "Document", "Element", "HtmlCanvasElement", "OffscreenCanvas", "Path2d", "ImageData", "CanvasWindingRule", "DomMatrix2dInit"] }
 
 [dev-dependencies]
 wasm-bindgen-test = "=0.3.50"

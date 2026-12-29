@@ -6,6 +6,7 @@
 //! `web_shader`, `web_image`, and `web_mask` modules.
 
 use crate::{
+    canvas_2d::{CanvasContext, Pattern, WebCanvas},
     canvas_state::{BackendState, Clip},
     error::{WebCanvasBackendError as Error, WebResult},
     surface::{Surface, context},
@@ -27,7 +28,7 @@ use pdf_canvas::{
 use pdf_graphics::{
     BlendMode, Image, PathFillType, color::Color, rect::Rect, size::Size, transform::Transform,
 };
-use web_sys::{CanvasPattern, CanvasRenderingContext2d, CanvasWindingRule, Path2d};
+use web_sys::{CanvasWindingRule, Path2d};
 
 /// Memory limit for recursive temporary storage.
 #[derive(Clone, Copy)]
@@ -45,14 +46,18 @@ impl Default for WebCanvasOptions {
     }
 }
 
-/// Main-thread HTML Canvas 2D target. Hosts must not mutate the canvas while rendering.
+/// Canvas 2D target on the main thread or in a worker. Hosts must not mutate the canvas while
+/// rendering.
+///
+/// Browsers can draw the edges of clips differently on an `OffscreenCanvas`: some leave them
+/// without anti-aliasing, so pixels there can differ from those on an element.
 ///
 /// Each context has a baseline save beneath the PDF save stack. Temporary paint
 /// saves are restored within each draw call and never enter that stack. Mask and
 /// pattern replays use separate backends sharing this backend's surface budget.
 pub struct WebCanvasBackend {
-    canvas: web_sys::HtmlCanvasElement,
-    pub(crate) context: CanvasRenderingContext2d,
+    canvas: WebCanvas,
+    pub(crate) context: CanvasContext,
     pub(crate) viewport: CanvasViewport,
     pub(crate) state: BackendState,
     pub(crate) surfaces: SurfacePool,
@@ -61,7 +66,7 @@ pub struct WebCanvasBackend {
 impl WebCanvasBackend {
     /// Acquires and resets Canvas 2D using the supplied logical and backing dimensions.
     pub fn new(
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         viewport: CanvasViewport,
         options: WebCanvasOptions,
     ) -> WebResult<Self> {
@@ -165,9 +170,7 @@ impl WebCanvasBackend {
             self.surfaces.clone(),
         )?;
         for clip in &self.state.clips {
-            backend
-                .context
-                .clip_with_path_2d_and_winding(&clip.path, clip.rule);
+            backend.context.clip_path(&clip.path, clip.rule);
         }
         backend.state.clips.clone_from(&self.state.clips);
         Ok(backend)
@@ -280,8 +283,7 @@ impl CanvasBackend for WebCanvasBackend {
         rule: PathFillType,
     ) -> Result<(), PdfCanvasError> {
         let clip = Clip::new(path, winding(rule), self.viewport.device_to_backing())?;
-        self.context
-            .clip_with_path_2d_and_winding(&clip.path, clip.rule);
+        self.context.clip_path(&clip.path, clip.rule);
         self.state.clips.push(clip);
         Ok(())
     }
@@ -365,10 +367,10 @@ impl WebCanvasBackend {
 /// Declare the guard after paint resources: restoration releases Canvas's
 /// references to their patterns before those backing surfaces are dropped.
 #[must_use = "keep the guard alive until the drawing operation finishes"]
-pub(crate) struct SavedContext<'a>(&'a CanvasRenderingContext2d);
+pub(crate) struct SavedContext<'a>(&'a CanvasContext);
 
 impl<'a> SavedContext<'a> {
-    pub(crate) fn new(context: &'a CanvasRenderingContext2d) -> Self {
+    pub(crate) fn new(context: &'a CanvasContext) -> Self {
         context.save();
         Self(context)
     }
@@ -385,7 +387,7 @@ impl Drop for SavedContext<'_> {
 /// Preparation may replay shaders, but does not change the destination's styles.
 /// Consuming fill/stroke operations restore those styles before releasing paint.
 struct PreparedPath<'a> {
-    context: &'a CanvasRenderingContext2d,
+    context: &'a CanvasContext,
     viewport: &'a CanvasViewport,
     geometry: Path2d,
     paint: CompositedSource,
@@ -419,15 +421,14 @@ impl<'a> PreparedPath<'a> {
     fn fill(self, rule: PathFillType) -> WebResult<()> {
         let _saved = SavedContext::new(self.context);
         self.paint.apply(self.context)?;
-        self.context
-            .fill_with_path_2d_and_winding(&self.geometry, winding(rule));
+        self.context.fill_path(&self.geometry, winding(rule));
         Ok(())
     }
 
     fn stroke(self, width: f32, style: &StrokeStyle) -> WebResult<()> {
         let _saved = self.begin_stroke(width, style)?;
         self.paint.apply(self.context)?;
-        self.context.stroke_with_path(&self.geometry);
+        self.context.stroke_path(&self.geometry);
         Ok(())
     }
 
@@ -439,11 +440,11 @@ impl<'a> PreparedPath<'a> {
         self.context
             .set_global_composite_operation("destination-out")?;
         self.context.set_global_alpha(1.0);
-        self.context.set_stroke_style_str("#000");
-        self.context.stroke_with_path(&self.geometry);
+        self.context.set_stroke_color("#000");
+        self.context.stroke_path(&self.geometry);
         self.paint.apply(self.context)?;
         self.context.set_global_composite_operation("lighter")?;
-        self.context.stroke_with_path(&self.geometry);
+        self.context.stroke_path(&self.geometry);
         Ok(())
     }
 
@@ -479,7 +480,7 @@ struct CompositedSource {
 enum PathSource {
     Solid(String),
     Pattern {
-        pattern: CanvasPattern,
+        pattern: Pattern,
         _raster: ShaderRaster,
         opacity: f64,
     },
@@ -518,20 +519,20 @@ impl CompositedSource {
         })
     }
 
-    fn apply(&self, context: &CanvasRenderingContext2d) -> WebResult<()> {
+    fn apply(&self, context: &CanvasContext) -> WebResult<()> {
         context.set_global_composite_operation(self.composite)?;
         match &self.source {
             PathSource::Solid(css) => {
                 context.set_global_alpha(1.0);
-                context.set_fill_style_str(css);
-                context.set_stroke_style_str(css);
+                context.set_fill_color(css);
+                context.set_stroke_color(css);
             }
             PathSource::Pattern {
                 pattern, opacity, ..
             } => {
                 context.set_global_alpha(*opacity);
-                context.set_fill_style_canvas_pattern(pattern);
-                context.set_stroke_style_canvas_pattern(pattern);
+                context.set_fill_pattern(pattern);
+                context.set_stroke_pattern(pattern);
             }
         }
         Ok(())
@@ -571,7 +572,7 @@ impl<'a> PreparedStroke<'a> {
         })
     }
 
-    fn apply(&self, context: &CanvasRenderingContext2d) -> WebResult<()> {
+    fn apply(&self, context: &CanvasContext) -> WebResult<()> {
         context.set_line_width(self.width);
         context.set_line_cap(match self.style.line_cap {
             pdf_graphics::LineCap::Butt => "butt",

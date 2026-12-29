@@ -4,6 +4,8 @@
 
 /// Shared pixel-storage accounting and reservation ownership.
 mod budget;
+/// The canvases and drawing contexts of pages and workers.
+mod canvas_2d;
 /// PDF graphics-state values retained across saved states.
 mod canvas_state;
 /// Errors reported across the canvas boundary.
@@ -27,6 +29,7 @@ mod web_path;
 /// Shader and tiling-pattern rasters.
 mod web_shader;
 
+pub use canvas_2d::WebCanvas;
 pub use error::WebCanvasBackendError;
 pub use web_canvas_backend::{WebCanvasBackend, WebCanvasOptions};
 pub use web_paint::css_rgba;

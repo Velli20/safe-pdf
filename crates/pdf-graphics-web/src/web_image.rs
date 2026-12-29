@@ -1,6 +1,7 @@
 //! Image placement in logical device coordinates with budgeted pixel upload.
 
 use crate::{
+    canvas_2d::CanvasContext,
     error::{WebCanvasBackendError as Error, WebResult},
     surface::Surface,
     surface_pool::{SurfacePool, upload_bytes},
@@ -10,14 +11,13 @@ use crate::{
 use num_traits::ToPrimitive;
 use pdf_graphics::{BlendMode, Image, size::Size, transform::Transform};
 use pdf_image::ReduceImage;
-use web_sys::CanvasRenderingContext2d;
 
 /// Validated image placement for one target.
 ///
 /// The uploaded surface is owned until drawing finishes, so its reservation
 /// cannot be released while browser compositing still needs it.
 pub(crate) struct ImageDraw<'a> {
-    context: &'a CanvasRenderingContext2d,
+    context: &'a CanvasContext,
     pool: &'a SurfacePool,
     image: &'a Image,
     reduction: Reduction,
@@ -156,18 +156,12 @@ impl ImagePlacement {
         Ok(Self { transform })
     }
 
-    fn draw(&self, context: &CanvasRenderingContext2d, surface: &Surface) -> WebResult<()> {
+    fn draw(&self, context: &CanvasContext, surface: &Surface) -> WebResult<()> {
         // Applied after the existing device-to-backing mapping, so the unit square
         // lands where the transform places it in logical device space.
         let [a, b, c, d, e, f] = self.transform.to_row().map(f64::from);
         context.transform(a, b, c, d, e, f)?;
-        context.draw_image_with_html_canvas_element_and_dw_and_dh(
-            surface.canvas(),
-            0.0,
-            0.0,
-            1.0,
-            1.0,
-        )?;
+        context.draw_canvas_sized(surface.canvas(), 0.0, 0.0, 1.0, 1.0)?;
         Ok(())
     }
 }

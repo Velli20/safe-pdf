@@ -21,7 +21,7 @@ use crate::{
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
 use pdf_document::{page::PdfPage, reader::PdfReader};
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
-use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
+use pdf_graphics_web::{WebCanvas, WebCanvasBackend, WebCanvasOptions};
 use pdf_page_content::PageObjectId;
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
 use std::{
@@ -36,6 +36,11 @@ use wasm_bindgen::prelude::*;
 /// opened, and the numbers after those for pages added since. A page keeps its number when pages
 /// are moved or removed, and `page_order` lists the numbers as the pages are ordered now. The
 /// number of an added page can be given to another one once adding it was undone.
+///
+/// A document can be used on the main thread, or in a worker with an `OffscreenCanvas` for each
+/// page. It stays in the thread that opened it, as do the objects it returns, such as annotation
+/// snapshots. The JSON, numbers and bytes read from them can be sent to other threads. The font of
+/// `field_font` has to be loaded as a `FontFace` by the thread that shows the control.
 #[wasm_bindgen]
 pub struct WebDocument {
     renderer: WebPageRenderer,
@@ -99,7 +104,7 @@ impl WebDocument {
     pub fn render(
         &mut self,
         page_index: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         zoom: f32,
         dpr: f32,
         rotation: u32,
@@ -116,7 +121,7 @@ impl WebDocument {
     pub fn repaint(
         &mut self,
         page_index: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
         let viewport = self
             .viewports
@@ -131,7 +136,7 @@ impl WebDocument {
     pub fn press(
         &mut self,
         page_index: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         annotation: Option<u32>,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
         self.overlay.set_pressed(annotation.map(AnnotationId));
@@ -159,7 +164,7 @@ impl WebDocument {
     pub fn edit(
         &mut self,
         page_index: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         annotation: Option<u32>,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
         self.overlay.set_editing(annotation.map(AnnotationId));
@@ -174,7 +179,7 @@ impl WebDocument {
         &self,
         page_index: u32,
         annotation: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
     ) -> Result<(), JsValue> {
         let id = AnnotationId(annotation);
         let Some(artwork) = self.overlay.artwork(id) else {
@@ -199,7 +204,7 @@ impl WebDocument {
     pub fn render_fitted(
         &mut self,
         page_index: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         width: u32,
         height: u32,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
@@ -764,7 +769,7 @@ impl WebDocument {
     fn render_viewport(
         &mut self,
         page_index: u32,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         viewport: WebViewport,
     ) -> Result<WebAnnotationSnapshot, JsValue> {
         let size = viewport.page().device_size();

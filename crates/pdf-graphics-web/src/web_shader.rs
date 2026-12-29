@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use crate::{
+    canvas_2d::{CanvasContext, Pattern},
     error::{WebCanvasBackendError as Error, WebResult},
     surface::Surface,
     surface_pool::byte_size,
@@ -21,7 +22,6 @@ use pdf_canvas::{
 };
 use pdf_graphics::{point::Point, rect::Rect, size::Size, transform::Transform};
 use pdf_shading::paint::ShadingPaint;
-use web_sys::{CanvasPattern, CanvasRenderingContext2d};
 
 const MAX_TILE_COUNT: i64 = 1_000_000;
 
@@ -70,18 +70,18 @@ impl ShaderRaster {
 
     pub(crate) fn pattern(
         &self,
-        context: &CanvasRenderingContext2d,
+        context: &CanvasContext,
         mapping: &Transform,
-    ) -> WebResult<CanvasPattern> {
+    ) -> WebResult<Pattern> {
         let pattern = context
-            .create_pattern_with_html_canvas_element(self.surface.canvas(), "no-repeat")?
+            .create_pattern(self.surface.canvas(), "no-repeat")?
             .ok_or(Error::InvalidInput("pattern creation"))?;
         // The raster already uses backing coordinates, offset by its origin. Cancel the
         // context's device mapping when Canvas samples it as a path pattern.
         let placement = mapping
             .try_inverse()?
             .post_concatenated(&Transform::from_translate(self.origin.x, self.origin.y));
-        pattern.set_transform(&web_paint::matrix(&placement)?);
+        pattern.set_transform(&web_paint::matrix(&placement)?)?;
         Ok(pattern)
     }
 }
@@ -137,7 +137,7 @@ impl<'a> PatternTile<'a> {
         let grid = TileGrid::new(&bounds, self.step)?;
         let [step_x, step_y] = self.step;
         for [x, y] in grid.origins() {
-            context.draw_image_with_html_canvas_element_and_dw_and_dh(
+            context.draw_canvas_sized(
                 self.surface.canvas(),
                 x,
                 y,

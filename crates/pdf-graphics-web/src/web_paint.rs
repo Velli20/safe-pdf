@@ -1,10 +1,9 @@
 //! Canvas paint setup and PDF compositing names.
 use crate::{
+    canvas_2d::CanvasContext,
     error::{WebCanvasBackendError as Error, WebResult},
-    surface::document,
 };
 use pdf_graphics::{BlendMode, color::Color, transform::Transform};
-use wasm_bindgen::JsCast;
 
 pub(crate) fn color_css(color: Color) -> WebResult<String> {
     if [color.r, color.g, color.b, color.a]
@@ -45,10 +44,7 @@ pub(crate) fn blend(mode: Option<&BlendMode>) -> &'static str {
     }
 }
 
-pub(crate) fn set_transform(
-    context: &web_sys::CanvasRenderingContext2d,
-    t: &Transform,
-) -> WebResult<()> {
+pub(crate) fn set_transform(context: &CanvasContext, t: &Transform) -> WebResult<()> {
     t.validate()?;
     context.set_transform(
         f64::from(t.sx),
@@ -61,18 +57,15 @@ pub(crate) fn set_transform(
     Ok(())
 }
 
-pub(crate) fn matrix(t: &Transform) -> WebResult<web_sys::SvgMatrix> {
+/// Describes `t` as the matrix of a pattern.
+pub(crate) fn matrix(t: &Transform) -> WebResult<web_sys::DomMatrix2dInit> {
     t.validate()?;
-    let svg: web_sys::SvgsvgElement = document()?
-        .create_element_ns(Some("http://www.w3.org/2000/svg"), "svg")?
-        .dyn_into()
-        .map_err(|_| Error::ContextUnavailable)?;
-    let matrix = svg.create_svg_matrix();
-    matrix.set_a(t.sx);
-    matrix.set_b(t.ky);
-    matrix.set_c(t.kx);
-    matrix.set_d(t.sy);
-    matrix.set_e(t.tx);
-    matrix.set_f(t.ty);
+    let matrix = web_sys::DomMatrix2dInit::new();
+    matrix.set_a(f64::from(t.sx));
+    matrix.set_b(f64::from(t.ky));
+    matrix.set_c(f64::from(t.kx));
+    matrix.set_d(f64::from(t.sy));
+    matrix.set_e(f64::from(t.tx));
+    matrix.set_f(f64::from(t.ty));
     Ok(matrix)
 }
