@@ -62,7 +62,7 @@ PDF bytes → pdf-tokenizer → pdf-parser → pdf-xref → pdf-object-reader �
 
 Key architectural traits:
 - **`CanvasBackend`** (in `pdf-canvas`): Abstracts rendering. Implemented by the Skia, FemtoVG and web (Canvas 2D) backends, and by `RecordingCanvas` in `pdf-canvas`.
-- **`PdfOperatorVariant`** (in `pdf-content-stream-operators`): A closed enum of parsed content stream operators. Consumers (the canvas, analyzers, exporters) match on it directly; `PdfCanvas::apply_operator` dispatches it for rendering.
+- **`PdfOperatorVariant`** (in `pdf-content-stream-operators`): A closed enum of parsed content stream operators. Consumers (the canvas, analyzers, exporters) match on it directly; `PdfCanvas::apply_operator` dispatches it for rendering. `pdf-content-stream` reads them from a content stream (`ContentStream`) and writes them back (`OperatorEncoder`).
 
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
 `Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
@@ -76,7 +76,7 @@ bookmarks and attachments, and be saved as PDF/A and PDF/UA. Its crate documenta
 structure.
 
 Supporting crates:
-- `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
+- `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`) and of objects as PDF syntax (`ObjectSerializer`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature

@@ -5,12 +5,13 @@ use std::{io, num::TryFromIntError};
 use pdf_annotation_core::{
     AnnotationLayerError, error::ValidationError, fields::FieldId, models::AnnotationId,
 };
+use pdf_content_stream::error::ContentEncodeError;
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
 use pdf_font_embedding::FontEmbeddingError;
 use pdf_graphics::dash_pattern::DashPatternError;
-use pdf_image::{ImageFileError, PdfImageError};
+use pdf_image::ImageFileError;
 use pdf_object_reader::{BoxedError, ObjectReadError, object_id::ObjectId, pdf_name::PdfName};
 use pdf_object_writer::ObjectWriteError;
 use pdf_page_content::PageObjectId;
@@ -175,9 +176,9 @@ pub enum WriteError {
     /// The soft mask mode was not recognized when it was read.
     #[error("unknown soft mask mode")]
     UnsupportedMaskMode,
-    /// An inline image cannot be written so that it looks the same.
-    #[error("an inline image cannot be written: {0}")]
-    InlineImage(#[from] PdfImageError),
+    /// The operators of a content stream could not be written.
+    #[error(transparent)]
+    Content(#[from] ContentEncodeError),
     /// A cross-reference table cannot locate objects packed into object streams.
     #[error("a cross-reference table cannot locate an object packed into object stream {0}")]
     PackedObjectInTable(u32),

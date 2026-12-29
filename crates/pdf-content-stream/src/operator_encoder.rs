@@ -11,17 +11,17 @@ use pdf_image::{InlineImage, InlineImageSamples};
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::{ObjectSerializer, ObjectWriteResult};
 
-use crate::error::WriteResult;
+use crate::error::ContentEncodeError;
 
 /// Writes operators after their operands: the inverse of [`PdfOperatorVariant::read`].
-pub(crate) struct OperatorEncoder<'a> {
+pub struct OperatorEncoder<'a> {
     /// Writes the operands.
     serializer: ObjectSerializer<'a>,
 }
 
 impl<'a> OperatorEncoder<'a> {
     /// Creates an encoder appending to `output`.
-    pub(crate) fn new(output: &'a mut Vec<u8>) -> Self {
+    pub fn new(output: &'a mut Vec<u8>) -> Self {
         Self {
             serializer: ObjectSerializer::new(output),
         }
@@ -31,10 +31,10 @@ impl<'a> OperatorEncoder<'a> {
     ///
     /// # Errors
     /// Fails when one of them cannot be written.
-    pub(crate) fn write_all<'operator>(
+    pub fn write_all<'operator>(
         &mut self,
         operators: impl IntoIterator<Item = &'operator PdfOperatorVariant>,
-    ) -> WriteResult<()> {
+    ) -> Result<(), ContentEncodeError> {
         operators
             .into_iter()
             .try_for_each(|operator| self.write(operator))
@@ -45,7 +45,7 @@ impl<'a> OperatorEncoder<'a> {
     /// # Errors
     /// Fails when an operand is not finite, or an inline image cannot be written so that it
     /// looks the same.
-    fn write(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
+    fn write(&mut self, operator: &PdfOperatorVariant) -> Result<(), ContentEncodeError> {
         use PdfOperatorVariant as Operator;
         match operator {
             Operator::MoveTo { x, y } => self.numeric(&[*x, *y], b"m"),
@@ -159,7 +159,7 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes the operator keyword, which ends the operation.
-    fn keyword(&mut self, keyword: &[u8]) -> WriteResult<()> {
+    fn keyword(&mut self, keyword: &[u8]) -> Result<(), ContentEncodeError> {
         self.serializer.write_token(keyword);
         self.serializer.end_line();
         Ok(())
@@ -173,25 +173,25 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes an operator that ends with number operands.
-    fn numeric(&mut self, operands: &[f32], keyword: &[u8]) -> WriteResult<()> {
+    fn numeric(&mut self, operands: &[f32], keyword: &[u8]) -> Result<(), ContentEncodeError> {
         self.numbers(operands)?;
         self.keyword(keyword)
     }
 
     /// Writes an operator that takes the number of an enumerated value.
-    fn enumerated(&mut self, value: u8, keyword: &[u8]) -> WriteResult<()> {
+    fn enumerated(&mut self, value: u8, keyword: &[u8]) -> Result<(), ContentEncodeError> {
         self.serializer.write_number(value)?;
         self.keyword(keyword)
     }
 
     /// Writes an operator that takes a name.
-    fn named(&mut self, name: &PdfName, keyword: &[u8]) -> WriteResult<()> {
+    fn named(&mut self, name: &PdfName, keyword: &[u8]) -> Result<(), ContentEncodeError> {
         self.serializer.write_name(name.as_bytes())?;
         self.keyword(keyword)
     }
 
     /// Writes an operator that ends with a text operand.
-    fn text(&mut self, text: &PdfTextItem, keyword: &[u8]) -> WriteResult<()> {
+    fn text(&mut self, text: &PdfTextItem, keyword: &[u8]) -> Result<(), ContentEncodeError> {
         self.text_item(text)?;
         self.keyword(keyword)
     }
@@ -208,7 +208,7 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes an operator that selects a color by its components, a pattern or both.
-    fn color(&mut self, color: &ColorOperands, keyword: &[u8]) -> WriteResult<()> {
+    fn color(&mut self, color: &ColorOperands, keyword: &[u8]) -> Result<(), ContentEncodeError> {
         self.numbers(&color.components)?;
         if let Some(pattern) = &color.pattern {
             self.serializer.write_name(pattern.as_bytes())?;
@@ -219,7 +219,7 @@ impl<'a> OperatorEncoder<'a> {
     /// Writes an inline image from its decoded samples, compressed without loss.
     ///
     /// The data is in hexadecimal digits, which cannot be mistaken for the `EI` that ends it.
-    fn inline_image(&mut self, image: &InlineImage) -> WriteResult<()> {
+    fn inline_image(&mut self, image: &InlineImage) -> Result<(), ContentEncodeError> {
         let InlineImageSamples {
             mut dictionary,
             samples,
@@ -237,7 +237,10 @@ impl<'a> OperatorEncoder<'a> {
 
     /// Writes the start of marked content. A property list that could not be read becomes an
     /// empty one, since the operator requires the operand.
-    fn marked_content(&mut self, content: &BeginMarkedContentWithProps) -> WriteResult<()> {
+    fn marked_content(
+        &mut self,
+        content: &BeginMarkedContentWithProps,
+    ) -> Result<(), ContentEncodeError> {
         self.serializer.write_name(content.tag())?;
         match content.property_list() {
             Some(MarkedContentProperties::Named(name)) => {

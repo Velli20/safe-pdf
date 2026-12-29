@@ -8,8 +8,10 @@ edition = "2024"
 workspace = true
 
 [dependencies]
+pdf-filter = { path = "../pdf-filter" }
 pdf-parser = { path = "../pdf-parser" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
 pdf-image = { path = "../pdf-image" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }

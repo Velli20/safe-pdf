@@ -297,7 +297,6 @@ mod new_text;
 mod object_copier;
 mod object_edit;
 mod object_stream_writer;
-mod operator_encoder;
 mod outline;
 mod output_intent;
 mod page;

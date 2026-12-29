@@ -2115,9 +2115,11 @@ dependencies = [
  "criterion",
  "num-traits",
  "pdf-content-stream-operators",
+ "pdf-filter",
  "pdf-graphics",
  "pdf-image",
  "pdf-object-reader",
+ "pdf-object-writer",
  "pdf-parser",
  "thiserror 2.0.12",
 ]

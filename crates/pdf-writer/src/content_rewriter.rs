@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
+use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
@@ -14,7 +15,6 @@ use crate::{
     content_patch::ContentPatch,
     error::{WriteError, WriteResult},
     object_edit::{ImageReplacement, ObjectEdit},
-    operator_encoder::OperatorEncoder,
     text_rewriter::{RewriteContext, TextRewriter},
 };
 
