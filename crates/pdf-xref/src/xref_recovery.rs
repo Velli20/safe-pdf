@@ -164,13 +164,10 @@ impl<'input> XrefRecovery<'input> {
             .at_offset(offset)
             .map_err(|_| XrefError::InvalidXrefAtOffset { offset })?;
         let Some(identifier) = parser.parse_indirect_object_id() else {
-            return match parser.parse_object()? {
-                ObjectVariant::CrossReferenceTable(table) => Ok(ParsedXrefSection {
-                    kind: XrefSectionKind::Traditional,
-                    table,
-                }),
-                _ => Err(XrefError::InvalidXrefAtOffset { offset }),
-            };
+            return Ok(ParsedXrefSection {
+                kind: XrefSectionKind::Traditional,
+                table: parser.parse_cross_reference_table()?,
+            });
         };
         let IndirectValue::Stream(header) = parser.parse_indirect_object_value(identifier)? else {
             return Err(XrefError::InvalidXrefAtOffset { offset });

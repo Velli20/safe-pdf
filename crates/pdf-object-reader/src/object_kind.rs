@@ -23,10 +23,6 @@ pub enum ObjectKind {
     Stream,
     /// An indirect object reference.
     Reference,
-    /// A parser trailer value.
-    Trailer,
-    /// A parsed cross-reference table.
-    CrossReferenceTable,
     /// The parser end-of-file marker.
     EndOfFile,
 }

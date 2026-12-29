@@ -5,10 +5,7 @@ use crate::object_kind::ObjectKind;
 use crate::pdf_array::PdfArray;
 use crate::pdf_string::PdfString;
 use crate::string_kind::StringKind;
-use crate::{
-    cross_reference_table::CrossReferenceTable, dictionary::Dictionary, object_id::ObjectId,
-    stream::StreamObject, trailer::Trailer,
-};
+use crate::{dictionary::Dictionary, object_id::ObjectId, stream::StreamObject};
 /// Represents any PDF object as described in the PDF specification.
 ///
 /// This enum is the central value type used across the crate to model
@@ -29,10 +26,6 @@ pub enum ObjectVariant {
     Boolean(bool),
     /// The null object.
     Null,
-    /// The trailer dictionary object.
-    Trailer(Trailer),
-    /// The cross-reference table object.
-    CrossReferenceTable(CrossReferenceTable),
     /// End-of-file marker.
     EndOfFile,
     /// An indirect reference pointing to an object number.
@@ -77,8 +70,6 @@ impl ObjectVariant {
             ObjectVariant::Dictionary(_) => ObjectKind::Dictionary,
             ObjectVariant::Stream(_) => ObjectKind::Stream,
             ObjectVariant::Reference(_) => ObjectKind::Reference,
-            ObjectVariant::Trailer(_) => ObjectKind::Trailer,
-            ObjectVariant::CrossReferenceTable(_) => ObjectKind::CrossReferenceTable,
             ObjectVariant::EndOfFile => ObjectKind::EndOfFile,
         }
     }

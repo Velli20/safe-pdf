@@ -57,14 +57,6 @@ impl PdfParser<'_> {
     /// Parses an `xref` keyword, its subsections and the trailer that follows them.
     pub fn parse_cross_reference_table(&mut self) -> Result<CrossReferenceTable, ParserError> {
         self.read_keyword(XREF_KEYWORD)?;
-        self.cross_reference_table_after_keyword()
-    }
-
-    /// Parses the subsections and trailer of a cross-reference table whose `xref` keyword
-    /// has been read.
-    pub(crate) fn cross_reference_table_after_keyword(
-        &mut self,
-    ) -> Result<CrossReferenceTable, ParserError> {
         let entries = self.parse_cross_reference_subsections()?;
         let trailer = self.parse_trailer()?;
 
