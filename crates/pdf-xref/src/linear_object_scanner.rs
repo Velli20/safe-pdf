@@ -29,11 +29,7 @@
 use std::collections::BTreeMap;
 
 use pdf_object_reader::{
-    cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
-    dictionary::Dictionary,
-    object_id::ObjectId,
-    object_variant::ObjectVariant,
-    trailer::Trailer,
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use pdf_parser::{
@@ -42,9 +38,13 @@ use pdf_parser::{
     parser::PdfParser,
 };
 
-use crate::{error::XrefError, xref_objects::XrefObjects};
-
-const TRAILER_KEYWORD: &[u8] = b"trailer";
+use crate::{
+    cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
+    error::XrefError,
+    trailer::Trailer,
+    xref_objects::XrefObjects,
+    xref_table_parser::{TRAILER_KEYWORD, XrefTableParser},
+};
 
 /// A complete top-level construct accepted by a recovery probe.
 ///
@@ -334,7 +334,7 @@ impl<'input> LinearObjectScanner<'input> {
     /// Probes a complete trailer that directly exposes `/Root`.
     ///
     /// Checking the literal prefix is a cheap rejection before constructing a parser.
-    /// [`PdfParser::parse_trailer`] then validates the complete trailer syntax. Trailers
+    /// [`XrefTableParser::trailer`] then validates the complete trailer syntax. Trailers
     /// that rely on an older trailer for `/Root` are ignored because a linear recovery
     /// table needs one self-contained anchor to the catalog.
     ///
@@ -347,7 +347,7 @@ impl<'input> LinearObjectScanner<'input> {
         }
 
         let mut probe = self.parser.at_offset(position).ok()?;
-        let trailer = probe.parse_trailer().ok()?;
+        let trailer = XrefTableParser::new(&mut probe).trailer().ok()?;
         let _ = trailer.dictionary.get(b"Root")?;
         Some(ScanMatch {
             candidate: ScanCandidate::Trailer(trailer),

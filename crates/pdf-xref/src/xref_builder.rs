@@ -25,15 +25,17 @@
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 
 use bytes::Bytes;
-use pdf_object_reader::{
-    cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
-    trailer::Trailer,
-};
 use pdf_parser::parser::PdfParser;
 
-use crate::{error::XrefError, xref_objects::XrefObjects, xref_recovery::XrefRecovery};
+use crate::{
+    cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
+    error::XrefError,
+    trailer::Trailer,
+    xref_objects::XrefObjects,
+    xref_recovery::XrefRecovery,
+    xref_table_parser::STARTXREF_KEYWORD,
+};
 
-const STARTXREF_KEYWORD: &[u8] = b"startxref";
 const HEADER_PREFIX: &[u8] = b"%PDF-";
 
 /// A numeric `startxref` declaration and the document it belongs to.

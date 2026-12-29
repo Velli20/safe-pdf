@@ -1,4 +1,6 @@
-use crate::dictionary::Dictionary;
+//! The trailer of a file or of one cross-reference section.
+
+use pdf_object_reader::dictionary::Dictionary;
 
 /// Represents the trailer of a PDF document.
 ///

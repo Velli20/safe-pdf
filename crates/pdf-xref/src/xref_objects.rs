@@ -5,12 +5,13 @@ use std::ops::Range;
 use bytes::Bytes;
 use pdf_object_reader::{
     EmptySource, ObjectReader, ReadResult, dictionary::Dictionary, object_variant::ObjectVariant,
-    pdf_name::PdfName, trailer::Trailer,
+    pdf_name::PdfName,
 };
 use pdf_parser::indirect_object::StreamHeader;
 
 use crate::{
     error::XrefError,
+    trailer::Trailer,
     xref_stream::{XrefStreamEntries, XrefStreamSection},
 };
 

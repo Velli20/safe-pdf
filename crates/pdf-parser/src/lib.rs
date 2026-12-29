@@ -1,5 +1,4 @@
 mod array;
-pub mod cross_reference_table;
 mod dictionary;
 pub mod error;
 pub mod header;
@@ -14,4 +13,3 @@ pub mod parser;
 pub use pdf_tokenizer::{Cursor, Segments, character_class};
 mod stream;
 mod stream_recovery;
-mod trailer;

@@ -20,6 +20,12 @@ pub enum XrefError {
     /// No cross-reference section can be read at the declared offset.
     #[error("invalid cross-reference table at offset {offset}")]
     InvalidXrefAtOffset { offset: usize },
+    /// The status letter of a table row is none of `n`, `f` and `o`.
+    #[error("invalid status '{0}' in a cross-reference table row")]
+    InvalidEntryStatus(char),
+    /// A table row ends without a status letter.
+    #[error("missing status in a cross-reference table row")]
+    MissingEntryStatus,
 }
 
 /// An error that prevents a cross-reference section from being written.

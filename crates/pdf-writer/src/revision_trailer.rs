@@ -3,8 +3,9 @@
 use pdf_encryption::{EncryptionError, EntropySource};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_string::PdfString, string_kind::StringKind, trailer::Trailer,
+    pdf_string::PdfString, string_kind::StringKind,
 };
+use pdf_xref::trailer::Trailer;
 
 use crate::{
     error::{WriteError, WriteResult},

@@ -9,12 +9,9 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use pdf_object_reader::{
-    cross_reference_table::CrossReferenceEntryType, object_id::ObjectId,
-    object_variant::ObjectVariant,
-};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_parser::parser::PdfParser;
-use pdf_xref::xref_builder::XrefBuilder;
+use pdf_xref::{cross_reference_table::CrossReferenceEntryType, xref_builder::XrefBuilder};
 
 fn format_xref_entry(offset: usize, generation: u16, used: bool) -> String {
     let kind = if used { 'n' } else { 'f' };

@@ -74,7 +74,8 @@ PDF bytes flow through a pipeline of small crates:
 
 ```text
 PDF bytes
-  -> pdf-tokenizer / pdf-parser        syntax: objects, streams, xref
+  -> pdf-tokenizer / pdf-parser        syntax: objects and streams
+  -> pdf-xref                          cross-reference sections and their repair
   -> pdf-object-reader                 typed, scoped decoding of objects
   -> pdf-document                      document loading, decryption, page tree
   -> pdf-content-stream                content stream -> PdfOperatorVariant
@@ -98,8 +99,9 @@ Two design points matter most if you are evaluating the repo:
 
 **Document and objects**
 
-- `pdf-tokenizer`, `pdf-parser`: lexical analysis and syntax-level parsing of objects, streams,
-  cross-reference data and headers.
+- `pdf-tokenizer`, `pdf-parser`: lexical analysis and syntax-level parsing of objects, streams
+  and headers.
+- `pdf-xref`: reading, repair and writing of cross-reference tables, streams and trailers.
 - `pdf-object-reader`: PDF object parsing, scoped decoding, and reader-owned typed resources.
 - `pdf-object-collection`: object storage collections.
 - `pdf-encryption`: password authentication, key derivation, decryption (RC4/AES) and encryption.

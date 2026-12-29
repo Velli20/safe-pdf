@@ -27,14 +27,15 @@ use crate::error::PdfReaderError;
 use crate::object_stream::ObjectStream;
 use pdf_object_collection::object_collection::ObjectCollection;
 use pdf_object_reader::{
-    EmptySource, ObjectReader, cross_reference_table::CrossReferenceEntryType,
-    object_error::ObjectError, object_id::ObjectId, object_variant::ObjectVariant,
+    EmptySource, ObjectReader, object_error::ObjectError, object_id::ObjectId,
+    object_variant::ObjectVariant,
 };
 use pdf_parser::{
     error::ParserError,
     indirect_object::{IndirectValue, StreamHeader},
     parser::PdfParser,
 };
+use pdf_xref::cross_reference_table::CrossReferenceEntryType;
 
 /// The object numbers the xref places in one object stream.
 ///

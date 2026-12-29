@@ -13,10 +13,11 @@ use crate::diagnostic::{PdfReadDiagnostic, PdfReadDiagnosticKind};
 use crate::error::PdfReaderError;
 use pdf_encryption::EncryptDictionary;
 use pdf_object_reader::{
-    EmptySource, ObjectReader, ObjectSource, cross_reference_table::CrossReferenceEntryType,
-    object_id::ObjectId, object_variant::ObjectVariant, pdf_object::PdfObject,
+    EmptySource, ObjectReader, ObjectSource, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_object::PdfObject,
 };
 use pdf_parser::{error::ParserError, indirect_object::IndirectValue, parser::PdfParser};
+use pdf_xref::cross_reference_table::CrossReferenceEntryType;
 
 /// Parses the objects of the encryption dictionary on demand, without decrypting them.
 pub(crate) struct EncryptObjectSource<'a> {

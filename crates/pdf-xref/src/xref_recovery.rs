@@ -12,11 +12,7 @@ use std::{
     ops::Range,
 };
 
-use pdf_object_reader::{
-    cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
-    object_id::ObjectId,
-    object_variant::ObjectVariant,
-};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 
 use pdf_parser::character_class::is_pdf_whitespace;
 use pdf_parser::{
@@ -25,13 +21,14 @@ use pdf_parser::{
 };
 
 use crate::{
+    cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
     error::XrefError,
     linear_object_scanner::LinearObjectScanner,
     xref_builder::{ParsedXrefSection, XrefSectionKind},
     xref_objects::XrefObjects,
+    xref_table_parser::{XREF_KEYWORD, XrefTableParser},
 };
 
-const XREF_KEYWORD: &[u8] = b"xref";
 const XREF_RECOVERY_WINDOW: usize = 1024;
 const MALFORMED_XREF_SEARCH_WINDOW: usize = 4096;
 const MIN_TRADITIONAL_REPAIR_RADIUS: usize = 64;
@@ -166,7 +163,7 @@ impl<'input> XrefRecovery<'input> {
         let Some(identifier) = parser.parse_indirect_object_id() else {
             return Ok(ParsedXrefSection {
                 kind: XrefSectionKind::Traditional,
-                table: parser.parse_cross_reference_table()?,
+                table: XrefTableParser::new(&mut parser).table()?,
             });
         };
         let IndirectValue::Stream(header) = parser.parse_indirect_object_value(identifier)? else {
@@ -295,7 +292,7 @@ impl<'input> XrefRecovery<'input> {
 
     /// Parses malformed subsection blocks using their declared object ranges.
     fn parse_malformed_subsections(&mut self) -> Result<ParsedXrefSection, XrefError> {
-        let entries = self.parser.parse_cross_reference_subsections()?;
+        let entries = XrefTableParser::new(&mut self.parser).subsections()?;
         self.finish_malformed_section(entries)
     }
 
@@ -305,7 +302,7 @@ impl<'input> XrefRecovery<'input> {
         let mut object_number = 0u32;
 
         while self.parser.next_is_number() {
-            let entry = self.parser.parse_cross_reference_row()?.entry();
+            let entry = XrefTableParser::new(&mut self.parser).row()?.entry();
             let _ = entries.insert(object_number, entry);
             object_number = object_number.saturating_add(1);
         }
@@ -322,7 +319,7 @@ impl<'input> XrefRecovery<'input> {
             return Err(self.invalid_xref_error());
         }
 
-        let trailer = self.parser.parse_trailer()?;
+        let trailer = XrefTableParser::new(&mut self.parser).trailer()?;
         Ok(ParsedXrefSection {
             kind: XrefSectionKind::Traditional,
             table: CrossReferenceTable::new(entries, trailer),
@@ -454,7 +451,7 @@ impl<'input> XrefRecovery<'input> {
             return false;
         };
         recovery.parser.skip_whitespace();
-        recovery.parser.parse_cross_reference_row().is_ok()
+        XrefTableParser::new(&mut recovery.parser).row().is_ok()
             && recovery
                 .parser
                 .remaining_input()
@@ -698,7 +695,6 @@ impl<'input> XrefRecovery<'input> {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use pdf_object_reader::cross_reference_table::CrossReferenceEntryType;
 
     use super::*;
     use crate::xref_builder::XrefBuilder;
@@ -760,7 +756,10 @@ mod tests {
         let objects = XrefObjects::new(&data);
         let mut recovery = XrefRecovery::new(&parser, &objects);
 
-        let entry = recovery.parser.parse_cross_reference_row().unwrap().entry();
+        let entry = XrefTableParser::new(&mut recovery.parser)
+            .row()
+            .unwrap()
+            .entry();
 
         assert_eq!(entry, CrossReferenceEntryType::new_normal(12, 34));
         assert!(matches!(

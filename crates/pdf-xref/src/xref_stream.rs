@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use pdf_filter::filter::DecodedStream;
 use pdf_object_reader::{
-    FromPdfObject, ObjectAccess, ObjectContext, ObjectReadError, ReadResult,
-    cross_reference_table::CrossReferenceEntryType, pdf_name::PdfName, trailer::Trailer,
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectReadError, ReadResult, pdf_name::PdfName,
 };
+
+use crate::{cross_reference_table::CrossReferenceEntryType, trailer::Trailer};
 
 /// A cross-reference stream (PDF 1.5+) section: its decoded entries and its dictionary,
 /// which serves as the section's trailer.
@@ -238,8 +239,8 @@ impl EntryFields<'_> {
 )]
 mod tests {
     use pdf_object_reader::{
-        EmptySource, ObjectReader, cross_reference_table::CrossReferenceEntryType,
-        dictionary::Dictionary, object_variant::ObjectVariant, stream::StreamObject,
+        EmptySource, ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant,
+        stream::StreamObject,
     };
     use std::collections::BTreeMap;
 
