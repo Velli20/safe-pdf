@@ -192,6 +192,11 @@ impl FontProgram {
         }
     }
 
+    /// Whether this is the same program as `other`.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.face_index == other.face_index && self.cell.borrow_owner() == other.cell.borrow_owner()
+    }
+
     /// The parsed program.
     pub(crate) fn parsed(&self) -> &FontProgramRef<'_> {
         self.cell.borrow_dependent()

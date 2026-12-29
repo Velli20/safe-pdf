@@ -147,6 +147,29 @@ impl InlineImage {
         }
     }
 
+    /// The name of the color space resource it is drawn with, if it names one.
+    pub fn resource_color_space(&self) -> Option<&PdfName> {
+        match self {
+            Self::Ready(_) => None,
+            Self::ResourceColorSpace { name, .. } => Some(name),
+        }
+    }
+
+    /// The image with its color space resource called `name`, if it names one.
+    #[must_use]
+    pub fn with_resource_color_space(&self, name: PdfName) -> Self {
+        match self {
+            Self::Ready(image) => Self::Ready(image.clone()),
+            Self::ResourceColorSpace {
+                entries, payload, ..
+            } => Self::ResourceColorSpace {
+                name,
+                entries: entries.clone(),
+                payload: payload.clone(),
+            },
+        }
+    }
+
     /// Returns shared ownership of the filtered samples.
     pub fn shared_data(&self) -> Bytes {
         match self {

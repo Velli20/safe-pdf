@@ -44,11 +44,11 @@ pub(crate) struct OpenForm {
 }
 
 /// What a page or form draws.
-struct DrawnObjects {
+pub(crate) struct DrawnObjects {
     /// The content.
-    content: PageContent,
+    pub(crate) content: PageContent,
     /// What it uses, including inherited resources.
-    resources: ResourceBuilder,
+    pub(crate) resources: ResourceBuilder,
 }
 
 /// A form that is open.
@@ -96,11 +96,16 @@ impl OpenForm {
     }
 
     /// What the form draws; what the page does when none is open.
-    pub(crate) fn into_content(mut self) -> PageContent {
+    pub(crate) fn into_drawn(mut self) -> DrawnObjects {
         match self.levels.pop() {
-            Some(form) => form.drawn.content,
-            None => self.drawn.content,
+            Some(form) => form.drawn,
+            None => self.drawn,
         }
+    }
+
+    /// The objects holding the open forms.
+    pub(crate) fn objects(&self) -> Vec<ObjectId> {
+        self.levels.iter().map(|form| form.object).collect()
     }
 
     /// The object holding the form; `None` when none is open.

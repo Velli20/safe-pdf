@@ -1,6 +1,6 @@
 //! Copies of objects together with what they refer to.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -52,6 +52,8 @@ pub(crate) struct ObjectCopier<'a> {
     scope: CopyScope<'a>,
     /// The new objects by their old numbers; `None` for those that are left out.
     renumbered: BTreeMap<u32, Option<ObjectId>>,
+    /// The numbers of the objects that stay where they are, as references to them do.
+    kept: BTreeSet<u32>,
     /// The objects referred to but not copied yet. A queue rather than recursion, since
     /// chains of references can be as long as the document.
     pending: VecDeque<PendingCopy<'a>>,
@@ -64,6 +66,7 @@ impl<'a> ObjectCopier<'a> {
             source,
             scope,
             renumbered: BTreeMap::new(),
+            kept: BTreeSet::new(),
             pending: VecDeque::new(),
         }
     }
@@ -71,6 +74,11 @@ impl<'a> ObjectCopier<'a> {
     /// Makes references to the old object `id` lead to `target`, which the caller writes.
     pub(crate) fn assign(&mut self, id: ObjectId, target: ObjectId) {
         self.renumbered.insert(id.number, Some(target));
+    }
+
+    /// Leaves references to the objects `numbers` as they are, for copies within a document.
+    pub(crate) fn keep(&mut self, numbers: BTreeSet<u32>) {
+        self.kept = numbers;
     }
 
     /// Makes references to the old object `id` lead nowhere, unless it has a copy.
@@ -131,7 +139,7 @@ impl<'a> ObjectCopier<'a> {
         if let Some(target) = self.renumbered.get(&id.number) {
             return Ok(*target);
         }
-        if matches!(self.scope, CopyScope::Assigned) {
+        if matches!(self.scope, CopyScope::Assigned) || self.kept.contains(&id.number) {
             return Ok(Some(id));
         }
         let value = match self.source.get(id.number) {

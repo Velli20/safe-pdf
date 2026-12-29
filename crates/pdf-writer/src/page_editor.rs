@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_content_stream::ContentStream;
 use pdf_document::{document::PdfDocument, page_geometry::PageGeometry, revised_page::RevisedPage};
-use pdf_graphics::{QuarterTurn, rect::Rect};
+use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -18,6 +18,7 @@ use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     content_edit::EditedContent,
+    copied_objects::CopiedObjects,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
     edited_destinations::EditedDestinations,
@@ -33,6 +34,7 @@ use crate::{
     page_copier::{PageCopier, SourcePage},
     page_copy_report::PageCopyReport,
     page_retainer::PageRetainer,
+    pasted_objects::PastedObjects,
     resource_builder::ResourceBuilder,
     resource_usage::ResourceUsage,
 };
@@ -93,7 +95,9 @@ impl PageEditor<'_> {
         path: &[PageObjectId],
         fonts: &FontSystem,
     ) -> WriteResult<PageContent> {
-        Ok(OpenForm::open(self, index, path, fonts)?.into_content())
+        Ok(OpenForm::open(self, index, path, fonts)?
+            .into_drawn()
+            .content)
     }
 
     /// The indices of the pages that lead to the form at the end of `path` on the page at `index`;
@@ -131,6 +135,40 @@ impl PageEditor<'_> {
     ) -> WriteResult<T> {
         let open = OpenForm::open(&self, index, path, fonts)?;
         open.edit(self.document, uses, fonts, edit)
+    }
+
+    /// Copies the objects `ids` of the page at `index`, or of the form that `path` leads to.
+    pub(crate) fn copy_objects(
+        &self,
+        index: usize,
+        path: &[PageObjectId],
+        ids: &[PageObjectId],
+        fonts: &FontSystem,
+    ) -> WriteResult<CopiedObjects> {
+        let drawn = OpenForm::open(self, index, path, fonts)?.into_drawn();
+        CopiedObjects::new(drawn, ids, self.document.clone(), self.tree.pages(), fonts)
+    }
+
+    /// Draws `copied`, mapped through `matrix`, above the page at `index`, or in the form that
+    /// `path` leads to, for `uses`.
+    ///
+    /// # Errors
+    /// Fails halfway when there is no such page or form, something cannot be read or the content
+    /// cannot be written.
+    pub(crate) fn paste_objects(
+        self,
+        index: usize,
+        path: &[PageObjectId],
+        uses: FormUses,
+        copied: &CopiedObjects,
+        matrix: &Transform,
+        fonts: &FontSystem,
+    ) -> WriteResult<()> {
+        let open = OpenForm::open(&self, index, path, fonts)?;
+        let pasted = PastedObjects::add(copied, self.document, &open.objects())?;
+        open.edit(self.document, uses, fonts, |page| {
+            page.paste(&pasted, matrix)
+        })
     }
 
     /// Reads the page at `index` for drawing it.

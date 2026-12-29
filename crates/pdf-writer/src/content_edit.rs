@@ -71,6 +71,7 @@ impl ContentEdit<'_> {
             objects,
             added,
             mut resources,
+            repeats_form,
         } = editor.into_changes();
         let written = result.and_then(|result| {
             if objects.is_empty() && added.is_empty() {
@@ -89,7 +90,7 @@ impl ContentEdit<'_> {
                 effects
             };
             let operators = effects.follow(rewritten.bytes, &added)?;
-            if copies_form(self.content, &objects) {
+            if repeats_form || copies_form(self.content, &objects) {
                 document.single_use_forms.clear();
             }
             let edited = EditedContent {

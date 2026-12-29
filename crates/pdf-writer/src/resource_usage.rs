@@ -1,4 +1,4 @@
-//! The pages that use an object as a resource.
+//! The pages and objects that use an object as a resource.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,23 +75,35 @@ impl<'a> ResourceUsage<'a> {
 
     /// The indices of the pages that lead to the object `number`.
     pub(crate) fn pages_of(&self, number: u32) -> BTreeSet<usize> {
-        let mut pages = BTreeSet::new();
-        let mut visited = BTreeSet::from([number]);
-        let mut pending = vec![number];
+        let users = self.users_of([number]);
+        let users = users.iter().filter_map(|number| self.users.get(number));
+        users
+            .flatten()
+            .filter_map(|user| match user {
+                ResourceUser::Page(index) => Some(*index),
+                ResourceUser::Object(_) => None,
+            })
+            .collect()
+    }
+
+    /// The numbers of the objects found.
+    pub(crate) fn objects(&self) -> impl Iterator<Item = u32> {
+        self.users.keys().copied()
+    }
+
+    /// The objects `numbers` and those that lead to them.
+    pub(crate) fn users_of(&self, numbers: impl IntoIterator<Item = u32>) -> BTreeSet<u32> {
+        let mut visited: BTreeSet<u32> = numbers.into_iter().collect();
+        let mut pending: Vec<u32> = visited.iter().copied().collect();
         while let Some(number) = pending.pop() {
             for user in self.users.get(&number).into_iter().flatten() {
-                match *user {
-                    ResourceUser::Page(index) => {
-                        pages.insert(index);
-                    }
-                    ResourceUser::Object(user) => {
-                        if visited.insert(user) {
-                            pending.push(user);
-                        }
-                    }
+                if let ResourceUser::Object(user) = *user
+                    && visited.insert(user)
+                {
+                    pending.push(user);
                 }
             }
         }
-        pages
+        visited
     }
 }

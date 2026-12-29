@@ -242,6 +242,7 @@ mod copied_annotation;
 mod copied_fields;
 mod copied_form_fonts;
 mod copied_layers;
+mod copied_objects;
 mod cross_reference_writer;
 mod destination;
 mod displayed_box;
@@ -325,6 +326,7 @@ mod page_editor;
 mod page_retainer;
 mod page_tree;
 mod parent_tree;
+mod pasted_objects;
 mod path_paint;
 mod pattern;
 mod pdf_date;
@@ -372,6 +374,7 @@ pub use content_canvas::ContentCanvas;
 pub use path_paint::{PathFill, PathPaint, PathStroke};
 
 // Existing content.
+pub use copied_objects::CopiedObjects;
 pub use drawing_order::DrawingOrder;
 pub use form_uses::FormUses;
 pub use new_text::NewText;

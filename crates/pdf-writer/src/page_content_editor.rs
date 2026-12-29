@@ -24,6 +24,7 @@ use crate::{
     new_text::NewText,
     object_changes::{ObjectChanges, ObjectCopy},
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
+    pasted_objects::PastedObjects,
     resource_builder::ResourceBuilder,
 };
 
@@ -54,6 +55,8 @@ pub(crate) struct PageChanges {
     pub(crate) added: ContentBuilder,
     /// The resources of the page, including those of `added`.
     pub(crate) resources: ResourceBuilder,
+    /// Whether `added` can draw a form that is drawn elsewhere too.
+    pub(crate) repeats_form: bool,
 }
 
 impl PageChanges {
@@ -91,6 +94,7 @@ impl<'a> PageContentEditor<'a> {
                 objects: ObjectChanges::default(),
                 added: ContentBuilder::new(page),
                 resources,
+                repeats_form: false,
             },
         }
     }
@@ -192,6 +196,25 @@ impl<'a> PageContentEditor<'a> {
         self.draw(|canvas| {
             canvas.transform(&matrix);
             text.draw(size, canvas)
+        })
+    }
+
+    /// Draws `pasted` above everything, mapped through `matrix`, which works in page space.
+    ///
+    /// # Errors
+    /// Fails when `matrix` cannot be inverted or something cannot be written.
+    pub(crate) fn paste(
+        &mut self,
+        pasted: &PastedObjects<'_>,
+        matrix: &Transform,
+    ) -> WriteResult<()> {
+        if matrix.try_inverse().is_err() {
+            return Err(WriteError::UnusableTransform);
+        }
+        self.changes.repeats_form |= pasted.has_form;
+        self.draw(|canvas| {
+            canvas.transform(matrix);
+            canvas.draw_pasted(pasted)
         })
     }
 
