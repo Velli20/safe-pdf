@@ -253,7 +253,7 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
         self.render_content_stream(
             &form.content_stream,
             Some(matrix),
-            form.bbox.as_ref(),
+            form.attributes.bbox.as_ref(),
             form.resources
                 .as_ref()
                 .map(|resources| resources.get())

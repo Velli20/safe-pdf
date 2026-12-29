@@ -9,6 +9,7 @@ use crate::{
     content_effects::ContentEffects,
     content_rewriter::ContentRewriter,
     content_sections::ContentSections,
+    drawn_content::DrawnContent,
     edited_document::EditedDocument,
     error::WriteResult,
     marked_page::MarkedPage,
@@ -33,14 +34,6 @@ pub(crate) struct ContentEdit<'a> {
     pub(crate) fonts: &'a FontSystem,
 }
 
-/// Content after an edit that changed it.
-pub(crate) struct EditedContent {
-    /// The encoded operators.
-    pub(crate) operators: Vec<u8>,
-    /// What they use.
-    pub(crate) resources: ResourceBuilder,
-}
-
 impl ContentEdit<'_> {
     /// Makes the changes that `edit` does, lets `store` put the new content into `document`, and
     /// returns what `edit` does. Without changes, there is nothing to store.
@@ -51,7 +44,7 @@ impl ContentEdit<'_> {
         self,
         document: &mut EditedDocument,
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
-        store: impl FnOnce(&mut EditedDocument, EditedContent) -> WriteResult<()>,
+        store: impl FnOnce(&mut EditedDocument, DrawnContent) -> WriteResult<()>,
     ) -> WriteResult<T> {
         let operators = &self.content.stream.operators;
         let sections = ContentSections::read(operators, &self.resources, &document.reader());
@@ -92,8 +85,8 @@ impl ContentEdit<'_> {
             if copies_form(self.content, &objects) {
                 document.single_use_forms.clear();
             }
-            let edited = EditedContent {
-                operators,
+            let edited = DrawnContent {
+                operators: operators.into(),
                 resources,
             };
             store(document, edited)?;

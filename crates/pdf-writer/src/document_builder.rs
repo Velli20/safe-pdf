@@ -22,10 +22,10 @@ use crate::{
     attachment::Attachment,
     catalog::Catalog,
     conformance_check::ConformanceSubject,
+    content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
     destination::NamedDestination,
     document_assets::DocumentAssets,
-    drawn_content::DrawnContent,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     interactive_form::InteractiveFormBuilder,
@@ -123,8 +123,9 @@ impl DocumentBuilder {
         // Not reserved: after a failed drawing nothing would fill it.
         let reference = ObjectRef::from_id(self.assets.objects.allocate()?);
         let marked_page = MarkedPage::new(reference, BTreeSet::new());
+        let content = ContentBuilder::new(Some(marked_page));
         let resources = ResourceBuilder::default();
-        let content = DrawnContent::draw_on_page(marked_page, resources, &mut self.assets, draw)?;
+        let content = self.assets.draw_content(content, resources, draw)?;
         let parent = self.reserve_page_tree()?;
         self.pages.push(BuiltPage {
             reference,

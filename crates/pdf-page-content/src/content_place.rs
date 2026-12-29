@@ -44,13 +44,13 @@ impl ContentPlace {
     pub(crate) fn of_form(&self, object: &PageObject, form: &FormXObject) -> Self {
         // The bounds of the object are those of its box inside the clip. Without a box they are
         // not known.
-        let clip = match form.bbox {
+        let clip = match form.attributes.bbox {
             Some(_) => Some(object.bounds.map_or(ClipBounds::Empty, ClipBounds::Inside)),
             None => self.clip,
         };
         let unset = ColorSource::default();
         Self {
-            transform: object.transform.post_concatenated(&form.matrix),
+            transform: object.transform.post_concatenated(&form.attributes.matrix),
             starts_black: self.starts_black && object.fill == unset && object.stroke == unset,
             clip,
         }

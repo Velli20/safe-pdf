@@ -18,7 +18,7 @@ use pdf_object_reader::{
 };
 use pdf_resources::{
     external_graphics_state::{ExternalGraphicsState, SoftMaskSelection},
-    form::{FormXObject, TransparencyGroup},
+    form::{FormAttributes, FormXObject, TransparencyGroup},
     pattern::{PaintType, Pattern, TilingPattern, TilingType},
     resource::Resource,
     resources::Resources,
@@ -56,16 +56,18 @@ fn form_resource(name: &str, stream: ContentStream) -> Resources {
         xobjects: HashMap::from([(
             PdfName::from_bytes(name),
             ObjectHandle::from(Resource::from(FormXObject {
-                bbox: Some(Rect {
-                    left: 0.0,
-                    top: 0.0,
-                    right: 10.0,
-                    bottom: 10.0,
-                }),
-                matrix: Transform::default(),
+                attributes: FormAttributes {
+                    bbox: Some(Rect {
+                        left: 0.0,
+                        top: 0.0,
+                        right: 10.0,
+                        bottom: 10.0,
+                    }),
+                    matrix: Transform::default(),
+                    group: None,
+                },
                 resources: None,
                 content_stream: stream,
-                group: None,
             })),
         )]),
         ..Default::default()
@@ -327,14 +329,16 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
         .expect("image XObject should be read");
     // A luminosity mask whose group paints nothing is black, so it would hide everything.
     let empty_group = FormXObject {
-        bbox: Some(Rect::new(10.0, 10.0)),
-        matrix: Transform::default(),
+        attributes: FormAttributes {
+            bbox: Some(Rect::new(10.0, 10.0)),
+            matrix: Transform::default(),
+            group: Some(TransparencyGroup {
+                isolated: false,
+                knockout: false,
+            }),
+        },
         resources: None,
         content_stream: content_stream(b"q Q"),
-        group: Some(TransparencyGroup {
-            isolated: false,
-            knockout: false,
-        }),
     };
     let graphics_state = ObjectHandle::from(ExternalGraphicsState {
         soft_mask: Some(SoftMaskSelection::Mask(ObjectHandle::from(SoftMask {

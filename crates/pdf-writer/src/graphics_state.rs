@@ -5,10 +5,10 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
+use pdf_resources::form::FormXObject;
 
 use crate::{
     error::WriteError,
-    form_xobject::FormXObject,
     resource_builder::{Resource, ResourceCategory},
 };
 

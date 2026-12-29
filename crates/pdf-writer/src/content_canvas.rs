@@ -12,6 +12,7 @@ use pdf_graphics::{
 use pdf_image::ImageXObject;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::ObjectRef;
+use pdf_resources::form::{FormAttributes, FormXObject};
 
 use crate::{
     color::ColorSpec,
@@ -19,7 +20,6 @@ use crate::{
     document_assets::DocumentAssets,
     drawn_content::DrawnContent,
     error::WriteResult,
-    form_xobject::FormXObject,
     graphics_state::GraphicsState,
     layer::Layer,
     pasted_objects::PastedObjects,
@@ -103,14 +103,16 @@ impl<'a> ContentCanvas<'a> {
         }
         let mut content = ContentBuilder::default();
         content.extend_from_slice(&pasted.copied.operators);
-        let form = self.assets.objects.add(&FormXObject {
-            bounds: pasted.copied.bounds,
+        let content = DrawnContent {
+            operators: content.encode()?.into(),
+            resources: pasted.resources.clone(),
+        };
+        let attributes = FormAttributes {
+            bbox: Some(pasted.copied.bounds),
+            matrix: Transform::identity(),
             group: None,
-            content: DrawnContent {
-                operators: content.encode()?.into(),
-                resources: pasted.resources.clone(),
-            },
-        })?;
+        };
+        let form = self.assets.add_form(&attributes, &content)?;
         let name = self.resources.name(form);
         self.content
             .push(PdfOperatorVariant::InvokeXObject { name });

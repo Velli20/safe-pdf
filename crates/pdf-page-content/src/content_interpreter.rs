@@ -421,7 +421,7 @@ impl<'a> ContentInterpreter<'a> {
                 self.add_object(PageObjectKind::Image, operators, self.image_bounds());
             }
             Resource::Form(form) => {
-                let bounds = form.get().ok().and_then(|form| form.bounds());
+                let bounds = form.get().ok().and_then(|form| form.attributes.bounds());
                 let bounds = bounds.map(|bounds| self.state.transform.map_rect(&bounds));
                 self.add_object(PageObjectKind::Form, operators, bounds);
             }

@@ -16,8 +16,8 @@ use pdf_text_engine::FontSystem;
 
 use crate::{
     annotation_object::AnnotationObject,
+    content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
-    content_edit::EditedContent,
     copied_objects::CopiedObjects,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
@@ -63,9 +63,10 @@ impl PageEditor<'_> {
 
         let used = existing.effects.marked_content.clone();
         let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
-        let drawn =
-            DrawnContent::draw_on_page(marked_page, resources, &mut self.document.assets, draw)?;
-        let objects = &mut self.document.assets.objects;
+        let content = ContentBuilder::new(Some(marked_page));
+        let assets = &mut self.document.assets;
+        let drawn = assets.draw_content(content, resources, draw)?;
+        let objects = &mut assets.objects;
         let contents = existing.followed_by(&drawn.operators, objects)?;
         page.insert(b"Contents", contents);
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
@@ -225,18 +226,21 @@ impl PageEditor<'_> {
             .ok_or(WriteError::PageOutOfRange(index))?;
         // Without a crop box of its own, the page would inherit that of its neighbors.
         setup.crop_box.get_or_insert(setup.media_box);
-        let page = ObjectRef::from_id(self.document.assets.objects.allocate()?);
+        let assets = &mut self.document.assets;
+        let page = ObjectRef::from_id(assets.objects.allocate()?);
         let marked_page = MarkedPage::new(page, BTreeSet::new());
-        let resources = ResourceBuilder::default();
-        let content =
-            DrawnContent::draw_on_page(marked_page, resources, &mut self.document.assets, draw)?;
+        let content = ContentBuilder::new(Some(marked_page));
+        let content = assets.draw_content(content, ResourceBuilder::default(), draw)?;
         let inserted = Page {
             setup,
             parent,
             content,
             annotations: Vec::new(),
         };
-        self.document.assets.objects.fill(page, &inserted)?;
+        if let Err(error) = assets.objects.fill(page, &inserted) {
+            assets.structure.forget_page(page);
+            return Err(error.into());
+        }
         self.tree.add(position, page);
         Ok(page)
     }
@@ -513,7 +517,7 @@ impl PageEntries {
     pub(crate) fn replace_content(
         self,
         document: &mut EditedDocument,
-        edited: EditedContent,
+        edited: DrawnContent,
     ) -> WriteResult<()> {
         let mut entries = self.entries;
         document.rewrite_contents(self.object, &mut entries, edited.operators)?;
