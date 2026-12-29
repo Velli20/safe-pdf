@@ -44,15 +44,6 @@ impl From<Color> for ColorSpec {
     }
 }
 
-/// What a color is used for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ColorUse {
-    /// Filling interiors.
-    Fill,
-    /// Stroking outlines.
-    Stroke,
-}
-
 /// A color as the operands of the operators that select it.
 pub(crate) struct SelectedColor {
     /// The name of its color space.

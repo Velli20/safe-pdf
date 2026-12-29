@@ -4,12 +4,11 @@ use std::ops::Range;
 
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::rect::Rect;
+use pdf_graphics::{PaintTarget, rect::Rect};
 use pdf_page_content::ColorSource;
 
 use crate::{
-    color::ColorUse, content_builder::ContentBuilder, object_edit::ObjectStyle,
-    resource_builder::ResourceBuilder,
+    content_builder::ContentBuilder, object_edit::ObjectStyle, resource_builder::ResourceBuilder,
 };
 
 /// Collects the operators that replace some of `source`.
@@ -65,20 +64,21 @@ impl<'a> ContentPatch<'a> {
     /// Selects the colors that `style` has.
     pub(crate) fn select_colors(&mut self, style: &ObjectStyle, resources: &mut ResourceBuilder) {
         if let Some(fill) = &style.fill {
-            self.content.select_color(fill, ColorUse::Fill, resources);
+            self.content
+                .select_color(fill, PaintTarget::Fill, resources);
         }
         if let Some(stroke) = &style.stroke {
             self.content
-                .select_color(stroke, ColorUse::Stroke, resources);
+                .select_color(stroke, PaintTarget::Stroke, resources);
         }
     }
 
     /// Selects the color again that `source` set.
-    pub(crate) fn restore_color(&mut self, source: ColorSource, usage: ColorUse) {
-        match (source.space, usage) {
+    pub(crate) fn restore_color(&mut self, source: ColorSource, target: PaintTarget) {
+        match (source.space, target) {
             (Some(space), _) => self.repeat_one(space),
-            (None, ColorUse::Fill) => self.push(PdfOperatorVariant::SetGrayFill { gray: 0.0 }),
-            (None, ColorUse::Stroke) => {
+            (None, PaintTarget::Fill) => self.push(PdfOperatorVariant::SetGrayFill { gray: 0.0 }),
+            (None, PaintTarget::Stroke) => {
                 self.push(PdfOperatorVariant::SetGrayStroke { gray: 0.0 });
             }
         }

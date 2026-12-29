@@ -1,15 +1,12 @@
 //! PDF graphics-state values retained across saved states.
-use pdf_graphics::{CanvasPaint, color::Color, transform::Transform};
+use pdf_graphics::{CanvasPaint, PaintTarget, color::Color, transform::Transform};
 use pdf_resources::{
     pattern::Pattern, resources::Resources, transfer_function::ColorTransferTables,
 };
 use std::sync::Arc;
 
 use crate::{
-    CanvasPath,
-    current_color::{CurrentColor, PaintTarget},
-    mask_layer::MaskLayer,
-    text_state::TextState,
+    CanvasPath, current_color::CurrentColor, mask_layer::MaskLayer, text_state::TextState,
 };
 
 /// Whether the content being drawn chooses its own colors.

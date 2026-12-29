@@ -104,6 +104,18 @@ impl PaintMode {
     }
 }
 
+/// The painting operations a color applies to.
+///
+/// The graphics state has one color for each. How a path is painted, which can be with both, is
+/// a [`PaintMode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaintTarget {
+    /// Non-stroking operations, which fill interiors.
+    Fill,
+    /// Stroking operations, which draw outlines.
+    Stroke,
+}
+
 /// Determines the rule used to define the "inside" region of a path for filling operations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PathFillType {

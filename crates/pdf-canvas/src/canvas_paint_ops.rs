@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
-use pdf_graphics::{DashPattern, PaintMode, PathFillType};
+use pdf_graphics::{DashPattern, PaintMode, PaintTarget, PathFillType};
 
 use crate::{
     CanvasPath,
     canvas_backend::CanvasBackend,
-    current_color::PaintTarget,
     error::PdfCanvasError,
     pdf_canvas::PdfCanvas,
     prepared_paint::{PaintOperation, PreparedPaint, StrokePaint},

@@ -1,10 +1,7 @@
 use pdf_color_space::color_space::ColorSpace;
-use pdf_graphics::color::Color;
+use pdf_graphics::{PaintTarget, color::Color};
 
-use crate::{
-    canvas_backend::CanvasBackend, current_color::PaintTarget, error::PdfCanvasError,
-    pdf_canvas::PdfCanvas,
-};
+use crate::{canvas_backend::CanvasBackend, error::PdfCanvasError, pdf_canvas::PdfCanvas};
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Handles `G`/`g`, `RG`/`rg` and `K`/`k`: selects a device color space and a color in it.
@@ -100,11 +97,10 @@ mod tests {
     use pdf_color_space::color_space::ColorSpace;
     use pdf_document::page::PdfPage;
     use pdf_document::page_geometry::PageGeometry;
+    use pdf_graphics::PaintTarget;
     use pdf_text_engine::FontSystem;
 
-    use crate::{
-        current_color::PaintTarget, pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas,
-    };
+    use crate::{pdf_canvas::PdfCanvas, recording_canvas::RecordingCanvas};
 
     #[test]
     /// Verifies that selecting a color space missing from the resources keeps the current one.
