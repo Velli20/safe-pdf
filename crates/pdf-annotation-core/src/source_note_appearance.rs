@@ -9,7 +9,7 @@ use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_object_reader::LazyHandle;
-use pdf_resources::form::FormXObject;
+use pdf_resources::form::{FormAttributes, FormXObject};
 
 /// The paint of the icon: a yellow fill and a black 1-unit stroke.
 const NOTE_ICON_PAINT: &[u8] = b"1 1 0 rg 0 0 0 RG 1 w";
@@ -52,11 +52,13 @@ impl SourceAnnotation {
         PdfOperatorVariant::append_path(&NoteIcon::path(), operators);
         operators.push(PdfOperatorVariant::FillAndStrokePathEvenOdd);
         Some(LazyHandle::from(FormXObject {
-            bbox: Some(NoteIcon::BOUNDS),
-            matrix: Transform::identity(),
+            attributes: FormAttributes {
+                bbox: Some(NoteIcon::BOUNDS),
+                matrix: Transform::identity(),
+                group: None,
+            },
             resources: None,
             content_stream,
-            group: None,
         }))
     }
 }

@@ -73,11 +73,11 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             Resource::Image(image) => self.render_image_xobject(image)?,
             Resource::Form(form) => {
                 let form = form.get()?;
-                match form.group {
+                match form.attributes.group {
                     Some(TransparencyGroup { isolated, .. }) => {
                         self.render_transparency_group(&form, isolated)?;
                     }
-                    None => self.render_form(&form, form.matrix)?,
+                    None => self.render_form(&form, form.attributes.matrix)?,
                 }
             }
             // An unavailable image, or a resource that is not an XObject, paints nothing.
@@ -112,7 +112,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             && alpha == AlphaConstant::OPAQUE
             && state.paint.blend_mode.is_none()
         {
-            return self.render_form(form, form.matrix);
+            return self.render_form(form, form.attributes.matrix);
         }
         // A nested canvas restarts its optional content, so hidden content stops here.
         if self.content_hidden() {
@@ -126,7 +126,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let size = self.device_rect().size();
         let text_glyphs = self.text_glyphs.take();
         let group = self.record_nested(size, initial_state, text_glyphs, |canvas| {
-            canvas.render_form(form, form.matrix)
+            canvas.render_form(form, form.attributes.matrix)
         })?;
         self.with_group_and_soft_mask(alpha, |backend| group.replay(backend))
     }

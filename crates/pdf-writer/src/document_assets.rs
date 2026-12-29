@@ -5,12 +5,13 @@ use pdf_font_embedding::{EmbeddedFont, FontSet, ShapedText};
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_reader::object_variant::ObjectVariant;
-use pdf_object_writer::{ObjectRef, ObjectStore};
-use pdf_resources::form::TransparencyGroup;
+use pdf_object_writer::{DictionaryEncoder, ObjectRef, ObjectStore, ToPdfEntries};
+use pdf_resources::form::{FormAttributes, FormXObject, TransparencyGroup};
 
 use crate::{
-    content_canvas::ContentCanvas, drawn_content::DrawnContent, error::WriteResult,
-    form_xobject::FormXObject, pattern::TilingPattern, structure_tree::StructureTree,
+    content_builder::ContentBuilder, content_canvas::ContentCanvas, drawn_content::DrawnContent,
+    error::WriteResult, pattern::TilingPattern, resource_builder::ResourceBuilder,
+    structure_tree::StructureTree,
 };
 
 /// The objects, fonts and logical structure of a document under construction, whether it is
@@ -71,6 +72,49 @@ impl DocumentAssets {
         size.validate().then_some(size)
     }
 
+    /// Finishes `content`, which uses `resources`, with what `draw` draws after it. When that
+    /// fails, the structure tree forgets what was tagged.
+    ///
+    /// # Errors
+    /// Propagates the failure of `draw`, and fails when an operand cannot be written.
+    pub(crate) fn draw_content(
+        &mut self,
+        mut content: ContentBuilder,
+        mut resources: ResourceBuilder,
+        draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
+    ) -> WriteResult<DrawnContent> {
+        let drawn = draw(&mut ContentCanvas::new(self, &mut content, &mut resources));
+        match drawn.and_then(|()| content.encode()) {
+            Ok(operators) => Ok(DrawnContent {
+                operators: operators.into(),
+                resources,
+            }),
+            Err(error) => {
+                self.structure.forget_marked(content.marked());
+                Err(error)
+            }
+        }
+    }
+
+    /// Adds a form XObject that draws `content`.
+    ///
+    /// # Errors
+    /// Fails when an attribute cannot be written or no object numbers are left.
+    pub(crate) fn add_form(
+        &mut self,
+        attributes: &FormAttributes,
+        content: &DrawnContent,
+    ) -> WriteResult<ObjectRef<FormXObject>> {
+        let mut dictionary = DictionaryEncoder::new(&mut self.objects);
+        dictionary.name(b"Type", b"XObject");
+        dictionary.name(b"Subtype", b"Form");
+        attributes.describe(&mut dictionary)?;
+        let form = content.to_stream(dictionary)?;
+        let id = self.objects.allocate()?;
+        self.objects.replace(id, form);
+        Ok(ObjectRef::from_id(id))
+    }
+
     /// Creates reusable content with the bounds `bounds`, composited as `group` if there is
     /// one.
     ///
@@ -82,13 +126,14 @@ impl DocumentAssets {
         group: Option<TransparencyGroup>,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<FormXObject>> {
-        let content = DrawnContent::draw(self, draw)?;
-        let added = self.objects.add(&FormXObject {
-            bounds,
+        let content =
+            self.draw_content(ContentBuilder::default(), ResourceBuilder::default(), draw)?;
+        let attributes = FormAttributes {
+            bbox: Some(bounds),
+            matrix: Transform::identity(),
             group,
-            content,
-        })?;
-        Ok(added)
+        };
+        self.add_form(&attributes, &content)
     }
 
     /// Creates a pattern repeating the tile `cell` every `step`.
@@ -102,7 +147,8 @@ impl DocumentAssets {
         matrix: Transform,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<ObjectRef<TilingPattern>> {
-        let content = DrawnContent::draw(self, draw)?;
+        let content =
+            self.draw_content(ContentBuilder::default(), ResourceBuilder::default(), draw)?;
         let added = self.objects.add(&TilingPattern {
             cell,
             step,

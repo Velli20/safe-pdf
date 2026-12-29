@@ -53,7 +53,7 @@ impl PdfRenderer {
             canvas.render_content_stream(
                 live.as_ref().unwrap_or(&form.content_stream),
                 Some(matrix),
-                form.bbox.as_ref(),
+                form.attributes.bbox.as_ref(),
                 resources,
             )?;
         }
@@ -103,6 +103,6 @@ impl PdfRenderer {
 ///
 /// Returns `None` when the transformed box has no area.
 fn appearance_matrix(form: &FormXObject, rect: &Rect) -> Option<Transform> {
-    let to_rect = form.bounds()?.transform_onto(rect)?;
-    Some(to_rect.post_concatenated(&form.matrix))
+    let to_rect = form.attributes.bounds()?.transform_onto(rect)?;
+    Some(to_rect.post_concatenated(&form.attributes.matrix))
 }

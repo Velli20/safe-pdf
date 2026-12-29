@@ -10,6 +10,7 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_name::PdfName,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
+use pdf_resources::form::FormXObject;
 
 use crate::error::WriteResult;
 
@@ -89,6 +90,10 @@ impl Resource for SpotColor {
 }
 
 impl Resource for ImageXObject {
+    const CATEGORY: ResourceCategory = ResourceCategory::XObject;
+}
+
+impl Resource for FormXObject {
     const CATEGORY: ResourceCategory = ResourceCategory::XObject;
 }
 

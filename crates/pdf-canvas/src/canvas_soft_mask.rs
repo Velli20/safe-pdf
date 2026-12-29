@@ -50,7 +50,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// gives the mask its value outside the bounds, so the region is then the visible area.
     fn soft_mask_region(&self, form: &FormXObject, backdrop: Option<Color>) -> Option<Rect> {
         // The recording is sized by the user-space bounds, so only they need to fit.
-        let bounds = form.bounds().filter(fits_offscreen_recording)?;
+        let bounds = form.attributes.bounds().filter(fits_offscreen_recording)?;
         Some(match backdrop {
             Some(_) => self
                 .visible_user_rect()
@@ -72,8 +72,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
     ) -> Result<RecordingCanvas, PdfCanvasError> {
         // Backends cover only `[0, w] x [0, h]` of mask space, so mask space starts at
         // the region's origin in the current user space.
-        let user_to_mask =
-            Transform::from_translate(-region.left, -region.top).post_concatenated(&form.matrix);
+        let user_to_mask = Transform::from_translate(-region.left, -region.top)
+            .post_concatenated(&form.attributes.matrix);
         self.record_nested(region.size(), CanvasState::default(), None, |canvas| {
             if let Some(color) = backdrop {
                 canvas.paint_backdrop(color)?;

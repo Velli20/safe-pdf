@@ -280,7 +280,6 @@ mod file_writer;
 mod form_editor;
 mod form_font;
 mod form_uses;
-mod form_xobject;
 mod free_text_entries;
 mod graphics_state;
 mod information_dictionary;
@@ -385,13 +384,13 @@ pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 
 // Resources.
-pub use form_xobject::FormXObject;
 pub use graphics_state::{GraphicsState, SoftMask};
 pub use layer::Layer;
 pub use pattern::{Gradient, GradientStop, TilingPattern};
 pub use pdf_color_space::icc_profile::IccProfile;
 pub use pdf_color_space::spot_color::SpotColor;
 pub use pdf_image::ImageXObject;
+pub use pdf_resources::form::FormXObject;
 
 // Text.
 pub use pdf_font_embedding::{EmbeddedFont, FontEmbeddingError, FontSet, ShapedGlyph, ShapedText};

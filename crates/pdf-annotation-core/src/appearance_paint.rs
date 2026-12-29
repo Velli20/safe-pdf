@@ -262,7 +262,7 @@ mod tests {
         object_variant::ObjectVariant, pdf_array::PdfArray, pdf_string::PdfString,
         string_kind::StringKind,
     };
-    use pdf_resources::form::FormXObject;
+    use pdf_resources::form::{FormAttributes, FormXObject};
     use std::sync::Arc;
 
     /// The source's single `/N` appearance.
@@ -273,11 +273,13 @@ mod tests {
     /// An `/N` appearance drawing nothing.
     fn blank_appearance() -> AppearanceStreams {
         AppearanceStreams::Stream(LazyHandle::from(FormXObject {
-            bbox: None,
-            matrix: Transform::identity(),
+            attributes: FormAttributes {
+                bbox: None,
+                matrix: Transform::identity(),
+                group: None,
+            },
             resources: None,
             content_stream: ContentStream::default(),
-            group: None,
         }))
     }
 

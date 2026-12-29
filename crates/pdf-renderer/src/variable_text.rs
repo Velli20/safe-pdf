@@ -33,7 +33,7 @@ impl PdfRenderer {
         appearance
             .text
             .as_ref()
-            .zip(form.bbox)
+            .zip(form.attributes.bbox)
             .and_then(|(text, bbox)| {
                 let (font, _) = canvas.load_named_font(&text.font, resources).ok()?;
                 ValueLayout::new(
@@ -76,6 +76,7 @@ impl PdfRenderer {
         let family = String::from_utf8_lossy(&text.font);
         // The cell in thousandths of an em, the unit of PDF glyph widths.
         let comb_cell = form
+            .attributes
             .bbox
             .and_then(|bbox| text.comb_cell_width(bbox.normalized().width()))
             .map(|cell| cell / text.font_size * 1000.0);

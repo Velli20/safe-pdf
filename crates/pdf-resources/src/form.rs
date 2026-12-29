@@ -6,30 +6,40 @@ use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectHandle, ObjectReadError, ReadResult,
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_name::PdfName,
 };
-use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfEntries, ToPdfObject,
+};
 
-/// A parsed Form XObject, including deferred resource graph edges.
-pub struct FormXObject {
+/// How a form XObject is placed and composited, whatever it draws.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FormAttributes {
     /// Normalized form bounds; absent when the form dictionary omits `/BBox`, in which
     /// case the form is not clipped.
     pub bbox: Option<Rect>,
     /// The form's `/Matrix`, the identity when it is absent.
     pub matrix: Transform,
-    /// Resources needed to paint the form.
-    pub resources: Option<ObjectHandle<Resources>>,
-    /// Parsed form operators; empty for a dictionary-only form.
-    pub content_stream: ContentStream,
     /// The form's transparency `/Group`, which composites as one object: a soft mask
-    /// active at `Do` applies to its result, not to its contents.
+    /// active at `Do` applies to its result, not to its contents. Without one, its objects
+    /// are painted one by one, as if drawn in place.
     pub group: Option<TransparencyGroup>,
 }
 
-impl FormXObject {
+impl FormAttributes {
     /// Returns the `/BBox` mapped through `/Matrix` into the user space the form is
     /// invoked in, or `None` when the form has no `/BBox`.
     pub fn bounds(&self) -> Option<Rect> {
         self.bbox.map(|bbox| self.matrix.map_rect(&bbox))
     }
+}
+
+/// A parsed Form XObject, including deferred resource graph edges.
+pub struct FormXObject {
+    /// How the form is placed and composited.
+    pub attributes: FormAttributes,
+    /// Resources needed to paint the form.
+    pub resources: Option<ObjectHandle<Resources>>,
+    /// Parsed form operators; empty for a dictionary-only form.
+    pub content_stream: ContentStream,
 }
 
 /// A form's transparency group: a `/Group` dictionary whose `/S` is `/Transparency`,
@@ -84,33 +94,53 @@ impl FromPdfObject for TransparencyGroup {
     }
 }
 
+/// Reads the attributes from the dictionary of a form.
+impl FromPdfObject for FormAttributes {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let mut entries = context.entries()?;
+        Ok(Self {
+            // A malformed /BBox leaves the form unclipped.
+            bbox: entries
+                .lenient::<Rect>(b"BBox")
+                .map(|bbox| bbox.normalized()),
+            matrix: entries.optional(b"Matrix")?.unwrap_or_default(),
+            // A malformed or non-transparency /Group leaves the form an ordinary one.
+            group: entries.lenient(b"Group"),
+        })
+    }
+}
+
+/// Writes the attributes that differ from their defaults, for the dictionary of a form.
+impl ToPdfEntries for FormAttributes {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.optional(b"BBox", self.bbox)?;
+        if self.matrix != Transform::identity() {
+            dictionary.entry(b"Matrix", &self.matrix)?;
+        }
+        dictionary.optional(b"Group", self.group)
+    }
+}
+
 /// Reads a form's metadata before its content, so a form of the wrong shape fails
 /// before any operators are parsed.
 impl FromPdfObject for FormXObject {
     fn from_pdf_object(
         mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
     ) -> ReadResult<Self> {
-        let mut entries = context.entries()?;
-        // A malformed /BBox leaves the form unclipped.
-        let bbox = entries
-            .lenient::<Rect>(b"BBox")
-            .map(|bbox| bbox.normalized());
-        let matrix = entries.optional(b"Matrix")?.unwrap_or_default();
+        let attributes = context.reborrow().decode()?;
         // Retain deferred handles so recursive resource graphs can finish decoding.
-        let resources = entries.optional(b"Resources")?;
-        // A malformed or non-transparency /Group leaves the form an ordinary one.
-        let group = entries.lenient::<TransparencyGroup>(b"Group");
+        let resources = context.entries()?.optional(b"Resources")?;
         let content_stream = match context.object().kind() {
             // Dictionary-only forms have no drawing operators.
             ObjectKind::Dictionary => ContentStream::default(),
             _ => context.decode()?,
         };
         Ok(Self {
-            bbox,
-            matrix,
+            attributes,
             resources,
             content_stream,
-            group,
         })
     }
 }
@@ -158,7 +188,7 @@ mod tests {
             .read::<FormXObject>(&ObjectVariant::Stream(stream))
             .expect("form xobject should parse");
 
-        let bbox = form.bbox.expect("form bbox should be present");
+        let bbox = form.attributes.bbox.expect("form bbox should be present");
         assert_eq!(bbox.left, 265.077);
         assert_eq!(bbox.top, 43.3206);
         assert_eq!(bbox.right, 301.321);
@@ -211,13 +241,13 @@ mod tests {
             )
             .expect("dictionary-only form should parse");
 
-        let bbox = form.bbox.expect("form bbox should be present");
+        let bbox = form.attributes.bbox.expect("form bbox should be present");
         assert_eq!(bbox.left, 0.0);
         assert_eq!(bbox.top, 0.0);
         assert_eq!(bbox.right, 10.0);
         assert_eq!(bbox.bottom, 10.0);
         assert_eq!(
-            form.matrix,
+            form.attributes.matrix,
             Transform::from_row(2.0, 0.0, 0.0, 3.0, 4.0, 5.0)
         );
         assert!(form.content_stream.operators.is_empty());

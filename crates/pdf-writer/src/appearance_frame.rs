@@ -5,11 +5,11 @@ use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
 };
-use pdf_resources::form::TransparencyGroup;
+use pdf_resources::form::{FormXObject, TransparencyGroup};
 
 use crate::{
     content_canvas::ContentCanvas, document_assets::DocumentAssets, error::WriteResult,
-    form_xobject::FormXObject, graphics_state::GraphicsState,
+    graphics_state::GraphicsState,
 };
 
 /// The state every checkbox and radio button has besides the one that is its own.

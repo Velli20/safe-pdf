@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use bytes::Bytes;
 use pdf_document::{
     document::PdfDocument, document_destinations::DocumentDestinations,
     revised_page::RevisedObjects,
@@ -102,7 +103,7 @@ impl EditedDocument {
         &mut self,
         page: ObjectId,
         entries: &mut Dictionary,
-        content: Vec<u8>,
+        content: Bytes,
     ) -> WriteResult<()> {
         let objects = &mut self.assets.objects;
         let earlier = self.rewritten_contents.get(&page).filter(|earlier| {

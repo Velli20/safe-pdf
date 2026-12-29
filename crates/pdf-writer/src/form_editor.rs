@@ -8,19 +8,19 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
-use pdf_object_writer::ObjectRef;
+use pdf_object_writer::{DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult};
 use pdf_page_content::{PageContent, PageObjectId, PageObjectKind};
-use pdf_resources::{form::FormXObject as ExistingForm, resources::Resources};
+use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 use crate::{
     content_builder::ContentBuilder,
-    content_edit::{ContentEdit, EditedContent},
+    content_edit::ContentEdit,
     content_splices::ContentSplices,
+    drawn_content::DrawnContent,
     edited_document::EditedDocument,
     error::{WriteError, WriteResult},
     form_uses::FormUses,
-    form_xobject::FormXObject,
     page_content_editor::PageContentEditor,
     page_editor::{PageEditor, PageEntries},
     resource_builder::{ResourceBuilder, ResourceCategory},
@@ -151,7 +151,7 @@ impl OpenForm {
         let has_own_resources = own.is_some();
         let resources = own.unwrap_or_else(|| around.resources.clone());
         let used: Resources = reader.read(&resources.dictionary())?;
-        let existing: ExistingForm = reader.read_indirect(*form)?;
+        let existing: FormXObject = reader.read_indirect(*form)?;
         Ok(FormLevel {
             object: *form,
             entries,
@@ -213,10 +213,7 @@ impl OpenForm {
                 .single_use_forms
                 .extend(single.map(|form| form.object));
             match uses {
-                FormUses::All => {
-                    form.replace(document, edited);
-                    Ok(())
-                }
+                FormUses::All => form.replace(document, &edited),
                 FormUses::This => replace_use(page, &drawn, &levels, document, edited),
             }
         })
@@ -233,15 +230,14 @@ fn replace_use(
     page_drawn: &DrawnObjects,
     levels: &[FormLevel],
     document: &mut EditedDocument,
-    mut edited: EditedContent,
+    mut edited: DrawnContent,
 ) -> WriteResult<()> {
     let mut inner = levels.iter().rev().peekable();
     while let Some(form) = inner.next() {
         if form.has_single_use {
-            form.replace(document, edited);
-            return Ok(());
+            return form.replace(document, &edited);
         }
-        let copy = form.copy(document, edited)?;
+        let copy = form.copy(document, &edited)?;
         let around = match inner.peek() {
             Some(outer) => &outer.drawn,
             None => page_drawn,
@@ -253,8 +249,8 @@ fn replace_use(
         });
         let mut splices = ContentSplices::new(&around.content.stream.operators);
         splices.replace_one(form.painted_by, paint);
-        edited = EditedContent {
-            operators: splices.encode()?,
+        edited = DrawnContent {
+            operators: splices.encode()?.into(),
             resources,
         };
     }
@@ -283,19 +279,30 @@ impl FormLevel {
     }
 
     /// The form with other content.
-    fn stream(&self, edited: EditedContent) -> StreamObject {
+    ///
+    /// # Errors
+    /// Fails when the resources cannot be written.
+    fn stream(
+        &self,
+        edited: &DrawnContent,
+        objects: &mut ObjectStore,
+    ) -> ObjectWriteResult<ObjectVariant> {
         let mut entries = self.entries.clone();
         for key in STORAGE_ENTRIES {
             entries.take(key);
         }
-        entries.insert(b"Resources", edited.resources.dictionary());
-        StreamObject::new(0, 0, entries, edited.operators)
+        edited.to_stream(DictionaryEncoder::extending(entries, objects))
     }
 
     /// Changes what the form draws wherever it is used.
-    fn replace(&self, document: &mut EditedDocument, edited: EditedContent) {
-        let form = ObjectVariant::Stream(self.stream(edited));
-        document.assets.objects.replace(self.object, form);
+    ///
+    /// # Errors
+    /// Fails when the resources cannot be written.
+    fn replace(&self, document: &mut EditedDocument, edited: &DrawnContent) -> WriteResult<()> {
+        let objects = &mut document.assets.objects;
+        let form = self.stream(edited, objects)?;
+        objects.replace(self.object, form);
+        Ok(())
     }
 
     /// Adds a copy of the form that draws something else, for a single use.
@@ -305,10 +312,13 @@ impl FormLevel {
     fn copy(
         &self,
         document: &mut EditedDocument,
-        edited: EditedContent,
+        edited: &DrawnContent,
     ) -> WriteResult<ObjectRef<FormXObject>> {
-        let copy = document.assets.objects.add(&self.stream(edited))?;
-        document.single_use_forms.insert(copy.id());
-        Ok(ObjectRef::from_id(copy.id()))
+        let objects = &mut document.assets.objects;
+        let form = self.stream(edited, objects)?;
+        let copy = objects.allocate()?;
+        objects.replace(copy, form);
+        document.single_use_forms.insert(copy);
+        Ok(ObjectRef::from_id(copy))
     }
 }
