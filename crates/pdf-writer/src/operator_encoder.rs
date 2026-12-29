@@ -26,16 +26,29 @@ impl<'a> OperatorEncoder<'a> {
         }
     }
 
+    /// Writes `operators` in order.
+    ///
+    /// # Errors
+    /// Fails when one of them cannot be written.
+    pub(crate) fn write_all<'operator>(
+        &mut self,
+        operators: impl IntoIterator<Item = &'operator PdfOperatorVariant>,
+    ) -> WriteResult<()> {
+        operators
+            .into_iter()
+            .try_for_each(|operator| self.write(operator))
+    }
+
     /// Writes one operator.
     ///
     /// # Errors
     /// Fails when an operand is not finite, or an inline image cannot be written so that it
     /// looks the same.
-    pub(crate) fn write(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
+    fn write(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
         use PdfOperatorVariant as Operator;
         match operator {
-            Operator::MoveTo { x, y } => self.numeric(&[*x, *y], "m"),
-            Operator::LineTo { x, y } => self.numeric(&[*x, *y], "l"),
+            Operator::MoveTo { x, y } => self.numeric(&[*x, *y], b"m"),
+            Operator::LineTo { x, y } => self.numeric(&[*x, *y], b"l"),
             Operator::CurveTo {
                 x1,
                 y1,
@@ -43,90 +56,90 @@ impl<'a> OperatorEncoder<'a> {
                 y2,
                 x3,
                 y3,
-            } => self.numeric(&[*x1, *y1, *x2, *y2, *x3, *y3], "c"),
-            Operator::CurveToV { x2, y2, x3, y3 } => self.numeric(&[*x2, *y2, *x3, *y3], "v"),
-            Operator::CurveToY { x1, y1, x3, y3 } => self.numeric(&[*x1, *y1, *x3, *y3], "y"),
-            Operator::ClosePath => self.keyword("h"),
+            } => self.numeric(&[*x1, *y1, *x2, *y2, *x3, *y3], b"c"),
+            Operator::CurveToV { x2, y2, x3, y3 } => self.numeric(&[*x2, *y2, *x3, *y3], b"v"),
+            Operator::CurveToY { x1, y1, x3, y3 } => self.numeric(&[*x1, *y1, *x3, *y3], b"y"),
+            Operator::ClosePath => self.keyword(b"h"),
             Operator::Rectangle {
                 x,
                 y,
                 width,
                 height,
-            } => self.numeric(&[*x, *y, *width, *height], "re"),
-            Operator::StrokePath => self.keyword("S"),
-            Operator::CloseStrokePath => self.keyword("s"),
-            Operator::FillPathNonZero => self.keyword("f"),
-            Operator::FillPathEvenOdd => self.keyword("f*"),
-            Operator::FillAndStrokePathNonZero => self.keyword("B"),
-            Operator::FillAndStrokePathEvenOdd => self.keyword("B*"),
-            Operator::CloseFillAndStrokePathNonZero => self.keyword("b"),
-            Operator::CloseFillAndStrokePathEvenOdd => self.keyword("b*"),
-            Operator::EndPath => self.keyword("n"),
-            Operator::ClipNonZero => self.keyword("W"),
-            Operator::ClipEvenOdd => self.keyword("W*"),
-            Operator::SetGrayFill { gray } => self.numeric(&[*gray], "g"),
-            Operator::SetGrayStroke { gray } => self.numeric(&[*gray], "G"),
-            Operator::SetRGBFill { r, g, b } => self.numeric(&[*r, *g, *b], "rg"),
-            Operator::SetRGBStroke { r, g, b } => self.numeric(&[*r, *g, *b], "RG"),
-            Operator::SetCMYKFill { c, m, y, k } => self.numeric(&[*c, *m, *y, *k], "k"),
-            Operator::SetCMYKStroke { c, m, y, k } => self.numeric(&[*c, *m, *y, *k], "K"),
-            Operator::SetLineWidth { width } => self.numeric(&[*width], "w"),
-            Operator::SetLineCapStyle { style } => self.enumerated((*style).into(), "J"),
-            Operator::SetLineJoinStyle { style } => self.enumerated((*style).into(), "j"),
-            Operator::SetMiterLimit { limit } => self.numeric(&[*limit], "M"),
+            } => self.numeric(&[*x, *y, *width, *height], b"re"),
+            Operator::StrokePath => self.keyword(b"S"),
+            Operator::CloseStrokePath => self.keyword(b"s"),
+            Operator::FillPathNonZero => self.keyword(b"f"),
+            Operator::FillPathEvenOdd => self.keyword(b"f*"),
+            Operator::FillAndStrokePathNonZero => self.keyword(b"B"),
+            Operator::FillAndStrokePathEvenOdd => self.keyword(b"B*"),
+            Operator::CloseFillAndStrokePathNonZero => self.keyword(b"b"),
+            Operator::CloseFillAndStrokePathEvenOdd => self.keyword(b"b*"),
+            Operator::EndPath => self.keyword(b"n"),
+            Operator::ClipNonZero => self.keyword(b"W"),
+            Operator::ClipEvenOdd => self.keyword(b"W*"),
+            Operator::SetGrayFill { gray } => self.numeric(&[*gray], b"g"),
+            Operator::SetGrayStroke { gray } => self.numeric(&[*gray], b"G"),
+            Operator::SetRGBFill { r, g, b } => self.numeric(&[*r, *g, *b], b"rg"),
+            Operator::SetRGBStroke { r, g, b } => self.numeric(&[*r, *g, *b], b"RG"),
+            Operator::SetCMYKFill { c, m, y, k } => self.numeric(&[*c, *m, *y, *k], b"k"),
+            Operator::SetCMYKStroke { c, m, y, k } => self.numeric(&[*c, *m, *y, *k], b"K"),
+            Operator::SetLineWidth { width } => self.numeric(&[*width], b"w"),
+            Operator::SetLineCapStyle { style } => self.enumerated((*style).into(), b"J"),
+            Operator::SetLineJoinStyle { style } => self.enumerated((*style).into(), b"j"),
+            Operator::SetMiterLimit { limit } => self.numeric(&[*limit], b"M"),
             Operator::SetDashPattern { array, phase } => {
-                self.serializer.write_token(format_args!("["))?;
+                self.serializer.begin_array();
                 self.numbers(array)?;
-                self.serializer.write_token(format_args!("]"))?;
-                self.numeric(&[*phase], "d")
+                self.serializer.end_array();
+                self.numeric(&[*phase], b"d")
             }
-            Operator::SetFlatnessTolerance { tolerance } => self.numeric(&[*tolerance], "i"),
-            Operator::SetGraphicsStateFromDict { dict_name } => self.named(dict_name, "gs"),
-            Operator::SaveGraphicsState => self.keyword("q"),
-            Operator::RestoreGraphicsState => self.keyword("Q"),
-            Operator::ConcatMatrix { matrix } => self.numeric(&matrix.to_row(), "cm"),
-            Operator::BeginMarkedContent { tag } => self.named(tag, "BMC"),
+            Operator::SetFlatnessTolerance { tolerance } => self.numeric(&[*tolerance], b"i"),
+            Operator::SetGraphicsStateFromDict { dict_name } => self.named(dict_name, b"gs"),
+            Operator::SaveGraphicsState => self.keyword(b"q"),
+            Operator::RestoreGraphicsState => self.keyword(b"Q"),
+            Operator::ConcatMatrix { matrix } => self.numeric(&matrix.to_row(), b"cm"),
+            Operator::BeginMarkedContent { tag } => self.named(tag, b"BMC"),
             Operator::BeginMarkedContentWithProps(content) => self.marked_content(content),
-            Operator::EndMarkedContent => self.keyword("EMC"),
-            Operator::BeginText => self.keyword("BT"),
-            Operator::EndText => self.keyword("ET"),
-            Operator::MoveTextPosition { tx, ty } => self.numeric(&[*tx, *ty], "Td"),
-            Operator::MoveTextPositionAndSetLeading { tx, ty } => self.numeric(&[*tx, *ty], "TD"),
-            Operator::SetTextMatrix { matrix } => self.numeric(&matrix.to_row(), "Tm"),
-            Operator::MoveToNextLine => self.keyword("T*"),
-            Operator::ShowText { text } => self.text(text, "Tj"),
-            Operator::MoveNextLineShowText { text } => self.text(text, "'"),
+            Operator::EndMarkedContent => self.keyword(b"EMC"),
+            Operator::BeginText => self.keyword(b"BT"),
+            Operator::EndText => self.keyword(b"ET"),
+            Operator::MoveTextPosition { tx, ty } => self.numeric(&[*tx, *ty], b"Td"),
+            Operator::MoveTextPositionAndSetLeading { tx, ty } => self.numeric(&[*tx, *ty], b"TD"),
+            Operator::SetTextMatrix { matrix } => self.numeric(&matrix.to_row(), b"Tm"),
+            Operator::MoveToNextLine => self.keyword(b"T*"),
+            Operator::ShowText { text } => self.text(text, b"Tj"),
+            Operator::MoveNextLineShowText { text } => self.text(text, b"'"),
             Operator::SetSpacingMoveShowText {
                 word_spacing,
                 char_spacing,
                 text,
             } => {
                 self.numbers(&[*word_spacing, *char_spacing])?;
-                self.text(text, "\"")
+                self.text(text, b"\"")
             }
             Operator::ShowTextArray { elements } => {
-                self.serializer.write_token(format_args!("["))?;
+                self.serializer.begin_array();
                 for element in elements {
                     self.text_item(element)?;
                 }
-                self.serializer.write_token(format_args!("]"))?;
-                self.keyword("TJ")
+                self.serializer.end_array();
+                self.keyword(b"TJ")
             }
-            Operator::SetCharacterSpacing { spacing } => self.numeric(&[*spacing], "Tc"),
-            Operator::SetWordSpacing { spacing } => self.numeric(&[*spacing], "Tw"),
-            Operator::SetHorizontalScaling { scale } => self.numeric(&[*scale], "Tz"),
-            Operator::SetLeading { leading } => self.numeric(&[*leading], "TL"),
+            Operator::SetCharacterSpacing { spacing } => self.numeric(&[*spacing], b"Tc"),
+            Operator::SetWordSpacing { spacing } => self.numeric(&[*spacing], b"Tw"),
+            Operator::SetHorizontalScaling { scale } => self.numeric(&[*scale], b"Tz"),
+            Operator::SetLeading { leading } => self.numeric(&[*leading], b"TL"),
             Operator::SetFont { name, size } => {
                 self.serializer.write_name(name.as_bytes())?;
-                self.numeric(&[*size], "Tf")
+                self.numeric(&[*size], b"Tf")
             }
-            Operator::SetRenderingMode { mode } => self.enumerated((*mode).into(), "Tr"),
-            Operator::SetTextRise { rise } => self.numeric(&[*rise], "Ts"),
-            Operator::InvokeXObject { name } => self.named(name, "Do"),
-            Operator::BeginCompatibility => self.keyword("BX"),
+            Operator::SetRenderingMode { mode } => self.enumerated((*mode).into(), b"Tr"),
+            Operator::SetTextRise { rise } => self.numeric(&[*rise], b"Ts"),
+            Operator::InvokeXObject { name } => self.named(name, b"Do"),
+            Operator::BeginCompatibility => self.keyword(b"BX"),
             Operator::InlineImage(image) => self.inline_image(image),
-            Operator::EndCompatibility => self.keyword("EX"),
-            Operator::PaintShading { name } => self.named(name, "sh"),
+            Operator::EndCompatibility => self.keyword(b"EX"),
+            Operator::PaintShading { name } => self.named(name, b"sh"),
             Operator::SetCharWidthAndBoundingBox {
                 wx,
                 wy,
@@ -134,19 +147,19 @@ impl<'a> OperatorEncoder<'a> {
                 lly,
                 urx,
                 ury,
-            } => self.numeric(&[*wx, *wy, *llx, *lly, *urx, *ury], "d1"),
-            Operator::SetCharWidth { wx, wy } => self.numeric(&[*wx, *wy], "d0"),
-            Operator::SetRenderingIntent { intent } => self.named(intent, "ri"),
-            Operator::SetStrokeColorSpace { name } => self.named(name, "CS"),
-            Operator::SetNonStrokingColorSpace { name } => self.named(name, "cs"),
-            Operator::SetStrokingColor(color) => self.color(color, "SCN"),
-            Operator::SetNonStrokingColor(color) => self.color(color, "scn"),
+            } => self.numeric(&[*wx, *wy, *llx, *lly, *urx, *ury], b"d1"),
+            Operator::SetCharWidth { wx, wy } => self.numeric(&[*wx, *wy], b"d0"),
+            Operator::SetRenderingIntent { intent } => self.named(intent, b"ri"),
+            Operator::SetStrokeColorSpace { name } => self.named(name, b"CS"),
+            Operator::SetNonStrokingColorSpace { name } => self.named(name, b"cs"),
+            Operator::SetStrokingColor(color) => self.color(color, b"SCN"),
+            Operator::SetNonStrokingColor(color) => self.color(color, b"scn"),
         }
     }
 
     /// Writes the operator keyword, which ends the operation.
-    fn keyword(&mut self, keyword: &str) -> WriteResult<()> {
-        self.serializer.write_token(format_args!("{keyword}"))?;
+    fn keyword(&mut self, keyword: &[u8]) -> WriteResult<()> {
+        self.serializer.write_token(keyword);
         self.serializer.end_line();
         Ok(())
     }
@@ -159,25 +172,25 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes an operator that ends with number operands.
-    fn numeric(&mut self, operands: &[f32], keyword: &str) -> WriteResult<()> {
+    fn numeric(&mut self, operands: &[f32], keyword: &[u8]) -> WriteResult<()> {
         self.numbers(operands)?;
         self.keyword(keyword)
     }
 
     /// Writes an operator that takes the number of an enumerated value.
-    fn enumerated(&mut self, value: u8, keyword: &str) -> WriteResult<()> {
-        self.serializer.write_token(format_args!("{value}"))?;
+    fn enumerated(&mut self, value: u8, keyword: &[u8]) -> WriteResult<()> {
+        self.serializer.write_number(value)?;
         self.keyword(keyword)
     }
 
     /// Writes an operator that takes a name.
-    fn named(&mut self, name: &PdfName, keyword: &str) -> WriteResult<()> {
+    fn named(&mut self, name: &PdfName, keyword: &[u8]) -> WriteResult<()> {
         self.serializer.write_name(name.as_bytes())?;
         self.keyword(keyword)
     }
 
     /// Writes an operator that ends with a text operand.
-    fn text(&mut self, text: &PdfTextItem, keyword: &str) -> WriteResult<()> {
+    fn text(&mut self, text: &PdfTextItem, keyword: &[u8]) -> WriteResult<()> {
         self.text_item(text)?;
         self.keyword(keyword)
     }
@@ -194,7 +207,7 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes an operator that selects a color by its components, a pattern or both.
-    fn color(&mut self, color: &ColorOperands, keyword: &str) -> WriteResult<()> {
+    fn color(&mut self, color: &ColorOperands, keyword: &[u8]) -> WriteResult<()> {
         self.numbers(&color.components)?;
         if let Some(pattern) = &color.pattern {
             self.serializer.write_name(pattern.as_bytes())?;
@@ -203,6 +216,8 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes an inline image from its decoded samples, compressed without loss.
+    ///
+    /// The data is in hexadecimal digits, which cannot be mistaken for the `EI` that ends it.
     fn inline_image(&mut self, image: &InlineImage) -> WriteResult<()> {
         let InlineImageSamples {
             mut dictionary,
@@ -211,9 +226,12 @@ impl<'a> OperatorEncoder<'a> {
         let filters = [b"AHx".as_slice(), b"Fl"].map(ObjectVariant::name_from_bytes);
         dictionary.insert(b"Filter", ObjectVariant::Array(Vec::from(filters).into()));
         let data = Filter::FlateDecode.encode(&samples, CompressionLevel::default())?;
-        self.serializer.write_inline_image(&dictionary, &data)?;
+        self.serializer.write_token(b"BI");
+        self.serializer.write_entries(dictionary.iter())?;
+        self.keyword(b"ID")?;
+        self.serializer.write_hexadecimal_data(&data)?;
         self.serializer.end_line();
-        Ok(())
+        self.keyword(b"EI")
     }
 
     /// Writes the start of marked content. A property list that could not be read becomes an
@@ -229,6 +247,6 @@ impl<'a> OperatorEncoder<'a> {
             }
             None => self.serializer.write_dictionary(&Dictionary::default())?,
         }
-        self.keyword("BDC")
+        self.keyword(b"BDC")
     }
 }

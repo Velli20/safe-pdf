@@ -111,10 +111,7 @@ impl ContentBuilder {
     /// Fails when an operand cannot be written.
     pub(crate) fn encode(&self) -> WriteResult<Vec<u8>> {
         let mut output = Vec::new();
-        let mut encoder = OperatorEncoder::new(&mut output);
-        for operator in &self.operators {
-            encoder.write(operator)?;
-        }
+        OperatorEncoder::new(&mut output).write_all(&self.operators)?;
         Ok(output)
     }
 }

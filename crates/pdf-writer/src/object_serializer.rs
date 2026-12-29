@@ -84,20 +84,29 @@ impl<'a> ObjectSerializer<'a> {
     /// variants, which are file structure rather than objects.
     pub(crate) fn write_object(&mut self, object: &ObjectVariant) -> WriteResult<()> {
         match object {
-            ObjectVariant::Null => self.write_token(format_args!("null")),
-            ObjectVariant::Boolean(value) => self.write_token(format_args!("{value}")),
-            ObjectVariant::Integer(value) => self.write_token(format_args!("{value}")),
+            ObjectVariant::Null => {
+                self.write_token(b"null");
+                Ok(())
+            }
+            ObjectVariant::Boolean(value) => {
+                self.write_token(if *value { b"true" } else { b"false" });
+                Ok(())
+            }
+            ObjectVariant::Integer(value) => self.write_number(value),
             ObjectVariant::Real(value) => self.write_real(*value),
             ObjectVariant::Reference(id) => {
-                self.write_token(format_args!("{} {} R", id.number, id.generation))
+                self.write_number(id.number)?;
+                self.write_number(id.generation)?;
+                self.write_token(b"R");
+                Ok(())
             }
             ObjectVariant::String(string) => self.write_string(string),
             ObjectVariant::Array(array) => {
-                self.output.push(b'[');
+                self.begin_array();
                 for value in array {
                     self.write_object(value)?;
                 }
-                self.output.push(b']');
+                self.end_array();
                 Ok(())
             }
             ObjectVariant::Dictionary(dictionary) => self.write_dictionary(dictionary),
@@ -113,8 +122,31 @@ impl<'a> ObjectSerializer<'a> {
         self.output.push(b'\n');
     }
 
-    /// Writes a number, keyword or reference, which needs a space after another one.
-    pub(crate) fn write_token(&mut self, token: fmt::Arguments<'_>) -> WriteResult<()> {
+    /// Starts an array, whose values follow.
+    pub(crate) fn begin_array(&mut self) {
+        self.output.push(b'[');
+    }
+
+    /// Ends an array.
+    pub(crate) fn end_array(&mut self) {
+        self.output.push(b']');
+    }
+
+    /// Writes a keyword.
+    pub(crate) fn write_token(&mut self, token: &[u8]) {
+        self.separate();
+        self.output.extend_from_slice(token);
+    }
+
+    /// Writes a number that is displayed as PDF writes it.
+    pub(crate) fn write_number(&mut self, value: impl fmt::Display) -> WriteResult<()> {
+        self.separate();
+        write!(self.output, "{value}")?;
+        Ok(())
+    }
+
+    /// Writes the space a number or keyword needs after another one.
+    fn separate(&mut self) {
         if self
             .output
             .last()
@@ -122,8 +154,6 @@ impl<'a> ObjectSerializer<'a> {
         {
             self.output.push(b' ');
         }
-        self.output.write_fmt(token)?;
-        Ok(())
     }
 
     /// Writes a real number in its shortest decimal form; PDF has no exponents.
@@ -133,9 +163,9 @@ impl<'a> ObjectSerializer<'a> {
         }
         // Negative zero equals zero, and is written without its sign.
         if value.is_zero() {
-            return self.write_token(format_args!("0"));
+            return self.write_number(0);
         }
-        self.write_token(format_args!("{value}"))
+        self.write_number(value)
     }
 
     /// Writes a dictionary.
@@ -150,7 +180,7 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes the names and values of `entries`.
-    fn write_entries<'object>(
+    pub(crate) fn write_entries<'object>(
         &mut self,
         entries: impl Iterator<Item = (&'object [u8], &'object ObjectVariant)>,
     ) -> WriteResult<()> {
@@ -213,30 +243,12 @@ impl<'a> ObjectSerializer<'a> {
     }
 
     /// Writes `bytes` as hexadecimal digits, through the `>` that ends them.
-    fn write_hexadecimal_data(&mut self, bytes: &[u8]) -> WriteResult<()> {
+    pub(crate) fn write_hexadecimal_data(&mut self, bytes: &[u8]) -> WriteResult<()> {
         for byte in bytes {
             write!(self.output, "{byte:02X}")?;
         }
         self.output.push(b'>');
         Ok(())
-    }
-
-    /// Writes an inline image, from `BI` through `EI`. `data` is what remains to be encoded
-    /// with `ASCIIHexDecode`, the first filter that `dictionary` names.
-    ///
-    /// Hexadecimal digits cannot be mistaken for the `EI` that ends the image.
-    pub(crate) fn write_inline_image(
-        &mut self,
-        dictionary: &Dictionary,
-        data: &[u8],
-    ) -> WriteResult<()> {
-        self.write_token(format_args!("BI"))?;
-        self.write_entries(dictionary.iter())?;
-        self.write_token(format_args!("ID"))?;
-        self.end_line();
-        self.write_hexadecimal_data(data)?;
-        self.end_line();
-        self.write_token(format_args!("EI"))
     }
 
     /// Writes a stream.

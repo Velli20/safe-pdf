@@ -176,14 +176,11 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
         let mut written = 0_usize;
         for (start, replacement) in &self.replacements {
             let kept = existing.get(written..*start).unwrap_or_default();
-            for operator in kept.iter().chain(replacement.content.operators()) {
-                encoder.write(operator)?;
-            }
+            encoder.write_all(kept)?;
+            encoder.write_all(replacement.content.operators())?;
             written = replacement.operators.end;
         }
-        for operator in existing.get(written..).unwrap_or_default() {
-            encoder.write(operator)?;
-        }
+        encoder.write_all(existing.get(written..).unwrap_or_default())?;
         Ok(output)
     }
 }
