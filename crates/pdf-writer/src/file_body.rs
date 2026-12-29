@@ -7,9 +7,9 @@ use pdf_encryption::{DocumentEncryptor, EncryptionSettings, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stream::StreamObject};
 use pdf_object_writer::{ObjectNumbers, ObjectSerializer, ObjectWriteError};
+use pdf_xref::xref_writer::XrefWriter;
 
 use crate::{
-    cross_reference_writer::CrossReferenceWriter,
     error::WriteResult,
     file_output::FileOutput,
     file_writer::{DocumentRoots, Signing},
@@ -24,7 +24,7 @@ pub(crate) struct FileBody<'a> {
     /// The bytes of the revision so far.
     output: FileOutput,
     /// Where the objects are.
-    cross_references: CrossReferenceWriter,
+    cross_references: XrefWriter,
     /// Numbers the objects that only the file structure needs.
     numbers: ObjectNumbers,
     /// Encrypts the objects, if the file is encrypted.
@@ -54,7 +54,7 @@ impl<'a> FileBody<'a> {
             .transpose()?;
         Ok(Self {
             output: FileOutput::with_header(options.version),
-            cross_references: CrossReferenceWriter::for_complete_file(),
+            cross_references: XrefWriter::for_complete_file(),
             numbers,
             encryptor,
             entropy,
@@ -71,7 +71,7 @@ impl<'a> FileBody<'a> {
     ) -> Self {
         Self {
             output: FileOutput::following(origin.bytes()),
-            cross_references: CrossReferenceWriter::default(),
+            cross_references: XrefWriter::default(),
             numbers,
             encryptor: origin.decryptor().map(DocumentEncryptor::continuing),
             entropy,

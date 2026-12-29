@@ -1,4 +1,4 @@
-//! Cross-reference tables and streams.
+//! Writing of cross-reference tables and streams.
 
 use std::{collections::BTreeMap, io::Write};
 
@@ -8,7 +8,7 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::ObjectSerializer;
 
-use crate::error::{WriteError, WriteResult};
+use crate::error::XrefWriteError;
 
 /// The largest offset the ten digits of a table row can hold.
 const MAX_TABLE_OFFSET: u64 = 9_999_999_999;
@@ -46,9 +46,9 @@ struct StreamRow {
 }
 
 impl TryFrom<WrittenEntry> for StreamRow {
-    type Error = WriteError;
+    type Error = XrefWriteError;
 
-    fn try_from(entry: WrittenEntry) -> WriteResult<Self> {
+    fn try_from(entry: WrittenEntry) -> Result<Self, XrefWriteError> {
         Ok(match entry {
             WrittenEntry::Free => Self {
                 kind: 0,
@@ -103,23 +103,23 @@ struct Subsection<'a> {
 
 /// Collects where each object was written and writes the section that locates them.
 #[derive(Debug, Default)]
-pub(crate) struct CrossReferenceWriter {
+pub struct XrefWriter {
     /// The entries of this section by object number.
     entries: BTreeMap<u32, WrittenEntry>,
 }
 
-impl CrossReferenceWriter {
+impl XrefWriter {
     /// Creates the writer of a file's first section, which also lists the object 0. Sections
     /// of later revisions start from [`Self::default`].
     #[must_use]
-    pub(crate) fn for_complete_file() -> Self {
+    pub fn for_complete_file() -> Self {
         Self {
             entries: BTreeMap::from([(0, WrittenEntry::Free)]),
         }
     }
 
     /// Records an object written at `byte_offset`.
-    pub(crate) fn record(&mut self, id: ObjectId, byte_offset: usize) {
+    pub fn record(&mut self, id: ObjectId, byte_offset: usize) {
         self.entries.insert(
             id.number,
             WrittenEntry::Direct {
@@ -130,7 +130,7 @@ impl CrossReferenceWriter {
     }
 
     /// Records an object packed into the object stream `stream` at `index`.
-    pub(crate) fn record_compressed(&mut self, id: ObjectId, stream: ObjectId, index: u32) {
+    pub fn record_compressed(&mut self, id: ObjectId, stream: ObjectId, index: u32) {
         self.entries.insert(
             id.number,
             WrittenEntry::Packed {
@@ -142,7 +142,7 @@ impl CrossReferenceWriter {
 
     /// Lists the numbers up to `highest_number` that no object has as free, since the only section
     /// of a complete file has to be without gaps. The section of an update stays as it is.
-    pub(crate) fn fill_gaps(&mut self, highest_number: u32) {
+    pub fn fill_gaps(&mut self, highest_number: u32) {
         if !self.entries.contains_key(&0) {
             return;
         }
@@ -156,11 +156,11 @@ impl CrossReferenceWriter {
     /// # Errors
     /// Fails when `trailer` cannot be written, or an object is out of a table's reach: too far
     /// into the file, or in an object stream.
-    pub(crate) fn write_table(
+    pub fn write_table(
         &self,
         trailer: &Dictionary,
         output: &mut Vec<u8>,
-    ) -> WriteResult<()> {
+    ) -> Result<(), XrefWriteError> {
         output.extend_from_slice(b"xref\n");
         for subsection in self.subsections() {
             writeln!(output, "{} {}", subsection.first, subsection.entries.len())?;
@@ -175,9 +175,9 @@ impl CrossReferenceWriter {
                     {
                         write!(output, "{byte_offset:010} {generation:05} n\r\n")?;
                     }
-                    WrittenEntry::Direct { .. } => return Err(WriteError::FileTooLarge),
+                    WrittenEntry::Direct { .. } => return Err(XrefWriteError::FileTooLarge),
                     WrittenEntry::Packed { stream, .. } => {
-                        return Err(WriteError::PackedObjectInTable(stream));
+                        return Err(XrefWriteError::PackedObjectInTable(stream));
                     }
                 }
             }
@@ -196,18 +196,18 @@ impl CrossReferenceWriter {
     ///
     /// # Errors
     /// Fails when an object is too far into the file.
-    pub(crate) fn build_stream(
+    pub fn build_stream(
         &mut self,
         id: ObjectId,
         byte_offset: usize,
         mut trailer: Dictionary,
-    ) -> WriteResult<StreamObject> {
+    ) -> Result<StreamObject, XrefWriteError> {
         self.record(id, byte_offset);
         let rows = self
             .entries
             .values()
             .map(|entry| StreamRow::try_from(*entry))
-            .collect::<WriteResult<Vec<_>>>()?;
+            .collect::<Result<Vec<_>, XrefWriteError>>()?;
         let location_width = ColumnWidth::fitting(rows.iter().map(|row| row.location));
         let detail_width = ColumnWidth::fitting(rows.iter().map(|row| row.detail));
         let mut data = Vec::new();
@@ -233,7 +233,7 @@ impl CrossReferenceWriter {
     }
 
     /// The `/Index` array: the first number and length of each subsection.
-    fn index(&self) -> WriteResult<ObjectVariant> {
+    fn index(&self) -> Result<ObjectVariant, XrefWriteError> {
         let mut values = Vec::new();
         for subsection in self.subsections() {
             values.push(ObjectVariant::Integer(subsection.first.into()));

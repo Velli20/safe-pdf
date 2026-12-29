@@ -86,7 +86,7 @@ Supporting crates:
 - `pdf-graphics`: Common graphics types (color, transforms)
 - `pdf-postscript`: PostScript calculator for Type 4 functions, used by `pdf-function`; not a full PostScript engine
 - `pdf-object-collection`: Utility collections for PDF objects
-- `pdf-xref`: Cross-reference discovery, xref streams, and recovery of damaged tables; `pdf-parser` stays syntax-only
+- `pdf-xref`: Cross-reference discovery, xref streams, recovery of damaged tables, and writing of tables and streams; `pdf-parser` stays syntax-only
 
 ## Code Style
 

@@ -11,6 +11,7 @@ workspace = true
 bytes = "1.10.1"
 pdf-filter = { path = "../pdf-filter" }
 pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
 pdf-parser = { path = "../pdf-parser" }
 thiserror = "2.0.12"
 
