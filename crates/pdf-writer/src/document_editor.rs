@@ -26,6 +26,7 @@ use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     copied_objects::CopiedObjects,
+    decoded_text::DecodedText,
     document_assets::DocumentAssets,
     edited_annotations::EditedAnnotations,
     edited_destinations::EditedDestinations,
@@ -65,7 +66,7 @@ pub struct DocumentEditor {
     page_tree: Option<EditedPageTree>,
     /// The current named destinations, read once one is added.
     destinations: Option<EditedDestinations>,
-    /// The information dictionary, if the document has one.
+    /// The object holding the information dictionary, if there is one.
     information: Option<ObjectRef<InformationDictionary>>,
     /// Whether edited annotations have been written.
     has_applied_annotations: bool,
@@ -550,10 +551,38 @@ impl DocumentEditor {
         AnnotationEditor::new(document, tree, font, &edits)?.apply()
     }
 
-    /// Replaces the document's metadata. Without a language in `metadata`, the document keeps
-    /// the one it declares.
+    /// What the document says about itself in its information dictionary, as edited so far, and
+    /// the language it declares. Damaged entries are left out.
     ///
-    /// The new metadata claims no conformance to standards, since the changes may break them.
+    /// `None` when there is no readable information dictionary. Metadata streams are not read,
+    /// so this includes documents that only have one of those, such as the ones
+    /// [`DocumentBuilder`](crate::DocumentBuilder) creates.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub fn metadata(&self) -> WriteResult<Option<DocumentMetadata>> {
+        let reader = self.document.reader();
+        let metadata: Option<DocumentMetadata> = match self.information {
+            Some(information) => reader.read_indirect(information.id()).ok(),
+            None => reader.lenient(&self.document().origin().trailer().dictionary, b"Info"),
+        };
+        let Some(metadata) = metadata else {
+            return Ok(None);
+        };
+        let language = reader.lenient(&self.document.catalog()?, b"Lang");
+        Ok(Some(DocumentMetadata {
+            language: language.map(|DecodedText(language)| language),
+            ..metadata
+        }))
+    }
+
+    /// Replaces the document's metadata. Without a language in `metadata`, the document keeps
+    /// the one it declares. To change only some of it, start from what [`Self::metadata`]
+    /// returns.
+    ///
+    /// The metadata stream is replaced as a whole, including properties that `metadata` has no
+    /// field for. The new one claims no conformance to standards, since the changes may break
+    /// them. An information dictionary is updated, but not added.
     ///
     /// # Errors
     /// Fails when the catalog cannot be read or the document has no object numbers left.
@@ -570,8 +599,12 @@ impl DocumentEditor {
                 catalog.insert(b"Lang", language);
             }
         })?;
+        self.update_information(metadata)
+    }
 
-        let Some(target) = self.information else {
+    /// Makes the information dictionary say what `metadata` does, if the document has one.
+    fn update_information(&mut self, metadata: &DocumentMetadata) -> WriteResult<()> {
+        let Some(target) = self.information_object()? else {
             return Ok(());
         };
         // An unreadable dictionary has nothing to keep.
@@ -584,6 +617,20 @@ impl DocumentEditor {
         information.describe(metadata, objects)?;
         objects.fill(target, &information)?;
         Ok(())
+    }
+
+    /// The object holding the information dictionary, if the document has one. A dictionary
+    /// that the trailer holds itself, instead of referring to it, is moved to a new object.
+    fn information_object(&mut self) -> WriteResult<Option<ObjectRef<InformationDictionary>>> {
+        if self.information.is_none() {
+            let trailer = &self.document().origin().trailer().dictionary;
+            let direct: Option<InformationDictionary> =
+                self.document.reader().lenient(trailer, b"Info");
+            self.information = direct
+                .map(|direct| self.document.assets.objects.add(&direct))
+                .transpose()?;
+        }
+        Ok(self.information)
     }
 
     /// Writes the original file followed by the changes, which keeps existing signatures
@@ -662,6 +709,8 @@ impl DocumentEditor {
             catalog.take(b"Version");
             catalog.take(b"Perms");
         })?;
+        // The new trailer keeps nothing of the old one.
+        self.information_object()?;
 
         let roots = self.finish()?;
         let copier = ObjectCopier::new(self.document.objects(), CopyScope::Document);

@@ -3,7 +3,7 @@
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
-use crate::{conformance::Conformance, metadata::DocumentMetadata};
+use crate::{conformance::Conformance, metadata::DocumentMetadata, text_list::TextList};
 
 /// The metadata stream of a document.
 #[derive(Debug, Clone)]
@@ -28,8 +28,8 @@ impl XmpPacket {
         }
         writer.list("dc:subject", "rdf:Bag", &metadata.keywords);
         writer.list("dc:language", "rdf:Bag", metadata.language.as_slice());
-        if !metadata.keywords.is_empty() {
-            writer.property("pdf:Keywords", &metadata.keywords.join(", "));
+        if let Some(keywords) = TextList::joining(&metadata.keywords) {
+            writer.property("pdf:Keywords", keywords.as_str());
         }
         if let Some(creator) = &metadata.creator {
             writer.property("xmp:CreatorTool", creator);

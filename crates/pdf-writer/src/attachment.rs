@@ -80,10 +80,9 @@ struct EmbeddedFile<'a>(&'a Attachment);
 impl ToPdfObject for EmbeddedFile<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let Self(attachment) = self;
-        let modified = attachment.modified.map(PdfDate::to_pdf_date);
         let mut parameters = DictionaryEncoder::new(objects);
         parameters.entry(b"Size", &i64::try_from(attachment.data.len())?)?;
-        parameters.optional(b"ModDate", modified.as_deref().map(TextString))?;
+        parameters.optional(b"ModDate", attachment.modified)?;
         let parameters = parameters.finish();
 
         let mut dictionary = DictionaryEncoder::new(objects);
