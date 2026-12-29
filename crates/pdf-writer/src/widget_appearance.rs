@@ -42,7 +42,7 @@ const SELECTION_COLOR: ColorSpec = ColorSpec::Rgb([0.6, 0.757, 0.855]);
 /// How a widget arranges its content, beyond what the annotation model says.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WidgetLayout {
-    /// The rotation of the content in the widget.
+    /// The rotation of the content in the widget, counterclockwise as the widget states it.
     rotation: QuarterTurn,
     /// The number of equally wide cells that hold one character each, if the text is spaced
     /// that way.
@@ -53,9 +53,7 @@ impl From<&WidgetAnnotation> for WidgetLayout {
     fn from(widget: &WidgetAnnotation) -> Self {
         let is_comb = widget.is_comb() && widget.text_mode() == TextMode::SingleLine;
         Self {
-            // The widget states its rotation counterclockwise.
-            rotation: QuarterTurn::from_degrees(widget.rotation().saturating_neg())
-                .unwrap_or_default(),
+            rotation: QuarterTurn::from_degrees(widget.rotation()).unwrap_or_default(),
             cells: widget.max_length.filter(|cells| is_comb && *cells > 0),
         }
     }
@@ -121,29 +119,20 @@ impl WidgetAppearance<'_> {
 
     /// Maps the upright widget that is drawn onto the place of the rotated one.
     fn turn(&self, canvas: &mut ContentCanvas<'_>) {
-        let Rect {
-            left,
-            top: bottom,
-            right,
-            bottom: top,
-        } = self.bounds;
-        let placement = match self.layout.rotation {
-            QuarterTurn::None => return,
-            QuarterTurn::Clockwise90 => Transform::from_row(0.0, -1.0, 1.0, 0.0, left, top),
-            QuarterTurn::Half => Transform::from_row(-1.0, 0.0, 0.0, -1.0, right, top),
-            QuarterTurn::Clockwise270 => Transform::from_row(0.0, 1.0, -1.0, 0.0, right, bottom),
-        };
+        if self.layout.rotation == QuarterTurn::None {
+            return;
+        }
+        let placement = Transform::from_quarter_turn(self.layout.rotation, &self.bounds);
         canvas.transform(&placement);
     }
 
     /// The edges of the widget as it is drawn, before it is turned.
     fn upright_bounds(&self) -> Rect {
-        let (width, height) = (self.bounds.width(), self.bounds.height());
-        match self.layout.rotation {
-            QuarterTurn::None => self.bounds,
-            QuarterTurn::Half => Rect::new(width, height),
-            QuarterTurn::Clockwise90 | QuarterTurn::Clockwise270 => Rect::new(height, width),
+        if self.layout.rotation == QuarterTurn::None {
+            return self.bounds;
         }
+        let size = self.bounds.size().quarter_turned(self.layout.rotation);
+        Rect::new(size.width, size.height)
     }
 
     /// The widget's background and border.

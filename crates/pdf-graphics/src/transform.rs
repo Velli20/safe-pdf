@@ -165,15 +165,23 @@ impl Transform {
         Transform::from_row(sx, 0.0, 0.0, sy, 0.0, 0.0)
     }
 
-    /// Rotates y-down coordinates by `turn` and translates the result into a
-    /// box of the rotated `size`, so the rotated content stays at the origin.
-    pub fn from_quarter_turn(turn: QuarterTurn, size: Size) -> Self {
-        let Size { width, height } = size;
+    /// Rotates content whose box starts at the origin by `turn` and places it in `bounds`,
+    /// which are normalized and have the size of the rotated box.
+    ///
+    /// The rotation is clockwise where `y` points down, and counterclockwise where it
+    /// points up, as in PDF user space.
+    pub fn from_quarter_turn(turn: QuarterTurn, bounds: &Rect) -> Self {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = *bounds;
         match turn {
-            QuarterTurn::None => Transform::identity(),
-            QuarterTurn::Clockwise90 => Transform::from_row(0.0, 1.0, -1.0, 0.0, width, 0.0),
-            QuarterTurn::Half => Transform::from_row(-1.0, 0.0, 0.0, -1.0, width, height),
-            QuarterTurn::Clockwise270 => Transform::from_row(0.0, -1.0, 1.0, 0.0, 0.0, height),
+            QuarterTurn::None => Transform::from_translate(left, top),
+            QuarterTurn::Clockwise90 => Transform::from_row(0.0, 1.0, -1.0, 0.0, right, top),
+            QuarterTurn::Half => Transform::from_row(-1.0, 0.0, 0.0, -1.0, right, bottom),
+            QuarterTurn::Clockwise270 => Transform::from_row(0.0, -1.0, 1.0, 0.0, left, bottom),
         }
     }
 
