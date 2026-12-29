@@ -142,7 +142,8 @@ pub enum WebContentCommand {
         /// The left, top, right and bottom edges of its box in device coordinates. Lines are
         /// broken to fit the width; those that do not fit the height continue below.
         bounds: [f32; 4],
-        /// Its font. Characters it lacks are drawn in the bundled sans serif font.
+        /// Its font. Characters it lacks are drawn in the bundled sans serif font, or else in
+        /// a fallback font.
         font: WebFont,
         /// Its size, in points.
         font_size: f32,
@@ -199,7 +200,7 @@ impl WebContentCommand {
     /// Fails when a font is unknown, or a shape cannot be painted.
     pub(crate) fn prepare(&self, fonts: &NewTextFonts) -> WebResult<Vec<FontSource>> {
         match self {
-            Self::AddText { font, .. } => fonts.choose(*font),
+            Self::AddText { font, text, .. } => fonts.choose(*font, text),
             Self::AddShape { paint, .. } => paint.validate().map(|()| Vec::new()),
             _ => Ok(Vec::new()),
         }

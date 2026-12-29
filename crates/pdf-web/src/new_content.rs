@@ -7,7 +7,7 @@ use pdf_font::{
     simple_font_spec::SimpleFontSpec,
 };
 use pdf_graphics::{LineStyle, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform};
-use pdf_text_engine::FontSystem;
+use pdf_text_engine::{FontSystem, PdfTextEncoder};
 use pdf_writer::{ColorSpec, DocumentAssets, PathFill, PathPaint, PathStroke};
 use serde::Deserialize;
 
@@ -211,11 +211,11 @@ impl NewTextFonts {
         }))
     }
 
-    /// The program of `font`, followed by the one for characters it lacks.
+    /// The program of `font`, followed by those for characters of `text` it lacks.
     ///
     /// # Errors
     /// Fails when the host did not add `font` or it cannot be prepared.
-    pub(crate) fn choose(&self, font: WebFont) -> WebResult<Vec<FontSource>> {
+    pub(crate) fn choose(&self, font: WebFont, text: &str) -> WebResult<Vec<FontSource>> {
         let chosen = match font {
             WebFont::Bundled {
                 family,
@@ -228,6 +228,20 @@ impl NewTextFonts {
             }
         };
         let fallback = self.bundled(Standard14Font::Helvetica)?;
-        Ok(chosen.into_iter().chain(fallback).collect())
+        let others = self.beyond_standard(text)?;
+        Ok(chosen.into_iter().chain(fallback).chain(others).collect())
+    }
+
+    /// The fallback fonts for the characters of `text` that the standard fonts lack. Those that
+    /// may not be embedded are left out.
+    fn beyond_standard(&self, text: &str) -> WebResult<Vec<FontSource>> {
+        let spec = SimpleFontSpec::win_ansi(Standard14Font::Helvetica);
+        let standard = PdfTextEncoder::new(&PdfFontSpec::Simple(spec))?;
+        let is_beyond = |character: &char| standard.code(*character).is_none();
+        let beyond: String = text.chars().filter(is_beyond).collect();
+        let mut fonts = self.system.fallback_fonts_for(&beyond);
+        let mut assets = DocumentAssets::default();
+        fonts.retain(|font| assets.embed_font(font.clone()).is_ok());
+        Ok(fonts)
     }
 }

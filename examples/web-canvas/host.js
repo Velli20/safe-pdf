@@ -1,5 +1,6 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
 import { COPY_OFFSET, ContentEditor } from './pkg/content_editor.js';
+import { FallbackFonts } from './fallback_fonts.js';
 import { TextSearch } from './text_search.js';
 import init, {
   WebAnnotationEvent,
@@ -92,6 +93,7 @@ class PdfViewer {
         'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
         'copy-object', 'paste-object', 'form-tools', 'all-uses', 'close-form', 'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
+        'font', 'missing-scripts',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -127,6 +129,7 @@ class PdfViewer {
       this.scheduleSelection(true);
     }, { rootMargin: '200px' });
     this.search = new TextSearch(this);
+    this.fallbackFonts = new FallbackFonts(this);
     this.bindEvents();
   }
 
@@ -483,6 +486,7 @@ class PdfViewer {
   showCopies(json) {
     const copies = JSON.parse(json);
     this.travel(copies.pages);
+    this.fallbackFonts.check().catch(error => this.showError(error));
     const notes = copies.renamed_fields.map(({ from, to }) => `field "${from}" is now "${to}"`);
     if (copies.unsigned_fields.length) notes.push(`${copies.unsigned_fields.length} signatures left out`);
     if (copies.lost_links) notes.push(`${copies.lost_links} links lead nowhere`);
@@ -660,12 +664,14 @@ class PdfViewer {
       // A slower fetch or file read must not replace a more recent choice.
       if (request !== this.loadRequest) return;
       const next = new WebDocument(new Uint8Array(bytes));
+      this.fallbackFonts.attach(next);
       this.disposeDocument();
       this.pdf = next;
       this.setDocumentControlsEnabled(true);
       this.arrangePages();
       this.renderPages();
       this.search.repeat();
+      this.fallbackFonts.check().catch(error => this.showError(error));
       const diagnostics = JSON.parse(next.annotation_diagnostics());
       if (diagnostics.length) this.showError(diagnostics.map(d => `Page ${d.page + 1}${d.object ? `, object ${d.object.number}` : ''}: ${d.message}`).join('\n'));
     } catch (error) {

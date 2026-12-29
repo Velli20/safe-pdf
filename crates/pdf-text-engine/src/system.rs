@@ -194,6 +194,20 @@ impl FontSystem {
         Ok(missing)
     }
 
+    /// The fallback fonts that have at least one of the characters of `text`, in the order they
+    /// are tried.
+    #[must_use]
+    pub fn fallback_fonts_for(&self, text: &str) -> Vec<FontSource> {
+        let candidates = self.script_fonts.all().into_iter();
+        candidates
+            .filter(|candidate| {
+                let face = self.load_fallback_face(candidate.clone());
+                face.is_ok_and(|face| text.chars().any(|c| face.glyph_for_char(c).is_some()))
+            })
+            .map(|candidate| candidate.source)
+            .collect()
+    }
+
     /// The faces to try for a character that the primary face of a font lacks, in order.
     pub(crate) fn glyph_candidates(
         &self,
