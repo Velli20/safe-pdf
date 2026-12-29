@@ -55,20 +55,24 @@ impl Annotation {
         }
     }
 
-    /// Whether this shape annotation (square, circle, line, polygon or polyline) still holds
-    /// the content adopted from its source, whose normal appearance then shows it as
-    /// authored, including cloudy borders, line endings and blend modes an overlay above the
-    /// page cannot reproduce. Any edit that changes the content ends this.
-    pub(crate) fn shows_source_shape(&self) -> bool {
-        self.content.payload.is_shape() && !self.content_edited && self.has_normal_appearance()
+    /// Whether this shape (square, circle, line, polygon or polyline) or text markup
+    /// (highlight, underline, squiggly or strikeout) still holds the content adopted from its
+    /// source, whose normal appearance then shows it as authored, including colors, cloudy
+    /// borders, line endings and blend modes an overlay above the page cannot reproduce. Any
+    /// edit that changes the content ends this.
+    pub(crate) fn shows_source_content(&self) -> bool {
+        if self.content_edited || !self.has_normal_appearance() {
+            return false;
+        }
+        self.content.payload.is_shape() || self.content.payload.is_text_markup()
     }
 
     /// Whether the page canvas paints this annotation's source appearance at its source
     /// rectangle: always for [`Self::is_drawn_from_appearance`] (including links with a
-    /// normal appearance), and for shape annotations
-    /// while they show their source shape.
+    /// normal appearance), and for shapes and text markup while they show their source
+    /// content.
     pub(crate) fn paints_source_appearance(&self) -> bool {
-        self.is_drawn_from_appearance() || self.shows_source_shape()
+        self.is_drawn_from_appearance() || self.shows_source_content()
     }
 }
 

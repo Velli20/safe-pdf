@@ -143,6 +143,14 @@ impl AnnotationKind {
         )
     }
 
+    /// Whether this marks up text: a highlight, underline, squiggly underline or strikeout.
+    pub(crate) fn is_text_markup(&self) -> bool {
+        matches!(
+            self,
+            Self::Highlight(_) | Self::Underline(_) | Self::Squiggly(_) | Self::StrikeOut(_)
+        )
+    }
+
     /// Whether a host may offer dragging for this kind: shapes, highlights, notes, ink, free
     /// text and stamps. The other kinds stay where the document places them.
     pub(crate) fn is_draggable(&self) -> bool {

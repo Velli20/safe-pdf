@@ -20,7 +20,8 @@
 //! parser reusable by recovery probes without embedding heuristics in it. When no declared
 //! marker yields a table that can reach the document catalog, the builder falls back to
 //! that module's linear object reconstruction. A chain whose section was found only by
-//! searching near a wrong offset is completed from the same reconstruction.
+//! searching near a wrong offset, or whose `/Prev` names no section, is completed from the
+//! same reconstruction.
 
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 
@@ -190,21 +191,25 @@ impl<'input> XrefBuilder<'input> {
     /// found only by searching near a wrong offset, the objects it omits are then added
     /// from a linear scan.
     ///
+    /// A `/Prev` that names no section ends the chain without discarding the newer
+    /// revisions already read. The objects of the lost revisions, which can include the
+    /// catalog, are then added from a linear scan before the table is validated.
+    ///
     /// # Errors
     ///
-    /// Returns an error if a section cannot be parsed or recovered, `/Prev` or
+    /// Returns an error if the marker's own section or an auxiliary stream cannot be parsed
+    /// or recovered, `/Prev` or
     /// `/XRefStm` is not a usable direct number, no trailer can be selected, or the
     /// merged table does not validate.
     fn merge_chain(&self, marker: StartXref) -> Result<CrossReferenceTable, XrefError> {
         let mut entries = BTreeMap::new();
-        let mut visited_offsets = HashSet::new();
-        let mut current_offset = marker.offset;
+        let mut visited_offsets = HashSet::from([marker.offset]);
         let mut trailer = None;
         let mut recovery = XrefRecovery::new(&self.parser, &self.objects);
         recovery.detect_document_start(marker.offset, marker.document_start);
 
-        while visited_offsets.insert(current_offset) {
-            let table = recovery.parse_section_with_recovery(current_offset)?;
+        let mut section = Some(recovery.parse_section_with_recovery(marker.offset)?);
+        while let Some(table) = section {
             let auxiliary_offset = self.objects.trailer_offset(&table.trailer, b"XRefStm")?;
             let previous_offset = self.objects.trailer_offset(&table.trailer, b"Prev")?;
 
@@ -222,16 +227,16 @@ impl<'input> XrefBuilder<'input> {
 
             Self::prefer_newer_trailer(&mut trailer, table.trailer);
 
-            let Some(previous_offset) = previous_offset else {
-                break;
-            };
-            current_offset = previous_offset;
+            section = previous_offset
+                .filter(|offset| visited_offsets.insert(*offset))
+                .and_then(|offset| recovery.parse_previous_section(offset));
         }
 
         let mut trailer = trailer.ok_or(XrefError::MissingStartXref)?;
         trailer.offset = recovery.confirmed_offset(marker.offset);
+        let table = recovery.fill_missing_revisions(CrossReferenceTable::new(entries, trailer));
         recovery
-            .validate(CrossReferenceTable::new(entries, trailer), marker.offset)
+            .validate(table, marker.offset)
             .map(|table| recovery.fill_relocated_gaps(table))
     }
 
@@ -336,6 +341,45 @@ mod tests {
                 ))
             );
         }
+    }
+
+    /// Verifies updates whose `/Prev` names no section keep their own objects, and take the
+    /// newest declaration of every other object from the file.
+    #[test]
+    fn updates_with_unusable_previous_offset_keep_the_newest_revision() {
+        let mut data = String::from("%PDF-1.7\n");
+        // Later updates replace the offsets of the objects they declare again.
+        let mut expected = BTreeMap::new();
+        let mut append = |objects: &[(u32, &str)], trailer: &str| {
+            let mut rows = String::new();
+            for (number, body) in objects {
+                let entry = CrossReferenceEntryType::new_normal(data.len(), 0);
+                let _ = expected.insert(*number, entry);
+                rows.push_str(&format!("{number} 1\n{:010} 00000 n \n", data.len()));
+                data.push_str(&format!("{number} 0 obj\n{body}\nendobj\n"));
+            }
+            let xref = data.len();
+            data.push_str(&format!(
+                "xref\n{rows}trailer\n<< /Size 5 /Root 1 0 R {trailer} >>\n\
+                 startxref\n{xref}\n%%EOF\n"
+            ));
+        };
+        append(
+            &[
+                (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+                (2, "<< /Type /Pages /Kids [] /Count 0 >>"),
+                (3, "(original)"),
+                (4, "(original)"),
+            ],
+            "",
+        );
+        append(&[(3, "(middle)"), (4, "(middle)")], "/Prev 0");
+        append(&[(4, "(newest)")], "/Prev 0");
+
+        let table = XrefBuilder::new(&Bytes::from(data)).build().unwrap();
+
+        assert_eq!(table.entries, expected);
+        assert_eq!(table.trailer.offset, None);
     }
 
     /// Verifies an older entry replaces a newer one only as an in-use, higher generation.
