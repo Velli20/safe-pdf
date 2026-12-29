@@ -10,13 +10,11 @@ use pdf_page_content::{ColorSource, PageContent, PageObject, PageObjectId, PageO
 use pdf_text_engine::FontSystem;
 
 use crate::{
-    content_builder::ContentBuilder,
     content_sections::ContentSections,
     drawing_order::ObjectArranger,
     edited_document::EditedDocument,
     error::{WriteError, WriteResult},
     form_editor::DrawnObjects,
-    named_resource::NamedResource,
     object_changes::{ObjectChanges, ObjectCopy},
     object_edit::ObjectEdit,
     object_relocation::ObjectRelocation,
@@ -103,14 +101,14 @@ impl CopiedObjects {
         let mut writer = ObjectWriter::new(&content.stream, context);
         let copies =
             ObjectRelocation::new(&content, &sections, &changes)?.draw_copies(&mut writer)?;
-        let mut drawing = ContentBuilder::default();
+        let mut operators = Vec::new();
         let place = content.place.transform;
         if place != Transform::identity() {
-            drawing.push(PdfOperatorVariant::ConcatMatrix { matrix: place });
+            operators.push(PdfOperatorVariant::ConcatMatrix { matrix: place });
         }
-        drawing.extend_from_slice(copies.operators());
-        let mut operators = drawing.operators().to_vec();
-        let used = resources.keep_used(&mut operators);
+        operators.extend(copies.into_operators());
+        let mut used = resources.default_color_spaces();
+        operators.retain_mut(|operator| used.adopt_operator(operator, &resources));
         let lends_resources = used.lends_resources(&source);
         Ok(Self {
             operators,
@@ -172,29 +170,6 @@ impl FromPdfObject for ResourceKind {
 }
 
 impl ResourceBuilder {
-    /// The resources that `operators` name, and the color spaces that stand for those of devices.
-    /// Operators whose resource is missing have no effect and are removed.
-    fn keep_used(&self, operators: &mut Vec<PdfOperatorVariant>) -> Self {
-        let mut used = self.default_color_spaces();
-        operators.retain_mut(|operator| {
-            let Some(NamedResource { category, name }) = NamedResource::of(operator) else {
-                return true;
-            };
-            if let Some(resource) = self.get(category, name) {
-                used.insert(category, name.clone(), resource.clone());
-                return true;
-            }
-            let PdfOperatorVariant::BeginMarkedContentWithProps(begin) = operator else {
-                return false;
-            };
-            // What ends it stays.
-            let tag = PdfName::from_bytes(begin.tag());
-            *operator = PdfOperatorVariant::BeginMarkedContent { tag };
-            true
-        });
-        used
-    }
-
     /// Whether a form or Type 3 font among these, which are of `document`, has no resources of its
     /// own.
     fn lends_resources(&self, document: &EditedDocument) -> bool {

@@ -2,7 +2,6 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
@@ -11,7 +10,6 @@ use crate::{
     edited_document::EditedDocument,
     edited_form::EditedForm,
     error::WriteResult,
-    named_resource::NamedResource,
     object_copier::{CopyScope, ObjectCopier},
     resource_builder::ResourceBuilder,
     resource_usage::ResourceUsage,
@@ -61,18 +59,6 @@ impl<'a> PastedObjects<'a> {
         copier.copy_pending(store)?;
         CopiedLayers::find(source, &copier)?.write(document)?;
         Ok(Self { copied, resources })
-    }
-
-    /// The operators with the names that their resources get in `resources`, to which they are
-    /// added.
-    pub(crate) fn renamed_for(&self, resources: &mut ResourceBuilder) -> Vec<PdfOperatorVariant> {
-        let mut operators = self.copied.operators.clone();
-        for NamedResource { category, name } in operators.iter_mut().filter_map(NamedResource::of) {
-            if let Some(resource) = self.resources.get(category, name) {
-                *name = resources.add(category, resource.clone());
-            }
-        }
-        operators
     }
 }
 

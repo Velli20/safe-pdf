@@ -97,8 +97,15 @@ impl<'a> ContentCanvas<'a> {
     pub(crate) fn draw_pasted(&mut self, pasted: &PastedObjects<'_>) -> WriteResult<()> {
         let defaults = pasted.resources.default_color_spaces();
         if !pasted.copied.lends_resources && defaults == self.resources.default_color_spaces() {
-            let operators = pasted.renamed_for(self.resources);
-            self.content.extend_from_slice(&operators);
+            for operator in &pasted.copied.operators {
+                let mut operator = operator.clone();
+                if self
+                    .resources
+                    .adopt_operator(&mut operator, &pasted.resources)
+                {
+                    self.content.push(operator);
+                }
+            }
             return Ok(());
         }
         let mut content = ContentBuilder::default();
