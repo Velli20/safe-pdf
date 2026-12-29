@@ -271,6 +271,7 @@ mod field_editor;
 mod field_object;
 mod field_placement;
 mod field_tree;
+mod field_value_entries;
 mod file_body;
 mod file_output;
 mod file_writer;
@@ -278,6 +279,7 @@ mod form_editor;
 mod form_font;
 mod form_uses;
 mod form_xobject;
+mod free_text_entries;
 mod graphics_state;
 mod information_dictionary;
 mod interactive_form;
@@ -345,6 +347,7 @@ mod structure_writer;
 mod text_operators;
 mod text_rewriter;
 mod widget_appearance;
+mod widget_entries;
 mod xmp_packet;
 
 // Documents.

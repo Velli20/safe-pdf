@@ -9,7 +9,7 @@ use pdf_graphics::{Translate, point::Point};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
-use pdf_object_writer::{ObjectRef, ObjectStore, ToPdfObject};
+use pdf_object_writer::{DictionaryEncoder, ObjectRef, ObjectStore, ToPdfEntries, ToPdfObject};
 
 use crate::{
     annotation_appearance::AnnotationAppearance, annotation_object::AnnotationObject,
@@ -114,7 +114,9 @@ impl EditedAnnotation<'_> {
         };
         let mut object = AnnotationObject::new(&annotation, self.page, rect);
         object.parent = parent;
-        Ok(EncodedAnnotation(object.entries(objects)?))
+        let mut dictionary = DictionaryEncoder::new(objects);
+        object.describe(&mut dictionary)?;
+        Ok(EncodedAnnotation(dictionary.into_dictionary()))
     }
 
     /// Whether the existing appearance no longer shows the annotation. Viewers fit it into

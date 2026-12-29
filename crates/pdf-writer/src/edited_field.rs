@@ -12,7 +12,7 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray, pdf_name::PdfName, pdf_string::PdfString, string_kind::StringKind,
 };
-use pdf_object_writer::ObjectRef;
+use pdf_object_writer::{DictionaryEncoder, ObjectRef, ToPdfEntries};
 
 use crate::{
     annotation_object::AnnotationObject, appearance_frame::OFF_STATE,
@@ -89,8 +89,12 @@ impl EditedField {
     /// Fails when the value cannot be written or the field cannot be read.
     pub(crate) fn write_value(&self, document: &mut EditedDocument) -> WriteResult<()> {
         let objects = &mut document.assets.objects;
-        let before = self.before.value_entries(objects)?;
-        let after = self.after.value_entries(objects)?;
+        let mut before = DictionaryEncoder::new(objects);
+        self.before.value_entries().describe(&mut before)?;
+        let before = before.into_dictionary();
+        let mut after = DictionaryEncoder::new(objects);
+        self.after.value_entries().describe(&mut after)?;
+        let after = after.into_dictionary();
         let mut changes = EntryChanges::between(&before, &after);
         // Formatted text would still show the old value.
         changes.put(b"RV", None);
