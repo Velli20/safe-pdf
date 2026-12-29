@@ -1,5 +1,5 @@
 //! Source appearances a host paints in place of a native presentation: widgets, ink
-//! without strokes, links, and unchanged shape annotations on the page canvas, stamp, note and
+//! without strokes, links, and unchanged shapes and text markup on the page canvas, stamp, note and
 //! free-text artwork into the annotation's own presentation.
 use crate::{
     engine::DocumentView,
@@ -52,8 +52,8 @@ impl PaintedAppearance {
     /// drawn as it is while the value is still its source `/V`. The widget
     /// `presentation` marks pressed draws its down appearance when it has one for that
     /// state, and the text entry it marks editing draws without its value. Ink without
-    /// strokes, links with a normal appearance, and shape annotations that still show
-    /// their source shape, draw their source `/AS` state.
+    /// strokes, links with a normal appearance, and shapes and text markup that still show
+    /// their source content, draw their source `/AS` state.
     ///
     /// # Errors
     /// Returns an error when a widget's bound field is missing.

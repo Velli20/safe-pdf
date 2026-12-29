@@ -75,6 +75,9 @@ enum SectionRecovery {
     /// It was found only by searching near a declared offset that named none, so the index
     /// may describe another revision than the file's newest.
     Relocated,
+    /// A `/Prev` named no section, so the revisions before it are known only from the
+    /// objects they declare.
+    MissingRevision,
 }
 
 /// Owns an independent cursor used exclusively for xref recovery probes.
@@ -223,7 +226,7 @@ impl<'input> XrefRecovery<'input> {
                 }
                 if let Some(recovered_offset) = self.recover_section_offset(declared_offset) {
                     let section = self.parse_section_at(recovered_offset)?;
-                    self.section_recovery = SectionRecovery::Relocated;
+                    self.section_recovery = self.section_recovery.max(SectionRecovery::Relocated);
                     return Ok(
                         self.repair_section(section, declared_offset.abs_diff(recovered_offset))
                     );
@@ -234,6 +237,23 @@ impl<'input> XrefRecovery<'input> {
                     .map_err(|_| original_error)
             }
         }
+    }
+
+    /// Parses the section a `/Prev` names, or records that its revision is missing.
+    ///
+    /// Offset zero holds the file header, never a section. It is not searched around, because
+    /// the nearest section would be the oldest, hiding the revisions after it.
+    pub(crate) fn parse_previous_section(
+        &mut self,
+        declared_offset: usize,
+    ) -> Option<CrossReferenceTable> {
+        let section = (declared_offset != 0)
+            .then(|| self.parse_section_with_recovery(declared_offset).ok())
+            .flatten();
+        if section.is_none() {
+            self.section_recovery = SectionRecovery::MissingRevision;
+        }
+        section
     }
 
     /// Parses an xref stream at exactly `offset` whose `/Length` is indirect or wrong.
@@ -674,13 +694,26 @@ impl<'input> XrefRecovery<'input> {
     /// another revision and omit objects the file declares, so each object number the
     /// table lacks is taken from the scan. Declared entries always stand, and a table
     /// whose sections were all found where declared is returned unchanged.
-    pub(crate) fn fill_relocated_gaps(
-        &self,
-        mut table: CrossReferenceTable,
-    ) -> CrossReferenceTable {
+    pub(crate) fn fill_relocated_gaps(&self, table: CrossReferenceTable) -> CrossReferenceTable {
         if self.section_recovery != SectionRecovery::Relocated {
             return table;
         }
+        self.fill_from_scan(table)
+    }
+
+    /// Adds the objects a linear scan finds to a table whose chain lost older revisions.
+    ///
+    /// The newer sections stand, and every object they do not declare takes its newest
+    /// declaration in the file. Other tables are returned unchanged.
+    pub(crate) fn fill_missing_revisions(&self, table: CrossReferenceTable) -> CrossReferenceTable {
+        if self.section_recovery != SectionRecovery::MissingRevision {
+            return table;
+        }
+        self.fill_from_scan(table)
+    }
+
+    /// Adds each object number `table` lacks from a linear scan of the file.
+    fn fill_from_scan(&self, mut table: CrossReferenceTable) -> CrossReferenceTable {
         let Ok(scanned) = LinearObjectScanner::new(&self.parser, self.objects).index() else {
             return table;
         };
