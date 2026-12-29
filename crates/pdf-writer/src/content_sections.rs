@@ -1,6 +1,6 @@
 //! The parts of existing content that begin and end with an operator.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{collections::BTreeSet, iter, ops::Range};
 
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 
@@ -27,10 +27,12 @@ pub(crate) struct MarkedSection {
 }
 
 impl MarkedSection {
-    /// The operators that begin and end it.
-    pub(crate) fn ends(&self) -> [usize; 2] {
+    /// The operator that begins it and the one that ends it, if there is one among the `length`
+    /// operators of the content.
+    pub(crate) fn ends(&self, length: usize) -> impl Iterator<Item = usize> {
         let Range { start, end } = self.operators;
-        [start, end.saturating_sub(1)]
+        let last = Some(end.saturating_sub(1)).filter(|last| *last < length);
+        iter::once(start).chain(last)
     }
 }
 

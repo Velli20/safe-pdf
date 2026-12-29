@@ -255,9 +255,11 @@ impl<'a> PageContentEditor<'a> {
             self.object(*id)?;
         }
         let place = ObjectArranger::new(self.content, self.tagged).place(&ids, order)?;
-        if let Some(place) = place {
-            let moves = ids.into_iter().map(|id| (id, place));
-            self.changes.objects.moves.extend(moves);
+        let moves = &mut self.changes.objects.moves;
+        match place {
+            Some(place) => moves.extend(ids.into_iter().map(|id| (id, place))),
+            // An earlier call can have moved them away.
+            None => moves.retain(|id, _| !ids.contains(id)),
         }
         Ok(())
     }

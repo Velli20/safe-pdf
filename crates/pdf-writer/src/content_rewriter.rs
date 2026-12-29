@@ -218,7 +218,7 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
             self.rewrite(drawing.object, &deleted)?;
             let around = sections.marked_around(drawing.object.operators.start);
             for section in around.filter(|section| section.is_tagged) {
-                for index in section.ends() {
+                for index in section.ends(operators.len()) {
                     self.remove(index);
                 }
             }
@@ -411,6 +411,10 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
         let mut encoder = OperatorEncoder::new(&mut output);
         let mut written = 0_usize;
         for (start, replacement) in &self.replacements {
+            if *start < written {
+                // What contains it is replaced already.
+                continue;
+            }
             self.write_kept(written..*start, &mut encoder)?;
             for operator in replacement.content.operators() {
                 encoder.write(operator)?;
