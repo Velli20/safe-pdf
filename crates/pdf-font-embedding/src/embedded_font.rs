@@ -61,6 +61,15 @@ impl EmbeddedFont {
         &self.usage
     }
 
+    /// Whether this has the program of `other`, and each glyph drawn with that was drawn with this
+    /// too and stands for the same text.
+    fn covers(&self, other: &Self) -> bool {
+        let is_same_program =
+            Arc::ptr_eq(&self.program, &other.program) || self.program.is_same(&other.program);
+        let mut needed = other.usage.glyphs.iter();
+        is_same_program && needed.all(|(glyph, text)| self.usage.glyphs.get(glyph) == Some(text))
+    }
+
     /// The codes of the glyphs drawn so far, in ascending order.
     fn used_codes(&self) -> FontEmbeddingResult<Vec<UsedCode<'_>>> {
         let mut codes = self
@@ -196,6 +205,22 @@ impl FontSet {
     /// The fonts with the object each is written as.
     pub fn iter(&self) -> impl Iterator<Item = (ObjectId, &EmbeddedFont)> {
         self.fonts.iter().map(|(id, font)| (*id, font))
+    }
+
+    /// The font that is written as the object `number`.
+    fn written_as(&self, number: u32) -> Option<&EmbeddedFont> {
+        let ids = ObjectId::new(number, 0)..=ObjectId::new(number, u16::MAX);
+        self.fonts.range(ids).next().map(|(_, font)| font)
+    }
+
+    /// Whether the font of `other` that is written as the object `number` is the same here, with at
+    /// least the same glyphs in use; `None` when neither has one.
+    pub fn provides(&self, other: &Self, number: u32) -> Option<bool> {
+        match (self.written_as(number), other.written_as(number)) {
+            (None, None) => None,
+            (Some(font), Some(needed)) => Some(font.covers(needed)),
+            _ => Some(false),
+        }
     }
 
     /// Writes every font, subset to the glyphs used.

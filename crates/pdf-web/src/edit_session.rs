@@ -15,7 +15,7 @@ use pdf_document::{
     document_outline::DocumentOutline, revised_page::RevisedPage,
 };
 use pdf_font::{FontSource, Standard14Font};
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId};
 use pdf_text_engine::FontSystem;
@@ -29,6 +29,7 @@ use crate::{
     browser_entropy::BrowserEntropy,
     content_command::WebContentCommand,
     content_target::{EditedContent, WebContentTarget},
+    copied_content::WebCopiedContent,
     copied_pages::CopiedPages,
     error::{WebError, WebResult},
     new_content::NewTextFonts,
@@ -80,6 +81,12 @@ enum DocumentEdit {
         bounds: Rect,
         image: Box<ImageXObject>,
     },
+    /// Copied content is drawn, mapped to page space by `matrix`.
+    Paste {
+        content: EditedContent,
+        copied: WebCopiedContent,
+        matrix: Transform,
+    },
     /// The pages themselves.
     Arrangement(PageArrangement),
     /// A copy of a page follows it.
@@ -102,14 +109,8 @@ pub struct EditedPages {
     pub annotations: Vec<u32>,
     /// The numbers of those that are new, or were removed before and are back.
     pub restored: Vec<u32>,
-    /// All pages, if they may have changed.
-    pub listing: Option<PageListing>,
-}
-
-/// The pages of a document and the layers they can be on.
-pub struct PageListing {
-    /// The order of the pages.
-    pub order: PageOrder,
+    /// The order of the pages, if it may have changed.
+    pub order: Option<PageOrder>,
     /// The declared optional content.
     pub layers: OptionalContentProperties,
 }
@@ -259,6 +260,52 @@ impl EditSession {
         self.change_content(edit)
     }
 
+    /// Copies the objects `objects` of the content `target` on `page`, which `page_to_device`
+    /// places in device coordinates. This changes nothing.
+    ///
+    /// # Errors
+    /// Fails when there are no such objects, or one of them cannot be copied.
+    pub fn copy_content(
+        &self,
+        page: u32,
+        target: &WebContentTarget,
+        objects: &[PageObjectId],
+        page_to_device: &Transform,
+    ) -> WebResult<WebCopiedContent> {
+        if objects.is_empty() {
+            return Err(WebError::InvalidInput("no objects"));
+        }
+        let position = self.order.position(page)?;
+        let mut editor = self.history.editor().clone();
+        let copied = editor.copy_objects(position, &target.path(), objects)?;
+        Ok(WebCopiedContent::new(copied, *page_to_device))
+    }
+
+    /// Draws `copied`, which can be from another document, above the content `target` on `page`.
+    /// `page_to_device` places that page in device coordinates, in which the content is `offset`
+    /// away from where it was on its own page.
+    ///
+    /// # Errors
+    /// Fails without changing anything when that is not possible.
+    pub fn paste_content(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        page: u32,
+        target: &WebContentTarget,
+        copied: &WebCopiedContent,
+        offset: Point,
+        page_to_device: &Transform,
+    ) -> WebResult<EditedPages> {
+        let edit = DocumentEdit::Paste {
+            content: self.locate(page, target)?,
+            copied: copied.clone(),
+            matrix: copied.placement(offset, page_to_device)?,
+        };
+        let pages = self.change_content(edit)?;
+        self.follow(&pages, overlay);
+        Ok(pages)
+    }
+
     /// Finds the content `target` on the page `page`.
     fn locate(&self, page: u32, target: &WebContentTarget) -> WebResult<EditedContent> {
         let position = self.order.position(page)?;
@@ -405,12 +452,10 @@ impl EditSession {
 
     /// Takes over the pages, and their layers in `overlay`, after a step.
     fn follow(&mut self, pages: &EditedPages, overlay: &mut WebAnnotationOverlay) {
-        if let Some(listing) = &pages.listing {
-            self.order = listing.order.clone();
-            overlay
-                .core_mut()
-                .redeclare_optional_content(&listing.layers);
+        if let Some(order) = &pages.order {
+            self.order = order.clone();
         }
+        overlay.core_mut().redeclare_optional_content(&pages.layers);
     }
 
     /// Makes one edit of an annotation or field in `overlay`. One from a control on a page needs
@@ -610,19 +655,16 @@ impl EditedPages {
         order: &PageOrder,
         edited: &BTreeSet<u32>,
     ) -> WebResult<Self> {
-        let listing = match changed.first_moved() {
-            Some(_) => Some(PageListing {
-                order: PageOrder::read(editor)?,
-                layers: editor.optional_content()?.unwrap_or_default(),
-            }),
+        let moved = match changed.first_moved() {
+            Some(_) => Some(PageOrder::read(editor)?),
             None => None,
         };
-        let is_changed = |position: usize, number: u32| match listing {
+        let is_changed = |position: usize, number: u32| match moved {
             // The step can have changed pages while they were at other indices.
             Some(_) => edited.contains(&number),
             None => changed.changed_content().any(|index| index == position),
         };
-        let current = listing.as_ref().map_or(order, |listing| &listing.order);
+        let current = moved.as_ref().unwrap_or(order);
         let content = current
             .numbers()
             .iter()
@@ -640,7 +682,8 @@ impl EditedPages {
             content,
             annotations,
             restored,
-            listing,
+            order: moved,
+            layers: editor.optional_content()?.unwrap_or_default(),
         })
     }
 }
@@ -707,6 +750,11 @@ impl DocumentChange for DocumentEdit {
                     page.add_image(image, bounds, ImageFit::Contain)
                 })?;
             }
+            Self::Paste {
+                content,
+                copied,
+                matrix,
+            } => content.paste(editor, copied.objects(), matrix)?,
             Self::Arrangement(arrangement) => arrangement.apply(editor)?,
             Self::Duplicate { page } => {
                 return editor.duplicate_page(*page).map(EditOutcome::Copied);
@@ -732,7 +780,8 @@ impl DocumentChange for DocumentEdit {
         match self {
             Self::Content { content, .. }
             | Self::Image { content, .. }
-            | Self::NewImage { content, .. } => content.changed_pages(),
+            | Self::NewImage { content, .. }
+            | Self::Paste { content, .. } => content.changed_pages(),
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),

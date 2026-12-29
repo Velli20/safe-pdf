@@ -11,6 +11,11 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 
+use crate::error::WriteResult;
+
+/// The names of the color spaces that stand for those of devices.
+const DEFAULT_COLOR_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
+
 /// A subdictionary of a resource dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ResourceCategory {
@@ -96,7 +101,7 @@ impl Resource for StandardFont {
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ResourceBuilder {
     /// The named resources of each category.
     categories: BTreeMap<ResourceCategory, Dictionary>,
@@ -107,20 +112,24 @@ pub(crate) struct ResourceBuilder {
 impl ResourceBuilder {
     /// The name of `resource`, assigned on first use. Names already taken are kept.
     pub(crate) fn name<T: Resource>(&mut self, resource: ObjectRef<T>) -> PdfName {
-        let object = ObjectVariant::Reference(resource.id());
-        let named = self.categories.entry(T::CATEGORY).or_default();
-        if let Some((known, _)) = named.iter().find(|(_, known)| **known == object) {
+        self.add(T::CATEGORY, ObjectVariant::Reference(resource.id()))
+    }
+
+    /// The name of `resource`, which is of `category`, assigned on first use.
+    pub(crate) fn add(&mut self, category: ResourceCategory, resource: ObjectVariant) -> PdfName {
+        let named = self.categories.entry(category).or_default();
+        if let Some((known, _)) = named.iter().find(|(_, known)| **known == resource) {
             return PdfName::from_bytes(known);
         }
         let mut number = named.len();
         let name = loop {
-            let name = format!("{}{number}", T::CATEGORY.name_prefix());
+            let name = format!("{}{number}", category.name_prefix());
             if named.get(name.as_bytes()).is_none() {
                 break PdfName::from_bytes(name);
             }
             number = number.saturating_add(1);
         };
-        named.insert(name.clone(), object);
+        named.insert(name.clone(), resource);
         name
     }
 
@@ -136,6 +145,54 @@ impl ResourceBuilder {
     /// The resource of `category` called `name`.
     pub(crate) fn get(&self, category: ResourceCategory, name: &PdfName) -> Option<&ObjectVariant> {
         self.categories.get(&category)?.get(name.as_bytes())
+    }
+
+    /// The resources of `category`.
+    pub(crate) fn of_category(
+        &self,
+        category: ResourceCategory,
+    ) -> impl Iterator<Item = &ObjectVariant> {
+        let named = self.categories.get(&category).into_iter();
+        named.flat_map(|named| named.iter().map(|(_, resource)| resource))
+    }
+
+    /// Makes `resource` the one of `category` called `name`.
+    pub(crate) fn insert(
+        &mut self,
+        category: ResourceCategory,
+        name: PdfName,
+        resource: ObjectVariant,
+    ) {
+        let named = self.categories.entry(category).or_default();
+        named.insert(name, resource);
+    }
+
+    /// Only the color spaces that stand for those of devices.
+    pub(crate) fn default_color_spaces(&self) -> Self {
+        let mut defaults = Self::default();
+        for name in DEFAULT_COLOR_SPACES.map(PdfName::from_bytes) {
+            if let Some(space) = self.get(ResourceCategory::ColorSpace, &name) {
+                defaults.insert(ResourceCategory::ColorSpace, name, space.clone());
+            }
+        }
+        defaults
+    }
+
+    /// These resources with each one replaced by what `map` returns for it.
+    ///
+    /// # Errors
+    /// Fails when `map` does.
+    pub(crate) fn try_map(
+        &self,
+        mut map: impl FnMut(&ObjectVariant) -> WriteResult<ObjectVariant>,
+    ) -> WriteResult<Self> {
+        let mut mapped = Self::default();
+        for (category, named) in &self.categories {
+            for (name, resource) in named.iter() {
+                mapped.insert(*category, PdfName::from_bytes(name), map(resource)?);
+            }
+        }
+        Ok(mapped)
     }
 
     /// Adds the resources of `ancestor`, a node above the page in the page tree, under the

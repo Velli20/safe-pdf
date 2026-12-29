@@ -2,8 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use pdf_graphics::transform::Transform;
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ChangedPages, DocumentEditor, FormUses, PageContentEditor, WriteResult};
+use pdf_writer::{
+    ChangedPages, CopiedObjects, DocumentEditor, FormUses, PageContentEditor, WriteResult,
+};
 use serde::Deserialize;
 
 use crate::error::WebResult;
@@ -89,6 +92,19 @@ impl EditedContent {
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> WriteResult<T> {
         editor.edit_form_content(self.page, &self.form, self.uses, edit)
+    }
+
+    /// Draws `copied`, mapped through `matrix`, above everything in it.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the content is not there, or cannot have the objects.
+    pub(crate) fn paste(
+        &self,
+        editor: &mut DocumentEditor,
+        copied: &CopiedObjects,
+        matrix: &Transform,
+    ) -> WriteResult<()> {
+        editor.paste_objects(self.page, &self.form, self.uses, copied, matrix)
     }
 
     /// The pages that a change to it affects.

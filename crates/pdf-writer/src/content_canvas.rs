@@ -16,10 +16,12 @@ use crate::{
     color::{ColorSpec, ColorUse},
     content_builder::ContentBuilder,
     document_assets::DocumentAssets,
+    drawn_content::DrawnContent,
     error::WriteResult,
     form_xobject::FormXObject,
     graphics_state::GraphicsState,
     layer::Layer,
+    pasted_objects::PastedObjects,
     path_paint::PathPaint,
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},
@@ -83,6 +85,35 @@ impl<'a> ContentCanvas<'a> {
     /// while drawing.
     pub fn assets(&mut self) -> &mut DocumentAssets {
         self.assets
+    }
+
+    /// Draws `pasted` in the current user space.
+    ///
+    /// It becomes a form XObject when the resources here would change how it looks.
+    ///
+    /// # Errors
+    /// Fails when an operand cannot be written or no object numbers are left.
+    pub(crate) fn draw_pasted(&mut self, pasted: &PastedObjects<'_>) -> WriteResult<()> {
+        let defaults = pasted.resources.default_color_spaces();
+        if !pasted.copied.lends_resources && defaults == self.resources.default_color_spaces() {
+            let operators = pasted.renamed_for(self.resources);
+            self.content.extend_from_slice(&operators);
+            return Ok(());
+        }
+        let mut content = ContentBuilder::default();
+        content.extend_from_slice(&pasted.copied.operators);
+        let form = self.assets.objects.add(&FormXObject {
+            bounds: pasted.copied.bounds,
+            group: None,
+            content: DrawnContent {
+                operators: content.encode()?.into(),
+                resources: pasted.resources.clone(),
+            },
+        })?;
+        let name = self.resources.name(form);
+        self.content
+            .push(PdfOperatorVariant::InvokeXObject { name });
+        Ok(())
     }
 
     /// Runs `draw`, then restores the graphics state, including the transform and clip.

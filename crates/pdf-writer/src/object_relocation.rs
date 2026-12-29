@@ -6,6 +6,7 @@ use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_page_content::{PageContent, PageObject, PageObjectId};
 
 use crate::{
+    content_builder::ContentBuilder,
     content_patch::ContentPatch,
     content_sections::{ContentSections, MarkedSection, Place},
     content_splices::ContentSplices,
@@ -96,6 +97,19 @@ impl<'a> ObjectRelocation<'a> {
     /// Whether the content returns to the graphics state it started in once this is written.
     pub(crate) fn returns_to_start(&self) -> bool {
         self.is_enclosed || self.drawings.contains_key(&Place::End)
+    }
+
+    /// The operators that draw the copies where the graphics state is that of a new page.
+    ///
+    /// # Errors
+    /// Fails when an object cannot be transformed.
+    pub(crate) fn draw_copies(
+        &self,
+        writer: &mut ObjectWriter<'a, '_>,
+    ) -> WriteResult<ContentBuilder> {
+        let mut patch = writer.patch();
+        self.draw_at(Place::End, &mut patch, writer, &ContentSplices::new(&[]))?;
+        Ok(patch.content)
     }
 
     /// Adds the objects to `splices` in their new places, and removes the moved ones from their

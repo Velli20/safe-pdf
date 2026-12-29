@@ -159,8 +159,7 @@ impl<'a> ContentInterpreter<'a> {
         let bounds = path.bounds(&self.state.transform).ok().flatten();
         if let (Some(start), Some(mode)) = (start, paint_mode) {
             let kind = PageObjectKind::Path(PathObject {
-                is_filled: mode.fills(),
-                is_stroked: mode.strokes(),
+                paint_mode: mode,
                 clips,
             });
             let painted = bounds.map(|bounds| bounds.inset(-self.line_reach(mode)));

@@ -24,6 +24,7 @@ use crate::{
     new_text::NewText,
     object_changes::{ObjectChanges, ObjectCopy},
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
+    pasted_objects::PastedObjects,
     resource_builder::ResourceBuilder,
 };
 
@@ -192,6 +193,24 @@ impl<'a> PageContentEditor<'a> {
         self.draw(|canvas| {
             canvas.transform(&matrix);
             text.draw(size, canvas)
+        })
+    }
+
+    /// Draws `pasted` above everything, mapped through `matrix`, which works in page space.
+    ///
+    /// # Errors
+    /// Fails when `matrix` cannot be inverted or something cannot be written.
+    pub(crate) fn paste(
+        &mut self,
+        pasted: &PastedObjects<'_>,
+        matrix: &Transform,
+    ) -> WriteResult<()> {
+        if matrix.try_inverse().is_err() {
+            return Err(WriteError::UnusableTransform);
+        }
+        self.draw(|canvas| {
+            canvas.transform(matrix);
+            canvas.draw_pasted(pasted)
         })
     }
 

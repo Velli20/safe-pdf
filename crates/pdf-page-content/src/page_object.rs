@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pdf_graphics::{rect::Rect, transform::Transform};
+use pdf_graphics::{PaintMode, rect::Rect, transform::Transform};
 
 use crate::{graphics_state::ColorSource, text_object::TextObject};
 
@@ -74,15 +74,23 @@ impl PageObjectKind {
             Self::Shading => "shading",
         }
     }
+
+    /// How a path or text is painted; `None` for invisible text and other objects.
+    #[must_use]
+    pub fn paint_mode(&self) -> Option<PaintMode> {
+        match self {
+            Self::Text(text) => text.rendering_mode.paint_mode(),
+            Self::Path(path) => Some(path.paint_mode),
+            _ => None,
+        }
+    }
 }
 
 /// How a path is used.
 #[derive(Debug, Clone, Copy)]
 pub struct PathObject {
-    /// Whether its interior is painted.
-    pub is_filled: bool,
-    /// Whether its outline is painted.
-    pub is_stroked: bool,
+    /// Whether its interior, its outline or both are painted.
+    pub paint_mode: PaintMode,
     /// Whether it also restricts what is painted after it.
     pub clips: bool,
 }

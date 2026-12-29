@@ -4,6 +4,7 @@ use crate::{
     annotation_overlay::WebAnnotationOverlay,
     content_command::{ContentItem, WebContentCommand},
     content_target::WebContentTarget,
+    copied_content::WebCopiedContent,
     document_navigation::DestinationMapper,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     interop::{
@@ -21,6 +22,7 @@ use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::Annotat
 use pdf_document::{page::PdfPage, reader::PdfReader};
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvasBackend, WebCanvasOptions};
+use pdf_page_content::PageObjectId;
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -452,6 +454,53 @@ impl WebDocument {
         self.show_all(edited)
     }
 
+    /// Copies objects of a mounted page, given by their identities, for `paste_content` of this or
+    /// another document. `target` is as in `change_content`. The document does not change.
+    ///
+    /// Later changes to the document do not affect the copy. The host frees it.
+    pub fn copy_content(
+        &self,
+        page_index: u32,
+        objects: Vec<usize>,
+        target: Option<String>,
+    ) -> Result<WebCopiedContent, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let objects: Vec<_> = objects.into_iter().map(PageObjectId).collect();
+        self.edits
+            .copy_content(page_index, &target, &objects, page_to_device)
+            .map_err(error)
+    }
+
+    /// Draws copied content above everything on a mounted page. It is displayed upright, `right`
+    /// and `down` device units away from where it was on its own page. `target` and the result are
+    /// as in `change_content`. A failed change has no effect.
+    ///
+    /// The content keeps its look and layers. It is not tagged.
+    pub fn paste_content(
+        &mut self,
+        page_index: u32,
+        copied: &WebCopiedContent,
+        right: f32,
+        down: f32,
+        target: Option<String>,
+    ) -> Result<Vec<u32>, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = *self.viewport(page_index)?.page().page_to_device();
+        let edited = self
+            .edits
+            .paste_content(
+                &mut self.overlay,
+                page_index,
+                &target,
+                copied,
+                Point::new(right, down),
+                &page_to_device,
+            )
+            .map_err(error)?;
+        self.show_all(edited)
+    }
+
     /// Adds a TrueType or OpenType font file for new text, and returns the number that the
     /// `added` font of an `add_text` command takes. It stays in memory until the document is
     /// freed, and is only written to it when text uses it.
@@ -620,15 +669,16 @@ impl WebDocument {
             content,
             annotations,
             restored,
-            listing,
+            order,
+            layers: _,
         } = edited;
         let mut pages = BTreeSet::from_iter(annotations);
         pages.extend(restored);
         for page in content {
             pages.insert(self.show(page)?);
         }
-        if let Some(listing) = listing {
-            self.arrange(&listing.order)?;
+        if let Some(order) = order {
+            self.arrange(&order)?;
         }
         Ok(pages.into_iter().collect())
     }

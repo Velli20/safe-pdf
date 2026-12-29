@@ -13,7 +13,7 @@ use pdf_document::{
 };
 use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{QuarterTurn, rect::Rect};
+use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
@@ -25,6 +25,7 @@ use crate::{
     annotation_editor::AnnotationEditor,
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
+    copied_objects::CopiedObjects,
     document_assets::DocumentAssets,
     edited_annotations::EditedAnnotations,
     edited_destinations::EditedDestinations,
@@ -294,6 +295,58 @@ impl DocumentEditor {
     ) -> WriteResult<BTreeSet<usize>> {
         let fonts = Arc::clone(&self.font_system);
         self.pages()?.pages_with_form(index, form, &fonts)
+    }
+
+    /// Copies the objects `ids` that the page at `index` draws, as edited so far, for
+    /// [`Self::paste_objects`]. With `form`, they are those of the form XObject it leads to, as in
+    /// [`Self::form_content`].
+    ///
+    /// Objects of a form are copied as the form draws them, not cut off at its bounds and without
+    /// what applies to the form as a whole, such as its opacity.
+    ///
+    /// # Errors
+    /// Fails when there is no such page, form or object, its content cannot be read, an object is
+    /// clipped by text, or its color is set outside of the form.
+    pub fn copy_objects(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+        ids: &[PageObjectId],
+    ) -> WriteResult<CopiedObjects> {
+        let fonts = Arc::clone(&self.font_system);
+        self.pages()?.copy_objects(index, form, ids, &fonts)
+    }
+
+    /// Draws `copied` above everything on the page at `index`, or in the form that `form` leads to,
+    /// as in [`Self::edit_form_content`]. The objects can be from any page of any document.
+    ///
+    /// They are where they were on their page, mapped through `matrix`, which works in page space.
+    /// Patterns do not move along. The objects are on the same layers and are not tagged. Within a
+    /// document they share fonts and images with the originals; another document gets copies of
+    /// those and of the layers with every call.
+    ///
+    /// The new objects can be changed like others. They are a single form XObject when they
+    /// depend on resources that cannot be given to this page, such as color spaces that stand for
+    /// those of devices.
+    ///
+    /// # Errors
+    /// Fails without changing the document when there is no such page or form, something cannot be
+    /// read, or `matrix` cannot be inverted. Also fails as [`Self::edit_form_content`] does.
+    pub fn paste_objects(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+        uses: FormUses,
+        copied: &CopiedObjects,
+        matrix: &Transform,
+    ) -> WriteResult<()> {
+        let fonts = Arc::clone(&self.font_system);
+        let mut edited = self.clone();
+        edited
+            .pages()?
+            .paste_objects(index, form, uses, copied, matrix, &fonts)?;
+        *self = edited;
+        Ok(())
     }
 
     /// Replaces `text` by `replacement` wherever it occurs on the page at `index`, and returns

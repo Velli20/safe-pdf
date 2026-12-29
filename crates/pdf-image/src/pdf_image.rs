@@ -102,7 +102,7 @@ impl PdfImage {
 }
 
 /// An image drawn from a content stream's `BI` operator.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum InlineImage {
     /// An image whose header defines its color space, or that needs none.
     Ready(PdfImage),
@@ -144,6 +144,14 @@ impl InlineImage {
                     payload: payload.clone(),
                 })))
             }
+        }
+    }
+
+    /// The name of the color space resource it is drawn with, if it names one.
+    pub fn resource_color_space_mut(&mut self) -> Option<&mut PdfName> {
+        match self {
+            Self::Ready(_) => None,
+            Self::ResourceColorSpace { name, .. } => Some(name),
         }
     }
 
