@@ -12,6 +12,8 @@ mod browser_entropy;
 pub mod content_command;
 /// The page or form whose content is changed.
 pub mod content_target;
+/// Content that was copied to be pasted.
+pub mod copied_content;
 /// Copies of pages that were added to a document.
 pub mod copied_pages;
 /// The places that bookmarks and links lead to.
@@ -45,6 +47,7 @@ pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
 pub use content_command::{ContentItem, WebContentCommand, WebDrawingOrder};
 pub use content_target::WebContentTarget;
+pub use copied_content::WebCopiedContent;
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
 pub use edit_session::EditSession;

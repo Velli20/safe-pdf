@@ -31,7 +31,7 @@ const SMALLEST_SCALE = 0.05;
 /** How far an arrow key moves an item, in device units. */
 const KEY_STEP = 1;
 /** How far to the right and down a copy is from its original, in device units. */
-const COPY_OFFSET = 10;
+export const COPY_OFFSET = 10;
 /** @type {Record<string, [number, number]>} */
 const ARROWS = {
   ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP],
@@ -430,14 +430,20 @@ export class ContentEditor {
     this.host.onCommand({ rotate: { objects, degrees, center } });
   }
 
+  /**
+   * Selects the copy of `item`, which can be from another page, once `show` finds it `offset`
+   * device units further to the right and down.
+   * @param {ContentItem} item @param {number} offset
+   */
+  expectCopy(item, offset) {
+    this.expected = { ...item, bounds: item.bounds.map(edge => edge + offset) };
+  }
+
   /** Copies the selected item and selects the copy. */
   duplicate() {
     if (!this.selected) return;
     const { item } = this.selected;
-    const [left, top, right, bottom] = item.bounds;
-    this.expected = {
-      ...item, bounds: [left + COPY_OFFSET, top + COPY_OFFSET, right + COPY_OFFSET, bottom + COPY_OFFSET],
-    };
+    this.expectCopy(item, COPY_OFFSET);
     this.host.onCommand({ duplicate: { objects: item.objects, offset: [COPY_OFFSET, COPY_OFFSET] } });
   }
 

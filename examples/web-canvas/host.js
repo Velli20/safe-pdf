@@ -1,5 +1,5 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
-import { ContentEditor } from './pkg/content_editor.js';
+import { COPY_OFFSET, ContentEditor } from './pkg/content_editor.js';
 import { TextSearch } from './text_search.js';
 import init, {
   WebAnnotationEvent,
@@ -90,7 +90,7 @@ class PdfViewer {
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
         'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
-        'form-tools', 'all-uses', 'close-form', 'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
+        'copy-object', 'paste-object', 'form-tools', 'all-uses', 'close-form', 'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
         const element = document.getElementById(id);
@@ -112,6 +112,11 @@ class PdfViewer {
     this.editTarget = undefined;
     // What the user is about to place on a page: its kind, and the bytes of an image.
     this.addition = undefined;
+    // The content that was copied, which stays when another file is opened, with the item it was
+    // and the number of copies at its place on each page.
+    this.copied = undefined;
+    // The number of the page that was used last.
+    this.activePage = undefined;
     this.fileName = 'document.pdf';
     this.observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -236,6 +241,18 @@ class PdfViewer {
     }));
     const { duplicate, forward, backward } = this.elements;
     duplicate.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.duplicate()));
+    this.elements['copy-object'].addEventListener('click', this.handle(() => this.copyObject()));
+    this.elements['paste-object'].addEventListener('click', this.handle(() => this.pasteObject()));
+    this.elements.pages.addEventListener('pointerdown', event => this.activatePage(event), { capture: true });
+    this.elements.pages.addEventListener('focusin', event => this.activatePage(event));
+    window.addEventListener('keydown', this.handle(event => {
+      if (!this.isEditing || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey)) return;
+      if (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]')) return;
+      if (event.key === 'c' && this.editTarget) this.copyObject();
+      else if (event.key === 'v' && this.copied) this.pasteObject();
+      else return;
+      event.preventDefault();
+    }, { clearError: false }));
     forward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('forward')));
     backward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('backward')));
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
@@ -250,6 +267,40 @@ class PdfViewer {
       if (pdf !== this.pdf) return;
       this.showCopies(pdf.import_pages(bytes, undefined, pdf.page_count()));
     }));
+  }
+
+  activatePage(event) {
+    const page = event.target.closest('.page');
+    if (page) this.activePage = Number(page.dataset.page);
+  }
+
+  // Keeps the selected object for pasting.
+  copyObject() {
+    if (!this.editTarget) return;
+    const { index, page, item } = this.editTarget;
+    const content = this.pdf.copy_content(index, new Uint32Array(item.objects), this.contentTarget(page));
+    this.copied?.content.free();
+    this.copied = { content, item, counts: new Map([[index, 1]]) };
+    this.elements.status.textContent = `Copied ${item.text ?? item.kind}`;
+    this.updateEditingControls();
+  }
+
+  // Draws what was copied on the page that was used last, or in the form that is open there.
+  pasteObject() {
+    const index = this.pages.has(this.activePage) ? this.activePage : this.pdf?.page_order()[0];
+    const page = this.pages.get(index);
+    if (!page?.editor || !this.copied) return;
+    const { content, item, counts } = this.copied;
+    const count = counts.get(index) ?? 0;
+    // Copies on the same page do not hide each other.
+    const offset = count * COPY_OFFSET;
+    page.editor.select(undefined);
+    this.changeContent(index, () => {
+      const changed = this.pdf.paste_content(index, content, offset, offset, this.contentTarget(page));
+      counts.set(index, count + 1);
+      page.editor.expectCopy(item, offset);
+      return changed;
+    });
   }
 
   // Stops waiting for the part of an image to keep.
@@ -396,7 +447,8 @@ class PdfViewer {
     image.disabled = item?.kind !== 'image';
     crop.disabled = item?.kind !== 'image';
     turn.disabled = !item;
-    for (const name of ['duplicate', 'forward', 'backward']) this.elements[name].disabled = !item;
+    this.elements['paste-object'].disabled = !this.copied;
+    for (const name of ['copy-object', 'duplicate', 'forward', 'backward']) this.elements[name].disabled = !item;
     remove.disabled = !item;
     this.elements['form-tools'].hidden = !this.openFormEditor();
   }
@@ -589,6 +641,9 @@ class PdfViewer {
     this.drag = undefined;
     for (const page of this.pages.values()) this.disposePage(page);
     this.editTarget = undefined;
+    this.activePage = undefined;
+    // The pages of the next document have none of the copies.
+    this.copied?.counts.clear();
     this.startAdding(undefined);
     this.pages.clear();
     this.elements.pages.replaceChildren();
