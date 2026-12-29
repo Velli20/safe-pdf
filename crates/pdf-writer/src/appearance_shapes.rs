@@ -49,15 +49,9 @@ impl PlacedShapes {
         canvas.scoped(|canvas| {
             canvas.transform(&self.placement);
             self.shapes.iter().try_for_each(|shape| {
-                let brush = match shape {
-                    Shape::Polyline { path, paint } => ShapeBrush {
-                        path: path.to_pdf_path(),
-                        paint,
-                    },
-                    Shape::Ellipse { bounds, paint } => ShapeBrush {
-                        path: PdfPath::ellipse(bounds),
-                        paint,
-                    },
+                let brush = ShapeBrush {
+                    path: shape.to_pdf_path(),
+                    paint: shape.paint(),
                 };
                 brush.draw(canvas)
             })

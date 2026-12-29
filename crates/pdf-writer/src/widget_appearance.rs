@@ -249,15 +249,14 @@ impl WidgetAppearance<'_> {
         canvas: &mut ContentCanvas<'_>,
     ) -> WriteResult<()> {
         let inside = self.frame().inside();
-        let cells = f64::from(cells).to_f32().unwrap_or(1.0);
-        let width = inside.width() / cells;
-        let used = text.chars().count().to_f32().unwrap_or(cells);
-        let free = (cells - used).max(0.0);
-        let first = match self.style.alignment {
-            Alignment::Left => 0.0,
-            Alignment::Center => (free / 2.0).floor(),
-            Alignment::Right => free,
-        };
+        let used = text.chars().count().to_u32().unwrap_or(cells);
+        let first = self
+            .style
+            .alignment
+            .leading_cells(cells.saturating_sub(used))
+            .to_f32()
+            .unwrap_or(0.0);
+        let width = inside.width() / cells.to_f32().unwrap_or(1.0);
         let mut left = inside.left + first * width;
         for character in text.chars() {
             let text = character.to_string();

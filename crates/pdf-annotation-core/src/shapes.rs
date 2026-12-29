@@ -12,7 +12,8 @@ use crate::{
     text_markup::TextMarkup,
 };
 use pdf_graphics::{
-    color::Color, polyline::Polyline, rect::Rect, size::Size, transform::Transform,
+    color::Color, pdf_path::PdfPath, polyline::Polyline, rect::Rect, size::Size,
+    transform::Transform,
 };
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +83,23 @@ pub enum Shape {
         /// Paint for the outline and interior.
         paint: ShapePaint,
     },
+}
+
+impl Shape {
+    /// Paint for the outline and interior.
+    pub fn paint(&self) -> &ShapePaint {
+        match self {
+            Self::Polyline { paint, .. } | Self::Ellipse { paint, .. } => paint,
+        }
+    }
+
+    /// The outline as a path, in the shape's own units.
+    pub fn to_pdf_path(&self) -> PdfPath {
+        match self {
+            Self::Polyline { path, .. } => path.to_pdf_path(),
+            Self::Ellipse { bounds, .. } => PdfPath::ellipse(bounds),
+        }
+    }
 }
 
 impl AnnotationContent {
