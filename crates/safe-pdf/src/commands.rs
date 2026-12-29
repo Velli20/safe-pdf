@@ -7,6 +7,7 @@ use safe_pdf::{BookmarkTarget, Document, Page, TextQuery, annotation::pdf_data::
 
 use crate::{
     cli_error::{CliError, open_document, write_file},
+    form_path::FormPath,
     invocation::{Command, Invocation, USAGE},
 };
 
@@ -44,7 +45,7 @@ impl Invocation {
             Command::Info => self.info(&document, out),
             Command::Text => self.text(&document, out),
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
-            Command::Objects => self.objects(document, out),
+            Command::Objects(form) => self.objects(document, form, out),
             Command::Outline => Self::outline(&document, out),
             Command::Find(query) => self.find(&document, query, out),
             Command::Edit(command) => {
@@ -131,17 +132,24 @@ impl Invocation {
         Ok(())
     }
 
-    /// Lists the objects of each selected page with their extent and text.
-    fn objects(&self, document: Document, out: &mut impl Write) -> Result<(), CliError> {
+    /// Lists the objects of each selected page, or of `form` on it, with their extent and text.
+    fn objects(
+        &self,
+        document: Document,
+        form: &FormPath,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
         self.check_page(&document)?;
         let pages = match self.page {
             Some(index) => index..index.saturating_add(1),
+            // The identities of forms are those on one page.
+            None if !form.forms.is_empty() => 0..1,
             None => 0..document.page_count(),
         };
         let mut editor = document.edit();
         for index in pages {
             writeln!(out, "page {}:", index.saturating_add(1))?;
-            for object in editor.page_content(index)?.objects {
+            for object in editor.form_content(index, &form.forms)?.objects {
                 write!(out, "{:>6} {:<7}", object.id.0, object.kind.name())?;
                 match object.bounds {
                     Some(bounds) => write!(

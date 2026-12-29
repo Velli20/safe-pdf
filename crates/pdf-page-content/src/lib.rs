@@ -7,12 +7,14 @@
 //!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
 //!
-//! The content of a form XObject is not listed: a form is one object. [`PageText`] searches the
-//! text of a page together with that of its forms.
+//! A form XObject is one object of the content that paints it. [`PageContent::read_form`] lists
+//! what the form itself paints. [`PageText`] searches the text of a page together with that of
+//! its forms.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
 mod content_interpreter;
+mod content_place;
 mod graphics_state;
 mod ligature;
 mod line_builder;
@@ -24,6 +26,7 @@ mod text_match;
 mod text_object;
 mod text_query;
 
+pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};

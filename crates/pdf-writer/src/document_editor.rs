@@ -17,7 +17,7 @@ use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::{PageContent, PageText, TextQuery};
+use pdf_page_content::{PageContent, PageObjectId, PageText, TextQuery};
 use pdf_text_engine::FontSystem;
 
 use crate::{
@@ -32,6 +32,7 @@ use crate::{
     edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
+    form_uses::FormUses,
     information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, CopyScope, ObjectCopier},
@@ -193,7 +194,25 @@ impl DocumentEditor {
     /// Fails when there is no such page or its content cannot be read.
     pub fn page_content(&mut self, index: usize) -> WriteResult<PageContent> {
         let fonts = Arc::clone(&self.font_system);
-        self.pages()?.content(index, &fonts)
+        self.pages()?.content(index, &[], &fonts)
+    }
+
+    /// The objects and lines of text that a form XObject draws, as edited so far, with their
+    /// positions on the page.
+    ///
+    /// `form` leads to it from the page at `index`: it starts with the identity of a form on the
+    /// page, followed by that of a form in it, and so on. When it is empty, this is
+    /// [`Self::page_content`].
+    ///
+    /// # Errors
+    /// Fails when there is no such page or form, or its content cannot be read.
+    pub fn form_content(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+    ) -> WriteResult<PageContent> {
+        let fonts = Arc::clone(&self.font_system);
+        self.pages()?.content(index, form, &fonts)
     }
 
     /// The text of the page at `index` as edited so far, including that in form XObjects, for
@@ -230,7 +249,33 @@ impl DocumentEditor {
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> WriteResult<T> {
         let fonts = Arc::clone(&self.font_system);
-        self.pages()?.edit_content(index, &fonts, edit)
+        self.pages()?
+            .edit_content(index, &[], FormUses::This, &fonts, edit)
+    }
+
+    /// Changes the objects that a form XObject draws, and returns what `edit` does. `form` leads
+    /// to it from the page at `index`, as in [`Self::form_content`].
+    ///
+    /// Positions are on the page, where `form` leads to. With [`FormUses::All`], every other place
+    /// that draws the form changes too, also on other pages. The forms around it and the rest of
+    /// the page stay the same either way.
+    ///
+    /// The form still only shows what is within its bounds. What is added to it cannot be tagged.
+    ///
+    /// # Errors
+    /// Fails without changing the document when there is no such page or form, its content cannot
+    /// be read, `edit` fails, or no font has the characters of new text. Also fails with
+    /// [`FormUses::This`] when the form or one around it is tagged, and with [`FormUses::All`]
+    /// when the form has no resources of its own.
+    pub fn edit_form_content<T>(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+        uses: FormUses,
+        edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
+    ) -> WriteResult<T> {
+        let fonts = Arc::clone(&self.font_system);
+        self.pages()?.edit_content(index, form, uses, &fonts, edit)
     }
 
     /// Replaces `text` by `replacement` wherever it occurs on the page at `index`, and returns

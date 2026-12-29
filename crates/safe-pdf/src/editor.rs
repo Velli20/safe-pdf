@@ -6,11 +6,11 @@ use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_font::{FontSource, font::FontProgramFormat};
 use pdf_graphics::{QuarterTurn, rect::Rect};
 use pdf_object_reader::BoxedError;
-use pdf_page_content::{PageContent, TextMatch, TextQuery};
+use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    DocumentEditor, EmbeddedFont, EntropySource, ImageXObject, ObjectRef, PageContentEditor,
-    PageCopyReport, SaveOptions, WriteError, WriteResult,
+    DocumentEditor, EmbeddedFont, EntropySource, FormUses, ImageXObject, ObjectRef,
+    PageContentEditor, PageCopyReport, SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -75,6 +75,29 @@ impl Editor {
         edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
     ) -> Result<T, Error> {
         Ok(self.editor.edit_page_content(index, edit)?)
+    }
+
+    /// The objects and lines of text that a form XObject draws, as edited so far. `form` leads to it
+    /// from the page at `index`: the identity of a form on the page, then of one in it, and so on.
+    pub fn form_content(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+    ) -> Result<PageContent, Error> {
+        Ok(self.editor.form_content(index, form)?)
+    }
+
+    /// Changes what a form XObject draws, in this place or wherever it is used, and returns what
+    /// `edit` does. `form` leads to it as in [`Self::form_content`]; when it is empty, the page
+    /// itself changes. When this fails, the document stays as it was.
+    pub fn edit_form<T>(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+        uses: FormUses,
+        edit: impl FnOnce(&mut PageContentEditor<'_>) -> WriteResult<T>,
+    ) -> Result<T, Error> {
+        Ok(self.editor.edit_form_content(index, form, uses, edit)?)
     }
 
     /// Replaces `text` by `replacement` wherever it occurs within a line on the page at `index`,

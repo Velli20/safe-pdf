@@ -32,6 +32,7 @@ safe-pdf style-object  file.pdf out.pdf --object 12 --fill 0050a0
 safe-pdf replace-image file.pdf out.pdf new.jpg --object 7
 safe-pdf crop-image    file.pdf out.pdf --object 7 --box 0,0,1,0.5
 safe-pdf delete-object file.pdf out.pdf --object 12
+safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form XObject
 
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
