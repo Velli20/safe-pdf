@@ -17,7 +17,7 @@ use pdf_document::{
 use pdf_font::{FontSource, Standard14Font};
 use pdf_graphics::{rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::PageObjectId;
+use pdf_page_content::{PageContent, PageObjectId};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
@@ -28,6 +28,7 @@ use crate::{
     annotation_overlay::WebAnnotationOverlay,
     browser_entropy::BrowserEntropy,
     content_command::WebContentCommand,
+    content_target::{EditedContent, WebContentTarget},
     copied_pages::CopiedPages,
     error::{WebError, WebResult},
     new_content::NewTextFonts,
@@ -58,24 +59,24 @@ pub struct EditSession {
 
 /// A change to the document, with pages given by the index they had then.
 enum DocumentEdit {
-    /// The objects of a page, as the host requested.
+    /// The objects of a page or form, as the host requested.
     Content {
-        page: usize,
+        content: EditedContent,
         command: WebContentCommand,
         /// Where the page was displayed then.
         page_to_device: Transform,
         /// The fonts of new text.
         fonts: Vec<FontSource>,
     },
-    /// An image is drawn on a page instead of the one with the identity `object`.
+    /// An image is drawn instead of the one with the identity `object`.
     Image {
-        page: usize,
+        content: EditedContent,
         object: usize,
         image: Box<ImageXObject>,
     },
-    /// An image is added to a page, within `bounds` in page space.
+    /// An image is added within `bounds` in page space.
     NewImage {
-        page: usize,
+        content: EditedContent,
         bounds: Rect,
         image: Box<ImageXObject>,
     },
@@ -182,76 +183,97 @@ impl EditSession {
         self.fonts.add(file)
     }
 
-    /// Changes the page `page`, which `page_to_device` places in device coordinates. A command
-    /// that leaves everything as it is is no step to undo.
+    /// The objects and lines of text that the form `target` on the page `page` draws now.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or form, or it cannot be read.
+    pub fn form_content(&self, page: u32, target: &WebContentTarget) -> WebResult<PageContent> {
+        let position = self.order.position(page)?;
+        let mut editor = self.history.editor().clone();
+        Ok(editor.form_content(position, &target.path())?)
+    }
+
+    /// Changes the content `target` on the page `page`, which `page_to_device` places in device
+    /// coordinates. A command that leaves everything as it is is no step to undo.
     ///
     /// # Errors
     /// Fails without changing anything when the change is not possible.
     pub fn apply(
         &mut self,
         page: u32,
+        target: &WebContentTarget,
         command: WebContentCommand,
         page_to_device: &Transform,
-    ) -> WebResult<EditedPage> {
+    ) -> WebResult<EditedPages> {
         let edit = DocumentEdit::Content {
-            page: self.order.position(page)?,
+            content: self.locate(page, target)?,
             fonts: command.prepare(&self.fonts)?,
             command,
             page_to_device: *page_to_device,
         };
-        self.change_page(page, edit)
+        self.change_content(edit)
     }
 
-    /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` on `page`.
+    /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` in the content
+    /// `target` on `page`.
     ///
     /// # Errors
     /// Fails without changing anything when that is not possible.
     pub fn replace_image(
         &mut self,
         page: u32,
+        target: &WebContentTarget,
         object: usize,
         file: Vec<u8>,
-    ) -> WebResult<EditedPage> {
+    ) -> WebResult<EditedPages> {
         let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
         let edit = DocumentEdit::Image {
-            page: self.order.position(page)?,
+            content: self.locate(page, target)?,
             object,
             image,
         };
-        self.change_page(page, edit)
+        self.change_content(edit)
     }
 
-    /// Adds the JPEG, JPEG 2000 or PNG `file` above the content of `page`, which `page_to_device`
-    /// places in device coordinates. The image keeps its proportions in the middle of the
-    /// rectangle with the left, top, right and bottom edges `bounds`, and is upright when the page
-    /// is displayed.
+    /// Adds the JPEG, JPEG 2000 or PNG `file` above the content `target` on `page`, which
+    /// `page_to_device` places in device coordinates. The image keeps its proportions in the
+    /// middle of the rectangle with the left, top, right and bottom edges `bounds`, and is upright
+    /// when the page is displayed.
     ///
     /// # Errors
     /// Fails without changing anything when that is not possible.
     pub fn add_image(
         &mut self,
         page: u32,
+        target: &WebContentTarget,
         file: Vec<u8>,
         bounds: [f32; 4],
         page_to_device: &Transform,
-    ) -> WebResult<EditedPage> {
+    ) -> WebResult<EditedPages> {
         let image = Box::new(ImageXObject::from_file(file.into()).map_err(WriteError::from)?);
         let edit = DocumentEdit::NewImage {
-            page: self.order.position(page)?,
+            content: self.locate(page, target)?,
             bounds: page_to_device.inverse_map_rect(&Rect::from(bounds))?,
             image,
         };
-        self.change_page(page, edit)
+        self.change_content(edit)
     }
 
-    /// Makes `edit`, and reads the page `number` that it changes.
-    fn change_page(&mut self, number: u32, edit: DocumentEdit) -> WebResult<EditedPage> {
-        let position = self.order.position(number)?;
-        let page = self
-            .history
-            .apply(edit, |editor, _| EditedPage::read(editor, number, position))?;
-        self.edited.insert(number);
-        Ok(page)
+    /// Finds the content `target` on the page `page`.
+    fn locate(&self, page: u32, target: &WebContentTarget) -> WebResult<EditedContent> {
+        let position = self.order.position(page)?;
+        Ok(target.locate(self.history.editor(), position)?)
+    }
+
+    /// Makes `edit`, which changes what pages draw but not their order, and reads those pages.
+    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<EditedPages> {
+        let (order, edited) = (&self.order, &self.edited);
+        let pages = self.history.apply(edit, |editor, changed| {
+            EditedPages::read(editor, changed, order, edited)
+        })?;
+        self.edited
+            .extend(pages.content.iter().map(|page| page.number));
+        Ok(pages)
     }
 
     /// Moves, turns, crops or removes pages. `page_to_device` places the page that a crop is
@@ -652,12 +674,12 @@ impl DocumentChange for DocumentEdit {
     fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<Self::Outcome> {
         match self {
             Self::Content {
-                page,
+                content,
                 command,
                 page_to_device,
                 fonts,
             } => {
-                let has_changes = editor.edit_page_content(*page, |page| {
+                let has_changes = content.edit(editor, |page| {
                     command.apply(page, page_to_device, fonts)?;
                     Ok(page.has_changes())
                 })?;
@@ -666,22 +688,22 @@ impl DocumentChange for DocumentEdit {
                 }
             }
             Self::Image {
-                page,
+                content,
                 object,
                 image,
             } => {
                 let image = editor.assets().objects.add(image.as_ref())?;
-                editor.edit_page_content(*page, |page| {
+                content.edit(editor, |page| {
                     page.replace_image(PageObjectId(*object), image, ImageFit::Contain)
                 })?;
             }
             Self::NewImage {
-                page,
+                content,
                 bounds,
                 image,
             } => {
                 let image = editor.assets().objects.add(image.as_ref())?;
-                editor.edit_page_content(*page, |page| {
+                content.edit(editor, |page| {
                     page.add_image(image, bounds, ImageFit::Contain)
                 })?;
             }
@@ -708,9 +730,9 @@ impl DocumentChange for DocumentEdit {
 
     fn changed_pages(&self) -> ChangedPages {
         match self {
-            Self::Content { page, .. } | Self::Image { page, .. } | Self::NewImage { page, .. } => {
-                ChangedPages::content(*page)
-            }
+            Self::Content { content, .. }
+            | Self::Image { content, .. }
+            | Self::NewImage { content, .. } => content.changed_pages(),
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),

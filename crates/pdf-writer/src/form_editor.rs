@@ -103,6 +103,11 @@ impl OpenForm {
         }
     }
 
+    /// The object holding the form; `None` when none is open.
+    pub(crate) fn object(&self) -> Option<ObjectId> {
+        self.levels.last().map(|form| form.object)
+    }
+
     /// Reads the form that the object `id` of the innermost content stands for.
     fn read_level(
         &self,

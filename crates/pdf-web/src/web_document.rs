@@ -2,7 +2,8 @@
 
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
-    content_command::WebContentCommand,
+    content_command::{ContentItem, WebContentCommand},
+    content_target::WebContentTarget,
     document_navigation::DestinationMapper,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     interop::{
@@ -406,28 +407,49 @@ impl WebDocument {
 
     /// Returns what can be changed on a mounted page as a JSON array of `ContentItem` values,
     /// placed in device coordinates. They are valid until the page changes.
-    pub fn content_items(&self, page_index: u32) -> Result<String, JsValue> {
-        let viewport = self.viewport(page_index)?;
-        let items = self
-            .renderer
-            .content_items(page_index, viewport)
-            .map_err(error)?;
+    ///
+    /// `target` is a JSON `WebContentTarget`. With the identity of a form on the page, the items
+    /// are those that the form draws. This fails when it does not lead to a form, as can happen
+    /// after a change.
+    pub fn content_items(
+        &self,
+        page_index: u32,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let content = if target.form.is_empty() {
+            self.renderer.content(page_index)
+        } else {
+            self.edits.form_content(page_index, &target)
+        };
+        let content = content.map_err(error)?;
+        let items = ContentItem::list(&content, page_to_device);
         serde_json::to_string(&items).map_err(error)
     }
 
     /// Changes the content of a mounted page, or adds to it, as the JSON `WebContentCommand` says.
-    /// The host renders the page again afterwards. A failed change has no effect.
+    /// Returns the pages that the host renders again. A failed change has no effect.
+    ///
+    /// `target` is a JSON `WebContentTarget`, for changing what a form on the page draws instead,
+    /// in this place or wherever it is used. Only what is within the bounds of the form is shown.
+    /// Annotations that draw the same form look as before until the document is opened again.
     ///
     /// What is added is not tagged, also in documents with a logical structure.
-    pub fn change_content(&mut self, page_index: u32, command: &str) -> Result<(), JsValue> {
+    pub fn change_content(
+        &mut self,
+        page_index: u32,
+        command: &str,
+        target: Option<String>,
+    ) -> Result<Vec<u32>, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let command = WebContentCommand::from_json(command).map_err(error)?;
         let page_to_device = *self.viewport(page_index)?.page().page_to_device();
         let edited = self
             .edits
-            .apply(page_index, command, &page_to_device)
+            .apply(page_index, &target, command, &page_to_device)
             .map_err(error)?;
-        self.show(edited)?;
-        Ok(())
+        self.show_all(edited)
     }
 
     /// Adds a TrueType or OpenType font file for new text, and returns the number that the
@@ -439,37 +461,40 @@ impl WebDocument {
 
     /// Adds a JPEG, JPEG 2000 or PNG file above the content of a mounted page. The image keeps its
     /// proportions in the middle of the rectangle with the left, top, right and bottom edges
-    /// `bounds` in device coordinates. The host renders the page again afterwards. A failed
-    /// change has no effect.
+    /// `bounds` in device coordinates. `target` and the result are as in `change_content`. A
+    /// failed change has no effect.
     pub fn add_image(
         &mut self,
         page_index: u32,
         file: Vec<u8>,
         bounds: Vec<f32>,
-    ) -> Result<(), JsValue> {
+        target: Option<String>,
+    ) -> Result<Vec<u32>, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let bounds = <[f32; 4]>::try_from(bounds).map_err(|_| error("bounds need four edges"))?;
         let page_to_device = *self.viewport(page_index)?.page().page_to_device();
         let edited = self
             .edits
-            .add_image(page_index, file, bounds, &page_to_device)
+            .add_image(page_index, &target, file, bounds, &page_to_device)
             .map_err(error)?;
-        self.show(edited)?;
-        Ok(())
+        self.show_all(edited)
     }
 
     /// Draws a JPEG, JPEG 2000 or PNG file in the place of an image, given by its object identity.
+    /// `target` and the result are as in `change_content`.
     pub fn replace_image(
         &mut self,
         page_index: u32,
         object: usize,
         file: Vec<u8>,
-    ) -> Result<(), JsValue> {
+        target: Option<String>,
+    ) -> Result<Vec<u32>, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let edited = self
             .edits
-            .replace_image(page_index, object, file)
+            .replace_image(page_index, &target, object, file)
             .map_err(error)?;
-        self.show(edited)?;
-        Ok(())
+        self.show_all(edited)
     }
 
     /// Moves, turns, crops or removes pages as the JSON `WebPageCommand` says. Returns the pages
