@@ -38,6 +38,15 @@ impl TextObject {
             .collect()
     }
 
+    /// The characters that no available font can draw. Invisible text has none.
+    pub(crate) fn missing_characters(&self) -> impl Iterator<Item = char> + '_ {
+        let is_painted = self.rendering_mode.paint_mode().is_some();
+        self.glyphs
+            .iter()
+            .filter(move |glyph| is_painted && glyph.is_missing)
+            .flat_map(|glyph| glyph.unicode.as_slice().iter().copied())
+    }
+
     /// The direction the text runs in, in its own coordinate system.
     #[must_use]
     pub fn writing_mode(&self) -> WritingMode {
@@ -68,6 +77,8 @@ pub struct TextFont {
 pub struct TextGlyph {
     /// The text it stands for.
     pub unicode: UnicodeSequence,
+    /// Whether no available font can draw it.
+    pub is_missing: bool,
     /// The index of the string that holds its code among the strings and adjustments the
     /// operator shows.
     pub item: usize,

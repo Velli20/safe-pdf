@@ -38,16 +38,21 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+use bytes::Bytes;
+
 use crate::error::TextError;
+use crate::missing_characters::MissingCharacters;
+use crate::pdf_text_encoder::PdfTextEncoder;
+use crate::script_font::ScriptFonts;
 use crate::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
 use crate::text_parameters::TextParameters;
 use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
     FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource,
-    PdfFontSpec, Standard14FallbackProvider, Type3FontSpec, cff::CffFontDriver,
-    true_type::TrueTypeFontDriver, type0::Type0FontDriver, type1::Type1FontDriver,
-    type3::Type3FontDriver,
+    GlyphFallbackRequest, PdfFontSpec, SimpleFontSpec, Standard14FallbackProvider, Standard14Font,
+    Type3FontSpec, cff::CffFontDriver, true_type::TrueTypeFontDriver, type0::Type0FontDriver,
+    type1::Type1FontDriver, type3::Type3FontDriver,
 };
 use pdf_graphics::point::Point;
 
@@ -97,6 +102,8 @@ pub struct FontSystem {
     registry: FontRegistry,
     /// Application policy for whole-font and per-glyph substitution.
     fallback: Arc<dyn FallbackProvider>,
+    /// Fonts for scripts that `fallback` does not cover.
+    script_fonts: ScriptFonts,
     /// Glyph-fallback faces, loaded once so runs and pages share faces and their glyph caches.
     fallback_faces: RwLock<HashMap<FallbackSourceKey, FallbackFace>>,
 }
@@ -111,15 +118,15 @@ impl FontSystem {
         Self {
             registry,
             fallback,
+            script_fonts: ScriptFonts::default(),
             fallback_faces: RwLock::new(HashMap::new()),
         }
     }
 
     /// Builds a font system with every bundled font driver and the bundled fallback policy.
     ///
-    /// The policy substitutes Standard 14 faces. With the `script-fallback` feature it also
-    /// substitutes the Noto CJK face for CJK fonts and tries the Noto CJK and Hebrew faces for
-    /// glyphs the other faces lack.
+    /// The policy substitutes Standard 14 faces. With the `script-fallback` feature the Noto CJK
+    /// and Hebrew faces are there as if they were added with [`Self::add_fallback_font`].
     #[must_use]
     pub fn bundled() -> Arc<Self> {
         let mut registry = FontRegistry::new();
@@ -128,17 +135,82 @@ impl FontSystem {
         registry.register(Arc::new(Type0FontDriver::new()));
         registry.register(Arc::new(TrueTypeFontDriver::new()));
         registry.register(Arc::new(Type3FontDriver::new()));
-        let fallback: Arc<dyn FallbackProvider> = Arc::new(Standard14FallbackProvider);
+        let system = Self::new(registry, Arc::new(Standard14FallbackProvider));
         #[cfg(feature = "script-fallback")]
-        let fallback = Arc::new(pdf_font_script_fallback::ScriptFallbackProvider::new(
-            fallback,
-        ));
-        Arc::new(Self::new(registry, fallback))
+        for file in [
+            pdf_font_script_fallback::NOTO_SANS_HEBREW,
+            pdf_font_script_fallback::NOTO_SANS_CJK,
+        ] {
+            // Without them the system still works, as it does without the feature.
+            let _ = system.add_fallback_font(Bytes::from_static(file), 0);
+        }
+        Arc::new(system)
     }
 
-    /// Returns the configured fallback policy.
-    pub(crate) fn fallback_provider(&self) -> &dyn FallbackProvider {
-        self.fallback.as_ref()
+    /// Adds the face at `face_index` of the TrueType or OpenType font or collection `file`, for
+    /// characters that the other fonts lack. If it is made for Chinese, Japanese or Korean, it
+    /// also stands in for such fonts that a document does not embed. The font added last is
+    /// tried first.
+    ///
+    /// Text drawn or read from now on uses it. Fonts loaded before keep the face that stands in
+    /// for them, and recordings of pages keep their glyphs.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the file cannot be loaded, as with WOFF files.
+    pub fn add_fallback_font(
+        &self,
+        file: impl Into<Bytes>,
+        face_index: u32,
+    ) -> Result<(), pdf_font::FontError> {
+        let source = FontSource::from_file(file.into(), face_index);
+        let face = self.load_fallback_face(FallbackCandidate {
+            source: source.clone(),
+        })?;
+        self.script_fonts.add(source, face.as_ref());
+        Ok(())
+    }
+
+    /// The characters of `text` that can neither be typed in a standard font nor be drawn with a
+    /// fallback font.
+    ///
+    /// # Errors
+    /// Fails when the standard font cannot be loaded.
+    pub fn missing_characters(&self, text: &str) -> Result<MissingCharacters, TextError> {
+        let spec = SimpleFontSpec::win_ansi(Standard14Font::Helvetica);
+        let standard = PdfTextEncoder::new(&PdfFontSpec::Simple(spec))?;
+        let faces: Vec<_> = self
+            .script_fonts
+            .all()
+            .into_iter()
+            .filter_map(|candidate| self.load_fallback_face(candidate).ok())
+            .collect();
+        let mut missing = MissingCharacters::default();
+        missing.extend(text.chars().filter(|character| {
+            standard.code(*character).is_none()
+                && !faces
+                    .iter()
+                    .any(|face| face.glyph_for_char(*character).is_some())
+        }));
+        Ok(missing)
+    }
+
+    /// The faces to try for a character that the primary face of a font lacks, in order.
+    pub(crate) fn glyph_candidates(
+        &self,
+        request: &GlyphFallbackRequest<'_>,
+    ) -> Result<Vec<FallbackCandidate>, pdf_font::FontError> {
+        let provided = self.fallback.glyph_candidates(request)?;
+        let script = self.script_fonts.all();
+        let is_cjk = request
+            .pdf_font
+            .is_some_and(|font| font.cjk_collection().is_some());
+        let (mut first, last) = if is_cjk {
+            (script, provided)
+        } else {
+            (provided, script)
+        };
+        first.extend(last);
+        Ok(first)
     }
 
     /// Loads a normalized PDF font, applying whole-font substitution if necessary.
@@ -238,8 +310,8 @@ impl FontSystem {
         Ok(face)
     }
 
-    /// Returns the first loadable whole-font fallback candidate in provider order, with the
-    /// source it was loaded from.
+    /// Returns the first loadable whole-font fallback candidate, with the source it was loaded
+    /// from. Script fonts for the CJK collection of the font come before those of the provider.
     ///
     /// A candidate-specific load error does not stop the search because later candidates may use a
     /// different format or driver. If the provider supplies no loadable face, the error is
@@ -248,13 +320,16 @@ impl FontSystem {
         &self,
         spec: &PdfFontSpec,
     ) -> Result<(Arc<dyn FontFace>, FontSource), pdf_font::FontError> {
-        let candidates = self
+        let script = spec
+            .cjk_collection()
+            .map(|collection| self.script_fonts.for_collection(collection));
+        let provided = self
             .fallback
             .whole_font_candidates(&WholeFontFallbackRequest {
                 pdf_font: spec,
                 excluded_faces: &[],
             })?;
-        for candidate in candidates {
+        for candidate in script.into_iter().flatten().chain(provided) {
             if let Ok(face) = self.registry.load(candidate.source.clone()) {
                 return Ok((face, candidate.source));
             }

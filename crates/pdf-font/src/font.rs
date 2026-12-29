@@ -72,6 +72,25 @@ impl FontProgramFormat {
     }
 }
 
+/// The `sfnt` version tag of an OpenType container with CFF outlines.
+pub(crate) const OPEN_TYPE_CFF_SIGNATURE: &[u8] = b"OTTO";
+/// The tag that a collection of OpenType or TrueType fonts starts with.
+const COLLECTION_SIGNATURE: &[u8] = b"ttcf";
+
+/// The `sfnt` version tag of the face at `face_index` of the font file or collection `data`.
+fn face_signature(data: &[u8], face_index: u32) -> Option<&[u8]> {
+    /// The tag, version and number of faces, which the offsets of the faces follow.
+    const COLLECTION_HEADER_LENGTH: usize = 12;
+    if !data.starts_with(COLLECTION_SIGNATURE) {
+        return data.first_chunk::<4>().map(<[u8; 4]>::as_slice);
+    }
+    let entry = usize::try_from(face_index).ok()?.checked_mul(4)?;
+    let offsets = data.get(COLLECTION_HEADER_LENGTH..)?;
+    let offset = u32::from_be_bytes(*offsets.get(entry..)?.first_chunk()?);
+    let face = data.get(usize::try_from(offset).ok()?..)?;
+    face.first_chunk::<4>().map(<[u8; 4]>::as_slice)
+}
+
 /// Origin and storage for a font program requested by the loader.
 #[derive(Debug, Clone)]
 pub enum FontSource {
@@ -101,6 +120,21 @@ pub enum FontSource {
 }
 
 impl FontSource {
+    /// The face at `face_index` of an OpenType or TrueType font file or collection.
+    #[must_use]
+    pub fn from_file(data: Bytes, face_index: u32) -> Self {
+        let format = if face_signature(&data, face_index) == Some(OPEN_TYPE_CFF_SIGNATURE) {
+            FontProgramFormat::OpenTypeCff
+        } else {
+            FontProgramFormat::TrueType
+        };
+        Self::Memory {
+            data,
+            format,
+            face_index,
+        }
+    }
+
     /// The format of a program held in memory, such as one embedded in the PDF; `None` for
     /// external and Type 3 sources.
     pub(crate) fn embedded_format(&self) -> Option<FontProgramFormat> {

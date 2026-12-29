@@ -2,6 +2,7 @@ mod calibri_glyph_order;
 pub mod cff;
 mod cid_metric_runs;
 pub mod cid_vertical_metrics;
+mod cjk_collection;
 mod core_font_glyph_order;
 pub mod encoding;
 pub mod error;
@@ -32,6 +33,7 @@ pub mod type1;
 pub mod type3;
 pub mod type3_font_spec;
 
+pub use cjk_collection::CjkCollection;
 pub use error::FontError;
 pub use fallback::{
     FallbackCandidate, FallbackProvider, GlyphFallbackRequest, WholeFontFallbackRequest,

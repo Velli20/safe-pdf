@@ -35,6 +35,8 @@ pub(crate) struct ResolvedGlyph {
     face: ResolvedFace,
     /// Face-local glyph identifier.
     pub(crate) glyph_id: GlyphId,
+    /// Whether the code stands for a character that no face has.
+    pub(crate) is_missing: bool,
 }
 
 impl ResolvedGlyph {
@@ -42,6 +44,7 @@ impl ResolvedGlyph {
     const NOTDEF: Self = Self {
         face: ResolvedFace::Primary,
         glyph_id: GlyphId(0),
+        is_missing: false,
     };
 
     /// Borrows the selected face without changing shared ownership counts.
@@ -137,6 +140,7 @@ impl<'a> GlyphResolver<'a> {
             Some(glyph_id) => ResolvedGlyph {
                 face: ResolvedFace::Primary,
                 glyph_id,
+                is_missing: false,
             },
             None => match decoded.character() {
                 Some(character) => self.fallback(character)?,
@@ -154,14 +158,11 @@ impl<'a> GlyphResolver<'a> {
             return Ok(cached.clone());
         }
         let excluded = [self.font.primary().id()];
-        let candidates =
-            self.system
-                .fallback_provider()
-                .glyph_candidates(&GlyphFallbackRequest {
-                    character,
-                    pdf_font: Some(self.font.spec()),
-                    excluded_faces: &excluded,
-                })?;
+        let candidates = self.system.glyph_candidates(&GlyphFallbackRequest {
+            character,
+            pdf_font: Some(self.font.spec()),
+            excluded_faces: &excluded,
+        })?;
         let resolved = candidates
             .into_iter()
             .filter_map(|candidate| self.system.load_fallback_face(candidate).ok())
@@ -170,9 +171,13 @@ impl<'a> GlyphResolver<'a> {
                 Some(ResolvedGlyph {
                     face: ResolvedFace::Fallback(face),
                     glyph_id,
+                    is_missing: false,
                 })
             })
-            .unwrap_or(ResolvedGlyph::NOTDEF);
+            .unwrap_or(ResolvedGlyph {
+                is_missing: true,
+                ..ResolvedGlyph::NOTDEF
+            });
         self.by_character.insert(character, resolved.clone());
         Ok(resolved)
     }

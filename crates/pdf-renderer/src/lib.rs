@@ -14,6 +14,7 @@ use thiserror::Error;
 mod annotation_appearance;
 mod document_text_selection;
 mod line_frame;
+mod missing_characters;
 pub mod page_cache;
 mod selected_lines;
 pub mod text_selection;

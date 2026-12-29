@@ -35,4 +35,6 @@ pub struct PositionedGlyph {
     pub advance: Point,
     /// Unicode scalars represented by this glyph.
     pub unicode: pdf_cmap::UnicodeSequence,
+    /// Whether no font has a glyph for the character it represents.
+    pub is_missing: bool,
 }

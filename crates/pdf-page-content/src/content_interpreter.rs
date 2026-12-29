@@ -27,6 +27,8 @@ use crate::{
 pub(crate) struct ContentInterpreter<'a> {
     /// What names in the content refer to.
     resources: &'a Resources,
+    /// Where fonts are that `resources` lacks.
+    fallback_fonts: Option<&'a Resources>,
     /// Loads fonts and lays out text.
     fonts: &'a FontSystem,
     /// The fonts loaded so far.
@@ -77,6 +79,7 @@ impl<'a> ContentInterpreter<'a> {
     pub(crate) fn new(resources: &'a Resources, fonts: &'a FontSystem) -> Self {
         Self {
             resources,
+            fallback_fonts: None,
             fonts,
             loaded_fonts: HashMap::new(),
             state: GraphicsState::default(),
@@ -86,6 +89,12 @@ impl<'a> ContentInterpreter<'a> {
             path: PathInProgress::default(),
             objects: Vec::new(),
         }
+    }
+
+    /// Finds fonts that the resources lack in `resources`.
+    pub(crate) fn with_fallback_fonts(mut self, resources: Option<&'a Resources>) -> Self {
+        self.fallback_fonts = resources;
+        self
     }
 
     /// Starts in the state that content at `place` starts in.
@@ -292,7 +301,7 @@ impl<'a> ContentInterpreter<'a> {
         let handle = match self.loaded_fonts.get(name) {
             Some(font) => font.clone(),
             None => {
-                let selection = FontSelection::new(name, Some(self.resources), None);
+                let selection = FontSelection::new(name, Some(self.resources), self.fallback_fonts);
                 let font = self.load_font(selection.spec());
                 self.loaded_fonts.insert(name.clone(), font.clone());
                 font
@@ -364,6 +373,7 @@ impl<'a> ContentInterpreter<'a> {
             if let Some(code) = codes.advance(usize::from(glyph.code.byte_len())) {
                 glyphs.push(TextGlyph {
                     unicode: glyph.unicode,
+                    is_missing: glyph.is_missing,
                     item: code.item,
                     bytes: code.bytes,
                     offset: glyph.pen,

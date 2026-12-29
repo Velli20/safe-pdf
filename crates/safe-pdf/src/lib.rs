@@ -76,6 +76,7 @@ pub use pdf_document::{
 pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
 pub use pdf_page_content::{TextMatch, TextQuery};
+pub use pdf_text_engine::MissingCharacters;
 pub use pdf_writer as writer;
 #[cfg(feature = "skia")]
 pub use raster::Raster;

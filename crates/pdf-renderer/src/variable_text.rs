@@ -30,21 +30,21 @@ impl PdfRenderer {
         resources: Option<&Resources>,
         appearance: &PaintedAppearance,
     ) -> Option<ContentStream> {
-        appearance
-            .text
-            .as_ref()
-            .zip(form.attributes.bbox)
-            .and_then(|(text, bbox)| {
-                let (font, _) = canvas.load_named_font(&text.font, resources).ok()?;
-                ValueLayout::new(
-                    &self.font_system,
-                    std::sync::Arc::unwrap_or_clone(font),
-                    bbox,
-                    text,
-                )
-                .ok()?
-                .stream(&form.content_stream)
-            })
+        let text = appearance.text.as_ref()?;
+        let (font, _) = canvas.load_named_font(&text.font, resources).ok()?;
+        self.live_value_in(std::sync::Arc::unwrap_or_clone(font), form, text)
+    }
+
+    /// The content of `form` with its `/Tx` marked content showing `text` in `font`, its loaded
+    /// `/DA` font. `None` when that is not possible.
+    pub(crate) fn live_value_in(
+        &self,
+        font: PdfFontHandle,
+        form: &FormXObject,
+        text: &VariableText,
+    ) -> Option<ContentStream> {
+        let layout = ValueLayout::new(&self.font_system, font, form.attributes.bbox?, text);
+        layout.ok()?.stream(&form.content_stream)
     }
 
     /// The program of `appearance`'s `/DA` font on page `page_index`, mapped by Unicode

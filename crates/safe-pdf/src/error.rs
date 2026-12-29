@@ -1,6 +1,7 @@
 //! Errors returned by the facade.
 
 use pdf_document::error::PdfReaderError;
+use pdf_font::FontError;
 use pdf_renderer::PdfRendererError;
 use pdf_writer::WriteError;
 use thiserror::Error;
@@ -14,6 +15,9 @@ pub enum Error {
     /// The page content could not be interpreted or drawn.
     #[error("cannot render page: {0}")]
     Render(#[from] PdfRendererError),
+    /// The font file cannot be used.
+    #[error("cannot use font: {0}")]
+    Font(#[from] FontError),
     /// The document could not be changed or saved.
     #[error("cannot edit document: {0}")]
     Edit(#[from] WriteError),
