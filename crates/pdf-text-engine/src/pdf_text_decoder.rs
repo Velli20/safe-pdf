@@ -290,7 +290,7 @@ fn decode_one_byte_mapping<'a>(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::text_style::TextStyle;
+    use crate::text_parameters::TextParameters;
     use pdf_cmap::Type0EncodingCMap;
     use pdf_font::cid_vertical_metrics::CidVerticalMetrics;
     use pdf_font::glyph_widths_map::GlyphWidthsMap;
@@ -361,10 +361,10 @@ mod tests {
 
     #[test]
     fn word_spacing_applies_only_to_single_byte_space_code() {
-        let style = TextStyle {
+        let parameters = TextParameters {
             font_size: 1.0,
             word_spacing: 2.0,
-            ..TextStyle::default()
+            ..TextParameters::default()
         };
         let advance = |byte_len| {
             let decoded = DecodedGlyph {
@@ -375,7 +375,7 @@ mod tests {
                 declared_width: false,
                 vertical_origin: Point::default(),
             };
-            style
+            parameters
                 .advance(
                     Point::new(0.5, 0.0),
                     decoded.is_word_space(),

@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use pdf_cmap::{UnicodeSequence, WritingMode};
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_graphics::{TextRenderingMode, point::Point, rect::Rect};
-use pdf_text_engine::{text_position::TextPosition, text_style::TextStyle};
+use pdf_text_engine::{text_parameters::TextParameters, text_position::TextPosition};
 
 /// Text shown by one operator, with the text state it is shown in.
 #[derive(Clone)]
@@ -15,7 +15,7 @@ pub struct TextObject {
     /// Where text after it continues.
     pub end: TextPosition,
     /// The size and spacing.
-    pub style: TextStyle,
+    pub parameters: TextParameters,
     /// How the glyphs are painted.
     pub rendering_mode: TextRenderingMode,
     /// The font, or `None` when none was selected or it cannot be used. The text is then not

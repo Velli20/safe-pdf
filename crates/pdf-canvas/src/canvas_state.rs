@@ -6,7 +6,7 @@ use pdf_resources::{
 use std::sync::Arc;
 
 use crate::{
-    CanvasPath, current_color::CurrentColor, mask_layer::MaskLayer, text_state::TextState,
+    CanvasPath, current_color::CurrentColor, mask_layer::MaskLayer, text_state::CanvasTextState,
 };
 
 /// Whether the content being drawn chooses its own colors.
@@ -41,7 +41,7 @@ pub(crate) struct CanvasState {
     /// Paint properties used for paths and text glyphs.
     pub paint: CanvasPaint,
     /// The current text state, encapsulating font, size, and text matrix.
-    pub text_state: TextState,
+    pub text_state: CanvasTextState,
     /// The current clipping path, if any, restricting drawing to a region.
     pub clip_path: Option<CanvasPath<'static>>,
     /// The current resource dictionary; empty until a content stream supplies one.
@@ -124,7 +124,7 @@ impl Default for CanvasState {
             soft_mask: None,
             transfer: None,
             paint: CanvasPaint::default(),
-            text_state: TextState::default(),
+            text_state: CanvasTextState::default(),
             clip_path: None,
             resources: Arc::default(),
             stroke: CurrentColor::default(),

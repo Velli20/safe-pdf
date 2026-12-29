@@ -40,7 +40,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::error::TextError;
 use crate::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
-use crate::text_style::TextStyle;
+use crate::text_parameters::TextParameters;
 use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
@@ -180,9 +180,9 @@ impl FontSystem {
         let run = PdfTextRun {
             font,
             items: &items,
-            style: TextStyle {
+            parameters: TextParameters {
                 font_size,
-                ..TextStyle::default()
+                ..TextParameters::default()
             },
         };
         self.visit_pdf(&run, |_, _| Ok::<(), TextError>(()))

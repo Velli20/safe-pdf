@@ -12,8 +12,9 @@ mod pdf_text_host_font;
 mod pdf_text_layout;
 pub mod system;
 pub mod text;
+pub mod text_parameters;
 pub mod text_position;
-pub mod text_style;
+pub mod text_state;
 
 pub use error::TextError;
 pub use pdf_text_encoder::PdfTextEncoder;

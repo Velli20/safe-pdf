@@ -1,10 +1,9 @@
 //! The graphics state that objects are painted in.
 
-use std::sync::Arc;
-
-use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_graphics::{TextRenderingMode, rect::Rect, transform::Transform};
-use pdf_text_engine::{text_position::TextPosition, text_style::TextStyle};
+use pdf_text_engine::text_state::TextState;
+
+use crate::text_object::TextFont;
 
 /// The operators that set a current color. Repeating them selects it again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -39,16 +38,12 @@ pub(crate) struct GraphicsState {
     pub(crate) fill: ColorSource,
     /// The color of stroked content.
     pub(crate) stroke: ColorSource,
-    /// Where text is shown next.
-    pub(crate) position: TextPosition,
-    /// The size and spacing of text.
-    pub(crate) style: TextStyle,
+    /// The position, size and spacing of text.
+    pub(crate) text: TextState,
     /// How text is painted.
     pub(crate) rendering_mode: TextRenderingMode,
     /// The font, if a usable one is selected.
-    pub(crate) font: Option<Arc<PdfFontHandle>>,
-    /// The operator that selected the font.
-    pub(crate) font_operator: Option<usize>,
+    pub(crate) font: Option<TextFont>,
 }
 
 impl Default for GraphicsState {
@@ -59,11 +54,9 @@ impl Default for GraphicsState {
             line_width: 1.0,
             fill: ColorSource::default(),
             stroke: ColorSource::default(),
-            position: TextPosition::default(),
-            style: TextStyle::default(),
+            text: TextState::default(),
             rendering_mode: TextRenderingMode::default(),
             font: None,
-            font_operator: None,
         }
     }
 }

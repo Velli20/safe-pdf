@@ -1,7 +1,7 @@
 //! Dispatch of parsed content-stream operators to their canvas handlers.
 use pdf_color_space::color_space::ColorSpace;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::{PaintMode, PaintTarget, PathFillType, color::Color, transform::Transform};
+use pdf_graphics::{PaintMode, PaintTarget, PathFillType, color::Color};
 
 use crate::{
     canvas_backend::CanvasBackend, canvas_state::ContentColoring, error::PdfCanvasError,
@@ -153,69 +153,36 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 Ok(())
             }
             PdfOperatorVariant::BeginText => {
-                self.state
-                    .text_state
-                    .position
-                    .set_matrices(Transform::identity());
+                self.state.text_state.text.apply(op);
                 // Clear any stale clip accumulator (guards against a missing ET from a prior object).
                 self.pending_text_clip = None;
                 Ok(())
             }
             PdfOperatorVariant::EndText => self.end_text_object(),
-            PdfOperatorVariant::MoveTextPosition { tx, ty } => {
-                self.state.text_state.position.move_line_position(*tx, *ty);
+            PdfOperatorVariant::MoveTextPosition { .. }
+            | PdfOperatorVariant::MoveTextPositionAndSetLeading { .. }
+            | PdfOperatorVariant::SetTextMatrix { .. }
+            | PdfOperatorVariant::MoveToNextLine
+            | PdfOperatorVariant::SetCharacterSpacing { .. }
+            | PdfOperatorVariant::SetWordSpacing { .. }
+            | PdfOperatorVariant::SetHorizontalScaling { .. }
+            | PdfOperatorVariant::SetLeading { .. }
+            | PdfOperatorVariant::SetTextRise { .. } => {
+                self.state.text_state.text.apply(op);
                 Ok(())
             }
-            PdfOperatorVariant::MoveTextPositionAndSetLeading { tx, ty } => {
-                // `TD` sets the leading to `-ty`, then acts as `Td`.
-                let text_state = &mut self.state.text_state;
-                text_state.position.leading = -*ty;
-                text_state.position.move_line_position(*tx, *ty);
-                Ok(())
-            }
-            PdfOperatorVariant::SetTextMatrix { matrix } => {
-                self.state.text_state.position.set_matrices(*matrix);
-                Ok(())
-            }
-            PdfOperatorVariant::MoveToNextLine => self.move_to_start_of_next_line(),
             PdfOperatorVariant::ShowText { text } => {
                 self.render_text_items(std::slice::from_ref(text))
             }
-            PdfOperatorVariant::MoveNextLineShowText { text } => {
-                self.move_to_start_of_next_line()?;
-                self.render_text_items(std::slice::from_ref(text))
-            }
-            PdfOperatorVariant::SetSpacingMoveShowText {
-                word_spacing,
-                char_spacing,
-                text,
-            } => {
-                self.set_word_spacing(*word_spacing)?;
-                self.set_character_spacing(*char_spacing)?;
-                self.move_to_start_of_next_line()?;
+            PdfOperatorVariant::MoveNextLineShowText { text }
+            | PdfOperatorVariant::SetSpacingMoveShowText { text, .. } => {
+                self.state.text_state.text.apply(op);
                 self.render_text_items(std::slice::from_ref(text))
             }
             PdfOperatorVariant::ShowTextArray { elements } => self.render_text_items(elements),
-            PdfOperatorVariant::SetCharacterSpacing { spacing } => {
-                self.set_character_spacing(*spacing)
-            }
-            PdfOperatorVariant::SetWordSpacing { spacing } => self.set_word_spacing(*spacing),
-            PdfOperatorVariant::SetHorizontalScaling { scale } => {
-                // `Tz` gives the scaling as a percentage.
-                self.state.text_state.style.horizontal_scale = *scale / 100.0;
-                Ok(())
-            }
-            PdfOperatorVariant::SetLeading { leading } => {
-                self.state.text_state.position.leading = *leading;
-                Ok(())
-            }
             PdfOperatorVariant::SetFont { name, size } => self.set_font_and_size(name, *size),
             PdfOperatorVariant::SetRenderingMode { mode } => {
                 self.state.paint.rendering_mode = *mode;
-                Ok(())
-            }
-            PdfOperatorVariant::SetTextRise { rise } => {
-                self.state.text_state.style.rise = *rise;
                 Ok(())
             }
             PdfOperatorVariant::InvokeXObject { name } => self.invoke_xobject(name),

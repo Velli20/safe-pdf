@@ -79,7 +79,7 @@ impl LineBuilder {
         self.add_glyphs(object.id, text);
 
         let frame = object.transform.post_concatenated(&text.end.matrix);
-        let size = text.style.font_size.abs();
+        let size = text.parameters.font_size.abs();
         self.end = (text.is_horizontal() && size > 0.0).then_some(LineEnd { frame, size });
     }
 
@@ -99,7 +99,7 @@ impl LineBuilder {
 
     /// Adds the characters of the glyphs of `text`, with the spaces between them.
     fn add_glyphs(&mut self, object: PageObjectId, text: &TextObject) {
-        let size = text.style.font_size.abs();
+        let size = text.parameters.font_size.abs();
         let mut previous: Option<&TextGlyph> = None;
         for (index, glyph) in text.glyphs.iter().enumerate() {
             if let Some(previous) = previous

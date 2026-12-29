@@ -43,7 +43,7 @@ impl PageObject {
             return None;
         };
         let text_to_page = self.transform.post_concatenated(&text.start.matrix);
-        Some(text.style.font_size.abs() * text_to_page.axis_scales().height)
+        Some(text.parameters.font_size.abs() * text_to_page.axis_scales().height)
     }
 }
 

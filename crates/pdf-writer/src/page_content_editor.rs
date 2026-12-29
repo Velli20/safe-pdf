@@ -321,7 +321,7 @@ impl<'a> PageContentEditor<'a> {
                 }
                 // The text matrix keeps scaling the text.
                 let factor = size / object.font_size().unwrap_or_default();
-                let size = text.style.font_size * factor;
+                let size = text.parameters.font_size * factor;
                 if !size.is_finite() || size == 0.0 {
                     return Err(WriteError::UneditableObject("its size cannot be changed"));
                 }

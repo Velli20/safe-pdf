@@ -11,7 +11,7 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{PageObject, TextFont, TextObject};
-use pdf_text_engine::{FontSystem, text_style::TextStyle};
+use pdf_text_engine::{FontSystem, text_parameters::TextParameters};
 
 use crate::{
     content_patch::ContentPatch,
@@ -99,7 +99,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             return;
         };
         self.start_line(operator);
-        self.push_adjustment(self.shown_distance(), self.text.style.font_size);
+        self.push_adjustment(self.shown_distance(), self.text.parameters.font_size);
         self.flush();
     }
 
@@ -273,7 +273,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let program = self.context.assets.fonts.get(font)?;
         TextOperators::new(&mut self.patch.content, program, shaped.size).show(&shaped)?;
         // Shaping can raise glyphs, as for marks above letters.
-        let rise = self.text.style.rise;
+        let rise = self.text.parameters.rise;
         self.patch.push(PdfOperatorVariant::SetTextRise { rise });
         Ok(true)
     }
@@ -351,7 +351,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
     /// The font size, after the changes.
     fn font_size(&self) -> f32 {
         let size = self.edit.style.font_size;
-        size.unwrap_or(self.text.style.font_size)
+        size.unwrap_or(self.text.parameters.font_size)
     }
 
     /// Continues where the text ended before it was moved, on the same line as before.
@@ -366,7 +366,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         from_line_start.concat(&to_line);
         let distance = Point::new(from_line_start.tx, from_line_start.ty);
         // The original size is selected again by now.
-        self.push_adjustment(distance, self.text.style.font_size);
+        self.push_adjustment(distance, self.text.parameters.font_size);
         self.flush();
         Ok(())
     }
@@ -388,11 +388,11 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
 
     /// Appends the adjustment that moves by `distance` at the font size `size`.
     fn push_adjustment(&mut self, distance: Point, size: f32) {
-        let style = TextStyle {
+        let parameters = TextParameters {
             font_size: size,
-            ..self.text.style
+            ..self.text.parameters
         };
-        let adjustment = style.adjustment_for(distance, self.text.writing_mode());
+        let adjustment = parameters.adjustment_for(distance, self.text.writing_mode());
         if let Some(adjustment) = adjustment.filter(|adjustment| *adjustment != 0.0) {
             self.items.push(PdfTextItem::Adjustment(adjustment));
         }

@@ -8,7 +8,10 @@ use pdf_resources::{
     resource::Resource,
 };
 
-use crate::{canvas_backend::CanvasBackend, error::PdfCanvasError, pdf_canvas::PdfCanvas};
+use crate::{
+    canvas_backend::CanvasBackend, error::PdfCanvasError, pdf_canvas::PdfCanvas,
+    text_state::SelectedFont,
+};
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
     /// Validates and stores dash intervals and their starting phase.
@@ -86,10 +89,8 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         };
         let resources = resources.as_ref().map(ObjectHandle::get).transpose()?;
         let handle = self.load_pdf_font(pdf_font)?;
-        let text_state = &mut self.state.text_state;
-        text_state.font = Some(handle);
-        text_state.resources = resources;
-        text_state.style.font_size = font.size;
+        let selected = SelectedFont { handle, resources };
+        self.state.text_state.select_font(selected, font.size);
         Ok(())
     }
 

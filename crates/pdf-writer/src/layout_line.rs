@@ -267,8 +267,7 @@ impl<'a> LineBuilder<'a> {
             styles.extend(self.text.style_at(span.range.start));
         }
         for style in styles {
-            let program = self.fonts.get(style.font)?.program();
-            let extents = program.line_extents(style.size)?;
+            let extents = style.line_extents(self.fonts)?;
             line.ascent = line.ascent.max(extents.ascent);
             line.descent = line.descent.min(-extents.descent);
             line.height = line.height.max(style.size * self.style.line_height);
@@ -297,21 +296,5 @@ impl JustifiedRuns for Vec<ShapedRun<'_>> {
             **advance += space / count;
         }
         space
-    }
-}
-
-impl TextStyle {
-    /// The hyphen shown for a soft hyphen at the end of a line, which stands for that
-    /// character.
-    ///
-    /// # Errors
-    /// Fails when the font is not one of `fonts`.
-    pub(crate) fn shape_hyphen(&self, fonts: &FontSet) -> WriteResult<ShapedText> {
-        let mut hyphen = fonts.shape(self.font, self.size, "-")?;
-        hyphen.text = SOFT_HYPHEN.to_string();
-        for glyph in &mut hyphen.glyphs {
-            glyph.cluster = 0..hyphen.text.len();
-        }
-        Ok(hyphen)
     }
 }
