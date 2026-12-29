@@ -1,9 +1,9 @@
 //! Errors raised while encoding objects.
 
-use std::num::TryFromIntError;
+use std::{io, num::TryFromIntError};
 
 use pdf_graphics::BlendMode;
-use pdf_object_reader::{BoxedError, object_id::ObjectId};
+use pdf_object_reader::{BoxedError, object_id::ObjectId, object_kind::ObjectKind};
 use thiserror::Error;
 
 /// A result returned by the encoding of objects.
@@ -24,6 +24,12 @@ pub enum ObjectWriteError {
     /// PDF has no syntax for infinities and NaN.
     #[error("a number is not finite")]
     NonFiniteNumber,
+    /// A value of the parser that describes file structure was used as an object.
+    #[error("{0:?} is file structure, not an object")]
+    NotAnObject(ObjectKind),
+    /// The output could not be written.
+    #[error("failed to write an object: {0}")]
+    Io(#[from] io::Error),
     /// The blend mode exists only inside the renderer.
     #[error("PDF has no blend mode {0:?}")]
     UnsupportedBlendMode(BlendMode),

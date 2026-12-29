@@ -6,14 +6,13 @@ use pdf_document::document_origin::DocumentOrigin;
 use pdf_encryption::{DocumentEncryptor, EncryptionSettings, EntropySource};
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, stream::StreamObject};
-use pdf_object_writer::{ObjectNumbers, ObjectWriteError};
+use pdf_object_writer::{ObjectNumbers, ObjectSerializer, ObjectWriteError};
 
 use crate::{
     cross_reference_writer::CrossReferenceWriter,
     error::WriteResult,
     file_output::FileOutput,
     file_writer::{DocumentRoots, Signing},
-    object_serializer::ObjectSerializer,
     object_stream_writer::ObjectStreamWriter,
     revision_trailer::RevisionTrailer,
     save_options::{FileLayout, SaveOptions},
@@ -223,7 +222,8 @@ impl<'a> FileBody<'a> {
     fn serialize(&mut self, id: ObjectId, object: &ObjectVariant) -> WriteResult<()> {
         let byte_offset = self.output.position()?;
         self.cross_references.record(id, byte_offset);
-        ObjectSerializer::new(self.output.buffer()).write_indirect_object(id, object)
+        ObjectSerializer::new(self.output.buffer()).write_indirect_object(id, object)?;
+        Ok(())
     }
 
     /// Compresses a stream that holds plain data, if that makes it smaller.

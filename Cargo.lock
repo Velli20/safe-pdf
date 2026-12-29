@@ -2399,8 +2399,10 @@ name = "pdf-object-writer"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "num-traits",
  "pdf-graphics",
  "pdf-object-reader",
+ "pdf-tokenizer",
  "thiserror 2.0.12",
 ]
 
@@ -2587,7 +2589,6 @@ dependencies = [
  "pdf-resources",
  "pdf-shading",
  "pdf-text-engine",
- "pdf-tokenizer",
  "thiserror 2.0.12",
  "unicode-bidi",
  "unicode-linebreak",

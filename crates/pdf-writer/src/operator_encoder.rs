@@ -9,8 +9,9 @@ use pdf_content_stream_operators::{
 use pdf_filter::{encode::CompressionLevel, filter::Filter};
 use pdf_image::{InlineImage, InlineImageSamples};
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::{ObjectSerializer, ObjectWriteResult};
 
-use crate::{error::WriteResult, object_serializer::ObjectSerializer};
+use crate::error::WriteResult;
 
 /// Writes operators after their operands: the inverse of [`PdfOperatorVariant::read`].
 pub(crate) struct OperatorEncoder<'a> {
@@ -165,7 +166,7 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes number operands.
-    fn numbers(&mut self, operands: &[f32]) -> WriteResult<()> {
+    fn numbers(&mut self, operands: &[f32]) -> ObjectWriteResult<()> {
         operands
             .iter()
             .try_for_each(|operand| self.serializer.write_real(*operand))
@@ -196,7 +197,7 @@ impl<'a> OperatorEncoder<'a> {
     }
 
     /// Writes a string to show or a position adjustment.
-    fn text_item(&mut self, item: &PdfTextItem) -> WriteResult<()> {
+    fn text_item(&mut self, item: &PdfTextItem) -> ObjectWriteResult<()> {
         match item {
             PdfTextItem::Text(bytes) => {
                 self.serializer.write_literal_string(bytes);

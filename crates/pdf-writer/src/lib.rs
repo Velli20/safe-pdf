@@ -296,7 +296,6 @@ mod name_tree;
 mod new_text;
 mod object_copier;
 mod object_edit;
-mod object_serializer;
 mod object_stream_writer;
 mod operator_encoder;
 mod outline;

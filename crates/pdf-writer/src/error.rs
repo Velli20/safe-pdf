@@ -11,9 +11,7 @@ use pdf_font::FontError;
 use pdf_font_embedding::FontEmbeddingError;
 use pdf_graphics::dash_pattern::DashPatternError;
 use pdf_image::{ImageFileError, PdfImageError};
-use pdf_object_reader::{
-    BoxedError, ObjectReadError, object_id::ObjectId, object_kind::ObjectKind, pdf_name::PdfName,
-};
+use pdf_object_reader::{BoxedError, ObjectReadError, object_id::ObjectId, pdf_name::PdfName};
 use pdf_object_writer::ObjectWriteError;
 use pdf_page_content::PageObjectId;
 use pdf_text_engine::TextError;
@@ -174,9 +172,6 @@ pub enum WriteError {
     /// A page was to be cropped to an area that is empty, not finite or outside its medium.
     #[error("the page cannot be cropped to an area that shows nothing of it")]
     InvalidCropBox,
-    /// A value of the parser that describes file structure was used as an object.
-    #[error("{0:?} is file structure, not an object")]
-    NotAnObject(ObjectKind),
     /// The soft mask mode was not recognized when it was read.
     #[error("unknown soft mask mode")]
     UnsupportedMaskMode,

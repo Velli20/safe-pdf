@@ -6,9 +6,9 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
-use pdf_object_writer::ObjectWriteError;
+use pdf_object_writer::{ObjectSerializer, ObjectWriteError};
 
-use crate::{error::WriteResult, object_serializer::ObjectSerializer};
+use crate::error::WriteResult;
 
 /// The most objects packed into one stream, so that reading one object does not mean
 /// decompressing the whole document.
