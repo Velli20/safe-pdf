@@ -8,7 +8,7 @@ use pdf_content_stream_operators::{
     variants::PdfOperatorVariant as Operator,
 };
 use pdf_font::{PdfFontSpec, pdf_font_handle::PdfFontHandle};
-use pdf_graphics::{PaintMode, pdf_path::PdfPath, rect::Rect, transform::Transform};
+use pdf_graphics::{PaintMode, pdf_path::PdfPath, rect::Rect};
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_resources::{
     external_graphics_state::ExternalGraphicsState, font_selection::FontSelection,
@@ -184,42 +184,14 @@ impl<'a> ContentInterpreter<'a> {
 
     /// Handles operators that position text or change how it is shown.
     fn change_text_state(&mut self, index: usize, operator: &Operator) {
-        let state = &mut self.state;
         match operator {
-            Operator::BeginText => {
-                self.is_in_text = true;
-                state.position.set_matrices(Transform::identity());
-            }
+            Operator::BeginText => self.is_in_text = true,
             Operator::EndText => self.is_in_text = false,
-            Operator::MoveTextPosition { tx, ty } => state.position.move_line_position(*tx, *ty),
-            Operator::MoveTextPositionAndSetLeading { tx, ty } => {
-                state.position.leading = -*ty;
-                state.position.move_line_position(*tx, *ty);
-            }
-            Operator::SetTextMatrix { matrix } => state.position.set_matrices(*matrix),
-            Operator::MoveToNextLine | Operator::MoveNextLineShowText { .. } => {
-                state.position.move_to_next_line();
-            }
-            Operator::SetSpacingMoveShowText {
-                word_spacing,
-                char_spacing,
-                ..
-            } => {
-                state.style.word_spacing = *word_spacing;
-                state.style.character_spacing = *char_spacing;
-                state.position.move_to_next_line();
-            }
-            Operator::SetCharacterSpacing { spacing } => state.style.character_spacing = *spacing,
-            Operator::SetWordSpacing { spacing } => state.style.word_spacing = *spacing,
-            Operator::SetHorizontalScaling { scale } => {
-                state.style.horizontal_scale = *scale / 100.0;
-            }
-            Operator::SetLeading { leading } => state.position.leading = *leading,
-            Operator::SetTextRise { rise } => state.style.rise = *rise,
-            Operator::SetRenderingMode { mode } => state.rendering_mode = *mode,
+            Operator::SetRenderingMode { mode } => self.state.rendering_mode = *mode,
             Operator::SetFont { name, size } => self.select_font(index, name, *size),
             _ => {}
         }
+        self.state.text.apply(operator);
     }
 
     /// Handles the other operators that change the graphics state, and those that paint
@@ -308,14 +280,16 @@ impl<'a> ContentInterpreter<'a> {
             Some(Resource::Font { font, .. }) => self.load_font(Arc::clone(font)),
             _ => None,
         };
-        self.state.font = handle;
-        self.state.font_operator = Some(index);
-        self.state.style.font_size = font.size;
+        self.state.font = handle.map(|handle| TextFont {
+            handle,
+            operator: index,
+        });
+        self.state.text.parameters.font_size = font.size;
     }
 
     /// Selects the font resource `name`, as the operator `index` does.
     fn select_font(&mut self, index: usize, name: &PdfName, size: f32) {
-        let font = match self.loaded_fonts.get(name) {
+        let handle = match self.loaded_fonts.get(name) {
             Some(font) => font.clone(),
             None => {
                 let selection = FontSelection::new(name, Some(self.resources), None);
@@ -324,9 +298,11 @@ impl<'a> ContentInterpreter<'a> {
                 font
             }
         };
-        self.state.font = font;
-        self.state.font_operator = Some(index);
-        self.state.style.font_size = size;
+        self.state.font = handle.map(|handle| TextFont {
+            handle,
+            operator: index,
+        });
+        self.state.text.parameters.font_size = size;
     }
 
     /// Loads the font `spec` describes, unless it is unusable.
@@ -336,10 +312,10 @@ impl<'a> ContentInterpreter<'a> {
 
     /// Adds the text that the operator `index` shows and moves past it.
     fn show_text(&mut self, index: usize, items: &[PdfTextItem]) {
-        let start = self.state.position;
+        let start = self.state.text.position;
         let font = self.state.font.clone();
         let glyphs = match &font {
-            Some(font) => self.lay_out(font, items),
+            Some(font) => self.lay_out(&font.handle, items),
             None => Vec::new(),
         };
         let shows_text = items
@@ -353,13 +329,10 @@ impl<'a> ContentInterpreter<'a> {
             .iter()
             .map(|glyph| glyph.bounds)
             .reduce(|line, glyph| line.union(&glyph));
-        let font = font
-            .zip(self.state.font_operator)
-            .map(|(handle, operator)| TextFont { handle, operator });
         let text = TextObject {
             start,
-            end: self.state.position,
-            style: self.state.style,
+            end: self.state.text.position,
+            parameters: self.state.text.parameters,
             rendering_mode: self.state.rendering_mode,
             font,
             glyphs,
@@ -379,13 +352,13 @@ impl<'a> ContentInterpreter<'a> {
         let text_to_page = self
             .state
             .transform
-            .post_concatenated(&self.state.position.matrix);
+            .post_concatenated(&self.state.text.position.matrix);
         let mut glyphs = Vec::new();
         let mut codes = CodeCursor::new(items);
         let run = PdfTextRun {
             font,
             items,
-            style: self.state.style,
+            parameters: self.state.text.parameters,
         };
         let advance = self.fonts.visit_pdf(&run, |_, glyph| {
             if let Some(code) = codes.advance(usize::from(glyph.code.byte_len())) {
@@ -403,7 +376,7 @@ impl<'a> ContentInterpreter<'a> {
         });
         match advance {
             Ok(advance) => {
-                self.state.position.advance(advance);
+                self.state.text.position.advance(advance);
                 glyphs
             }
             Err(_) => Vec::new(),

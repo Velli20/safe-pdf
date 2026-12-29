@@ -57,7 +57,7 @@ impl AppearanceText<'_> {
             color: self.color.into(),
         };
         let fonts = &canvas.assets().fonts;
-        let extents = fonts.get(font)?.program().line_extents(self.size)?;
+        let extents = style.line_extents(fonts)?;
         // The bottom edge of a rectangle is the one with the greater y.
         let (text, width, top) = match self.placement {
             TextPlacement::Wrapped => (

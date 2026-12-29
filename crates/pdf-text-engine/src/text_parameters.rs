@@ -4,9 +4,9 @@ use pdf_cmap::WritingMode;
 use pdf_font::PDF_GLYPH_SPACE_UNITS_PER_EM;
 use pdf_graphics::{point::Point, quad::Quad, rect::Rect};
 
-/// Style and PDF text-state values that affect layout.
+/// The size and spacing of text, as text state operators set them.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextStyle {
+pub struct TextParameters {
     /// Font size in text-space units.
     pub font_size: f32,
     /// Additional spacing applied after every character.
@@ -19,7 +19,7 @@ pub struct TextStyle {
     pub rise: f32,
 }
 
-impl Default for TextStyle {
+impl Default for TextParameters {
     fn default() -> Self {
         Self {
             font_size: 0.0,
@@ -31,7 +31,7 @@ impl Default for TextStyle {
     }
 }
 
-impl TextStyle {
+impl TextParameters {
     /// The pen movement of a glyph whose advance per unit of font size is `natural`.
     ///
     /// Font size, character spacing and, for a `word_space` glyph, word spacing apply along the
@@ -107,10 +107,10 @@ impl TextStyle {
 
 #[cfg(test)]
 mod tests {
-    use super::{Point, TextStyle};
+    use super::{Point, TextParameters};
     use pdf_cmap::WritingMode::{Horizontal, Vertical};
 
-    const STYLE: TextStyle = TextStyle {
+    const PARAMETERS: TextParameters = TextParameters {
         font_size: 12.0,
         character_spacing: 1.0,
         word_spacing: 3.0,
@@ -122,11 +122,11 @@ mod tests {
     fn horizontal_advance_scales_spacing_with_the_glyph_width() {
         let natural = Point::new(0.5, -0.75);
         assert_eq!(
-            STYLE.advance(natural, false, Horizontal),
+            PARAMETERS.advance(natural, false, Horizontal),
             Point::new(3.5, -9.0)
         );
         assert_eq!(
-            STYLE.advance(natural, true, Horizontal),
+            PARAMETERS.advance(natural, true, Horizontal),
             Point::new(5.0, -9.0)
         );
     }
@@ -135,24 +135,36 @@ mod tests {
     fn vertical_advance_adds_spacing_to_y_and_ignores_horizontal_scale() {
         let natural = Point::new(0.5, -0.75);
         assert_eq!(
-            STYLE.advance(natural, false, Vertical),
+            PARAMETERS.advance(natural, false, Vertical),
             Point::new(6.0, -8.0)
         );
         assert_eq!(
-            STYLE.advance(natural, true, Vertical),
+            PARAMETERS.advance(natural, true, Vertical),
             Point::new(6.0, -5.0)
         );
     }
 
     #[test]
     fn horizontal_adjustment_scales_the_reversed_tj_offset() {
-        assert_eq!(STYLE.adjustment(250.0, Horizontal), Point::new(-1.5, 0.0));
-        assert_eq!(STYLE.adjustment(-500.0, Horizontal), Point::new(3.0, 0.0));
+        assert_eq!(
+            PARAMETERS.adjustment(250.0, Horizontal),
+            Point::new(-1.5, 0.0)
+        );
+        assert_eq!(
+            PARAMETERS.adjustment(-500.0, Horizontal),
+            Point::new(3.0, 0.0)
+        );
     }
 
     #[test]
     fn vertical_adjustment_reverses_the_tj_offset_without_scaling() {
-        assert_eq!(STYLE.adjustment(250.0, Vertical), Point::new(0.0, -3.0));
-        assert_eq!(STYLE.adjustment(-500.0, Vertical), Point::new(0.0, 6.0));
+        assert_eq!(
+            PARAMETERS.adjustment(250.0, Vertical),
+            Point::new(0.0, -3.0)
+        );
+        assert_eq!(
+            PARAMETERS.adjustment(-500.0, Vertical),
+            Point::new(0.0, 6.0)
+        );
     }
 }

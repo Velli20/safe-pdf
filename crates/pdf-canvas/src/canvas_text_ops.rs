@@ -5,6 +5,7 @@ use crate::error::PdfCanvasError;
 use crate::pdf_canvas::PdfCanvas;
 use crate::prepared_paint::PreparedPaint;
 use crate::text::TextGlyph;
+use crate::text_state::SelectedFont;
 use pdf_cmap::WritingMode;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_font::{FontFace, GlyphId};
@@ -13,17 +14,11 @@ use pdf_graphics::rect::Rect;
 use pdf_graphics::transform::Transform;
 use pdf_graphics::{PathFillType, TextRenderingMode};
 use pdf_text_engine::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
-use pdf_text_engine::text_style::TextStyle;
+use pdf_text_engine::text_parameters::TextParameters;
+use pdf_text_engine::text_state::TextState;
 use std::sync::Arc;
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {
-    /// Handles `T*`: moves to the start of the next line.
-    pub(crate) fn move_to_start_of_next_line(&mut self) -> Result<(), PdfCanvasError> {
-        // T*: Move to start of next line using current leading: Tlm = Tlm * T(0, -Tl); Tm = Tlm.
-        self.state.text_state.position.move_to_next_line();
-        Ok(())
-    }
-
     /// Handles `ET`: applies any pending text clip.
     pub(crate) fn end_text_object(&mut self) -> Result<(), PdfCanvasError> {
         // Apply any glyph outlines accumulated for clip-mode text rendering (modes 4–7).
@@ -37,18 +32,6 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         Ok(())
     }
 
-    /// Handles `Tc`: sets the character spacing.
-    pub(crate) fn set_character_spacing(&mut self, spacing: f32) -> Result<(), PdfCanvasError> {
-        self.state.text_state.style.character_spacing = spacing;
-        Ok(())
-    }
-
-    /// Handles `Tw`: sets the word spacing.
-    pub(crate) fn set_word_spacing(&mut self, spacing: f32) -> Result<(), PdfCanvasError> {
-        self.state.text_state.style.word_spacing = spacing;
-        Ok(())
-    }
-
     /// Handles `Tf`: selects a font resource and size, looking a name the current
     /// resources lack up in the fallback fonts, then substituting a Standard 14 font.
     pub(crate) fn set_font_and_size(
@@ -57,11 +40,9 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         size: f32,
     ) -> Result<(), PdfCanvasError> {
         let resources = Arc::clone(&self.state.resources);
-        let (handle, nested_resources) = self.load_named_font(font_name, Some(&resources))?;
-        let text_state = &mut self.state.text_state;
-        text_state.font = Some(handle);
-        text_state.resources = nested_resources;
-        text_state.style.font_size = size;
+        let (handle, resources) = self.load_named_font(font_name, Some(&resources))?;
+        let selected = SelectedFont { handle, resources };
+        self.state.text_state.select_font(selected, size);
         Ok(())
     }
 }
@@ -150,12 +131,12 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         }
     }
 
-    /// Records the text and device area of `glyph`, shown in `style` and `writing_mode`, when
+    /// Records the text and device area of `glyph`, shown with `parameters` and `writing_mode`, when
     /// text recording is enabled and the content is visible.
     fn record_text_glyph(
         &mut self,
         glyph: PositionedGlyph,
-        style: &TextStyle,
+        parameters: &TextParameters,
         writing_mode: WritingMode,
         base_transform: &Transform,
     ) {
@@ -163,7 +144,7 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         let Some(recorded) = self.text_glyphs.as_mut().filter(|_| !hidden) else {
             return;
         };
-        let cell = style
+        let cell = parameters
             .reading_quad(&glyph.bounds, writing_mode)
             .transformed(base_transform);
         if let Some(bounds) = cell.bounds().filter(Rect::<f32>::is_valid) {
@@ -194,14 +175,10 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         glyph: pdf_font::GlyphId,
         transform: &Transform,
     ) -> Result<(), PdfCanvasError> {
-        let state = &self.state;
-        let font = state
-            .text_state
-            .font
-            .as_ref()
-            .map(|font| Arc::clone(font.shared_spec()))
-            .ok_or(PdfCanvasError::CurrentFontRequired)?;
-        let resources = state.text_state.resources.clone();
+        let selected = self.state.text_state.font.as_ref();
+        let selected = selected.ok_or(PdfCanvasError::CurrentFontRequired)?;
+        let font = Arc::clone(selected.handle.shared_spec());
+        let resources = selected.resources.clone();
 
         // Skipping a missing Type 3 procedure is a no-op.
         let Some(procedure) = font.type3_procedure(glyph) else {
@@ -240,12 +217,16 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
         items: &[PdfTextItem],
     ) -> Result<(), PdfCanvasError> {
         let state = &self.state;
-        let Some(font) = state.text_state.font.as_ref().map(Arc::clone) else {
+        let Some(selected) = &state.text_state.font else {
             return Ok(());
         };
+        let font = Arc::clone(&selected.handle);
 
-        let style = state.text_state.style;
-        let mut base_transform = state.text_state.position.matrix;
+        let TextState {
+            position,
+            parameters,
+        } = state.text_state.text;
+        let mut base_transform = position.matrix;
         base_transform.concat(&state.transform);
         let font_system = Arc::clone(&self.font_system);
         let writing_mode = font.spec().writing_mode();
@@ -254,17 +235,17 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
             &PdfTextRun {
                 font: &font,
                 items,
-                style,
+                parameters,
             },
             |face, glyph| {
                 let mut transform = glyph.local_transform;
                 transform.concat(&base_transform);
                 self.paint_glyph(&glyph_paint, face.as_ref(), glyph.glyph_id, &transform)?;
-                self.record_text_glyph(glyph, &style, writing_mode, &base_transform);
+                self.record_text_glyph(glyph, &parameters, writing_mode, &base_transform);
                 Ok::<(), PdfCanvasError>(())
             },
         )?;
-        self.state.text_state.position.advance(advance);
+        self.state.text_state.text.position.advance(advance);
         Ok(())
     }
 }

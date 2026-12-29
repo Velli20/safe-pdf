@@ -9,7 +9,7 @@ use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 
 use crate::pdf_glyph_resolver::ResolvedGlyph;
 use crate::pdf_text_decoder::DecodedGlyph;
-use crate::text_style::TextStyle;
+use crate::text_parameters::TextParameters;
 
 /// Global metrics of the face a glyph is drawn from, as placement uses them.
 ///
@@ -50,7 +50,7 @@ impl FaceMetrics {
     pub(crate) fn glyph_transform(
         &self,
         spec: &PdfFontSpec,
-        style: &TextStyle,
+        parameters: &TextParameters,
         origin: Point,
         width_scale: f32,
     ) -> Transform {
@@ -58,8 +58,11 @@ impl FaceMetrics {
             PdfFontSpec::Type3(font) => font.font_matrix,
             _ => Transform::from_scale(width_scale / self.units_per_em, 1.0 / self.units_per_em),
         };
-        transform.scale(style.font_size * style.horizontal_scale, style.font_size);
-        transform.translate(origin.x, origin.y + style.rise);
+        transform.scale(
+            parameters.font_size * parameters.horizontal_scale,
+            parameters.font_size,
+        );
+        transform.translate(origin.x, origin.y + parameters.rise);
         transform
     }
 
@@ -71,21 +74,21 @@ impl FaceMetrics {
     #[inline]
     pub(crate) fn glyph_bounds(
         &self,
-        style: &TextStyle,
+        parameters: &TextParameters,
         origin: Point,
         advance: Point,
         writing_mode: WritingMode,
     ) -> Rect {
-        let baseline = origin.y + style.rise;
+        let baseline = origin.y + parameters.rise;
         let width = match writing_mode {
             WritingMode::Horizontal => advance.x,
-            WritingMode::Vertical => style.font_size * style.horizontal_scale,
+            WritingMode::Vertical => parameters.font_size * parameters.horizontal_scale,
         };
         Rect {
             left: origin.x,
-            top: baseline + self.line.descent * style.font_size,
+            top: baseline + self.line.descent * parameters.font_size,
             right: origin.x + width,
-            bottom: baseline + self.line.ascent * style.font_size,
+            bottom: baseline + self.line.ascent * parameters.font_size,
         }
         .normalized()
     }

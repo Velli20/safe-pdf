@@ -16,7 +16,7 @@ use crate::pdf_glyph_resolver::GlyphResolver;
 use crate::pdf_text_decoder::{DecodedGlyph, decode_pdf_text};
 use crate::system::FontSystem;
 use crate::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
-use crate::text_style::TextStyle;
+use crate::text_parameters::TextParameters;
 
 /// Resolves and positions a PDF text run while emitting each glyph immediately, returning the
 /// total pen advance.
@@ -30,7 +30,7 @@ where
 {
     let mut layouter = PdfTextLayouter {
         resolver: GlyphResolver::new(system, run.font),
-        style: &run.style,
+        parameters: &run.parameters,
         writing_mode: run.font.spec().writing_mode(),
         pen: Point::default(),
         metrics: None,
@@ -52,7 +52,7 @@ struct PdfTextLayouter<'a, V> {
     /// Face and glyph selection for the run's font.
     resolver: GlyphResolver<'a>,
     /// PDF text state applied to every item in this input run.
-    style: &'a TextStyle,
+    parameters: &'a TextParameters,
     /// Direction controlling advances and `TJ` adjustments.
     writing_mode: WritingMode,
     /// Current baseline position relative to the layout origin.
@@ -74,7 +74,7 @@ where
     /// Applies one numeric `TJ` adjustment to the current pen.
     fn adjust(&mut self, amount: f32) {
         self.pen
-            .translate(self.style.adjustment(amount, self.writing_mode));
+            .translate(self.parameters.adjustment(amount, self.writing_mode));
     }
 
     /// Resolves, positions, and emits one decoded glyph, then advances the pen.
@@ -85,19 +85,19 @@ where
         let metrics = self.face_metrics(face);
         let fit =
             GlyphFit::new(font, &resolved, face, &metrics, &decoded).map_err(TextError::from)?;
-        let advance = self
-            .style
-            .advance(fit.natural, decoded.is_word_space(), self.writing_mode);
+        let advance =
+            self.parameters
+                .advance(fit.natural, decoded.is_word_space(), self.writing_mode);
         let origin = self.glyph_origin(&decoded);
         let glyph = PositionedGlyph {
             glyph_id: resolved.glyph_id,
             local_transform: metrics.glyph_transform(
                 font.spec(),
-                self.style,
+                self.parameters,
                 origin,
                 fit.width_scale,
             ),
-            bounds: metrics.glyph_bounds(self.style, origin, advance, self.writing_mode),
+            bounds: metrics.glyph_bounds(self.parameters, origin, advance, self.writing_mode),
             code: decoded.source_code,
             pen: self.pen,
             advance,
@@ -126,9 +126,9 @@ where
             WritingMode::Vertical => Point::new(
                 self.pen.x
                     - decoded.vertical_origin.x
-                        * self.style.font_size
-                        * self.style.horizontal_scale,
-                self.pen.y - decoded.vertical_origin.y * self.style.font_size,
+                        * self.parameters.font_size
+                        * self.parameters.horizontal_scale,
+                self.pen.y - decoded.vertical_origin.y * self.parameters.font_size,
             ),
         }
     }

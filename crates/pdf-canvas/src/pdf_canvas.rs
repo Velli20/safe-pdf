@@ -984,7 +984,7 @@ mod tests {
             .expect("text without a font should be skipped");
 
         assert_eq!(
-            canvas.state.text_state.position.matrix,
+            canvas.state.text_state.text.position.matrix,
             Transform::identity()
         );
     }
