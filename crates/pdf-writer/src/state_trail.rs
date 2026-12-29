@@ -1,6 +1,9 @@
 //! What sets up the graphics state at a place in existing content.
 
-use std::mem::{self, Discriminant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem::{self, Discriminant},
+};
 
 use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
 use pdf_object_reader::pdf_name::PdfName;
@@ -15,12 +18,10 @@ use crate::content_patch::ContentPatch;
 pub(crate) struct StateTrail {
     /// Those outside of all saved states, and then those of each state that is saved there.
     pub(crate) levels: Vec<TrailLevel>,
-    /// The operators before the place that restore a state although none is saved.
-    pub(crate) unmatched_restores: Vec<usize>,
 }
 
 /// The changes to the graphics state since it was saved.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TrailLevel {
     /// The operator that saved it; `None` outside of all saved states.
     pub(crate) save: Option<usize>,
@@ -31,6 +32,7 @@ pub(crate) struct TrailLevel {
 }
 
 /// A change to the graphics state.
+#[derive(Clone)]
 struct Setting {
     /// What it changes.
     target: Target,
@@ -39,6 +41,7 @@ struct Setting {
 }
 
 /// How a change to the graphics state is repeated.
+#[derive(Clone)]
 enum TrailStep {
     /// By this operator of the existing content.
     Existing(usize),
@@ -47,7 +50,7 @@ enum TrailStep {
 }
 
 /// What an operator changes. A later change to the same replaces an earlier one.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Target {
     /// Something that depends on its earlier value: the user space or the clip.
     Accumulated,
@@ -125,11 +128,22 @@ impl TrailLevel {
         }
     }
 
+    /// Adds the change that the existing `operator` with this `index` makes, if it makes one that
+    /// lasts.
+    fn repeat_existing(&mut self, index: usize, operator: &Operator) {
+        if let Some(target) = Target::of(operator) {
+            self.add(Setting {
+                target,
+                step: TrailStep::Existing(index),
+            });
+        }
+    }
+
     /// Adds the changes of `later`, made after these.
-    pub(crate) fn append(&mut self, later: Self) {
+    pub(crate) fn append(&mut self, later: &Self) {
         self.clips_to_text |= later.clips_to_text;
-        for setting in later.settings {
-            self.add(setting);
+        for setting in &later.settings {
+            self.add(setting.clone());
         }
     }
 
@@ -162,13 +176,12 @@ impl TrailLevel {
 }
 
 impl StateTrail {
-    /// Finds what sets up the state before the operator `end` of `content`.
-    pub(crate) fn before(content: &PageContent, end: usize) -> Self {
-        let mut finished = Vec::new();
-        let mut unmatched_restores = Vec::new();
-        let mut level = TrailLevel::default();
-        let mut path = Vec::new();
-        let mut path_clips = false;
+    /// Finds what sets up the state at each of `positions`, the numbers of operators of `content`
+    /// before them.
+    pub(crate) fn read(
+        content: &PageContent,
+        positions: &BTreeSet<usize>,
+    ) -> BTreeMap<usize, Self> {
         let clipping_text = content.objects.iter().filter(|object| match &object.kind {
             PageObjectKind::Text(text) => text.rendering_mode.clips(),
             _ => false,
@@ -176,65 +189,20 @@ impl StateTrail {
         let mut clipping_text = clipping_text
             .map(|object| object.operators.start)
             .peekable();
-        for (index, operator) in content.stream.operators.iter().enumerate().take(end) {
-            let is_clip = matches!(operator, Operator::ClipNonZero | Operator::ClipEvenOdd);
-            if is_clip || operator.constructs_path() {
-                path.push(index);
-                path_clips |= is_clip;
-                continue;
+        let mut operators = content.stream.operators.iter().enumerate();
+        let mut reader = TrailReader::default();
+        let mut visited = 0_usize;
+        let mut trails = BTreeMap::new();
+        for position in positions {
+            let unvisited = position.saturating_sub(visited);
+            for (index, operator) in operators.by_ref().take(unvisited) {
+                reader.level.clips_to_text |= clipping_text.next_if_eq(&index).is_some();
+                reader.visit(index, operator);
             }
-            if operator.ends_path() {
-                if mem::take(&mut path_clips) {
-                    level.clip(&path);
-                }
-                path.clear();
-                continue;
-            }
-            if clipping_text.next_if_eq(&index).is_some() {
-                level.clips_to_text = true;
-            }
-            match operator {
-                Operator::SaveGraphicsState => {
-                    let saved = TrailLevel {
-                        save: Some(index),
-                        ..TrailLevel::default()
-                    };
-                    finished.push(mem::replace(&mut level, saved));
-                }
-                Operator::RestoreGraphicsState => match finished.pop() {
-                    Some(outer) => level = outer,
-                    None => unmatched_restores.push(index),
-                },
-                Operator::MoveTextPositionAndSetLeading { ty, .. } => {
-                    level.change(Operator::SetLeading { leading: -*ty });
-                }
-                Operator::SetSpacingMoveShowText {
-                    word_spacing,
-                    char_spacing,
-                    ..
-                } => {
-                    level.change(Operator::SetWordSpacing {
-                        spacing: *word_spacing,
-                    });
-                    level.change(Operator::SetCharacterSpacing {
-                        spacing: *char_spacing,
-                    });
-                }
-                _ => {
-                    if let Some(target) = Target::of(operator) {
-                        level.add(Setting {
-                            target,
-                            step: TrailStep::Existing(index),
-                        });
-                    }
-                }
-            }
+            visited = *position;
+            trails.insert(*position, reader.trail());
         }
-        finished.push(level);
-        Self {
-            levels: finished,
-            unmatched_restores,
-        }
+        trails
     }
 
     /// Whether text restricts what is painted.
@@ -252,5 +220,82 @@ impl StateTrail {
         self.levels
             .first()
             .is_some_and(|outermost| !outermost.is_unchanged())
+    }
+}
+
+/// Follows the graphics state through content, operator by operator.
+#[derive(Default)]
+struct TrailReader {
+    /// The levels outside of the current one.
+    outer: Vec<TrailLevel>,
+    /// The current level.
+    level: TrailLevel,
+    /// The operators that construct the current path.
+    path: Vec<usize>,
+    /// Whether that path will restrict the clip.
+    path_clips: bool,
+}
+
+impl TrailReader {
+    /// What sets up the current state.
+    fn trail(&self) -> StateTrail {
+        let mut levels = self.outer.clone();
+        levels.push(self.level.clone());
+        StateTrail { levels }
+    }
+
+    /// Handles the operator `index`.
+    fn visit(&mut self, index: usize, operator: &Operator) {
+        let is_clip = matches!(operator, Operator::ClipNonZero | Operator::ClipEvenOdd);
+        if is_clip || operator.constructs_path() {
+            self.path.push(index);
+            self.path_clips |= is_clip;
+        } else if operator.ends_path() {
+            self.end_path();
+        } else {
+            self.change_state(index, operator);
+        }
+    }
+
+    /// Ends the current path, which can restrict the clip.
+    fn end_path(&mut self) {
+        if mem::take(&mut self.path_clips) {
+            self.level.clip(&self.path);
+        }
+        self.path.clear();
+    }
+
+    /// Handles the operator `index`, which is not part of a path.
+    fn change_state(&mut self, index: usize, operator: &Operator) {
+        match operator {
+            Operator::SaveGraphicsState => {
+                let saved = TrailLevel {
+                    save: Some(index),
+                    ..TrailLevel::default()
+                };
+                self.outer.push(mem::replace(&mut self.level, saved));
+            }
+            Operator::RestoreGraphicsState => {
+                if let Some(outer) = self.outer.pop() {
+                    self.level = outer;
+                }
+            }
+            Operator::MoveTextPositionAndSetLeading { ty, .. } => {
+                self.level.change(Operator::SetLeading { leading: -*ty });
+            }
+            Operator::SetSpacingMoveShowText {
+                word_spacing,
+                char_spacing,
+                ..
+            } => {
+                self.level.change(Operator::SetWordSpacing {
+                    spacing: *word_spacing,
+                });
+                self.level.change(Operator::SetCharacterSpacing {
+                    spacing: *char_spacing,
+                });
+            }
+            _ => self.level.repeat_existing(index, operator),
+        }
     }
 }

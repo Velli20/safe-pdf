@@ -1,6 +1,6 @@
 //! Changes to what an existing page draws.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::ops::Range;
 
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
@@ -15,12 +15,14 @@ use unicode_bidi::BidiInfo;
 use crate::{
     content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
+    content_sections::ContentSections,
     displayed_box::DisplayedBox,
     document_assets::DocumentAssets,
-    drawing_order::{DrawingOrder, ObjectArranger, ObjectChanges, ObjectCopy},
+    drawing_order::{DrawingOrder, ObjectArranger},
     error::{WriteError, WriteResult},
     marked_page::MarkedPage,
     new_text::NewText,
+    object_changes::{ObjectChanges, ObjectCopy},
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
     resource_builder::ResourceBuilder,
 };
@@ -32,12 +34,12 @@ use crate::{
 pub struct PageContentEditor<'a> {
     /// The content before the changes.
     content: &'a PageContent,
+    /// Its parts.
+    sections: &'a ContentSections,
     /// The document.
     assets: &'a mut DocumentAssets,
     /// The clockwise turn the page is displayed with.
     rotation: QuarterTurn,
-    /// The operators that begin tagged content.
-    tagged: &'a BTreeSet<usize>,
     /// The changes.
     changes: PageChanges,
 }
@@ -68,21 +70,21 @@ struct GlyphRun {
 }
 
 impl<'a> PageContentEditor<'a> {
-    /// Starts without changes to `content`, that of the page `page`, which has `resources` and is
-    /// displayed turned by `rotation`. The operators at `tagged` begin tagged content.
+    /// Starts without changes to `content`, which has these `sections` and is that of the page
+    /// `page`, which has `resources` and is displayed turned by `rotation`.
     pub(crate) fn new(
         content: &'a PageContent,
+        sections: &'a ContentSections,
         assets: &'a mut DocumentAssets,
         page: MarkedPage,
         resources: ResourceBuilder,
         rotation: QuarterTurn,
-        tagged: &'a BTreeSet<usize>,
     ) -> Self {
         Self {
             content,
+            sections,
             assets,
             rotation,
-            tagged,
             changes: PageChanges {
                 objects: ObjectChanges::default(),
                 added: ContentBuilder::new(Some(page)),
@@ -221,14 +223,12 @@ impl<'a> PageContentEditor<'a> {
     /// Fails without copying anything when the page has no such object, one is clipped by text,
     /// or `matrix` or the transform an object is drawn with cannot be inverted.
     pub fn duplicate(&mut self, ids: &[PageObjectId], matrix: &Transform) -> WriteResult<()> {
-        let ids: BTreeSet<PageObjectId> = ids.iter().copied().collect();
-        let arranger = ObjectArranger::new(self.content, self.tagged);
-        for id in &ids {
-            let object = self.object(*id)?;
+        let arranger = ObjectArranger::new(self.content, self.sections, ids)?;
+        for object in &arranger.objects {
             check_transform(object, matrix)?;
-            arranger.check_copyable(object)?;
         }
-        let copies = ids.into_iter().map(|object| ObjectCopy {
+        arranger.check_copyable()?;
+        let copies = arranger.ids.into_iter().map(|object| ObjectCopy {
             object,
             edit: ObjectEdit {
                 transform: Some(*matrix),
@@ -250,16 +250,13 @@ impl<'a> PageContentEditor<'a> {
     /// Fails without moving anything when the page has no such object, one is tagged together with
     /// others that are not moved, or text used as a clip is involved.
     pub fn reorder(&mut self, ids: &[PageObjectId], order: DrawingOrder) -> WriteResult<()> {
-        let ids: BTreeSet<PageObjectId> = ids.iter().copied().collect();
-        for id in &ids {
-            self.object(*id)?;
-        }
-        let place = ObjectArranger::new(self.content, self.tagged).place(&ids, order)?;
+        let arranger = ObjectArranger::new(self.content, self.sections, ids)?;
+        let place = arranger.place(order)?;
         let moves = &mut self.changes.objects.moves;
         match place {
-            Some(place) => moves.extend(ids.into_iter().map(|id| (id, place))),
+            Some(place) => moves.extend(arranger.ids.into_iter().map(|id| (id, place))),
             // An earlier call can have moved them away.
-            None => moves.retain(|id, _| !ids.contains(id)),
+            None => moves.retain(|id, _| !arranger.ids.contains(id)),
         }
         Ok(())
     }

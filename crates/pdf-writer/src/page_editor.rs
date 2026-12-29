@@ -19,6 +19,7 @@ use crate::{
     content_canvas::ContentCanvas,
     content_effects::ContentEffects,
     content_rewriter::ContentRewriter,
+    content_sections::ContentSections,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
     edited_destinations::EditedDestinations,
@@ -101,14 +102,20 @@ impl PageEditor<'_> {
             resources,
         } = page;
         let operators = &content.stream.operators;
-        let effects = ContentEffects::read(operators, &resources, &self.document.reader());
+        let sections = ContentSections::read(operators, &resources, &self.document.reader());
+        let effects = ContentEffects::of(&sections);
         let used = effects.marked_content.clone();
         let marked_page = MarkedPage::new(ObjectRef::from_id(object), used);
 
         let assets = &mut self.document.assets;
-        let tagged = &effects.tagged;
-        let mut editor =
-            PageContentEditor::new(&content, assets, marked_page, resources, rotation, tagged);
+        let mut editor = PageContentEditor::new(
+            &content,
+            &sections,
+            assets,
+            marked_page,
+            resources,
+            rotation,
+        );
         let result = edit(&mut editor);
         let mut changes = editor.into_changes();
         let written = result.and_then(|result| {
@@ -118,15 +125,14 @@ impl PageEditor<'_> {
                     resources: &mut changes.resources,
                     fonts,
                 };
-                let mut rewriter = ContentRewriter::new(&content, context);
-                rewriter.apply(&changes.objects, &effects.tagged)?;
-                let rewritten = rewriter.assemble()?;
-                let effects = if rewriter.undoes_effects() {
+                let rewriter = ContentRewriter::new(&content, &sections, context);
+                let rewritten = rewriter.rewrite(&changes.objects)?;
+                let effects = if rewritten.returns_to_start {
                     effects.undone()
                 } else {
                     effects
                 };
-                let rewritten = effects.follow(rewritten, &changes.added)?;
+                let rewritten = effects.follow(rewritten.bytes, &changes.added)?;
                 self.replace_content(object, entries, rewritten, &changes.resources)?;
             }
             Ok(result)

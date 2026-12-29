@@ -49,17 +49,19 @@
 //! Text is not laid out again: what the same operator shows after replaced text moves along, and
 //! everything else stays. Text that runs from right to left or top to bottom can be moved,
 //! deleted and restyled, but not replaced. A form XObject is one object, so what it draws
-//! cannot be changed. An object that is drawn in another place of the drawing order gets a copy of
-//! the clips and soft masks it shared with others, and moves along with them from then on. One that
-//! is tagged together with others can only be reordered with them, copies are not tagged, and what
-//! text clips cannot be copied or reordered. Patterns and soft masks do not move with an object, and an object that
+//! cannot be changed. Patterns and soft masks do not move with an object, and an object that
 //! shares a clip with others stays clipped by it. Replacing the recognized text of a scanned
 //! page does not change the scan.
 //!
-//! This is not redaction. A cropped image keeps the pixels that are hidden. An incremental update keeps the original content in the file, and
-//! even in a rewritten one the removed text can remain in metadata, attachments, structure
-//! elements, annotations and other pages. Changes also break existing signatures, or are shown
-//! as made after signing.
+//! An object that is drawn in another place of the drawing order gets a copy of the clips and
+//! soft masks it shared with others, and moves along with them from then on. One that is tagged
+//! together with others can only be reordered with them, copies are not tagged, and what text
+//! clips cannot be copied or reordered.
+//!
+//! This is not redaction. A cropped image keeps the pixels that are hidden. An incremental
+//! update keeps the original content in the file, and even in a rewritten one the removed text
+//! can remain in metadata, attachments, structure elements, annotations and other pages. Changes
+//! also break existing signatures, or are shown as made after signing.
 //!
 //! # Limits of layout
 //!
@@ -232,6 +234,7 @@ mod content_effects;
 mod content_patch;
 mod content_rewriter;
 mod content_sections;
+mod content_splices;
 mod copied_annotation;
 mod copied_fields;
 mod copied_form_fonts;
@@ -299,10 +302,13 @@ mod marked_page;
 mod metadata;
 mod name_tree;
 mod new_text;
+mod object_changes;
 mod object_copier;
 mod object_edit;
+mod object_relocation;
 mod object_serializer;
 mod object_stream_writer;
+mod object_writer;
 mod operator_encoder;
 mod outline;
 mod output_intent;

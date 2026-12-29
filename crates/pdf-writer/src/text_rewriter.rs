@@ -80,22 +80,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let Some(operator) = self.patch.existing(self.object.operators.start) else {
             return Ok(());
         };
-        self.set_spacing(operator);
-        let moves_to_next_line = matches!(
-            operator,
-            PdfOperatorVariant::MoveNextLineShowText { .. }
-                | PdfOperatorVariant::SetSpacingMoveShowText { .. }
-        );
-        if moves_to_next_line {
-            self.patch.push(PdfOperatorVariant::MoveToNextLine);
-        }
-        if self.edit.is_deleted {
-            // The font keeps its size, since nothing is shown in a new one.
-            self.push_adjustment(self.shown_distance(), self.text.style.font_size);
-            self.flush();
-            return Ok(());
-        }
-
+        self.start_line(operator);
         let own_transform = self.own_transform()?;
         if let Some(transform) = own_transform {
             let matrix = transform.post_concatenated(&self.text.start.matrix);
@@ -107,6 +92,16 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             self.return_to_end()?;
         }
         Ok(())
+    }
+
+    /// Writes operators that only move past the text. What follows is shown where it was before.
+    pub(crate) fn remove(mut self) {
+        let Some(operator) = self.patch.existing(self.object.operators.start) else {
+            return;
+        };
+        self.start_line(operator);
+        self.push_adjustment(self.shown_distance(), self.text.style.font_size);
+        self.flush();
     }
 
     /// Writes a text object that shows the text, for a place where the graphics state is the same.
@@ -161,6 +156,18 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             self.patch.repeat_one(font.operator);
         }
         Ok(())
+    }
+
+    /// Writes what `operator` does before it shows text.
+    fn start_line(&mut self, operator: &PdfOperatorVariant) {
+        self.set_spacing(operator);
+        if matches!(
+            operator,
+            PdfOperatorVariant::MoveNextLineShowText { .. }
+                | PdfOperatorVariant::SetSpacingMoveShowText { .. }
+        ) {
+            self.patch.push(PdfOperatorVariant::MoveToNextLine);
+        }
     }
 
     /// Sets the spacing that `operator` sets before it shows text, if it does.

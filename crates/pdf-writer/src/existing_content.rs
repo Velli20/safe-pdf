@@ -8,8 +8,8 @@ use pdf_object_reader::{
 use pdf_object_writer::ObjectStore;
 
 use crate::{
-    content_effects::ContentEffects, edited_objects::EditedObjects, error::WriteResult,
-    resource_builder::ResourceBuilder,
+    content_effects::ContentEffects, content_sections::ContentSections,
+    edited_objects::EditedObjects, error::WriteResult, resource_builder::ResourceBuilder,
 };
 
 /// The content of an existing page, with its effects.
@@ -39,9 +39,10 @@ impl ExistingContent {
             ObjectKind::Array => reader.read::<PdfArray>(entry)?.into_iter().collect(),
             _ => vec![entry.clone()],
         };
+        let sections = ContentSections::read(&content.operators, resources, reader);
         Ok(Self {
             streams,
-            effects: ContentEffects::read(&content.operators, resources, reader),
+            effects: ContentEffects::of(&sections),
         })
     }
 

@@ -1,145 +1,262 @@
 //! The parts of existing content that begin and end with an operator.
 
-use std::{collections::BTreeSet, iter, ops::Range};
+use pdf_content_stream_operators::{
+    marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
+    variants::PdfOperatorVariant,
+};
+use pdf_object_reader::{ObjectReader, dictionary::Dictionary};
 
-use pdf_content_stream_operators::variants::PdfOperatorVariant;
+use crate::{
+    edited_objects::EditedObjects,
+    resource_builder::{ResourceBuilder, ResourceCategory},
+};
 
 /// Where the parts of existing content are.
+#[derive(Default)]
 pub(crate) struct ContentSections {
     /// The number of operators.
     length: usize,
     /// Those between `q` and `Q`.
-    groups: Vec<Range<usize>>,
+    pub(crate) groups: Vec<Section>,
     /// The text objects.
-    text: Vec<Range<usize>>,
+    text: Vec<Section>,
     /// The marked content.
-    marked: Vec<MarkedSection>,
+    pub(crate) marked: Vec<MarkedSection>,
+    /// The operators that restore a graphics state although none is saved.
+    pub(crate) unmatched_restores: Vec<usize>,
+    /// Whether anything outside of saves and restores can change the graphics state.
+    pub(crate) is_exposed: bool,
+}
+
+/// The operators from one that begins something to the one that ends it.
+pub(crate) struct Section {
+    /// The operator that begins it.
+    pub(crate) start: usize,
+    /// The operator that ends it, unless the content ends first.
+    pub(crate) end: Option<usize>,
 }
 
 /// Marked content.
 pub(crate) struct MarkedSection {
-    /// Its operators, with those that begin and end it. When nothing ends it, this reaches beyond
-    /// the last operator.
-    pub(crate) operators: Range<usize>,
+    /// Its operators.
+    pub(crate) section: Section,
+    /// Its marked-content identifier.
+    pub(crate) identifier: Option<u32>,
     /// Whether it belongs to a structure element or states its text, so that it can only be in
     /// the content once.
     pub(crate) is_tagged: bool,
 }
 
-impl MarkedSection {
-    /// The operator that begins it and the one that ends it, if there is one among the `length`
-    /// operators of the content.
-    pub(crate) fn ends(&self, length: usize) -> impl Iterator<Item = usize> {
-        let Range { start, end } = self.operators;
-        let last = Some(end.saturating_sub(1)).filter(|last| *last < length);
-        iter::once(start).chain(last)
-    }
+/// A place between the operators of existing content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Place {
+    /// Before all of them.
+    Start,
+    /// Before this one, which is not the first.
+    Before(usize),
+    /// After all of them.
+    End,
 }
 
-/// Whether `position`, which is between the operator with that index and the one before, is
-/// between the first and the last of `operators`.
-fn encloses(operators: &Range<usize>, position: usize) -> bool {
-    operators.start < position && position < operators.end
+impl Section {
+    /// Starts a section that has not ended.
+    fn begin(start: usize) -> Self {
+        Self { start, end: None }
+    }
+
+    /// Whether `position`, which is between the operator with that index and the one before, is
+    /// within the section.
+    pub(crate) fn encloses(&self, position: usize) -> bool {
+        self.start < position && self.end.is_none_or(|end| position <= end)
+    }
 }
 
 impl ContentSections {
-    /// Finds the sections of `operators`, of which those at `tagged` begin tagged content.
-    pub(crate) fn read(operators: &[PdfOperatorVariant], tagged: &BTreeSet<usize>) -> Self {
-        let length = operators.len();
-        let unfinished = |start: usize| start..length.saturating_add(1);
-        let mut sections = Self {
-            length,
-            groups: Vec::new(),
-            text: Vec::new(),
-            marked: Vec::new(),
+    /// Finds the sections of `operators`, which use `resources`.
+    pub(crate) fn read(
+        operators: &[PdfOperatorVariant],
+        resources: &ResourceBuilder,
+        reader: &ObjectReader<EditedObjects<'_>>,
+    ) -> Self {
+        let mut sections = SectionReader {
+            resources,
+            reader,
+            sections: Self {
+                length: operators.len(),
+                ..Self::default()
+            },
+            open_groups: Vec::new(),
+            open_marked: Vec::new(),
+            is_in_text: false,
         };
-        // The indices of those that have not ended.
-        let mut open_groups = Vec::new();
-        let mut open_marked = Vec::new();
-        let mut is_in_text = false;
         for (index, operator) in operators.iter().enumerate() {
-            let after = index.saturating_add(1);
-            match operator {
-                PdfOperatorVariant::SaveGraphicsState => {
-                    open_groups.push(sections.groups.len());
-                    sections.groups.push(unfinished(index));
-                }
-                PdfOperatorVariant::RestoreGraphicsState => {
-                    let group = open_groups.pop();
-                    if let Some(group) = group.and_then(|group| sections.groups.get_mut(group)) {
-                        group.end = after;
-                    }
-                }
-                PdfOperatorVariant::BeginText if !is_in_text => {
-                    is_in_text = true;
-                    sections.text.push(unfinished(index));
-                }
-                PdfOperatorVariant::EndText if is_in_text => {
-                    is_in_text = false;
-                    if let Some(text) = sections.text.last_mut() {
-                        text.end = after;
-                    }
-                }
-                PdfOperatorVariant::BeginMarkedContent { .. }
-                | PdfOperatorVariant::BeginMarkedContentWithProps(_) => {
-                    open_marked.push(sections.marked.len());
-                    sections.marked.push(MarkedSection {
-                        operators: unfinished(index),
-                        is_tagged: tagged.contains(&index),
-                    });
-                }
-                PdfOperatorVariant::EndMarkedContent => {
-                    let marked = open_marked.pop();
-                    if let Some(marked) = marked.and_then(|marked| sections.marked.get_mut(marked))
-                    {
-                        marked.operators.end = after;
-                    }
-                }
-                _ => {}
-            }
+            sections.visit(index, operator);
         }
-        sections
+        sections.sections
     }
 
-    /// The operators from the `q` with the index `save` to its `Q`, or to the end without one.
-    pub(crate) fn group(&self, save: usize) -> Option<Range<usize>> {
+    /// The number of operators before `place`.
+    pub(crate) fn position(&self, place: Place) -> usize {
+        match place {
+            Place::Start => 0,
+            Place::Before(position) => position,
+            Place::End => self.length,
+        }
+    }
+
+    /// The place after `position` operators.
+    fn place(&self, position: usize) -> Place {
+        if position == 0 {
+            Place::Start
+        } else if position < self.length {
+            Place::Before(position)
+        } else {
+            Place::End
+        }
+    }
+
+    /// The `q` and `Q` of the group that the operator `save` begins.
+    pub(crate) fn group(&self, save: usize) -> Option<&Section> {
         let found = self.groups.binary_search_by_key(&save, |group| group.start);
-        let group = self.groups.get(found.ok()?)?;
-        Some(group.start..group.end.min(self.length))
+        self.groups.get(found.ok()?)
     }
 
     /// The marked content around `position`, from the outside to the inside.
     pub(crate) fn marked_around(&self, position: usize) -> impl Iterator<Item = &MarkedSection> {
         self.marked
             .iter()
-            .filter(move |section| encloses(&section.operators, position))
+            .filter(move |marked| marked.section.encloses(position))
     }
 
-    /// The first place from `position` on that is outside of text objects and tagged content.
-    pub(crate) fn place_after(&self, position: usize) -> usize {
-        self.outside(position, |section| section.end.min(self.length))
+    /// The first place after the operator `last` that is outside of text objects and tagged
+    /// content.
+    pub(crate) fn place_after(&self, last: usize) -> Place {
+        let mut position = last.saturating_add(1);
+        while let Some(section) = self.undivided_around(position) {
+            let Some(end) = section.end else {
+                return Place::End;
+            };
+            position = end.saturating_add(1);
+        }
+        self.place(position)
     }
 
-    /// The last place up to `position` that is outside of text objects and tagged content.
-    pub(crate) fn place_before(&self, position: usize) -> usize {
-        self.outside(position, |section| section.start)
+    /// The last place before the operator `first` that is outside of text objects and tagged
+    /// content.
+    pub(crate) fn place_before(&self, first: usize) -> Place {
+        let mut position = first;
+        while let Some(section) = self.undivided_around(position) {
+            position = section.start;
+        }
+        self.place(position)
     }
 
-    /// Goes from `position` to the `edge` of the sections around it that are not divided, until
-    /// there is none.
-    fn outside(&self, mut position: usize, edge: impl Fn(&Range<usize>) -> usize) -> usize {
-        loop {
-            let tagged = self.marked.iter().filter(|section| section.is_tagged);
-            let tagged = tagged.map(|section| &section.operators);
-            let mut edges = self
-                .text
-                .iter()
-                .chain(tagged)
-                .filter(|section| encloses(section, position))
-                .map(&edge);
-            match edges.find(|edge| *edge != position) {
-                Some(edge) => position = edge,
-                None => return position,
+    /// A text object or tagged content around `position`.
+    fn undivided_around(&self, position: usize) -> Option<&Section> {
+        let tagged = self.marked.iter().filter(|marked| marked.is_tagged);
+        self.text
+            .iter()
+            .chain(tagged.map(|marked| &marked.section))
+            .find(|section| section.encloses(position))
+    }
+}
+
+/// Finds the sections of content, operator by operator.
+struct SectionReader<'a> {
+    /// The resources of the content.
+    resources: &'a ResourceBuilder,
+    /// Reads the properties of marked content.
+    reader: &'a ObjectReader<EditedObjects<'a>>,
+    /// Those found so far.
+    sections: ContentSections,
+    /// The indices of the groups that have not ended.
+    open_groups: Vec<usize>,
+    /// The indices of the marked content that has not ended.
+    open_marked: Vec<usize>,
+    /// Whether a text object has begun.
+    is_in_text: bool,
+}
+
+impl SectionReader<'_> {
+    /// Handles the operator `index`.
+    fn visit(&mut self, index: usize, operator: &PdfOperatorVariant) {
+        match operator {
+            PdfOperatorVariant::SaveGraphicsState => {
+                self.open_groups.push(self.sections.groups.len());
+                self.sections.groups.push(Section::begin(index));
+            }
+            PdfOperatorVariant::RestoreGraphicsState => self.end_group(index),
+            PdfOperatorVariant::BeginMarkedContent { .. } => self.begin_marked(index, None),
+            PdfOperatorVariant::BeginMarkedContentWithProps(begin) => {
+                self.begin_marked(index, self.properties(begin));
+            }
+            PdfOperatorVariant::EndMarkedContent => self.end_marked(index),
+            _ => {
+                self.sections.is_exposed |= self.open_groups.is_empty();
+                self.visit_text(index, operator);
+            }
+        }
+    }
+
+    /// Ends the innermost group.
+    fn end_group(&mut self, index: usize) {
+        let Some(group) = self.open_groups.pop() else {
+            self.sections.unmatched_restores.push(index);
+            return;
+        };
+        if let Some(group) = self.sections.groups.get_mut(group) {
+            group.end = Some(index);
+        }
+    }
+
+    /// Begins marked content with `properties`.
+    fn begin_marked(&mut self, index: usize, properties: Option<Dictionary>) {
+        let identifier: Option<u32> = properties
+            .as_ref()
+            .and_then(|properties| self.reader.optional(properties, b"MCID").ok().flatten());
+        let states_text = properties
+            .as_ref()
+            .is_some_and(|properties| properties.get(b"ActualText").is_some());
+        self.open_marked.push(self.sections.marked.len());
+        self.sections.marked.push(MarkedSection {
+            section: Section::begin(index),
+            identifier,
+            is_tagged: identifier.is_some() || states_text,
+        });
+    }
+
+    /// Ends the innermost marked content.
+    fn end_marked(&mut self, index: usize) {
+        let marked = self.open_marked.pop();
+        if let Some(marked) = marked.and_then(|marked| self.sections.marked.get_mut(marked)) {
+            marked.section.end = Some(index);
+        }
+    }
+
+    /// Begins or ends a text object, if `operator` does.
+    fn visit_text(&mut self, index: usize, operator: &PdfOperatorVariant) {
+        match operator {
+            PdfOperatorVariant::BeginText if !self.is_in_text => {
+                self.is_in_text = true;
+                self.sections.text.push(Section::begin(index));
+            }
+            PdfOperatorVariant::EndText if self.is_in_text => {
+                self.is_in_text = false;
+                if let Some(text) = self.sections.text.last_mut() {
+                    text.end = Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The properties that `begin` gives marked content, if they can be read.
+    fn properties(&self, begin: &BeginMarkedContentWithProps) -> Option<Dictionary> {
+        match begin.property_list()? {
+            MarkedContentProperties::Inline(properties) => Some(properties.clone()),
+            MarkedContentProperties::Named(name) => {
+                let properties = self.resources.get(ResourceCategory::Properties, name)?;
+                self.reader.read(properties).ok()
             }
         }
     }

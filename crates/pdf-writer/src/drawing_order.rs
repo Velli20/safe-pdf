@@ -1,16 +1,12 @@
 //! Changes to the order in which a page draws its objects.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
+use std::collections::BTreeSet;
 
 use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind};
 
 use crate::{
-    content_sections::ContentSections,
+    content_sections::{ContentSections, Place},
     error::{WriteError, WriteResult},
-    object_edit::ObjectEdit,
     state_trail::StateTrail,
 };
 
@@ -27,76 +23,61 @@ pub enum DrawingOrder {
     Backward,
 }
 
-/// The changes to the objects of a page.
-#[derive(Default)]
-pub(crate) struct ObjectChanges {
-    /// Those to each object itself.
-    pub(crate) edits: BTreeMap<PageObjectId, ObjectEdit>,
-    /// The operators before which objects are drawn instead of where they are.
-    pub(crate) moves: BTreeMap<PageObjectId, usize>,
-    /// The copies drawn above everything.
-    pub(crate) copies: Vec<ObjectCopy>,
-}
-
-/// A copy of an object.
-pub(crate) struct ObjectCopy {
-    /// The original.
-    pub(crate) object: PageObjectId,
-    /// How the copy differs from it.
-    pub(crate) edit: ObjectEdit,
-}
-
-impl ObjectChanges {
-    /// Whether nothing changes.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.edits.is_empty() && !self.draws_elsewhere()
-    }
-
-    /// Whether objects are drawn in other places than theirs.
-    pub(crate) fn draws_elsewhere(&self) -> bool {
-        !self.moves.is_empty() || !self.copies.is_empty()
-    }
-}
-
-/// Finds new places for objects of a page.
+/// Finds a new place for objects of a page.
 pub(crate) struct ObjectArranger<'a> {
     /// The content.
     content: &'a PageContent,
     /// Its parts.
-    sections: ContentSections,
+    sections: &'a ContentSections,
+    /// The identities of the objects.
+    pub(crate) ids: BTreeSet<PageObjectId>,
+    /// The objects, in drawing order.
+    pub(crate) objects: Vec<&'a PageObject>,
 }
 
 impl<'a> ObjectArranger<'a> {
-    /// Prepares to rearrange `content`, in which the operators at `tagged` begin tagged content.
-    pub(crate) fn new(content: &'a PageContent, tagged: &BTreeSet<usize>) -> Self {
-        Self {
+    /// Prepares to draw the objects `ids` of `content`, which has these `sections`, elsewhere.
+    ///
+    /// # Errors
+    /// Fails when `content` has no such object.
+    pub(crate) fn new(
+        content: &'a PageContent,
+        sections: &'a ContentSections,
+        ids: &[PageObjectId],
+    ) -> WriteResult<Self> {
+        let ids: BTreeSet<PageObjectId> = ids.iter().copied().collect();
+        let objects = ids
+            .iter()
+            .map(|id| {
+                content
+                    .object(*id)
+                    .ok_or(WriteError::UnknownPageObject(*id))
+            })
+            .collect::<WriteResult<_>>()?;
+        Ok(Self {
             content,
-            sections: ContentSections::read(&content.stream.operators, tagged),
-        }
+            sections,
+            ids,
+            objects,
+        })
     }
 
-    /// The operator before which `objects` are drawn to put them where `order` says, or `None`
-    /// when they are there already.
+    /// The place to draw the objects at to put them where `order` says, or `None` when they are
+    /// there already.
     ///
     /// # Errors
     /// Fails when they cannot be drawn there and look the same.
-    pub(crate) fn place(
-        &self,
-        objects: &BTreeSet<PageObjectId>,
-        order: DrawingOrder,
-    ) -> WriteResult<Option<usize>> {
-        let Some(place) = self.find_place(objects, order) else {
+    pub(crate) fn place(&self, order: DrawingOrder) -> WriteResult<Option<Place>> {
+        let Some(place) = self.find_place(order) else {
             return Ok(None);
         };
-        for id in objects {
-            let object = self
-                .content
-                .object(*id)
-                .ok_or(WriteError::UnknownPageObject(*id))?;
-            self.check_movable(object, objects)?;
+        self.check_copyable()?;
+        for object in &self.objects {
+            self.check_movable(object)?;
         }
-        let is_between = place > 0 && place < self.content.stream.operators.len();
-        if is_between && StateTrail::before(self.content, place).clips_to_text() {
+        if let Place::Before(position) = place
+            && self.is_clipped_by_text([position])
+        {
             return Err(WriteError::UneditableObject(
                 "text clips what is drawn at its new place",
             ));
@@ -105,71 +86,75 @@ impl<'a> ObjectArranger<'a> {
     }
 
     /// Finds the place without checking whether the objects can go there.
-    fn find_place(&self, objects: &BTreeSet<PageObjectId>, order: DrawingOrder) -> Option<usize> {
-        let (first, last) = (objects.first()?, objects.last()?);
+    fn find_place(&self, order: DrawingOrder) -> Option<Place> {
+        let (first, last) = (self.ids.first()?, self.ids.last()?);
         let mut others = self
             .content
             .objects
             .iter()
-            .filter(|other| !objects.contains(&other.id));
+            .filter(|other| !self.ids.contains(&other.id));
         match order {
-            DrawingOrder::Front => others
-                .any(|other| other.id > *first)
-                .then_some(self.content.stream.operators.len()),
-            DrawingOrder::Back => others.any(|other| other.id < *last).then_some(0),
+            DrawingOrder::Front => others.any(|other| other.id > *first).then_some(Place::End),
+            DrawingOrder::Back => others.any(|other| other.id < *last).then_some(Place::Start),
             DrawingOrder::Forward => {
                 let mut above = others.filter(|other| other.id > *last);
-                let passed = above.find(|other| self.overlaps(objects, other))?;
-                Some(self.sections.place_after(self.extent(passed).end))
+                let passed = above.find(|other| self.overlaps(other))?;
+                Some(self.place_above(passed))
             }
             DrawingOrder::Backward => {
                 let below = others.take_while(|other| other.id < *first);
-                let passed = below.filter(|other| self.overlaps(objects, other)).last()?;
-                Some(self.sections.place_before(self.extent(passed).start))
+                let passed = below.filter(|other| self.overlaps(other)).last()?;
+                Some(self.place_below(passed))
             }
         }
     }
 
-    /// The operators that paint `object`, with those that set up a state for it alone.
-    fn extent(&self, object: &PageObject) -> Range<usize> {
-        let group = object
-            .scope
-            .and_then(|scope| self.sections.group(scope.save));
-        group.unwrap_or_else(|| object.operators.clone())
+    /// The place right above `object`, and outside of the group that sets up a state for it alone.
+    fn place_above(&self, object: &PageObject) -> Place {
+        let last = match object.scope {
+            Some(scope) => self.sections.group(scope.save).and_then(|group| group.end),
+            None => None,
+        };
+        // The operators of an object end before this one.
+        let last = last.unwrap_or_else(|| object.operators.end.saturating_sub(1));
+        self.sections.place_after(last)
     }
 
-    /// Whether what can be seen of `other` overlaps that of one of `objects`.
-    fn overlaps(&self, objects: &BTreeSet<PageObjectId>, other: &PageObject) -> bool {
+    /// The place right below `object`, and outside of the group that sets up a state for it alone.
+    fn place_below(&self, object: &PageObject) -> Place {
+        let first = object
+            .scope
+            .map_or(object.operators.start, |scope| scope.save);
+        self.sections.place_before(first)
+    }
+
+    /// Whether what can be seen of `other` overlaps that of one of the objects.
+    fn overlaps(&self, other: &PageObject) -> bool {
         let Some(area) = other.bounds else {
             return false;
         };
-        objects
+        self.objects
             .iter()
-            .filter_map(|id| self.content.object(*id)?.bounds)
+            .filter_map(|object| object.bounds)
             .any(|bounds| bounds.intersection(&area).is_some())
     }
 
-    /// Fails when `object` cannot be drawn elsewhere, together with the others of `moved`, without
-    /// changing how it or something else looks or is tagged.
-    fn check_movable(
-        &self,
-        object: &PageObject,
-        moved: &BTreeSet<PageObjectId>,
-    ) -> WriteResult<()> {
-        self.check_copyable(object)?;
+    /// Fails when `object` cannot leave its place, together with the others, without changing how
+    /// something else looks or is tagged.
+    fn check_movable(&self, object: &PageObject) -> WriteResult<()> {
         if let PageObjectKind::Text(text) = &object.kind
             && text.rendering_mode.clips()
         {
             return Err(WriteError::UneditableObject("it clips what follows it"));
         }
-        let start = object.operators.start;
-        for section in self.sections.marked_around(start) {
-            let mut painted = self
-                .content
-                .objects
-                .iter()
-                .filter(|other| section.operators.contains(&other.operators.start));
-            if section.is_tagged && painted.any(|other| !moved.contains(&other.id)) {
+        for marked in self.sections.marked_around(object.operators.start) {
+            if !marked.is_tagged {
+                continue;
+            }
+            let stays = |other: &PageObject| {
+                marked.section.encloses(other.operators.start) && !self.ids.contains(&other.id)
+            };
+            if self.content.objects.iter().any(stays) {
                 return Err(WriteError::UneditableObject(
                     "it is tagged together with other objects",
                 ));
@@ -178,11 +163,18 @@ impl<'a> ObjectArranger<'a> {
         Ok(())
     }
 
-    /// Fails when `object` cannot be drawn elsewhere and look the same.
-    pub(crate) fn check_copyable(&self, object: &PageObject) -> WriteResult<()> {
-        if StateTrail::before(self.content, object.operators.start).clips_to_text() {
+    /// Fails when one of the objects cannot be drawn elsewhere and look the same.
+    pub(crate) fn check_copyable(&self) -> WriteResult<()> {
+        if self.is_clipped_by_text(self.objects.iter().map(|object| object.operators.start)) {
             return Err(WriteError::UneditableObject("it is clipped by text"));
         }
         Ok(())
+    }
+
+    /// Whether text restricts what is painted at one of `positions`.
+    fn is_clipped_by_text(&self, positions: impl IntoIterator<Item = usize>) -> bool {
+        StateTrail::read(self.content, &positions.into_iter().collect())
+            .values()
+            .any(StateTrail::clips_to_text)
     }
 }

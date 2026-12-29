@@ -57,9 +57,10 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 edit. Commands for one page use the first unless --page is given. `--by` moves
 right and up, in points. Objects turn clockwise by D degrees around their center.
 Copies are drawn above everything. `forward` and `backward` pass the next object
-that overlaps, with what is drawn together with it. `crop-image` takes fractions of the image, so 0,0,1,0.5 shows its lower half; the
-rest is hidden, not removed. New images are JPEG, JPEG 2000 or PNG files and keep
-their proportions unless --stretch is given. Font sizes are in points on the page.
+that overlaps, with what is drawn together with it. `crop-image` takes fractions
+of the image, so 0,0,1,0.5 shows its lower half; the rest is hidden, not removed.
+New images are JPEG, JPEG 2000 or PNG files and keep their proportions unless
+--stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
 --font, or else a standard font.
 
