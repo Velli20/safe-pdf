@@ -34,6 +34,7 @@ use crate::{
     page_copy_report::PageCopyReport,
     page_retainer::PageRetainer,
     resource_builder::ResourceBuilder,
+    resource_usage::ResourceUsage,
 };
 
 /// Changes pages, by their index in the document as edited so far.
@@ -93,6 +94,29 @@ impl PageEditor<'_> {
         fonts: &FontSystem,
     ) -> WriteResult<PageContent> {
         Ok(OpenForm::open(self, index, path, fonts)?.into_content())
+    }
+
+    /// The indices of the pages that lead to the form at the end of `path` on the page at `index`;
+    /// only that page when the path is empty.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or form, or a page cannot be read.
+    pub(crate) fn pages_with_form(
+        &self,
+        index: usize,
+        path: &[PageObjectId],
+        fonts: &FontSystem,
+    ) -> WriteResult<BTreeSet<usize>> {
+        let Some(form) = OpenForm::open(self, index, path, fonts)?.object() else {
+            return Ok(BTreeSet::from([index]));
+        };
+        let mut usage = ResourceUsage::new(self.document.objects());
+        for page in 0..self.tree.pages().len() {
+            usage.add_page(page, &self.entries(page)?.resources.dictionary());
+        }
+        let mut pages = usage.pages_of(form.number);
+        pages.insert(index);
+        Ok(pages)
     }
 
     /// Changes what a form draws, which `path` leads to from the page at `index`, for `uses`; or

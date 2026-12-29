@@ -3,7 +3,6 @@
 use crate::{
     WebViewport,
     annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay},
-    content_command::ContentItem,
     error::{WebError as Error, WebResult},
 };
 use pdf_annotation_core::{PaintedAppearance, models::AnnotationId};
@@ -74,24 +73,17 @@ impl WebPageRenderer {
         Ok(())
     }
 
-    /// Returns what can be changed on page `page_index`, placed in `viewport`.
+    /// Reads the objects and lines of text that page `page_index` draws.
     ///
     /// # Errors
     /// Fails when there is no such page or its content cannot be read.
-    pub fn content_items(
-        &self,
-        page_index: u32,
-        viewport: &WebViewport,
-    ) -> WebResult<Vec<ContentItem>> {
+    pub fn content(&self, page_index: u32) -> WebResult<PageContent> {
         let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
         let page = self.renderer.page(index)?;
         let stream = self.renderer.content_stream(index)?.unwrap_or_default();
         let resources = page.resources.clone().unwrap_or_default();
-        let content = PageContent::read(stream, &resources, self.renderer.font_system());
-        Ok(ContentItem::list(
-            &content,
-            viewport.page().page_to_device(),
-        ))
+        let fonts = self.renderer.font_system();
+        Ok(PageContent::read(stream, &resources, fonts))
     }
 
     /// Finds `query` in the text of page `page_index`, which is not drawn for it.

@@ -90,7 +90,7 @@ class PdfViewer {
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
         'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
-        'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
+        'form-tools', 'all-uses', 'close-form', 'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
         const element = document.getElementById(id);
@@ -206,8 +206,8 @@ class PdfViewer {
       image.value = '';
       // The page may have changed while the file was read.
       if (target !== this.editTarget) return;
-      this.pdf.replace_image(target.index, target.item.objects[0], bytes);
-      this.showEditedPage(target.index);
+      const { index, page, item } = target;
+      this.showEditedPages(this.pdf.replace_image(index, item.objects[0], bytes, this.contentTarget(page)));
     }));
     const { 'add-tools': addTools, 'new-image': newImage } = this.elements;
     addTools.addEventListener('click', this.handle(event => {
@@ -239,6 +239,7 @@ class PdfViewer {
     forward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('forward')));
     backward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('backward')));
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
+    this.elements['close-form'].addEventListener('click', this.handle(() => this.openFormEditor()?.closeForm()));
     insert.addEventListener('change', this.handle(async () => {
       const selected = insert.files.item(0);
       const pdf = this.pdf;
@@ -283,7 +284,9 @@ class PdfViewer {
     page.editor?.requestArea(shape, area => {
       this.startAdding(undefined);
       if (kind === 'text') this.addText(index, page, area);
-      else if (kind === 'image') this.changeContent(index, () => this.pdf.add_image(index, file, new Float32Array(area)));
+      else if (kind === 'image') this.changeContent(index, () => this.pdf.add_image(
+        index, file, new Float32Array(area), this.contentTarget(page),
+      ));
       else this.sendCommand(index, { add_shape: { shape: { [kind]: area }, stroke: this.chosenColor(), line_width: 2 } });
     });
   }
@@ -297,19 +300,33 @@ class PdfViewer {
     }));
   }
 
-  sendCommand(index, command) {
-    this.changeContent(index, () => this.pdf.change_content(index, JSON.stringify(command)));
+  // The editor that shows the content of a form, if one does.
+  openFormEditor() {
+    return [...this.pages.values()].map(page => page.editor).find(editor => editor?.form.length);
   }
 
-  // Makes a change to a page and shows the page, also when it failed.
+  // What commands for a page change: its content, or that of the form that is open on it.
+  contentTarget(page) {
+    return JSON.stringify({ form: page.editor?.form ?? [], all_uses: this.elements['all-uses'].checked });
+  }
+
+  sendCommand(index, command) {
+    this.changeContent(index, () => {
+      const target = this.contentTarget(this.pages.get(index));
+      return this.pdf.change_content(index, JSON.stringify(command), target);
+    });
+  }
+
+  // Makes a change to a page and shows the pages it returns, or that page when it failed.
   changeContent(index, change) {
+    let changed = [index];
     try {
       this.elements.error.textContent = '';
-      change();
+      changed = change();
     } catch (error) {
       this.showError(error);
     }
-    this.showEditedPage(index);
+    this.showEditedPages(changed);
   }
 
   // Editing content replaces selecting text and using annotations.
@@ -345,15 +362,26 @@ class PdfViewer {
         this.updateEditingControls();
       },
       onCommand: command => this.sendCommand(index, command),
+      onForm: this.handle(() => this.showForm(index, page)),
       onCropping: isCropping => {
         this.elements.status.textContent = isCropping ? 'Drag over the part of the image to keep' : '';
       },
     });
     page.editor.show(
-      JSON.parse(this.pdf.content_items(index)), this.pdf.page_size(index), page.snapshot.device_to_css(),
+      form => JSON.parse(this.pdf.content_items(index, JSON.stringify({ form }))),
+      this.pdf.page_size(index), page.snapshot.device_to_css(),
     );
     // Pages can be mounted while the place of an addition is awaited.
     if (this.addition) this.requestArea(index, page);
+  }
+
+  // Shows the content of the form that was opened on a page, or around the one that was closed.
+  showForm(index, page) {
+    if (page.editor.form.length) {
+      for (const other of this.pages.values()) if (other !== page) other.editor?.closeForms();
+    }
+    this.updateEditor(index);
+    this.updateEditingControls();
   }
 
   updateEditingControls() {
@@ -370,14 +398,15 @@ class PdfViewer {
     turn.disabled = !item;
     for (const name of ['duplicate', 'forward', 'backward']) this.elements[name].disabled = !item;
     remove.disabled = !item;
+    this.elements['form-tools'].hidden = !this.openFormEditor();
   }
 
-  showEditedPage(index) {
+  showEditedPages(indices) {
     // Its text layout is replaced, which ends a selection in it.
     this.pdf.select([]);
     this.search.repeat();
-    this.refreshAnnotations([index]);
-    this.updateEditor(index);
+    this.refreshAnnotations(indices);
+    for (const index of indices) this.updateEditor(index);
     this.updateEditingControls();
     this.scheduleSelection(true);
   }

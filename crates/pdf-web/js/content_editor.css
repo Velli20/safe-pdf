@@ -4,6 +4,8 @@
 .content-item:hover { outline: 1px dashed #167baf; }
 .content-item:focus { outline: none; }
 .content-item.selected { outline: 2px solid #167baf; background: #167baf14; }
+/* The bounds of the form whose content is shown. */
+.content-form { position: absolute; box-sizing: border-box; outline: 1px solid #b8690f; pointer-events: none; }
 .content-handle { position: absolute; width: 9px; height: 9px; margin: -5px; box-sizing: border-box; background: #fff; border: 2px solid #167baf; touch-action: none; }
 .content-handle:is([data-corner="0"],[data-corner="3"]) { cursor: nwse-resize; }
 .content-handle:is([data-corner="1"],[data-corner="2"]) { cursor: nesw-resize; }

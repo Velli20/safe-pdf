@@ -278,6 +278,24 @@ impl DocumentEditor {
         self.pages()?.edit_content(index, form, uses, &fonts, edit)
     }
 
+    /// The indices of the pages that a change to all uses of a form XObject can affect, including
+    /// the one at `index`. `form` leads to it from there, as in [`Self::form_content`]; when it is
+    /// empty, only that page is affected.
+    ///
+    /// These are the pages whose resources lead to the form, also through other forms, patterns,
+    /// fonts and soft masks. Some of them may not draw it. Annotations that do are not considered.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or form, or a page cannot be read.
+    pub fn pages_with_form(
+        &mut self,
+        index: usize,
+        form: &[PageObjectId],
+    ) -> WriteResult<BTreeSet<usize>> {
+        let fonts = Arc::clone(&self.font_system);
+        self.pages()?.pages_with_form(index, form, &fonts)
+    }
+
     /// Replaces `text` by `replacement` wherever it occurs on the page at `index`, and returns
     /// how often it does. It is only found within lines. `fallback` draws what the font of the
     /// text cannot, as [`PageContentEditor::replace_text`] describes.

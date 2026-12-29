@@ -10,6 +10,8 @@ pub mod annotation_overlay;
 mod browser_entropy;
 /// Requests to change what pages draw, and what can be changed.
 pub mod content_command;
+/// The page or form whose content is changed.
+pub mod content_target;
 /// Copies of pages that were added to a document.
 pub mod copied_pages;
 /// The places that bookmarks and links lead to.
@@ -42,6 +44,7 @@ pub mod web_quad;
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
 pub use content_command::{ContentItem, WebContentCommand, WebDrawingOrder};
+pub use content_target::WebContentTarget;
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
 pub use edit_session::EditSession;

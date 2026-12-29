@@ -327,6 +327,7 @@ mod path_paint;
 mod pattern;
 mod pdf_date;
 mod resource_builder;
+mod resource_usage;
 mod revision_trailer;
 mod role_map;
 mod save_options;

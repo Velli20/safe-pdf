@@ -25,6 +25,15 @@ impl ChangedPages {
         }
     }
 
+    /// Only the pages at `indices` draw something else.
+    #[must_use]
+    pub fn contents(indices: BTreeSet<usize>) -> Self {
+        Self {
+            content: indices,
+            ..Self::default()
+        }
+    }
+
     /// Pages were inserted, removed or reordered, the first of them at `index`.
     #[must_use]
     pub fn moved_from(index: usize) -> Self {

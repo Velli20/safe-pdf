@@ -9,7 +9,10 @@
  */
 
 /**
+ * `onForm` is called when a form was opened or closed. The host then calls `show` again, and gives
+ * `ContentEditor.form` to `WebDocument` with every command until the next call.
  * @typedef {{
+ *   onForm?: () => void,
  *   onSelect: (item: ContentItem | undefined) => void,
  *   onCommand: (command: object) => void,
  *   onCropping?: (isCropping: boolean) => void,
@@ -93,6 +96,10 @@ export class ContentEditor {
     this.selected = undefined;
     /** What to select after a change that gives items other identities. @type {ContentItem | undefined} */
     this.expected = undefined;
+    /** The open forms, from the one on the page to the one whose content is shown. @type {ContentItem[]} */
+    this.openForms = [];
+    this.frame = document.createElement('div');
+    this.frame.className = 'content-form';
     this.toDevice = new DOMMatrix();
     this.cssToDevice = new DOMMatrix();
     /** Ends waiting for an area. @type {AbortController | undefined} */
@@ -105,12 +112,21 @@ export class ContentEditor {
     }, { signal: this.events.signal });
   }
 
+  /** The way to the form whose content is shown, as `WebContentTarget.form` has it. Empty for the page. */
+  get form() {
+    return this.openForms.map(form => form.objects[0]);
+  }
+
   /**
-   * Shows `items` of a page of `size` device units, which `deviceToCss` places in the container.
-   * The selected item stays selected if it is still there.
-   * @param {ContentItem[]} items @param {number[]} size @param {Iterable<number>} deviceToCss
+   * Shows the items of a page of `size` device units, which `deviceToCss` places in the container.
+   * `readItems` returns those of the form that its argument leads to, or of the page when that is
+   * empty. Forms that are not where they were are closed. The selected item stays selected if it is
+   * still there.
+   * @param {(form: number[]) => ContentItem[]} readItems @param {number[]} size
+   * @param {Iterable<number>} deviceToCss
    */
-  show(items, [width, height], deviceToCss) {
+  show(readItems, [width, height], deviceToCss) {
+    const items = this.readOpenForm(readItems);
     const matrix = Array.from(deviceToCss);
     this.toDevice = new DOMMatrix([...matrix.slice(0, 4), 0, 0]).inverse();
     this.cssToDevice = new DOMMatrix(matrix).inverse();
@@ -126,10 +142,55 @@ export class ContentEditor {
     // Smaller items stay reachable above larger ones.
     const ordered = [...items].sort((a, b) => area(b.bounds) - area(a.bounds));
     const elements = ordered.map(item => this.createItem(item));
-    this.layer.replaceChildren(...elements);
+    const form = this.openForms.at(-1);
+    if (form) place(this.frame, form.bounds);
+    this.layer.replaceChildren(...(form ? [this.frame] : []), ...elements);
     let index = ordered.findIndex(item => expected && isInPlace(item, expected));
     if (index < 0) index = ordered.findIndex(item => previous && isSameItem(item, previous));
     elements[index]?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Reads the items of the innermost open form that is still there, and closes those that are not.
+   * @param {(form: number[]) => ContentItem[]} readItems
+   */
+  readOpenForm(readItems) {
+    const expected = this.openForms;
+    this.openForms = [];
+    let items = readItems([]);
+    for (const form of expected) {
+      // Its identity can have passed to another object.
+      const found = items.find(item => isSameItem(item, form) && isInPlace(item, form));
+      if (!found) break;
+      items = readItems([...this.form, found.objects[0]]);
+      this.openForms.push(found);
+    }
+    return items;
+  }
+
+  /** Shows what the form `item` draws instead of the content it is in. @param {ContentItem} item */
+  openForm(item) {
+    if (item.kind !== 'form') return;
+    this.cancelArea();
+    this.select(undefined);
+    this.openForms.push(item);
+    this.host.onForm?.();
+  }
+
+  /** Shows the content around the open form again, and selects the form. */
+  closeForm() {
+    const form = this.openForms.pop();
+    if (!form) return;
+    this.cancelArea();
+    this.select(undefined);
+    this.expected = form;
+    this.host.onForm?.();
+  }
+
+  /** Shows the content of the page again. */
+  closeForms() {
+    this.openForms.splice(1);
+    this.closeForm();
   }
 
   /**
@@ -229,9 +290,15 @@ export class ContentEditor {
     place(element, item.bounds);
     element.addEventListener('focus', () => this.select(item, element));
     element.addEventListener('pointerdown', event => this.startMove(event, item, element));
-    element.addEventListener('dblclick', () => this.editText(item));
+    element.addEventListener('dblclick', () => this.open(item));
     element.addEventListener('keydown', event => this.handleKey(event, item));
     return element;
+  }
+
+  /** Edits the text of a line, or opens a form. @param {ContentItem} item */
+  open(item) {
+    if (item.kind === 'form') this.openForm(item);
+    else this.editText(item);
   }
 
   /** @param {ContentItem | undefined} item @param {HTMLElement} [element] */
@@ -326,7 +393,9 @@ export class ContentEditor {
   handleKey(event, item) {
     const arrow = ARROWS[event.key];
     if (event.key === 'Delete' || event.key === 'Backspace') this.remove();
-    else if (event.key === 'Enter' && item.line !== null) this.editText(item);
+    else if (event.key === 'Enter' && (item.line !== null || item.kind === 'form')) this.open(item);
+    // While an area is awaited, the host ends that instead.
+    else if (event.key === 'Escape' && this.openForms.length && !this.placing) this.closeForm();
     else if (event.key === 'Escape') this.select(undefined);
     else if (arrow) {
       const [dx, dy] = arrow;
