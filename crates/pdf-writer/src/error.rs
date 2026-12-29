@@ -121,6 +121,9 @@ pub enum WriteError {
     /// Content was to be added in an area that is empty or not finite.
     #[error("content cannot be added in an area that is empty or not finite")]
     InvalidPlacement,
+    /// An image was to be cropped to an area that shows nothing of it.
+    #[error("an image cannot be cropped to an area that is not finite or shows nothing of it")]
+    InvalidCrop,
     /// Text was to be added in a size that is not positive.
     #[error("text cannot have the font size {0}")]
     InvalidFontSize(f32),

@@ -2,16 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use pdf_content_stream_operators::{
-    marked_content_operators::MarkedContentProperties, variants::PdfOperatorVariant,
-};
-use pdf_object_reader::{ObjectReader, dictionary::Dictionary};
+use pdf_content_stream_operators::variants::PdfOperatorVariant;
 
 use crate::{
-    content_builder::ContentBuilder,
-    edited_objects::EditedObjects,
-    error::WriteResult,
-    resource_builder::{ResourceBuilder, ResourceCategory},
+    content_builder::ContentBuilder, content_sections::ContentSections, error::WriteResult,
 };
 
 /// What existing content leaves behind, and what it takes to undo that.
@@ -28,59 +22,35 @@ pub(crate) struct ContentEffects {
 }
 
 impl ContentEffects {
-    /// Finds the effects of `operators`, which use `resources`.
-    pub(crate) fn read(
-        operators: &[PdfOperatorVariant],
-        resources: &ResourceBuilder,
-        reader: &ObjectReader<EditedObjects<'_>>,
-    ) -> Self {
-        let mut open_saves = 0_usize;
-        let mut unmatched_restores = 0_usize;
-        let mut open_marked_content = 0_usize;
-        let mut marked_content = BTreeSet::new();
-        // Whether anything outside of saves and restores can change the graphics state.
-        let mut is_exposed = false;
-        for operator in operators {
-            match operator {
-                PdfOperatorVariant::SaveGraphicsState => {
-                    open_saves = open_saves.saturating_add(1);
-                }
-                PdfOperatorVariant::RestoreGraphicsState => match open_saves.checked_sub(1) {
-                    Some(remaining) => open_saves = remaining,
-                    None => unmatched_restores = unmatched_restores.saturating_add(1),
-                },
-                PdfOperatorVariant::BeginMarkedContent { .. } => {
-                    open_marked_content = open_marked_content.saturating_add(1);
-                }
-                PdfOperatorVariant::BeginMarkedContentWithProps(begin) => {
-                    open_marked_content = open_marked_content.saturating_add(1);
-                    let properties: Option<Dictionary> = match begin.property_list() {
-                        Some(MarkedContentProperties::Inline(properties)) => {
-                            Some(properties.clone())
-                        }
-                        Some(MarkedContentProperties::Named(name)) => resources
-                            .get(ResourceCategory::Properties, name)
-                            .and_then(|properties| reader.read(properties).ok()),
-                        None => None,
-                    };
-                    let identifier: Option<Option<u32>> = properties
-                        .and_then(|properties| reader.optional(&properties, b"MCID").ok());
-                    marked_content.extend(identifier.flatten());
-                }
-                PdfOperatorVariant::EndMarkedContent => {
-                    open_marked_content = open_marked_content.saturating_sub(1);
-                }
-                _ => is_exposed |= open_saves == 0,
-            }
-        }
+    /// The effects of content with these `sections`.
+    pub(crate) fn of(sections: &ContentSections) -> Self {
+        let unmatched_restores = sections.unmatched_restores.len();
+        let groups = sections.groups.iter();
+        let open_groups = groups.filter(|group| group.end.is_none()).count();
+        let marked = sections.marked.iter();
+        let open_marked = marked.filter(|marked| marked.section.end.is_none()).count();
         // Content that is enclosed already does not get another pair, so that adding to a page
         // many times does not nest it ever deeper.
-        let enclosing = usize::from(is_exposed || unmatched_restores > 0);
+        let enclosing = usize::from(sections.is_exposed || unmatched_restores > 0);
         Self {
             saves: unmatched_restores.saturating_add(enclosing),
-            restores: open_saves.saturating_add(enclosing),
-            marked_content_ends: open_marked_content,
-            marked_content,
+            restores: open_groups.saturating_add(enclosing),
+            marked_content_ends: open_marked,
+            marked_content: sections
+                .marked
+                .iter()
+                .filter_map(|marked| marked.identifier)
+                .collect(),
+        }
+    }
+
+    /// The effects once the content also returns to the state before it.
+    pub(crate) fn undone(self) -> Self {
+        Self {
+            saves: 0,
+            restores: 0,
+            marked_content_ends: 0,
+            ..self
         }
     }
 

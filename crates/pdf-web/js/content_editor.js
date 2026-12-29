@@ -12,6 +12,7 @@
  * @typedef {{
  *   onSelect: (item: ContentItem | undefined) => void,
  *   onCommand: (command: object) => void,
+ *   onCropping?: (isCropping: boolean) => void,
  * }} ContentEditorHost
  */
 
@@ -26,6 +27,8 @@ const DRAG_THRESHOLD = 2;
 const SMALLEST_SCALE = 0.05;
 /** How far an arrow key moves an item, in device units. */
 const KEY_STEP = 1;
+/** How far to the right and down a copy is from its original, in device units. */
+const COPY_OFFSET = 10;
 /** @type {Record<string, [number, number]>} */
 const ARROWS = {
   ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP],
@@ -44,6 +47,10 @@ const area = ([left, top, right, bottom]) => (right - left) * (bottom - top);
 /** @param {ContentItem} item @param {ContentItem} other */
 const isSameItem = (item, other) => item.kind === other.kind && item.text === other.text
   && item.objects.join() === other.objects.join();
+
+/** Whether two items look the same in the same place. @param {ContentItem} item @param {ContentItem} other */
+const isInPlace = (item, other) => item.kind === other.kind && item.text === other.text
+  && item.bounds.every((edge, index) => Math.abs(edge - other.bounds[index]) < 0.5);
 
 /**
  * The edges of the rectangle between two corners.
@@ -84,10 +91,14 @@ export class ContentEditor {
     container.append(this.layer);
     /** @type {{ item: ContentItem, element: HTMLElement } | undefined} */
     this.selected = undefined;
+    /** What to select after a change that gives items other identities. @type {ContentItem | undefined} */
+    this.expected = undefined;
     this.toDevice = new DOMMatrix();
     this.cssToDevice = new DOMMatrix();
     /** Ends waiting for an area. @type {AbortController | undefined} */
     this.placing = undefined;
+    /** The image that the awaited area is for. @type {ContentItem | undefined} */
+    this.cropped = undefined;
     this.events = new AbortController();
     this.layer.addEventListener('pointerdown', event => {
       if (event.target === this.layer) this.select(undefined);
@@ -106,13 +117,18 @@ export class ContentEditor {
     Object.assign(this.layer.style, {
       width: `${width}px`, height: `${height}px`, transform: `matrix(${matrix.join(',')})`,
     });
-    const previous = this.selected?.item;
+    const { cropped, expected } = this;
+    // Its identity can have passed to another object.
+    if (cropped && !items.some(item => isSameItem(item, cropped) && isInPlace(item, cropped))) this.cancelCrop();
+    this.expected = undefined;
+    const previous = this.selected?.item ?? expected;
     this.select(undefined);
     // Smaller items stay reachable above larger ones.
     const ordered = [...items].sort((a, b) => area(b.bounds) - area(a.bounds));
     const elements = ordered.map(item => this.createItem(item));
     this.layer.replaceChildren(...elements);
-    const index = ordered.findIndex(item => previous && isSameItem(item, previous));
+    let index = ordered.findIndex(item => expected && isInPlace(item, expected));
+    if (index < 0) index = ordered.findIndex(item => previous && isSameItem(item, previous));
     elements[index]?.focus({ preventScroll: true });
   }
 
@@ -139,6 +155,14 @@ export class ContentEditor {
     this.placing?.abort();
     this.placing = undefined;
     this.layer.classList.remove('placing');
+    if (!this.cropped) return;
+    this.cropped = undefined;
+    this.host.onCropping?.(false);
+  }
+
+  /** Stops waiting for the part of an image to keep, but not for an area for new content. */
+  cancelCrop() {
+    if (this.cropped) this.cancelArea();
   }
 
   /** @param {PointerEvent} event @param {AreaShape} shape @param {(area: number[]) => void} onArea */
@@ -327,6 +351,49 @@ export class ContentEditor {
    */
   restyle(style) {
     if (this.selected) this.host.onCommand({ restyle: { objects: this.selected.item.objects, ...style } });
+  }
+
+  /** Turns the selected item clockwise around its center. @param {number} degrees */
+  rotate(degrees) {
+    if (!this.selected) return;
+    const { objects, bounds: [left, top, right, bottom] } = this.selected.item;
+    const center = [(left + right) / 2, (top + bottom) / 2];
+    this.host.onCommand({ rotate: { objects, degrees, center } });
+  }
+
+  /** Copies the selected item and selects the copy. */
+  duplicate() {
+    if (!this.selected) return;
+    const { item } = this.selected;
+    const [left, top, right, bottom] = item.bounds;
+    this.expected = {
+      ...item, bounds: [left + COPY_OFFSET, top + COPY_OFFSET, right + COPY_OFFSET, bottom + COPY_OFFSET],
+    };
+    this.host.onCommand({ duplicate: { objects: item.objects, offset: [COPY_OFFSET, COPY_OFFSET] } });
+  }
+
+  /**
+   * Moves the selected item in the drawing order.
+   * @param {'front' | 'back' | 'forward' | 'backward'} to
+   */
+  arrange(to) {
+    if (!this.selected) return;
+    const { item } = this.selected;
+    this.expected = item;
+    this.host.onCommand({ arrange: { objects: item.objects, to } });
+  }
+
+  /** Lets the user drag out the part of the selected image that stays visible. */
+  crop() {
+    if (this.selected?.item.kind !== 'image') return;
+    const { item } = this.selected;
+    this.requestArea('box', bounds => {
+      this.cancelArea();
+      this.expected = item;
+      this.host.onCommand({ crop: { object: item.objects[0], bounds } });
+    });
+    this.cropped = item;
+    this.host.onCropping?.(true);
   }
 
   /** Shows an input over a line of text. @param {ContentItem} item */

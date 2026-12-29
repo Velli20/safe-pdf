@@ -23,6 +23,12 @@ pub trait DocumentChange {
     /// Fails when the change is not possible. What it did to `editor` until then is discarded.
     fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<Self::Outcome>;
 
+    /// Whether the change had an effect, given what making it told. [`EditHistory::apply`] does
+    /// not record one without.
+    fn has_effect(_outcome: &Self::Outcome) -> bool {
+        true
+    }
+
     /// The pages that making or undoing the change affects.
     fn changed_pages(&self) -> ChangedPages;
 }
@@ -137,7 +143,8 @@ impl<C: DocumentChange> EditHistory<C> {
         self.grouping = Grouping::Separate;
     }
 
-    /// Makes `change` in the place of undone ones, and returns what `read` does.
+    /// Makes `change` in the place of undone ones, and returns what `read` does. A change without
+    /// an effect is not a step, and undone ones can still be made again.
     ///
     /// # Errors
     /// Fails without changing anything when `change` or `read` does.
@@ -148,8 +155,11 @@ impl<C: DocumentChange> EditHistory<C> {
     ) -> Result<T, E> {
         let pages = change.changed_pages();
         let mut editor = self.editor.clone();
-        change.apply(&mut editor)?;
+        let outcome = change.apply(&mut editor)?;
         let result = read(&mut editor, &pages)?;
+        if !C::has_effect(&outcome) {
+            return Ok(result);
+        }
 
         let step = EditStep {
             changes: 1,

@@ -1,77 +1,94 @@
 //! Existing content with changes to some of its objects.
 
-use std::{collections::BTreeMap, ops::Range};
-
-use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
 use pdf_object_reader::pdf_name::PdfName;
-use pdf_page_content::{PageContent, PageObject, PageObjectId, PageObjectKind};
+use pdf_page_content::{PageContent, PageObject, PageObjectKind};
 
 use crate::{
-    content_builder::ContentBuilder,
-    content_patch::ContentPatch,
+    content_sections::ContentSections,
+    content_splices::ContentSplices,
     error::{WriteError, WriteResult},
-    object_edit::{ImageReplacement, ObjectEdit},
-    text_rewriter::{RewriteContext, TextRewriter},
+    object_changes::ObjectChanges,
+    object_edit::ObjectEdit,
+    object_relocation::ObjectRelocation,
+    object_writer::ObjectWriter,
+    text_rewriter::RewriteContext,
 };
 
-/// Content that takes the place of some operators.
-struct Replacement {
-    /// The operators replaced.
-    operators: Range<usize>,
-    /// The new operators.
-    content: ContentBuilder,
+/// Content after the changes to it.
+pub(crate) struct RewrittenContent {
+    /// The encoded operators.
+    pub(crate) bytes: Vec<u8>,
+    /// Whether it returns to the graphics state it started in.
+    pub(crate) returns_to_start: bool,
 }
 
 /// Rewrites the content of a page, keeping the operators that do not change.
 pub(crate) struct ContentRewriter<'a, 'context> {
     /// The content before the changes.
     content: &'a PageContent,
-    /// What new operators use.
-    context: RewriteContext<'context>,
-    /// The new parts, by the first operator each replaces.
-    replacements: BTreeMap<usize, Replacement>,
+    /// Its parts.
+    sections: &'a ContentSections,
+    /// Writes the changed objects.
+    writer: ObjectWriter<'a, 'context>,
+    /// The new operators so far.
+    splices: ContentSplices<'a>,
 }
 
 impl<'a, 'context> ContentRewriter<'a, 'context> {
-    /// Starts without changes to `content`.
-    pub(crate) fn new(content: &'a PageContent, context: RewriteContext<'context>) -> Self {
+    /// Prepares to change `content`, which has these `sections`.
+    pub(crate) fn new(
+        content: &'a PageContent,
+        sections: &'a ContentSections,
+        context: RewriteContext<'context>,
+    ) -> Self {
         Self {
             content,
-            context,
-            replacements: BTreeMap::new(),
+            sections,
+            writer: ObjectWriter::new(&content.stream, context),
+            splices: ContentSplices::new(&content.stream.operators),
         }
     }
 
-    /// The content with `edits` applied.
+    /// The content with `changes`.
     ///
     /// # Errors
     /// Fails when no font can draw new text or an operand cannot be written.
-    pub(crate) fn apply(
-        mut self,
-        edits: &'a BTreeMap<PageObjectId, ObjectEdit>,
-    ) -> WriteResult<Vec<u8>> {
-        for (id, edit) in edits {
+    pub(crate) fn rewrite(mut self, changes: &'a ObjectChanges) -> WriteResult<RewrittenContent> {
+        for (id, edit) in &changes.edits {
             let object = self
                 .content
                 .object(*id)
                 .ok_or(WriteError::UnknownPageObject(*id))?;
-            self.transform_scope(object, edit)?;
-            let mut patch = ContentPatch::new(&self.content.stream);
-            if let PageObjectKind::Text(text) = &object.kind {
-                if !edit.text.is_empty() {
-                    self.forget_actual_text(text.actual_text);
-                }
-                TextRewriter::new(&mut patch, &mut self.context, object, text, edit).rewrite()?;
-            } else {
-                self.rewrite_graphics(&mut patch, object, edit)?;
+            if let PageObjectKind::Text(text) = &object.kind
+                && !edit.text.is_empty()
+            {
+                self.forget_actual_text(text.actual_text);
             }
-            self.replace(object.operators.clone(), patch);
+            if edit.is_deleted {
+                let removed = self.writer.remove(object);
+                self.splices
+                    .replace(object.operators.clone(), removed.content);
+            } else if !changes.moves.contains_key(id) {
+                self.transform_scope(object, edit)?;
+                let redrawn = self.writer.redraw(object, edit)?;
+                self.splices
+                    .replace(object.operators.clone(), redrawn.content);
+            }
         }
-        self.assemble()
+        let mut returns_to_start = false;
+        if changes.draws_elsewhere() {
+            let relocation = ObjectRelocation::new(self.content, self.sections, changes)?;
+            relocation.write(&mut self.writer, &mut self.splices)?;
+            returns_to_start = relocation.returns_to_start();
+        }
+        Ok(RewrittenContent {
+            bytes: self.splices.encode()?,
+            returns_to_start,
+        })
     }
 
     /// Transforms everything in the scope of `object`, if it has one.
@@ -82,10 +99,10 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
         let Some(matrix) = edit.transform_within(&scope.transform)? else {
             return Ok(());
         };
-        let mut patch = ContentPatch::new(&self.content.stream);
+        let mut patch = self.writer.patch();
         patch.repeat_one(scope.save);
         patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
-        self.replace(scope.save..scope.save.saturating_add(1), patch);
+        self.splices.replace_one(scope.save, patch.content);
         Ok(())
     }
 
@@ -95,7 +112,7 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
         let Some(index) = operator else {
             return;
         };
-        let mut patch = ContentPatch::new(&self.content.stream);
+        let mut patch = self.writer.patch();
         let Some(PdfOperatorVariant::BeginMarkedContentWithProps(begin)) = patch.existing(index)
         else {
             return;
@@ -110,97 +127,6 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
             Some(MarkedContentProperties::Inline(properties)),
         );
         patch.push(PdfOperatorVariant::BeginMarkedContentWithProps(begin));
-        self.replace(index..index.saturating_add(1), patch);
-    }
-
-    /// Writes the changed `object`, which is not text.
-    fn rewrite_graphics(
-        &mut self,
-        patch: &mut ContentPatch<'a>,
-        object: &PageObject,
-        edit: &ObjectEdit,
-    ) -> WriteResult<()> {
-        if !edit.is_deleted {
-            patch.push(PdfOperatorVariant::SaveGraphicsState);
-            if object.scope.is_none()
-                && let Some(matrix) = edit.transform_within(&object.transform)?
-            {
-                patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
-            }
-            patch.select_colors(&edit.style, self.context.resources);
-            match edit.image {
-                Some(replacement) => self.draw_image(patch, object, replacement),
-                None => patch.repeat(object.operators.clone()),
-            }
-            patch.push(PdfOperatorVariant::RestoreGraphicsState);
-        }
-        if let PageObjectKind::Path(path) = &object.kind {
-            leave_state(patch, object, path.clips);
-        }
-        Ok(())
-    }
-
-    /// Draws an image in the place of `object`.
-    fn draw_image(
-        &mut self,
-        patch: &mut ContentPatch<'a>,
-        object: &PageObject,
-        replacement: ImageReplacement,
-    ) {
-        let ImageReplacement { image, fit } = replacement;
-        let size = self.context.assets.image_size(image);
-        if let Some(matrix) = fit.placement(size, &object.transform) {
-            patch.push(PdfOperatorVariant::ConcatMatrix { matrix });
-        }
-        let name = self.context.resources.name(image);
-        patch.push(PdfOperatorVariant::InvokeXObject { name });
-    }
-
-    /// Puts `patch` in the place of `operators`.
-    fn replace(&mut self, operators: Range<usize>, patch: ContentPatch<'_>) {
-        let replacement = Replacement {
-            operators: operators.clone(),
-            content: patch.content,
-        };
-        self.replacements.insert(operators.start, replacement);
-    }
-
-    /// Writes the new parts and what stays.
-    ///
-    /// # Errors
-    /// Fails when an operand cannot be written.
-    fn assemble(&self) -> WriteResult<Vec<u8>> {
-        let existing = &self.content.stream.operators;
-        let mut output = Vec::new();
-        let mut encoder = OperatorEncoder::new(&mut output);
-        let mut written = 0_usize;
-        for (start, replacement) in &self.replacements {
-            let kept = existing.get(written..*start).unwrap_or_default();
-            encoder.write_all(kept)?;
-            encoder.write_all(replacement.content.operators())?;
-            written = replacement.operators.end;
-        }
-        encoder.write_all(existing.get(written..).unwrap_or_default())?;
-        Ok(output)
-    }
-}
-
-/// Writes the effects a removed path has on what follows: its clip, and any operators between
-/// those that construct it.
-fn leave_state(patch: &mut ContentPatch<'_>, object: &PageObject, clips: bool) {
-    // The last operator paints the path.
-    let construction = object.operators.start..object.operators.end.saturating_sub(1);
-    if clips {
-        patch.repeat(construction);
-        patch.push(PdfOperatorVariant::EndPath);
-        return;
-    }
-    for index in construction {
-        let is_state = patch
-            .existing(index)
-            .is_some_and(|operator| !operator.constructs_path());
-        if is_state {
-            patch.repeat_one(index);
-        }
+        self.splices.replace_one(index, patch.content);
     }
 }

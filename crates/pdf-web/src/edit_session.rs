@@ -182,7 +182,8 @@ impl EditSession {
         self.fonts.add(file)
     }
 
-    /// Changes the page `page`, which `page_to_device` places in device coordinates.
+    /// Changes the page `page`, which `page_to_device` places in device coordinates. A command
+    /// that leaves everything as it is is no step to undo.
     ///
     /// # Errors
     /// Fails without changing anything when the change is not possible.
@@ -368,7 +369,11 @@ impl EditSession {
                 {
                     return Err(WebError::InvalidInput("page numbers"));
                 }
-                let copies = CopiedPages::new(numbers.collect(), outcome.unwrap_or_default());
+                let report = match outcome {
+                    EditOutcome::Copied(report) => report,
+                    EditOutcome::Changed | EditOutcome::Unchanged => PageCopyReport::default(),
+                };
+                let copies = CopiedPages::new(numbers.collect(), report);
                 Ok(AddedPages { edited, copies })
             },
         )?;
@@ -631,9 +636,18 @@ impl EditedPage {
     }
 }
 
+/// What a [`DocumentEdit`] did.
+enum EditOutcome {
+    /// Everything is as it was.
+    Unchanged,
+    /// The document changed.
+    Changed,
+    /// Pages were copied, with what is not the same on the copies.
+    Copied(PageCopyReport),
+}
+
 impl DocumentChange for DocumentEdit {
-    /// What is not the same on copied pages.
-    type Outcome = Option<PageCopyReport>;
+    type Outcome = EditOutcome;
 
     fn apply(&self, editor: &mut DocumentEditor) -> WriteResult<Self::Outcome> {
         match self {
@@ -642,8 +656,15 @@ impl DocumentChange for DocumentEdit {
                 command,
                 page_to_device,
                 fonts,
-            } => editor
-                .edit_page_content(*page, |page| command.apply(page, page_to_device, fonts))?,
+            } => {
+                let has_changes = editor.edit_page_content(*page, |page| {
+                    command.apply(page, page_to_device, fonts)?;
+                    Ok(page.has_changes())
+                })?;
+                if !has_changes {
+                    return Ok(EditOutcome::Unchanged);
+                }
+            }
             Self::Image {
                 page,
                 object,
@@ -665,17 +686,24 @@ impl DocumentChange for DocumentEdit {
                 })?;
             }
             Self::Arrangement(arrangement) => arrangement.apply(editor)?,
-            Self::Duplicate { page } => return editor.duplicate_page(*page).map(Some),
+            Self::Duplicate { page } => {
+                return editor.duplicate_page(*page).map(EditOutcome::Copied);
+            }
             Self::Import {
                 index,
                 source,
                 pages,
             } => {
                 let source = Arc::clone(source);
-                return editor.import_pages(*index, source, pages).map(Some);
+                let report = editor.import_pages(*index, source, pages)?;
+                return Ok(EditOutcome::Copied(report));
             }
         }
-        Ok(None)
+        Ok(EditOutcome::Changed)
+    }
+
+    fn has_effect(outcome: &Self::Outcome) -> bool {
+        !matches!(outcome, EditOutcome::Unchanged)
     }
 
     fn changed_pages(&self) -> ChangedPages {

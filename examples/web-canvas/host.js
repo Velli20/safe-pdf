@@ -89,8 +89,8 @@ class PdfViewer {
     this.elements = Object.fromEntries(
       [
         'pages', 'status', 'error', 'file', 'zoom', 'rotate', 'copy', 'mark', 'edit', 'undo', 'redo',
-        'download', 'tools', 'color', 'size', 'image', 'remove', 'insert', 'insert-tool',
-        'add-tools', 'new-image', 'outline', 'bookmarks',
+        'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
+        'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
       ].map(id => {
         const element = document.getElementById(id);
@@ -187,7 +187,7 @@ class PdfViewer {
   }
 
   bindEditingEvents() {
-    const { edit, undo, redo, download, color, size, image, remove, insert } = this.elements;
+    const { edit, undo, redo, download, color, size, image, turn, crop, remove, insert } = this.elements;
     edit.addEventListener('click', this.handle(() => this.setEditing(!this.isEditing)));
     undo.addEventListener('click', this.handle(() => this.travel(this.pdf.undo())));
     redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
@@ -224,8 +224,20 @@ class PdfViewer {
       if (pdf === this.pdf && this.isEditing) this.startAdding({ kind: 'image', file });
     }));
     window.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && this.addition) this.startAdding(undefined);
+      if (event.key !== 'Escape' || !this.isEditing) return;
+      if (this.addition) this.startAdding(undefined);
+      else for (const page of this.pages.values()) page.editor?.cancelArea();
     });
+    turn.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.rotate(15)));
+    crop.addEventListener('click', this.handle(() => {
+      const { editTarget } = this;
+      this.cancelCrop();
+      editTarget?.page.editor?.crop();
+    }));
+    const { duplicate, forward, backward } = this.elements;
+    duplicate.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.duplicate()));
+    forward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('forward')));
+    backward.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.arrange('backward')));
     remove.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.remove()));
     insert.addEventListener('change', this.handle(async () => {
       const selected = insert.files.item(0);
@@ -239,6 +251,11 @@ class PdfViewer {
     }));
   }
 
+  // Stops waiting for the part of an image to keep.
+  cancelCrop() {
+    for (const page of this.pages.values()) page.editor?.cancelCrop();
+  }
+
   chosenColor() {
     const { value } = this.elements.color;
     return [1, 3, 5].map(start => parseInt(value.slice(start, start + 2), 16) / 255);
@@ -250,8 +267,9 @@ class PdfViewer {
     for (const button of this.elements['add-tools'].querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.add === addition?.kind));
     }
-    this.elements.status.textContent = addition ? `Drag on a page to place the ${addition.kind}` : '';
     for (const [index, page] of this.pages) this.requestArea(index, page);
+    // Last, since a crop that this ends clears it.
+    this.elements.status.textContent = addition ? `Drag on a page to place the ${addition.kind}` : '';
   }
 
   // Makes the editor of a page wait for the place of what the user is about to add, if anything.
@@ -327,6 +345,9 @@ class PdfViewer {
         this.updateEditingControls();
       },
       onCommand: command => this.sendCommand(index, command),
+      onCropping: isCropping => {
+        this.elements.status.textContent = isCropping ? 'Drag over the part of the image to keep' : '';
+      },
     });
     page.editor.show(
       JSON.parse(this.pdf.content_items(index)), this.pdf.page_size(index), page.snapshot.device_to_css(),
@@ -336,7 +357,7 @@ class PdfViewer {
   }
 
   updateEditingControls() {
-    const { undo, redo, color, size, image, remove } = this.elements;
+    const { undo, redo, color, size, image, turn, crop, remove } = this.elements;
     undo.disabled = !this.pdf?.can_undo();
     redo.disabled = !this.pdf?.can_redo();
     const item = this.editTarget?.item;
@@ -345,6 +366,9 @@ class PdfViewer {
     size.disabled = Boolean(item) && item.kind !== 'text';
     if (item) size.value = item.font_size ? String(Math.round(item.font_size * 10) / 10) : '';
     image.disabled = item?.kind !== 'image';
+    crop.disabled = item?.kind !== 'image';
+    turn.disabled = !item;
+    for (const name of ['duplicate', 'forward', 'backward']) this.elements[name].disabled = !item;
     remove.disabled = !item;
   }
 
@@ -360,6 +384,7 @@ class PdfViewer {
 
   // Shows the pages that changing pages, undoing or redoing changed.
   travel(indices) {
+    this.cancelCrop();
     this.arrangePages();
     this.pdf.select([]);
     for (const index of indices) {

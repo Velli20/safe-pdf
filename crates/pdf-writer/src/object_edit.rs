@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{Size, point::Point, transform::Transform};
+use pdf_graphics::{Size, point::Point, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::TextObject;
@@ -70,9 +70,25 @@ pub(crate) struct ObjectEdit {
     pub(crate) text: Vec<TextEdit>,
     /// The image drawn instead.
     pub(crate) image: Option<ImageReplacement>,
+    /// The part of the image that stays visible, in the unit square it is drawn in.
+    pub(crate) crop: Option<Rect>,
 }
 
 impl ObjectEdit {
+    /// Changes nothing.
+    pub(crate) const UNCHANGED: &Self = &Self {
+        is_deleted: false,
+        transform: None,
+        style: ObjectStyle {
+            fill: None,
+            stroke: None,
+            font_size: None,
+        },
+        text: Vec::new(),
+        image: None,
+        crop: None,
+    };
+
     /// The matrix that moves the object when it is applied to a user space that `to_page` maps
     /// to page space, or `None` when the object is not moved.
     ///
