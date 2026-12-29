@@ -613,6 +613,39 @@ mod tests {
     }
 
     #[test]
+    fn signature_widget_without_appearance_shows_nothing() {
+        let name = |bytes: &[u8]| PdfString::from(bytes, StringKind::Name);
+        let widget = ObjectVariant::Dictionary(Dictionary::from_entries([
+            (b"Subtype".as_slice(), name(b"Widget")),
+            (b"FT".as_slice(), name(b"Sig")),
+            (
+                b"Rect".as_slice(),
+                ObjectVariant::Array(PdfArray::new(
+                    [510, 629, 552, 671].map(ObjectVariant::Integer),
+                )),
+            ),
+        ]));
+        let source: SourceAnnotation = ObjectReader::new(EmptySource).read(&widget).unwrap();
+        let mut overlay =
+            AnnotationOverlay::new([std::slice::from_ref(&source)], None, None).unwrap();
+        let page = Rect {
+            left: 0.0,
+            top: 0.0,
+            right: 595.0,
+            bottom: 842.0,
+        };
+        let viewport = PageViewport::new(page, QuarterTurn::None, Size::new(595.0, 842.0)).unwrap();
+        let prepared = overlay.prepare(0, &viewport, 0).unwrap();
+        let entry = prepared.entries().first().unwrap();
+        assert_eq!(entry.unsupported, None);
+        assert!(entry.control.is_none());
+        let appearances = overlay
+            .painted_appearances(0, PresentationState::default())
+            .unwrap();
+        assert!(appearances.is_empty());
+    }
+
+    #[test]
     fn square_paints_its_appearance_on_the_canvas_until_moved() {
         let rect = Rect {
             left: 315.0,
