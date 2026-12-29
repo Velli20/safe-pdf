@@ -11,7 +11,9 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     string_kind::StringKind,
 };
-use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
+use pdf_object_writer::{
+    DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfEntries, ToPdfObject,
+};
 
 use crate::content_builder::ContentBuilder;
 
@@ -54,7 +56,7 @@ impl FormFont {
     }
 
     /// The size of the font in a widget with the style `style`. Zero makes marks fit.
-    pub(crate) fn default_size(self, style: &ResolvedStyle) -> f32 {
+    fn default_size(self, style: &ResolvedStyle) -> f32 {
         match self {
             Self::Dingbats => 0.0,
             Self::SansSerif | Self::Serif | Self::Monospace => style.font_size,
@@ -95,14 +97,35 @@ impl ToPdfObject for FormFont {
     }
 }
 
-/// The operators that select the font and color of changed text.
-pub(crate) struct DefaultAppearanceString {
+/// How viewers draw text that changes: its font, size, color and alignment.
+pub(crate) struct VariableTextEntries<'a> {
     /// The font.
     pub(crate) font: FormFont,
+    /// The style of the text.
+    pub(crate) style: &'a ResolvedStyle,
+}
+
+impl ToPdfEntries for VariableTextEntries<'_> {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        let Self { font, style } = self;
+        let appearance = DefaultAppearanceString {
+            font: *font,
+            size: font.default_size(style),
+            color: style.color,
+        };
+        dictionary.entry(b"DA", &appearance)?;
+        dictionary.entry(b"Q", &style.alignment)
+    }
+}
+
+/// The operators that select the font and color of changed text.
+struct DefaultAppearanceString {
+    /// The font.
+    font: FormFont,
     /// Its size.
-    pub(crate) size: f32,
+    size: f32,
     /// The color.
-    pub(crate) color: Color,
+    color: Color,
 }
 
 impl ToPdfObject for DefaultAppearanceString {

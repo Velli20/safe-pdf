@@ -1,21 +1,15 @@
 //! Annotations.
 
 use pdf_annotation_core::{
-    encode_styles::{
-        AnnotationColor, BorderArray, BorderStyleDictionary, EdgeInsets, PointList, QuadPoints,
-    },
+    encode_style_entries::StyleEntries,
     kind::AnnotationKind,
     metadata::AnnotationMetadata,
     models::{AnnotationContent, NewAnnotation},
-    pdf_data::FreeTextDecoration,
-    style::ResolvedStyle,
     widgets::WidgetBinding,
 };
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{AlphaConstant, rect::Rect};
-use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-};
+use pdf_graphics::rect::Rect;
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
     ToPdfObject,
@@ -27,9 +21,10 @@ use crate::{
     document_assets::DocumentAssets,
     error::WriteResult,
     field_object::FieldObject,
-    form_font::{DefaultAppearanceString, FormFont},
+    free_text_entries::FreeTextEntries,
     page::Page,
     widget_appearance::{WidgetAppearance, WidgetLayout},
+    widget_entries::{DisplayedField, WidgetEntries},
 };
 
 /// An annotation with the objects it is connected to.
@@ -52,29 +47,6 @@ pub struct AnnotationObject {
     pub(crate) parent: Option<ObjectId>,
     /// The popup showing the annotation's text.
     pub(crate) popup: Option<ObjectRef<AnnotationObject>>,
-}
-
-/// What a widget says about the field it displays.
-#[derive(Debug, Clone)]
-pub(crate) struct DisplayedField {
-    /// The field.
-    reference: ObjectRef<FieldObject>,
-    /// The caption of a button.
-    caption: Option<String>,
-    /// The font viewers draw a changed value with.
-    font: FormFont,
-}
-
-impl DisplayedField {
-    /// Describes `field` to a widget with the style `style`.
-    pub(crate) fn new(field: &FieldObject, style: &ResolvedStyle) -> Self {
-        let kind = &field.field.definition.content;
-        Self {
-            reference: field.reference,
-            caption: field.caption().map(str::to_owned),
-            font: FormFont::of_field(kind, style),
-        }
-    }
 }
 
 impl AnnotationObject {
@@ -157,19 +129,16 @@ impl AnnotationObject {
     pub(crate) fn accepts_popup_on(&self, page: ObjectRef<Page>) -> bool {
         self.page == page && !matches!(self.content.payload, AnnotationKind::Popup { .. })
     }
+}
 
-    /// The entries of the annotation's dictionary.
-    ///
-    /// # Errors
-    /// Fails when a value has no PDF representation.
-    pub(crate) fn entries(&self, objects: &mut ObjectStore) -> ObjectWriteResult<Dictionary> {
+impl ToPdfEntries for AnnotationObject {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         let AnnotationContent {
+            bounds,
             style,
             text,
             payload,
-            ..
         } = &self.content;
-        let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Annot");
         dictionary.name(b"Subtype", payload.subtype_name().as_bytes());
         dictionary.entry(b"Rect", &self.rect)?;
@@ -178,167 +147,41 @@ impl AnnotationObject {
         if !text.is_empty() {
             dictionary.entry(b"Contents", &TextString(text))?;
         }
-        let opacity = AlphaConstant::new(style.opacity);
-        if opacity != AlphaConstant::OPAQUE {
-            dictionary.entry(b"CA", &opacity.value())?;
+        let colors_and_border = StyleEntries {
+            style,
+            kind: payload,
+        };
+        colors_and_border.describe(dictionary)?;
+        payload.describe(dictionary)?;
+        if matches!(payload, AnnotationKind::FreeText(_)) {
+            let text = FreeTextEntries {
+                style,
+                bounds: *bounds,
+                rect: self.rect,
+            };
+            text.describe(dictionary)?;
         }
-        self.describe_style(&mut dictionary)?;
-        self.describe_kind(&mut dictionary)?;
+        if let Some(field) = &self.field {
+            let widget = WidgetEntries {
+                field,
+                style,
+                action: self.metadata.action.as_deref(),
+            };
+            widget.describe(dictionary)?;
+        }
+        dictionary.optional(b"Parent", self.parent)?;
         if let Some(appearance) = &self.appearance {
             dictionary.entry(b"AP", appearance)?;
             dictionary.optional(b"AS", appearance.state())?;
         }
-        dictionary.optional(b"Popup", self.popup)?;
-        Ok(dictionary.into_dictionary())
-    }
-
-    /// Adds the colors and border, which each kind of annotation keeps in different entries.
-    fn describe_style(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        let style = &self.content.style;
-        match &self.content.payload {
-            AnnotationKind::Square
-            | AnnotationKind::Circle
-            | AnnotationKind::Line(_)
-            | AnnotationKind::Polygon(_)
-            | AnnotationKind::PolyLine(_) => {
-                dictionary.entry(b"C", &AnnotationColor(style.color))?;
-                dictionary.optional(b"IC", style.background.map(AnnotationColor))?;
-                dictionary.entry(b"BS", &BorderStyleDictionary(style))
-            }
-            AnnotationKind::Ink(_) => {
-                dictionary.entry(b"C", &AnnotationColor(style.color))?;
-                dictionary.entry(b"BS", &BorderStyleDictionary(style))
-            }
-            // The text color is part of the default appearance.
-            AnnotationKind::FreeText(_) => {
-                dictionary.optional(b"C", style.background.map(AnnotationColor))?;
-                dictionary.entry(b"Border", &BorderArray(style))
-            }
-            AnnotationKind::Widget(_) => dictionary.entry(b"BS", &BorderStyleDictionary(style)),
-            AnnotationKind::Link(_) => {
-                let color = style.border_color.unwrap_or(style.color);
-                dictionary.entry(b"C", &AnnotationColor(color))?;
-                dictionary.entry(b"Border", &BorderArray(style))
-            }
-            _ => {
-                dictionary.entry(b"C", &AnnotationColor(style.color))?;
-                dictionary.entry(b"Border", &BorderArray(style))
-            }
-        }
-    }
-
-    /// Adds the entries only this kind of annotation has.
-    fn describe_kind(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        match &self.content.payload {
-            AnnotationKind::Highlight(quads)
-            | AnnotationKind::Underline(quads)
-            | AnnotationKind::Squiggly(quads)
-            | AnnotationKind::StrikeOut(quads) => {
-                dictionary.entry(b"QuadPoints", &QuadPoints(quads))
-            }
-            AnnotationKind::TextNote(note) => note.describe(dictionary),
-            AnnotationKind::Ink(strokes) => {
-                let strokes: Vec<_> = strokes.iter().map(|path| PointList(&path.points)).collect();
-                dictionary.entry(b"InkList", strokes.as_slice())
-            }
-            AnnotationKind::Widget(_) => self.describe_widget(dictionary),
-            AnnotationKind::FreeText(decoration) => self.describe_free_text(decoration, dictionary),
-            AnnotationKind::Link(link) => link.describe(dictionary),
-            AnnotationKind::Line(path) => {
-                dictionary.entry(b"L", &PointList(&path.vertices.points))?;
-                path.describe(dictionary)
-            }
-            AnnotationKind::Polygon(path) | AnnotationKind::PolyLine(path) => {
-                dictionary.entry(b"Vertices", &PointList(&path.vertices.points))?;
-                path.describe(dictionary)
-            }
-            AnnotationKind::Stamp(name) => {
-                dictionary.optional_name(b"Name", Some(&**name).filter(|name| !name.is_empty()));
-                Ok(())
-            }
-            AnnotationKind::Caret(caret) => caret.describe(dictionary),
-            AnnotationKind::Popup { open, .. } => {
-                dictionary.optional(b"Parent", self.parent)?;
-                dictionary.entry(b"Open", open)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Adds the entries of free text.
-    fn describe_free_text(
-        &self,
-        decoration: &FreeTextDecoration,
-        dictionary: &mut DictionaryEncoder<'_>,
-    ) -> ObjectWriteResult<()> {
-        let style = &self.content.style;
-        let appearance = DefaultAppearanceString {
-            font: FormFont::of_text(style),
-            size: style.font_size,
-            color: style.color,
-        };
-        dictionary.entry(b"DA", &appearance)?;
-        dictionary.entry(b"Q", &style.alignment)?;
-        if let Some(bounds) = self.content.bounds
-            && bounds != self.rect
-        {
-            // The callout reaches beyond the box of the text.
-            let insets = Rect {
-                left: bounds.left - self.rect.left,
-                top: self.rect.bottom - bounds.bottom,
-                right: self.rect.right - bounds.right,
-                bottom: bounds.top - self.rect.top,
-            };
-            dictionary.entry(b"RD", &EdgeInsets(insets))?;
-        }
-        decoration.describe(dictionary)
-    }
-
-    /// Adds the entries of a widget.
-    fn describe_widget(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        let Some(field) = &self.field else {
-            return Ok(());
-        };
-        let style = &self.content.style;
-        dictionary.entry(b"Parent", &field.reference)?;
-        dictionary.entry(
-            b"MK",
-            &AppearanceCharacteristics {
-                style,
-                caption: field.caption.as_deref(),
-            },
-        )?;
-        let appearance = DefaultAppearanceString {
-            font: field.font,
-            size: field.font.default_size(style),
-            color: style.color,
-        };
-        dictionary.entry(b"DA", &appearance)?;
-        dictionary.entry(b"Q", &style.alignment)?;
-        dictionary.optional(b"A", self.metadata.action.as_deref())
-    }
-}
-
-/// The colors and caption viewers redraw a widget with.
-struct AppearanceCharacteristics<'a> {
-    /// The widget's style.
-    style: &'a ResolvedStyle,
-    /// The caption of a button.
-    caption: Option<&'a str>,
-}
-
-impl ToPdfObject for AppearanceCharacteristics<'_> {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.optional(b"BC", self.style.border_color.map(AnnotationColor))?;
-        dictionary.optional(b"BG", self.style.background.map(AnnotationColor))?;
-        dictionary.optional(b"CA", self.caption.map(TextString))?;
-        Ok(dictionary.finish())
+        dictionary.optional(b"Popup", self.popup)
     }
 }
 
 impl ToPdfObject for AnnotationObject {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        self.entries(objects).map(ObjectVariant::Dictionary)
+        let mut dictionary = DictionaryEncoder::new(objects);
+        self.describe(&mut dictionary)?;
+        Ok(dictionary.finish())
     }
 }

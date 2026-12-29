@@ -4,10 +4,48 @@ use pdf_object_writer::{ByteString, DictionaryEncoder, ObjectWriteResult, ToPdfE
 
 use crate::{
     encode_styles::{EdgeInsets, PointList, QuadPoints},
+    kind::AnnotationKind,
     pdf_data::{
         CaretAnnotation, FreeTextDecoration, LinkInteraction, PathGeometry, TextAnnotation,
     },
 };
+
+/// The entries only this kind of annotation has.
+///
+/// Those that refer to other annotations, fields or fonts are not included, since the kind
+/// does not know their objects.
+impl ToPdfEntries for AnnotationKind {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        match self {
+            Self::Highlight(quads)
+            | Self::Underline(quads)
+            | Self::Squiggly(quads)
+            | Self::StrikeOut(quads) => dictionary.entry(b"QuadPoints", &QuadPoints(quads)),
+            Self::TextNote(note) => note.describe(dictionary),
+            Self::Ink(strokes) => {
+                let strokes: Vec<_> = strokes.iter().map(|path| PointList(&path.points)).collect();
+                dictionary.entry(b"InkList", strokes.as_slice())
+            }
+            Self::FreeText(decoration) => decoration.describe(dictionary),
+            Self::Link(link) => link.describe(dictionary),
+            Self::Line(path) => {
+                dictionary.entry(b"L", &PointList(&path.vertices.points))?;
+                path.describe(dictionary)
+            }
+            Self::Polygon(path) | Self::PolyLine(path) => {
+                dictionary.entry(b"Vertices", &PointList(&path.vertices.points))?;
+                path.describe(dictionary)
+            }
+            Self::Stamp(name) => {
+                dictionary.optional_name(b"Name", Some(&**name).filter(|name| !name.is_empty()));
+                Ok(())
+            }
+            Self::Caret(caret) => caret.describe(dictionary),
+            Self::Popup { open, .. } => dictionary.entry(b"Open", open),
+            Self::Widget(_) | Self::Square | Self::Circle | Self::Unknown { .. } => Ok(()),
+        }
+    }
+}
 
 impl ToPdfEntries for TextAnnotation {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {

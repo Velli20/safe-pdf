@@ -3,7 +3,8 @@
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
+    ToPdfObject,
 };
 
 /// The bookmarks of a document.
@@ -117,11 +118,12 @@ impl OutlineLevel<'_> {
     }
 }
 
-impl OutlineSiblings {
-    /// Adds the entries that lead to the list to those of its parent.
-    fn link(&self, parent: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        parent.entry(b"First", &self.first)?;
-        parent.entry(b"Last", &self.last)
+/// The entries of the parent that lead to the list. The count is not included, since its sign
+/// depends on the parent.
+impl ToPdfEntries for OutlineSiblings {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.entry(b"First", &self.first)?;
+        dictionary.entry(b"Last", &self.last)
     }
 }
 
@@ -136,7 +138,7 @@ impl ToPdfObject for OutlineRoot {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Outlines");
         if let Some(siblings) = &self.siblings {
-            siblings.link(&mut dictionary)?;
+            siblings.describe(&mut dictionary)?;
             dictionary.entry(b"Count", &siblings.shown)?;
         }
         Ok(dictionary.finish())
@@ -166,7 +168,7 @@ impl ToPdfObject for LinkedItem<'_> {
         dictionary.optional(b"Next", self.next)?;
         dictionary.entry(b"Dest", &self.item.destination)?;
         if let Some(children) = &self.children {
-            children.link(&mut dictionary)?;
+            children.describe(&mut dictionary)?;
             // A negative count marks the bookmark as collapsed.
             let sign = if self.item.expanded { 1 } else { -1 };
             dictionary.entry(b"Count", &children.shown.saturating_mul(sign))?;
