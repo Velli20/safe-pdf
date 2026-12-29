@@ -53,7 +53,7 @@ impl WebAnnotationEntry {
 
 /// Whether `entry` is painted from its appearance on the page canvas, which already draws
 /// any border and background: supported caret and unknown entries, and widgets without a
-/// control or placeholder.
+/// control, which show nothing when they have no appearance.
 fn painted_on_canvas(entry: &AnnotationEntry) -> bool {
     entry.unsupported.is_none()
         && match entry.content {
