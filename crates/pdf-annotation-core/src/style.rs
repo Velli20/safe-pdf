@@ -20,6 +20,29 @@ pub enum Alignment {
     Right,
 }
 
+impl Alignment {
+    /// The space left of content that leaves `free` of the available width unused.
+    #[must_use]
+    pub fn offset(self, free: f32) -> f32 {
+        match self {
+            Self::Left => 0.0,
+            Self::Center => free / 2.0,
+            Self::Right => free,
+        }
+    }
+
+    /// The empty cells before the first character of comb text that leaves `free` cells
+    /// unused; centered text is nearer the left when they cannot be divided evenly.
+    #[must_use]
+    pub fn leading_cells(self, free: u32) -> u32 {
+        match self {
+            Self::Left => 0,
+            Self::Center => free / 2,
+            Self::Right => free,
+        }
+    }
+}
+
 /// Native style in page units, retaining floating-point color precision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

@@ -3,7 +3,7 @@
 //! are replaced by operators showing the live value in the widget's `/DA` font.
 use crate::{PdfRenderer, PdfRendererError};
 use num_traits::ToPrimitive;
-use pdf_annotation_core::{PaintedAppearance, VariableText, style::Alignment};
+use pdf_annotation_core::{PaintedAppearance, VariableText};
 use pdf_canvas::{canvas_backend::CanvasBackend, pdf_canvas::PdfCanvas};
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant as Op};
@@ -238,7 +238,8 @@ impl<'a> ValueLayout<'a> {
                 .into_iter()
                 .zip(baselines)
                 .map(|(line, baseline)| PlacedRun {
-                    x: self.line_start(line.width),
+                    x: self.plate.left
+                        + self.text.alignment.offset(self.plate.width() - line.width),
                     codes: line.codes,
                     baseline,
                 })
@@ -254,11 +255,7 @@ impl<'a> ValueLayout<'a> {
         let characters = self.text.value.chars().take(usize::try_from(cells).ok()?);
         let count = u32::try_from(characters.clone().count()).ok()?;
         let free = cells.checked_sub(count)?;
-        let start = match self.text.alignment {
-            Alignment::Left => 0,
-            Alignment::Center => free / 2,
-            Alignment::Right => free,
-        };
+        let start = self.text.alignment.leading_cells(free);
         let cell = self.text.comb_cell_width(self.bbox.width())?;
         let baseline = self.baselines(1).next()?;
         let mut buffer = [0; 4];
@@ -274,16 +271,6 @@ impl<'a> ValueLayout<'a> {
                 })
             })
             .collect()
-    }
-
-    /// The left end of a line `width` wide under the value's alignment.
-    fn line_start(&self, width: f32) -> f32 {
-        let plate = self.plate;
-        match self.text.alignment {
-            Alignment::Left => plate.left,
-            Alignment::Center => (plate.left + plate.right - width) / 2.0,
-            Alignment::Right => plate.right - width,
-        }
     }
 
     /// The baselines of `count` lines: one line centered vertically in the plate, or lines

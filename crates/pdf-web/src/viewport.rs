@@ -62,7 +62,8 @@ impl WebViewport {
             .ok()
             .and_then(QuarterTurn::from_degrees)
             .ok_or(Error::InvalidInput("display rotation"))?;
-        let turn = Transform::from_quarter_turn(rotation, size.quarter_turned(rotation));
+        let turned = size.quarter_turned(rotation);
+        let turn = Transform::from_quarter_turn(rotation, &Rect::new(turned.width, turned.height));
         let device_to_css = Transform::from_scale(zoom, zoom).post_concatenated(&turn);
         let backing_size = Size::new(size.width * zoom * dpr, size.height * zoom * dpr)
             .to_pixels()

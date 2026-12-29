@@ -80,19 +80,11 @@ impl AppearanceText<'_> {
         let lines = LineBreaker::new(fonts, width).break_lines(&paragraph)?;
         let mut baseline = top - extents.ascent;
         for line in &lines {
-            line.draw(Point::new(self.line_start(line.width), baseline), canvas)?;
+            let free = self.bounds.width() - line.width;
+            let left = self.bounds.left + self.alignment.offset(free);
+            line.draw(Point::new(left, baseline), canvas)?;
             baseline -= extents.height();
         }
         Ok(())
-    }
-
-    /// Where a line of the width `width` starts.
-    fn line_start(&self, width: f32) -> f32 {
-        let free = self.bounds.width() - width;
-        match self.alignment {
-            Alignment::Left => self.bounds.left,
-            Alignment::Center => self.bounds.left + free / 2.0,
-            Alignment::Right => self.bounds.left + free,
-        }
     }
 }

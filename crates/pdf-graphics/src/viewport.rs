@@ -68,7 +68,8 @@ impl PageViewport {
         let base = bounds
             .transform_onto(&flipped_device)
             .ok_or(ViewportError::Bounds)?;
-        let turn = Transform::from_quarter_turn(rotation, device_size);
+        let device = Rect::new(device_size.width, device_size.height);
+        let turn = Transform::from_quarter_turn(rotation, &device);
         let page_to_device = InvertibleTransform::new(turn.post_concatenated(&base))?;
         Ok(Self {
             bounds,
