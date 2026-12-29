@@ -41,7 +41,7 @@ pub mod web_quad;
 
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
-pub use content_command::{ContentItem, WebContentCommand};
+pub use content_command::{ContentItem, WebContentCommand, WebDrawingOrder};
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
 pub use edit_session::EditSession;

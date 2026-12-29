@@ -4,7 +4,7 @@ use std::{io::Write, path::PathBuf};
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError};
+use pdf_writer::{DrawingOrder, ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError};
 use safe_pdf::{Editor, SaveMode};
 
 use crate::{
@@ -69,7 +69,7 @@ pub(crate) enum PageEdit {
 pub(crate) enum ObjectChange {
     /// Removes it.
     Delete,
-    /// Moves and scales it.
+    /// Moves, scales and turns it.
     Move {
         /// The distance to the right.
         x: f32,
@@ -77,6 +77,8 @@ pub(crate) enum ObjectChange {
         y: f32,
         /// The factor it grows by around its center.
         scale: Option<f32>,
+        /// The clockwise angle it turns by around its center, in degrees.
+        rotation: Option<f32>,
     },
     /// Changes its look.
     Style(ObjectStyle),
@@ -87,6 +89,17 @@ pub(crate) enum ObjectChange {
         /// Whether it fills the place without keeping its proportions.
         is_stretched: bool,
     },
+    /// Shows only this part of an image, in the unit square that it fills.
+    Crop(Rect),
+    /// Draws a copy of it above everything.
+    Duplicate {
+        /// The distance to the right.
+        x: f32,
+        /// The distance up.
+        y: f32,
+    },
+    /// Moves it in the drawing order.
+    Arrange(DrawingOrder),
 }
 
 impl EditCommand {
@@ -218,9 +231,14 @@ impl ObjectChange {
             Self::Style(style) => {
                 editor.edit_page(page, |page| page.restyle(id, style.clone()))?;
             }
-            Self::Move { x, y, scale } => {
+            Self::Move {
+                x,
+                y,
+                scale,
+                rotation,
+            } => {
                 let mut matrix = Transform::identity();
-                if let Some(scale) = *scale {
+                if scale.is_some() || rotation.is_some() {
                     let content = editor.page_content(page)?;
                     let found = content
                         .object(id)
@@ -229,12 +247,25 @@ impl ObjectChange {
                     let x = f32::midpoint(bounds.left, bounds.right);
                     let y = f32::midpoint(bounds.top, bounds.bottom);
                     matrix = Transform::from_translate(-x, -y);
+                    let scale = scale.unwrap_or(1.0);
+                    // Page coordinates grow upwards, which makes positive angles counterclockwise.
                     matrix
-                        .concat(&Transform::from_scale(scale, scale))
-                        .concat(&Transform::from_translate(x, y));
+                        .scale(scale, scale)
+                        .rotate(-rotation.unwrap_or_default().to_radians())
+                        .translate(x, y);
                 }
                 matrix.concat(&Transform::from_translate(*x, *y));
                 editor.edit_page(page, |page| page.transform(id, &matrix))?;
+            }
+            Self::Duplicate { x, y } => {
+                let offset = Transform::from_translate(*x, *y);
+                editor.edit_page(page, |page| page.duplicate(&[id], &offset))?;
+            }
+            Self::Arrange(order) => {
+                editor.edit_page(page, |page| page.reorder(&[id], *order))?;
+            }
+            Self::Crop(visible) => {
+                editor.edit_page(page, |page| page.crop_image(id, visible))?;
             }
             Self::ReplaceImage { file, is_stretched } => {
                 let image = editor.add_image(read_file(file)?)?;
