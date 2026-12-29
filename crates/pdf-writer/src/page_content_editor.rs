@@ -99,6 +99,12 @@ impl<'a> PageContentEditor<'a> {
         self.content
     }
 
+    /// Whether anything on the page changes.
+    #[must_use]
+    pub fn has_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
     /// The document's fonts and objects, for adding what the changes use.
     pub fn assets(&mut self) -> &mut DocumentAssets {
         self.assets
@@ -203,7 +209,7 @@ impl<'a> PageContentEditor<'a> {
     /// Fails when the page has no such object, or `matrix` or the transform the object is drawn
     /// with cannot be inverted.
     pub fn transform(&mut self, id: PageObjectId, matrix: &Transform) -> WriteResult<()> {
-        check_transform(self.object(id)?, matrix)?;
+        self.check_transform(id, matrix)?;
         let transform = self
             .edit(id)
             .transform
@@ -224,8 +230,8 @@ impl<'a> PageContentEditor<'a> {
     /// or `matrix` or the transform an object is drawn with cannot be inverted.
     pub fn duplicate(&mut self, ids: &[PageObjectId], matrix: &Transform) -> WriteResult<()> {
         let arranger = ObjectArranger::new(self.content, self.sections, ids)?;
-        for object in &arranger.objects {
-            check_transform(object, matrix)?;
+        for id in &arranger.ids {
+            self.check_transform(*id, matrix)?;
         }
         arranger.check_copyable()?;
         let copies = arranger.ids.into_iter().map(|object| ObjectCopy {
@@ -243,7 +249,8 @@ impl<'a> PageContentEditor<'a> {
     /// changes when they are where `order` says.
     ///
     /// `order` refers to [`Self::content`]. When an object is reordered twice in one edit, the
-    /// last time counts. A text object and content that is tagged together are not divided, so
+    /// last time counts. Of different objects that go to the same place, those moved up last are
+    /// above the others, and those moved down last are below them. A text object and content that is tagged together are not divided, so
     /// passing one object can mean passing those that are drawn together with it.
     ///
     /// # Errors
@@ -252,11 +259,11 @@ impl<'a> PageContentEditor<'a> {
     pub fn reorder(&mut self, ids: &[PageObjectId], order: DrawingOrder) -> WriteResult<()> {
         let arranger = ObjectArranger::new(self.content, self.sections, ids)?;
         let place = arranger.place(order)?;
-        let moves = &mut self.changes.objects.moves;
+        let objects = &mut self.changes.objects;
         match place {
-            Some(place) => moves.extend(arranger.ids.into_iter().map(|id| (id, place))),
+            Some(place) => objects.move_to(arranger.ids, place, order),
             // An earlier call can have moved them away.
-            None => moves.retain(|id, _| !arranger.ids.contains(id)),
+            None => objects.moves.retain(|id, _| !arranger.ids.contains(id)),
         }
         Ok(())
     }
@@ -464,19 +471,21 @@ impl<'a> PageContentEditor<'a> {
     fn edit(&mut self, id: PageObjectId) -> &mut ObjectEdit {
         self.changes.objects.edits.entry(id).or_default()
     }
-}
 
-/// Fails when `matrix` or the transform that `object` is drawn with cannot be inverted.
-fn check_transform(object: &PageObject, matrix: &Transform) -> WriteResult<()> {
-    let text_matrix = match &object.kind {
-        PageObjectKind::Text(text) => text.start.matrix,
-        _ => Transform::identity(),
-    };
-    let mut transforms = [matrix, &object.transform, &text_matrix].into_iter();
-    if transforms.any(|transform| transform.try_inverse().is_err()) {
-        return Err(WriteError::UnusableTransform);
+    /// Fails when the page has no object `id`, or `matrix` or the transform the object is drawn
+    /// with cannot be inverted.
+    fn check_transform(&self, id: PageObjectId, matrix: &Transform) -> WriteResult<()> {
+        let object = self.object(id)?;
+        let text_matrix = match &object.kind {
+            PageObjectKind::Text(text) => text.start.matrix,
+            _ => Transform::identity(),
+        };
+        let mut transforms = [matrix, &object.transform, &text_matrix].into_iter();
+        if transforms.any(|transform| transform.try_inverse().is_err()) {
+            return Err(WriteError::UnusableTransform);
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// The characters that old and new text have in common.

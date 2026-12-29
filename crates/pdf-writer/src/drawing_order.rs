@@ -23,6 +23,13 @@ pub enum DrawingOrder {
     Backward,
 }
 
+impl DrawingOrder {
+    /// Whether objects go above others, and not below them.
+    pub(crate) fn is_upward(self) -> bool {
+        matches!(self, Self::Front | Self::Forward)
+    }
+}
+
 /// Finds a new place for objects of a page.
 pub(crate) struct ObjectArranger<'a> {
     /// The content.
@@ -130,13 +137,17 @@ impl<'a> ObjectArranger<'a> {
 
     /// Whether what can be seen of `other` overlaps that of one of the objects.
     fn overlaps(&self, other: &PageObject) -> bool {
-        let Some(area) = other.bounds else {
-            return false;
+        // A shading fills the clip, and has no bounds when nothing restricts that.
+        let is_unbounded = |object: &PageObject| {
+            object.bounds.is_none() && matches!(object.kind, PageObjectKind::Shading)
         };
         self.objects
             .iter()
-            .filter_map(|object| object.bounds)
-            .any(|bounds| bounds.intersection(&area).is_some())
+            .any(|object| match (object.bounds, other.bounds) {
+                (Some(bounds), Some(area)) => bounds.intersection(&area).is_some(),
+                (None, None) => is_unbounded(object) && is_unbounded(other),
+                _ => is_unbounded(object) || is_unbounded(other),
+            })
     }
 
     /// Fails when `object` cannot leave its place, together with the others, without changing how

@@ -25,9 +25,12 @@ safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
 
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
 safe-pdf objects       file.pdf --page 1                         # what can be edited
-safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5
+safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5 --rotate 15
+safe-pdf duplicate-object file.pdf out.pdf --object 12 --by 10,-5
+safe-pdf arrange-object file.pdf out.pdf --object 12 --to front
 safe-pdf style-object  file.pdf out.pdf --object 12 --fill 0050a0
 safe-pdf replace-image file.pdf out.pdf new.jpg --object 7
+safe-pdf crop-image    file.pdf out.pdf --object 7 --box 0,0,1,0.5
 safe-pdf delete-object file.pdf out.pdf --object 12
 
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1

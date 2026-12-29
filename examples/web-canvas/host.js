@@ -230,8 +230,9 @@ class PdfViewer {
     });
     turn.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.rotate(15)));
     crop.addEventListener('click', this.handle(() => {
-      this.editTarget?.page.editor?.crop();
-      this.elements.status.textContent = 'Drag over the part of the image to keep';
+      const { editTarget } = this;
+      this.cancelCrop();
+      editTarget?.page.editor?.crop();
     }));
     const { duplicate, forward, backward } = this.elements;
     duplicate.addEventListener('click', this.handle(() => this.editTarget?.page.editor?.duplicate()));
@@ -250,6 +251,11 @@ class PdfViewer {
     }));
   }
 
+  // Stops waiting for the part of an image to keep.
+  cancelCrop() {
+    for (const page of this.pages.values()) page.editor?.cancelCrop();
+  }
+
   chosenColor() {
     const { value } = this.elements.color;
     return [1, 3, 5].map(start => parseInt(value.slice(start, start + 2), 16) / 255);
@@ -261,8 +267,9 @@ class PdfViewer {
     for (const button of this.elements['add-tools'].querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.add === addition?.kind));
     }
-    this.elements.status.textContent = addition ? `Drag on a page to place the ${addition.kind}` : '';
     for (const [index, page] of this.pages) this.requestArea(index, page);
+    // Last, since a crop that this ends clears it.
+    this.elements.status.textContent = addition ? `Drag on a page to place the ${addition.kind}` : '';
   }
 
   // Makes the editor of a page wait for the place of what the user is about to add, if anything.
@@ -338,6 +345,9 @@ class PdfViewer {
         this.updateEditingControls();
       },
       onCommand: command => this.sendCommand(index, command),
+      onCropping: isCropping => {
+        this.elements.status.textContent = isCropping ? 'Drag over the part of the image to keep' : '';
+      },
     });
     page.editor.show(
       JSON.parse(this.pdf.content_items(index)), this.pdf.page_size(index), page.snapshot.device_to_css(),
@@ -374,6 +384,7 @@ class PdfViewer {
 
   // Shows the pages that changing pages, undoing or redoing changed.
   travel(indices) {
+    this.cancelCrop();
     this.arrangePages();
     this.pdf.select([]);
     for (const index of indices) {

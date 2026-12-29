@@ -52,12 +52,14 @@ impl<'a> ObjectRelocation<'a> {
     ) -> WriteResult<Self> {
         let find = |id: PageObjectId| content.object(id).ok_or(WriteError::UnknownPageObject(id));
         let mut drawings: BTreeMap<Place, Vec<Drawing<'a>>> = BTreeMap::new();
-        for (id, place) in &changes.moves {
+        let mut moves: Vec<_> = changes.moves.iter().collect();
+        moves.sort_by_key(|(_, moved)| moved.rank);
+        for (id, moved) in moves {
             let edit = changes.edits.get(id).unwrap_or(ObjectEdit::UNCHANGED);
             if edit.is_deleted {
                 continue;
             }
-            drawings.entry(*place).or_default().push(Drawing {
+            drawings.entry(moved.place).or_default().push(Drawing {
                 object: find(*id)?,
                 edit,
                 is_copy: false,

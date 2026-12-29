@@ -12,6 +12,7 @@
  * @typedef {{
  *   onSelect: (item: ContentItem | undefined) => void,
  *   onCommand: (command: object) => void,
+ *   onCropping?: (isCropping: boolean) => void,
  * }} ContentEditorHost
  */
 
@@ -96,6 +97,8 @@ export class ContentEditor {
     this.cssToDevice = new DOMMatrix();
     /** Ends waiting for an area. @type {AbortController | undefined} */
     this.placing = undefined;
+    /** The image that the awaited area is for. @type {ContentItem | undefined} */
+    this.cropped = undefined;
     this.events = new AbortController();
     this.layer.addEventListener('pointerdown', event => {
       if (event.target === this.layer) this.select(undefined);
@@ -114,14 +117,16 @@ export class ContentEditor {
     Object.assign(this.layer.style, {
       width: `${width}px`, height: `${height}px`, transform: `matrix(${matrix.join(',')})`,
     });
-    const previous = this.selected?.item;
+    const { cropped, expected } = this;
+    // Its identity can have passed to another object.
+    if (cropped && !items.some(item => isSameItem(item, cropped) && isInPlace(item, cropped))) this.cancelCrop();
+    this.expected = undefined;
+    const previous = this.selected?.item ?? expected;
     this.select(undefined);
     // Smaller items stay reachable above larger ones.
     const ordered = [...items].sort((a, b) => area(b.bounds) - area(a.bounds));
     const elements = ordered.map(item => this.createItem(item));
     this.layer.replaceChildren(...elements);
-    const { expected } = this;
-    this.expected = undefined;
     let index = ordered.findIndex(item => expected && isInPlace(item, expected));
     if (index < 0) index = ordered.findIndex(item => previous && isSameItem(item, previous));
     elements[index]?.focus({ preventScroll: true });
@@ -150,6 +155,14 @@ export class ContentEditor {
     this.placing?.abort();
     this.placing = undefined;
     this.layer.classList.remove('placing');
+    if (!this.cropped) return;
+    this.cropped = undefined;
+    this.host.onCropping?.(false);
+  }
+
+  /** Stops waiting for the part of an image to keep, but not for an area for new content. */
+  cancelCrop() {
+    if (this.cropped) this.cancelArea();
   }
 
   /** @param {PointerEvent} event @param {AreaShape} shape @param {(area: number[]) => void} onArea */
@@ -373,11 +386,14 @@ export class ContentEditor {
   /** Lets the user drag out the part of the selected image that stays visible. */
   crop() {
     if (this.selected?.item.kind !== 'image') return;
-    const [object] = this.selected.item.objects;
+    const { item } = this.selected;
     this.requestArea('box', bounds => {
       this.cancelArea();
-      this.host.onCommand({ crop: { object, bounds } });
+      this.expected = item;
+      this.host.onCommand({ crop: { object: item.objects[0], bounds } });
     });
+    this.cropped = item;
+    this.host.onCropping?.(true);
   }
 
   /** Shows an input over a line of text. @param {ContentItem} item */
