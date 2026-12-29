@@ -4,10 +4,10 @@ use std::iter;
 
 use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::pdf_path::PdfPath;
+use pdf_graphics::{PaintTarget, pdf_path::PdfPath};
 
 use crate::{
-    color::{ColorSpec, ColorUse, SelectedColor},
+    color::{ColorSpec, SelectedColor},
     error::{WriteError, WriteResult},
     marked_page::{MarkedContent, MarkedPage},
     resource_builder::ResourceBuilder,
@@ -66,16 +66,16 @@ impl ContentBuilder {
     pub(crate) fn select_color(
         &mut self,
         color: &ColorSpec,
-        usage: ColorUse,
+        target: PaintTarget,
         resources: &mut ResourceBuilder,
     ) {
         let SelectedColor { space, operands } = color.select(resources);
-        let [space, color] = match usage {
-            ColorUse::Fill => [
+        let [space, color] = match target {
+            PaintTarget::Fill => [
                 PdfOperatorVariant::SetNonStrokingColorSpace { name: space },
                 PdfOperatorVariant::SetNonStrokingColor(operands),
             ],
-            ColorUse::Stroke => [
+            PaintTarget::Stroke => [
                 PdfOperatorVariant::SetStrokeColorSpace { name: space },
                 PdfOperatorVariant::SetStrokingColor(operands),
             ],

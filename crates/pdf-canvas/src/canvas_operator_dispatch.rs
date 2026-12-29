@@ -1,11 +1,11 @@
 //! Dispatch of parsed content-stream operators to their canvas handlers.
 use pdf_color_space::color_space::ColorSpace;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::{PaintMode, PathFillType, color::Color, transform::Transform};
+use pdf_graphics::{PaintMode, PaintTarget, PathFillType, color::Color, transform::Transform};
 
 use crate::{
-    canvas_backend::CanvasBackend, canvas_state::ContentColoring, current_color::PaintTarget,
-    error::PdfCanvasError, pdf_canvas::PdfCanvas,
+    canvas_backend::CanvasBackend, canvas_state::ContentColoring, error::PdfCanvasError,
+    pdf_canvas::PdfCanvas,
 };
 
 impl<B: CanvasBackend> PdfCanvas<'_, B> {

@@ -6,14 +6,15 @@ use pdf_content_stream_operators::{
 };
 use pdf_font_embedding::ShapedText;
 use pdf_graphics::{
-    LineStyle, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform,
+    LineStyle, PaintTarget, PathFillType, pdf_path::PdfPath, point::Point, rect::Rect,
+    transform::Transform,
 };
 use pdf_image::ImageXObject;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::ObjectRef;
 
 use crate::{
-    color::{ColorSpec, ColorUse},
+    color::ColorSpec,
     content_builder::ContentBuilder,
     document_assets::DocumentAssets,
     drawn_content::DrawnContent,
@@ -165,7 +166,7 @@ impl<'a> ContentCanvas<'a> {
         }
         if let Some(stroke) = &paint.stroke {
             self.content
-                .select_color(&stroke.color, ColorUse::Stroke, self.resources);
+                .select_color(&stroke.color, PaintTarget::Stroke, self.resources);
             self.set_line_style(&stroke.line);
         }
         self.content.append_path(path);
@@ -355,7 +356,7 @@ impl<'a> ContentCanvas<'a> {
     /// Selects the color of fills and text.
     fn set_fill_color(&mut self, color: &ColorSpec) {
         self.content
-            .select_color(color, ColorUse::Fill, self.resources);
+            .select_color(color, PaintTarget::Fill, self.resources);
     }
 
     /// Sets the line parameters that differ from the initial ones, which are in effect

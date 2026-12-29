@@ -5,7 +5,7 @@ use std::{mem, sync::Arc};
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
 use pdf_font::{Standard14Font, pdf_font_handle::PdfFontHandle};
 use pdf_font_embedding::{EmbeddedFont, StandardFont};
-use pdf_graphics::{point::Point, transform::Transform};
+use pdf_graphics::{PaintTarget, point::Point, transform::Transform};
 use pdf_object_reader::{
     inline_bytes::InlineBytes, object_variant::ObjectVariant, pdf_name::PdfName,
 };
@@ -14,7 +14,6 @@ use pdf_page_content::{PageObject, TextFont, TextObject};
 use pdf_text_engine::{FontSystem, text_style::TextStyle};
 
 use crate::{
-    color::ColorUse,
     content_patch::ContentPatch,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
@@ -146,11 +145,12 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         self.show(operator.shown_text().unwrap_or_default())?;
 
         if style.fill.is_some() {
-            self.patch.restore_color(self.object.fill, ColorUse::Fill);
+            self.patch
+                .restore_color(self.object.fill, PaintTarget::Fill);
         }
         if style.stroke.is_some() {
             self.patch
-                .restore_color(self.object.stroke, ColorUse::Stroke);
+                .restore_color(self.object.stroke, PaintTarget::Stroke);
         }
         if let (Some(_), Some(font)) = (style.font_size, &self.text.font) {
             self.patch.repeat_one(font.operator);

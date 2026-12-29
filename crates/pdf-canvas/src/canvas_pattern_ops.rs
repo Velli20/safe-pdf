@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use pdf_graphics::{color::Color, transform::Transform};
+use pdf_graphics::{PaintTarget, color::Color, transform::Transform};
 use pdf_resources::pattern::{Pattern, TilingPattern};
 use pdf_shading::model::Shading;
 
 use crate::{
     canvas_backend::{CanvasBackend, Shader},
-    current_color::PaintTarget,
     error::PdfCanvasError,
     pdf_canvas::PdfCanvas,
     prepared_paint::{PaintSource, PatternShader},

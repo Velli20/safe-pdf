@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use pdf_graphics::{
-    AlphaConstant, Image, MaskMode, PathFillType, PixelFormat, pdf_path::PdfPath, rect::Rect,
-    transform::Transform,
+    AlphaConstant, Image, MaskMode, PaintTarget, PathFillType, PixelFormat, pdf_path::PdfPath,
+    rect::Rect, transform::Transform,
 };
 use pdf_image::{
     InlineImage,
@@ -24,9 +24,8 @@ use pdf_resources::{
 };
 
 use crate::{
-    CanvasPath, canvas_backend::CanvasBackend, current_color::PaintTarget, error::PdfCanvasError,
-    mask_layer::MaskLayer, pdf_canvas::PdfCanvas, prepared_paint::PaintSource,
-    recording_canvas::RecordingCanvas,
+    CanvasPath, canvas_backend::CanvasBackend, error::PdfCanvasError, mask_layer::MaskLayer,
+    pdf_canvas::PdfCanvas, prepared_paint::PaintSource, recording_canvas::RecordingCanvas,
 };
 
 /// Maps image space onto the PDF unit square.

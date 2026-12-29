@@ -38,6 +38,16 @@ impl PageSetup {
             rotation: QuarterTurn::None,
         }
     }
+
+    /// The bounds and rotation as the attributes of a page.
+    pub(crate) fn geometry(&self) -> PageGeometry {
+        PageGeometry {
+            media_box: Some(self.media_box),
+            crop_box: self.crop_box,
+            // Written even when upright, since the page would inherit another rotation.
+            rotation: Some(self.rotation),
+        }
+    }
 }
 
 /// A drawn page.
@@ -58,16 +68,10 @@ impl ToPdfObject for Page {
         let contents = objects.add_stream(self.content.operators.clone())?;
 
         let setup = &self.setup;
-        let geometry = PageGeometry {
-            media_box: Some(setup.media_box),
-            crop_box: setup.crop_box,
-            // Written even when upright, since the page would inherit another rotation.
-            rotation: Some(setup.rotation),
-        };
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Page");
         dictionary.entry(b"Parent", &self.parent)?;
-        geometry.describe(&mut dictionary)?;
+        setup.geometry().describe(&mut dictionary)?;
         dictionary.optional(b"TrimBox", setup.trim_box)?;
         dictionary.optional(b"BleedBox", setup.bleed_box)?;
         dictionary.entry(b"Resources", &self.content.resources)?;
