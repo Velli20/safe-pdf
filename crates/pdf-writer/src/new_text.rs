@@ -7,7 +7,7 @@ use pdf_object_writer::ObjectRef;
 use crate::{
     color::ColorSpec,
     content_canvas::ContentCanvas,
-    divided_text::FontRun,
+    divided_text::{FontRun, TextClusters},
     error::{WriteError, WriteResult},
     layout_character::LayoutCharacter,
     layout_line_breaking::LineBreaker,
@@ -55,6 +55,21 @@ impl NewText {
             top -= line.height;
         }
         Ok(())
+    }
+
+    /// The characters, with the marks on them, that none of the fonts has. `fonts` holds the
+    /// fonts. Adding the text to a page fails when there are any.
+    ///
+    /// # Errors
+    /// Fails when a font is not in `fonts`, or the text is too long.
+    pub fn undrawable_characters(&self, fonts: &FontSet) -> WriteResult<String> {
+        let mut undrawable = String::new();
+        for cluster in self.text.clusters() {
+            if self.font_for(cluster, None, fonts)?.is_none() {
+                undrawable.push_str(cluster);
+            }
+        }
+        Ok(undrawable)
     }
 
     /// Divides the text by the font that draws it.

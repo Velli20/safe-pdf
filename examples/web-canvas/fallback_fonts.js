@@ -38,7 +38,8 @@ export class FallbackFonts {
 
   /**
    * Shows the scripts of characters without a font. Only the pages `changed` and those not looked
-   * at yet are read, one by one. This replaces a check that is still running.
+   * at yet are read, one by one and visible ones first. This replaces a check that is still
+   * running.
    */
   check(changed = []) {
     for (const page of changed) this.scripts.delete(page);
@@ -48,13 +49,16 @@ export class FallbackFonts {
 
   /** Does the check `request` until there is a newer one. */
   async run(request) {
-    const { pdf } = this.viewer;
+    const { pdf, visiblePages } = this.viewer;
     const pages = Array.from(pdf.page_order());
-    for (const page of pages) {
-      if (this.scripts.has(page)) continue;
+    const unread = new Set(pages.filter(page => !this.scripts.has(page)));
+    while (unread.size) {
       await nextTask();
       if (request !== this.request || pdf !== this.viewer.pdf) return;
+      // The user can scroll during the check.
+      const page = [...visiblePages].find(visible => unread.has(visible)) ?? [...unread][0];
       this.scripts.set(page, Object.keys(JSON.parse(pdf.missing_characters(page))));
+      unread.delete(page);
     }
     this.show(new Set(pages.flatMap(page => this.scripts.get(page))));
   }

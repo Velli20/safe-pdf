@@ -8,7 +8,10 @@ use pdf_font::{
 };
 use pdf_graphics::{LineStyle, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform};
 use pdf_text_engine::{FontSystem, MissingCharacters, PdfTextEncoder};
-use pdf_writer::{ColorSpec, DocumentAssets, PathFill, PathPaint, PathStroke};
+use pdf_writer::{
+    ColorSpec, DocumentAssets, NewText, ParagraphStyle, PathFill, PathPaint, PathStroke,
+    WriteResult,
+};
 use serde::Deserialize;
 
 use crate::error::{WebError, WebResult};
@@ -184,11 +187,7 @@ impl NewTextFonts {
     /// # Errors
     /// Fails when it cannot be embedded in documents.
     pub(crate) fn add(&mut self, file: Vec<u8>) -> WebResult<usize> {
-        let source = FontSource::Memory {
-            data: file.into(),
-            format: FontProgramFormat::TrueType,
-            face_index: 0,
-        };
+        let source = FontSource::from_file(file.into(), 0);
         // Only to find out now whether it can be embedded.
         DocumentAssets::default().embed_font(source.clone())?;
         self.added.push(source);
@@ -244,13 +243,31 @@ impl NewTextFonts {
         Ok(fonts)
     }
 
-    /// The characters of `text` that neither the standard fonts nor the fallback fonts that may
-    /// be embedded have.
+    /// The characters of `text` that cannot be added in the bundled sans serif font: neither it
+    /// nor a fallback font that may be embedded has them with their marks.
     ///
     /// # Errors
-    /// Fails when the standard font cannot be loaded.
+    /// Fails when the bundled font cannot be prepared, or the text is too long.
     pub(crate) fn missing_characters(&self, text: &str) -> WebResult<MissingCharacters> {
-        Ok(self.system.missing_characters(text, Self::can_embed)?)
+        let font = WebFont::Bundled {
+            family: WebFontFamily::SansSerif,
+            bold: false,
+            italic: false,
+        };
+        let mut assets = DocumentAssets::default();
+        let fonts = self.choose(font, text)?.into_iter();
+        let text = NewText {
+            text: text.to_owned(),
+            fonts: fonts
+                .map(|font| assets.embed_font(font))
+                .collect::<WriteResult<_>>()?,
+            size: 1.0,
+            color: ColorSpec::Gray(0.0),
+            style: ParagraphStyle::default(),
+        };
+        let mut missing = MissingCharacters::default();
+        missing.extend(text.undrawable_characters(&assets.fonts)?.chars());
+        Ok(missing)
     }
 
     /// Whether `font` can be embedded in documents.

@@ -1,5 +1,7 @@
 //! Text divided by the fonts that draw it.
 
+use std::iter;
+
 use unicode_script::{Script, UnicodeScript};
 
 use crate::error::{WriteError, WriteResult};
@@ -24,12 +26,7 @@ impl<F: PartialEq> FontRun<F> {
     ) -> WriteResult<Vec<Self>> {
         let mut runs: Vec<Self> = Vec::new();
         let mut undrawable = String::new();
-        let mut rest = text;
-        while !rest.is_empty() {
-            let (cluster, others) = rest
-                .split_at_checked(rest.cluster_len())
-                .unwrap_or((rest, ""));
-            rest = others;
+        for cluster in text.clusters() {
             let Some(font) = choose(cluster, runs.last().map(|run| &run.font))? else {
                 undrawable.push_str(cluster);
                 continue;
@@ -50,12 +47,29 @@ impl<F: PartialEq> FontRun<F> {
 }
 
 /// Division of text into characters with their marks.
-trait TextClusters {
+pub(crate) trait TextClusters {
+    /// The characters in order, each with the marks on it.
+    fn clusters(&self) -> impl Iterator<Item = &str>;
+
     /// The length of the first character with the marks on it, in bytes.
     fn cluster_len(&self) -> usize;
 }
 
 impl TextClusters for str {
+    fn clusters(&self) -> impl Iterator<Item = &str> {
+        let mut rest = self;
+        iter::from_fn(move || {
+            if rest.is_empty() {
+                return None;
+            }
+            let (cluster, others) = rest
+                .split_at_checked(rest.cluster_len())
+                .unwrap_or((rest, ""));
+            rest = others;
+            Some(cluster)
+        })
+    }
+
     fn cluster_len(&self) -> usize {
         let marks = self.char_indices().skip(1);
         let mut others = marks.skip_while(|(_, character)| character.script() == Script::Inherited);

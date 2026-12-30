@@ -250,8 +250,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             return Ok(());
         }
         let own = self.own_font()?;
-        if let Some(items) = self.context.fonts.show_in(&own.handle, &text)? {
-            self.items.extend(items);
+        if self.show_own(&text)? {
             return Ok(());
         }
         for font in self.own_embedded_font().into_iter().chain(edit.fallback) {
@@ -304,7 +303,11 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             }
             Ok(fallback.covering(cluster)?.map(RunFont::Fallback))
         })?;
-        for run in &runs {
+        for (index, run) in runs.iter().enumerate() {
+            // Neighboring runs have different fonts, and the font of the text is selected first.
+            if index > 0 && run.font == RunFont::Own {
+                self.select_own_font()?;
+            }
             let is_shown = match run.font {
                 RunFont::Own => self.show_own(&run.text)?,
                 RunFont::Embedded(font) => self.show_embedded(font, &run.text)?,
@@ -341,14 +344,12 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         self.show_embedded(font, text)
     }
 
-    /// Selects the font of the text and shows `text` in it, unless it lacks a character.
+    /// Shows `text` in the font of the text, which is selected, unless it lacks a character.
     fn show_own(&mut self, text: &str) -> WriteResult<bool> {
         let own = self.own_font()?;
         let Some(items) = self.context.fonts.show_in(&own.handle, text)? else {
             return Ok(false);
         };
-        self.flush();
-        self.select_own_font()?;
         self.items.extend(items);
         Ok(true)
     }

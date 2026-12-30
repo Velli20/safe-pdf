@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, io, sync::Arc};
 
 use pdf_annotation_core::pdf_data::AnnotationDestination;
-use pdf_font::{FontSource, font::FontProgramFormat};
+use pdf_font::FontSource;
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::BoxedError;
 use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
@@ -200,11 +200,7 @@ impl Editor {
 
     /// Embeds a TrueType or OpenType font file for new text.
     pub fn embed_font(&mut self, file: Vec<u8>) -> Result<ObjectRef<EmbeddedFont>, Error> {
-        let source = FontSource::Memory {
-            data: file.into(),
-            format: FontProgramFormat::TrueType,
-            face_index: 0,
-        };
+        let source = FontSource::from_file(file.into(), 0);
         Ok(self.editor.assets().embed_font(source)?)
     }
 

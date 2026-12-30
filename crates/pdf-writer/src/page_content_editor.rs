@@ -388,8 +388,8 @@ impl<'a> PageContentEditor<'a> {
     /// The new text looks like the first character it replaces, and is drawn in the same font
     /// if that has all its characters. Otherwise `fallback` draws it, or else a standard font that
     /// viewers supply, or a fallback font of the font system. When none has all the characters,
-    /// each is drawn in the first font that has it. Text that the same operator shows after it moves along; the rest
-    /// of the line stays where it is.
+    /// each is drawn in the first font that has it. Text that the same operator shows after it
+    /// moves along; the rest of the line stays where it is.
     ///
     /// # Errors
     /// Fails when there is no such span, another replacement overlaps it, or it or the new text

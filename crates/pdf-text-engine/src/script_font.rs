@@ -64,6 +64,15 @@ impl ScriptFonts {
         candidates
     }
 
+    /// All fonts, starting with those that can stand in for one of `collection`.
+    pub(crate) fn all_for(&self, collection: CjkCollection) -> Vec<FallbackCandidate> {
+        let mut candidates = self.for_collection(collection);
+        candidates.extend(self.candidates(|font| {
+            !font.declared.contains(&collection) && !font.covered.contains(&collection)
+        }));
+        candidates
+    }
+
     /// All fonts.
     pub(crate) fn all(&self) -> Vec<FallbackCandidate> {
         self.candidates(|_| true)

@@ -41,8 +41,6 @@ use std::sync::{Arc, RwLock};
 use bytes::Bytes;
 
 use crate::error::TextError;
-use crate::missing_characters::MissingCharacters;
-use crate::pdf_text_encoder::PdfTextEncoder;
 use crate::script_font::ScriptFonts;
 use crate::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
 use crate::text_parameters::TextParameters;
@@ -50,8 +48,8 @@ use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
     FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource,
-    GlyphFallbackRequest, PdfFontSpec, SimpleFontSpec, Standard14FallbackProvider, Standard14Font,
-    Type3FontSpec, cff::CffFontDriver, true_type::TrueTypeFontDriver, type0::Type0FontDriver,
+    GlyphFallbackRequest, PdfFontSpec, Standard14FallbackProvider, Type3FontSpec,
+    cff::CffFontDriver, true_type::TrueTypeFontDriver, type0::Type0FontDriver,
     type1::Type1FontDriver, type3::Type3FontDriver,
 };
 use pdf_graphics::point::Point;
@@ -174,35 +172,6 @@ impl FontSystem {
         Ok(())
     }
 
-    /// The characters of `text` that can neither be typed in a standard font nor be drawn with
-    /// one of the fallback fonts that `can_use` accepts, such as those that may be embedded.
-    ///
-    /// # Errors
-    /// Fails when the standard font cannot be loaded.
-    pub fn missing_characters(
-        &self,
-        text: &str,
-        can_use: impl Fn(&FontSource) -> bool,
-    ) -> Result<MissingCharacters, TextError> {
-        let spec = SimpleFontSpec::win_ansi(Standard14Font::Helvetica);
-        let standard = PdfTextEncoder::new(&PdfFontSpec::Simple(spec))?;
-        let faces: Vec<_> = self
-            .script_fonts
-            .all()
-            .into_iter()
-            .filter(|candidate| can_use(&candidate.source))
-            .filter_map(|candidate| self.load_fallback_face(candidate).ok())
-            .collect();
-        let mut missing = MissingCharacters::default();
-        missing.extend(text.chars().filter(|character| {
-            standard.code(*character).is_none()
-                && !faces
-                    .iter()
-                    .any(|face| face.glyph_for_char(*character).is_some())
-        }));
-        Ok(missing)
-    }
-
     /// The fallback fonts that have at least one of the characters of `text`, not counting
     /// spaces, in the order they are tried.
     #[must_use]
@@ -223,14 +192,14 @@ impl FontSystem {
         &self,
         request: &GlyphFallbackRequest<'_>,
     ) -> Result<Vec<FallbackCandidate>, pdf_font::FontError> {
-        let mut candidates = self.fallback.glyph_candidates(request)?;
-        let script = self.script_fonts.all();
-        let is_cjk = request
-            .pdf_font
-            .is_some_and(|font| font.cjk_collection().is_some());
+        let mut provided = self.fallback.glyph_candidates(request)?;
+        let Some(collection) = request.pdf_font.and_then(PdfFontSpec::cjk_collection) else {
+            provided.extend(self.script_fonts.all());
+            return Ok(provided);
+        };
         // Fonts for these languages draw them better than the Latin ones of the provider.
-        let position = if is_cjk { 0 } else { candidates.len() };
-        candidates.splice(position..position, script);
+        let mut candidates = self.script_fonts.all_for(collection);
+        candidates.extend(provided);
         Ok(candidates)
     }
 

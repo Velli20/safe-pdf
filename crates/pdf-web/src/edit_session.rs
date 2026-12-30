@@ -188,7 +188,7 @@ impl EditSession {
     /// nor the fallback fonts that may be embedded have them.
     ///
     /// # Errors
-    /// Fails when a bundled font cannot be loaded.
+    /// Fails when a bundled font cannot be prepared, or the text is too long.
     pub fn missing_characters_in(&self, text: &str) -> WebResult<MissingCharacters> {
         self.fonts.missing_characters(text)
     }
