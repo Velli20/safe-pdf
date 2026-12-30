@@ -269,6 +269,7 @@ mod entry_changes;
 mod error;
 mod existing_content;
 mod fallback_fonts;
+mod field_ancestry;
 mod field_editor;
 mod field_object;
 mod field_placement;

@@ -1,6 +1,6 @@
 //! Copies of the form fields that copied pages display.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -13,6 +13,7 @@ use crate::{
     edited_form::EditedForm,
     edited_objects::EditedObjects,
     error::WriteResult,
+    field_ancestry::FieldAncestry,
     field_placement::FieldPlacement,
     field_tree::NAME_SEPARATOR,
     object_copier::ObjectCopier,
@@ -41,30 +42,18 @@ struct FieldOrigin {
 impl FieldOrigin {
     /// Finds the field that the widget with the entries `widget` displays, if there is one.
     fn of_widget(widget: &Dictionary, reader: &ObjectReader<EditedObjects<'_>>) -> Option<Self> {
-        let mut object = None;
-        let mut entries = widget.clone();
-        let mut visited = BTreeSet::new();
-        while entries.get(b"T").is_none() {
-            let parent = Self::parent(&entries).filter(|parent| visited.insert(parent.number))?;
-            entries = reader.read_indirect(parent).ok()?;
-            object = Some(parent);
-        }
+        let mut groups = FieldAncestry::above(widget, reader);
+        let (object, mut entries) = if widget.get(b"T").is_some() {
+            (None, widget.clone())
+        } else {
+            let field = groups.find(|group| group.entries.get(b"T").is_some())?;
+            (Some(field.object), field.entries)
+        };
 
         let mut path = vec![Self::own_name(&entries, reader)?];
-        let mut node = entries.clone();
-        while let Some(parent) = Self::parent(&node)
-            && visited.insert(parent.number)
-            && let Ok(group) = reader.read_indirect::<Dictionary>(parent)
-        {
-            path.extend(Self::own_name(&group, reader));
-            for key in INHERITED_ENTRIES {
-                if entries.get(key).is_none()
-                    && let Some(inherited) = group.get(key)
-                {
-                    entries.insert(key, inherited.clone());
-                }
-            }
-            node = group;
+        for group in groups {
+            path.extend(Self::own_name(&group.entries, reader));
+            entries.fill_absent(&group.entries, &INHERITED_ENTRIES);
         }
         path.reverse();
         Some(Self {
@@ -72,14 +61,6 @@ impl FieldOrigin {
             entries,
             path,
         })
-    }
-
-    /// The node above the one with `entries`.
-    fn parent(entries: &Dictionary) -> Option<ObjectId> {
-        match entries.get(b"Parent") {
-            Some(ObjectVariant::Reference(parent)) => Some(*parent),
-            _ => None,
-        }
     }
 
     /// The part of the full name that the node with `entries` states.
@@ -125,10 +106,10 @@ impl<'a> CopiedFields<'a> {
     /// Starts to copy fields that `reader` reads. `form` is the one they are in, when that is
     /// another one than the target.
     pub(crate) fn new(reader: ObjectReader<EditedObjects<'a>>, form: Option<&EditedForm>) -> Self {
-        let defaults = FORM_DEFAULTS
-            .into_iter()
-            .filter_map(|key| Some((key, form?.entries().get(key)?.clone())))
-            .collect();
+        let mut defaults = Dictionary::default();
+        if let Some(form) = form {
+            defaults.fill_absent(form.entries(), &FORM_DEFAULTS);
+        }
         Self {
             reader,
             defaults,
@@ -170,11 +151,7 @@ impl<'a> CopiedFields<'a> {
             return Ok(());
         }
 
-        for (key, default) in self.defaults.iter() {
-            if entries.get(key).is_none() {
-                entries.insert(key, default.clone());
-            }
-        }
+        entries.fill_absent(&self.defaults, &FORM_DEFAULTS);
         let is_signature = entries.get(b"FT") == Some(&ObjectVariant::name_from_bytes(b"Sig"));
         // A signature covers the document it was made in.
         if is_signature && entries.take(b"V").is_some() {

@@ -2,10 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use pdf_object_reader::{
-    ObjectReader, ObjectSource, dictionary::Dictionary, object_id::ObjectId,
-    object_variant::ObjectVariant,
-};
+use pdf_object_reader::{ObjectReader, ObjectSource, dictionary::Dictionary, object_id::ObjectId};
 
 /// A bookmark with every entry it has.
 pub struct StoredBookmark {
@@ -44,19 +41,16 @@ impl StoredOutline {
     /// out, and a bookmark that is linked to more than once is only listed the first time.
     pub fn read<S: ObjectSource>(reader: &ObjectReader<S>, catalog: &Dictionary) -> Self {
         let entries: Option<Dictionary> = reader.lenient(catalog, b"Outlines");
-        let root = match catalog.get(b"Outlines") {
-            Some(ObjectVariant::Reference(id)) if entries.is_some() => Some(*id),
-            _ => None,
-        };
+        let root = catalog.reference(b"Outlines").filter(|_| entries.is_some());
         let entries = entries.unwrap_or_default();
 
         let mut bookmarks: Vec<StoredBookmark> = Vec::new();
         // A damaged bookmark can lead back to the root, which is none itself.
         let mut visited = BTreeSet::from_iter(root.map(|root| root.number));
         let mut pending = Vec::new();
-        if let Some(ObjectVariant::Reference(first)) = entries.get(b"First") {
+        if let Some(first) = entries.reference(b"First") {
             pending.push(PendingBookmark {
-                object: *first,
+                object: first,
                 parent: None,
             });
         }
@@ -67,15 +61,15 @@ impl StoredOutline {
             let Ok(entries) = reader.read_indirect::<Dictionary>(object) else {
                 continue;
             };
-            if let Some(ObjectVariant::Reference(next)) = entries.get(b"Next") {
+            if let Some(next) = entries.reference(b"Next") {
                 pending.push(PendingBookmark {
-                    object: *next,
+                    object: next,
                     parent,
                 });
             }
-            if let Some(ObjectVariant::Reference(first)) = entries.get(b"First") {
+            if let Some(first) = entries.reference(b"First") {
                 pending.push(PendingBookmark {
-                    object: *first,
+                    object: first,
                     parent: Some(bookmarks.len()),
                 });
             }

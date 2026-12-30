@@ -46,8 +46,8 @@ impl CopiedAnnotation {
         entries.take(b"StructParent");
         for key in RELATED_ENTRIES {
             // What the page does not list has no copy, and must not be shared with the original.
-            if let Some(ObjectVariant::Reference(related)) = entries.get(key)
-                && copier.copy_of(*related).is_none()
+            if let Some(related) = entries.reference(key)
+                && copier.copy_of(related).is_none()
             {
                 entries.take(key);
             }

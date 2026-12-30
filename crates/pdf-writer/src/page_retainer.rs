@@ -151,14 +151,11 @@ impl<'a> PageRetainer<'a> {
         let mut is_changed = false;
         for widget in self.annotations.intersection(&listed) {
             is_changed = true;
-            let entries: Dictionary = document.reader().read_indirect(*widget)?;
-            let field = match entries.get(b"Parent") {
-                Some(ObjectVariant::Reference(field)) if entries.get(b"T").is_none() => *field,
-                _ => {
-                    form.remove_field(*widget, document)?;
-                    continue;
-                }
-            };
+            let field = document.field_of(*widget)?;
+            if field == *widget {
+                form.remove_field(field, document)?;
+                continue;
+            }
             let mut widgets = form.members(Some(field), document)?;
             widgets.retain(|kid| *kid != ObjectVariant::Reference(*widget));
             if widgets.is_empty() {

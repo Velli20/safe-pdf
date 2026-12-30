@@ -86,10 +86,7 @@ impl EditedPageTree {
     pub(crate) fn load(document: &mut EditedDocument) -> WriteResult<Self> {
         let catalog = document.catalog()?;
         let root: SourceNode = document.reader().required(&catalog, b"Pages")?;
-        let object = match catalog.get(b"Pages") {
-            Some(ObjectVariant::Reference(id)) => Some(*id),
-            _ => None,
-        };
+        let object = catalog.reference(b"Pages");
 
         let tree = EditedPageTreeLoader::new(&mut document.assets.objects)
             .load(SourceKid { object, node: root })?;
@@ -174,13 +171,7 @@ impl EditedPageTree {
     /// Adds the boxes and rotation that a page below `node` inherits to its `entries`.
     pub(crate) fn inherit_geometry(&self, node: NodeIndex, entries: &mut Dictionary) {
         for ancestor in self.ancestry(node) {
-            for key in INHERITED_GEOMETRY {
-                if entries.get(key).is_none()
-                    && let Some(inherited) = ancestor.get(key)
-                {
-                    entries.insert(key, inherited.clone());
-                }
-            }
+            entries.fill_absent(ancestor, &INHERITED_GEOMETRY);
         }
     }
 

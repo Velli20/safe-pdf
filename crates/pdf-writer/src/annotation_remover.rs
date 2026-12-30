@@ -77,15 +77,15 @@ impl AnnotationRemover<'_, '_> {
         };
         let reader = self.annotations.document.reader();
         let entries: Dictionary = reader.read_indirect(object)?;
-        let Some(ObjectVariant::Reference(popup)) = entries.get(b"Popup") else {
+        let Some(popup) = entries.reference(b"Popup") else {
             return Ok(());
         };
-        if self.edits.keeps_object(*popup) {
+        if self.edits.keeps_object(popup) {
             return Ok(());
         }
         drop(reader);
-        self.annotations.list(parent)?.remove(*popup);
-        self.discard(*popup);
+        self.annotations.list(parent)?.remove(popup);
+        self.discard(popup);
         Ok(())
     }
 

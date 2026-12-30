@@ -11,6 +11,7 @@ use crate::{
     edited_document::EditedDocument,
     edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
+    field_ancestry::FieldAncestry,
     field_tree::{FieldNodeContent, FieldTree, NAME_SEPARATOR},
     form_font::FormFont,
     interactive_form::{InteractiveFormBuilder, SIGNED_FORM_FLAGS},
@@ -35,10 +36,9 @@ impl EditedForm {
         let catalog = document.catalog()?;
         let reader = document.reader();
         let dictionary: Option<Dictionary> = reader.lenient(&catalog, b"AcroForm");
-        let object = match catalog.get(b"AcroForm") {
-            Some(ObjectVariant::Reference(id)) if dictionary.is_some() => Some(*id),
-            _ => None,
-        };
+        let object = catalog
+            .reference(b"AcroForm")
+            .filter(|_| dictionary.is_some());
         Ok(Self {
             object,
             dictionary: dictionary.unwrap_or_default(),
@@ -236,10 +236,11 @@ impl EditedForm {
         fields
     }
 
-    /// Unlists the field `id`, along with the groups this leaves empty.
+    /// Unlists the field `id`, along with the groups this leaves empty. One whose group cannot
+    /// be read counts as being in none.
     ///
     /// # Errors
-    /// Fails when the field or a group above it cannot be read.
+    /// Fails when the field or the list it is in cannot be read.
     pub(crate) fn remove_field(
         &mut self,
         id: ObjectId,
@@ -247,15 +248,15 @@ impl EditedForm {
     ) -> WriteResult<()> {
         let mut removed = id;
         loop {
-            let node: Dictionary = document.reader().read_indirect(removed)?;
+            let reader = document.reader();
+            let node: Dictionary = reader.read_indirect(removed)?;
+            let group = FieldAncestry::above(&node, &reader).next();
+            let group = group.map(|group| group.object);
+            drop(reader);
             document
                 .assets
                 .objects
                 .replace(removed, ObjectVariant::Null);
-            let group = match node.get(b"Parent") {
-                Some(ObjectVariant::Reference(id)) => Some(*id),
-                _ => None,
-            };
             let mut members = self.members(group, document)?;
             members.retain(|member| *member != ObjectVariant::Reference(removed));
             let is_empty = members.is_empty();

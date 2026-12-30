@@ -243,10 +243,7 @@ impl<'read, A: ObjectAccess + ?Sized> DictionaryContext<'read, A> {
 
     /// Returns the identifier of an entry stored as an indirect reference.
     pub fn reference(&self, key: &[u8]) -> Option<ObjectId> {
-        match self.dictionary.get(key) {
-            Some(ObjectVariant::Reference(id)) => Some(*id),
-            _ => None,
-        }
+        self.dictionary.reference(key)
     }
 
     /// Runs `read` on the entry `key` names, annotating a failure with the key. A missing

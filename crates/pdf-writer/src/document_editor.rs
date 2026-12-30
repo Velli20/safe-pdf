@@ -79,10 +79,8 @@ impl DocumentEditor {
     #[must_use]
     pub fn new(document: impl Into<Arc<PdfDocument>>) -> Self {
         let document = document.into();
-        let information = match document.origin().trailer().dictionary.get(b"Info") {
-            Some(ObjectVariant::Reference(id)) => Some(ObjectRef::from_id(*id)),
-            _ => None,
-        };
+        let trailer = &document.origin().trailer().dictionary;
+        let information = trailer.reference(b"Info").map(ObjectRef::from_id);
         Self {
             document: EditedDocument::new(document),
             page_tree: None,

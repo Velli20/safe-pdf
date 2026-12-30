@@ -17,7 +17,10 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
-use crate::{document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult};
+use crate::{
+    document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult,
+    field_ancestry::FieldAncestry,
+};
 
 /// The places in an edited document.
 pub(crate) type EditedPlaces<'a> = DocumentDestinations<'a, EditedObjects<'a>>;
@@ -143,6 +146,21 @@ impl EditedDocument {
         if self.objects().get(id.number) != Some(&entries) {
             self.assets.objects.replace(id, entries);
         }
+    }
+
+    /// The object holding the field that the widget `widget` displays: the widget itself if it
+    /// has a name, or nothing readable above it, and the one above otherwise.
+    ///
+    /// # Errors
+    /// Fails when the widget cannot be read.
+    pub(crate) fn field_of(&self, widget: ObjectId) -> WriteResult<ObjectId> {
+        let reader = self.reader();
+        let entries: Dictionary = reader.read_indirect(widget)?;
+        if entries.get(b"T").is_some() {
+            return Ok(widget);
+        }
+        let field = FieldAncestry::above(&entries, &reader).next();
+        Ok(field.map_or(widget, |field| field.object))
     }
 
     /// The object holding the catalog.

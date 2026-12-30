@@ -52,9 +52,9 @@ impl EditedDocument {
         let Some(entries) = self.reader().lenient(&catalog, b"StructTreeRoot") else {
             return Ok(None);
         };
-        let object = match catalog.get(b"StructTreeRoot") {
-            Some(ObjectVariant::Reference(id)) => *id,
-            _ => self.assets.objects.allocate()?,
+        let object = match catalog.reference(b"StructTreeRoot") {
+            Some(id) => id,
+            None => self.assets.objects.allocate()?,
         };
         Ok(Some(StructureNode { object, entries }))
     }

@@ -1,7 +1,5 @@
 //! Changes to a field of an existing document.
 
-use std::collections::BTreeSet;
-
 use pdf_annotation_core::{
     fields::{Field, FieldKind, OptionId, TextMode},
     kind::AnnotationKind,
@@ -17,7 +15,7 @@ use pdf_object_writer::{DictionaryEncoder, ObjectRef, ToPdfEntries};
 use crate::{
     annotation_object::AnnotationObject, appearance_frame::OFF_STATE,
     edited_document::EditedDocument, entry_changes::EntryChanges, error::WriteResult,
-    field_object::FieldObject,
+    field_ancestry::FieldAncestry, field_object::FieldObject,
 };
 
 /// The entries of a dictionary that is both a field and its only widget which belong to the
@@ -118,21 +116,9 @@ impl EditedField {
     /// Whether a group above the field states a value.
     fn inherits_value(&self, document: &EditedDocument) -> WriteResult<bool> {
         let reader = document.reader();
-        let mut node: Dictionary = reader.read_indirect(self.object())?;
-        let mut visited = BTreeSet::from([self.object().number]);
-        while let Some(ObjectVariant::Reference(group)) = node.get(b"Parent") {
-            if !visited.insert(group.number) {
-                return Ok(false);
-            }
-            let Some(group) = reader.optional::<Dictionary>(&node, b"Parent")? else {
-                return Ok(false);
-            };
-            if group.get(b"V").is_some() {
-                return Ok(true);
-            }
-            node = group;
-        }
-        Ok(false)
+        let field: Dictionary = reader.read_indirect(self.object())?;
+        let mut groups = FieldAncestry::above(&field, &reader);
+        Ok(groups.any(|group| group.entries.get(b"V").is_some()))
     }
 
     /// Removes the value from the existing widget `widget`, which may repeat the one of the
