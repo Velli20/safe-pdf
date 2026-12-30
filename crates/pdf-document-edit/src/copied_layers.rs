@@ -10,8 +10,8 @@ use pdf_optional_content::{
 };
 
 use crate::{
-    edited_document::EditedDocument, edited_objects::EditedObjects, error::WriteResult,
-    object_copier::ObjectCopier,
+    edited_objects::EditedObjects, error::DocumentEditResult, object_copier::ObjectCopier,
+    object_editor::ObjectEditor,
 };
 
 /// The layers a document declares.
@@ -50,7 +50,7 @@ struct CopiedLayer {
 }
 
 /// The layers of another document that were copied with its pages.
-pub(crate) struct CopiedLayers {
+pub struct CopiedLayers {
     /// The layers.
     layers: Vec<CopiedLayer>,
     /// What makes viewers show them by their use, such as printing. The layers named are the
@@ -63,7 +63,7 @@ impl CopiedLayers {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read.
-    pub(crate) fn find(source: &EditedDocument, copier: &ObjectCopier<'_>) -> WriteResult<Self> {
+    pub fn find(source: EditedObjects<'_>, copier: &ObjectCopier<'_>) -> DocumentEditResult<Self> {
         let reader = source.reader();
         let declared = DeclaredLayers::read(&source.catalog()?, &reader);
         let state = OptionalContentState::from_properties(&declared.properties);
@@ -123,7 +123,7 @@ impl CopiedLayers {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read.
-    pub(crate) fn write(self, document: &mut EditedDocument) -> WriteResult<()> {
+    pub fn write(self, document: &mut ObjectEditor<'_>) -> DocumentEditResult<()> {
         if self.layers.is_empty() {
             return Ok(());
         }
@@ -132,7 +132,7 @@ impl CopiedLayers {
             mut entries,
             mut configuration,
             properties,
-        } = DeclaredLayers::read(&document.catalog()?, &reader);
+        } = DeclaredLayers::read(&document.objects().catalog()?, &reader);
         let hides_others =
             properties.default_configuration.base_state == OptionalContentBaseState::Off;
         let extend = |entries: &mut Dictionary, key: &[u8], added: Vec<ObjectVariant>| {

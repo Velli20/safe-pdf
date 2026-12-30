@@ -8,20 +8,18 @@ use std::{
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
-use pdf_object_writer::{ObjectRef, ObjectStore};
+use pdf_object_writer::ObjectStore;
 
 use crate::{
-    edited_document::EditedDocument,
     edited_page_tree_loader::EditedPageTreeLoader,
-    error::WriteResult,
-    page::Page,
-    page_tree::PageTree,
+    error::{DocumentEditError, DocumentEditResult},
+    object_editor::ObjectEditor,
     source_page_tree::{SourceKid, SourceNode},
 };
 
 /// Identifies an intermediate node of an [`EditedPageTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NodeIndex(pub(crate) usize);
+pub struct NodeIndex(pub(crate) usize);
 
 /// The entries besides `/Resources` that a page takes from the nodes above it.
 const INHERITED_GEOMETRY: [&[u8]; 3] = [b"MediaBox", b"CropBox", b"Rotate"];
@@ -31,9 +29,9 @@ const ROOT: NodeIndex = NodeIndex(0);
 
 /// A place among the kids of a node.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct KidPosition {
+pub struct KidPosition {
     /// The node.
-    pub(crate) parent: NodeIndex,
+    pub parent: NodeIndex,
     /// The index in its `/Kids`.
     position: usize,
 }
@@ -49,7 +47,7 @@ pub(crate) enum Kid {
 
 /// An intermediate node.
 #[derive(Clone)]
-pub(crate) struct TreeNode {
+pub struct TreeNode {
     /// The object holding the node.
     pub(crate) object: ObjectId,
     /// The entries as read. `/Kids` and `/Count` are brought up to date on writing.
@@ -67,7 +65,7 @@ pub(crate) struct TreeNode {
 impl TreeNode {
     /// Makes the page or node with `entries` refer to this node as the one above it. Listing it
     /// among the kids is separate, since only that changes this node.
-    pub(crate) fn adopt(&self, entries: &mut Dictionary) {
+    pub fn adopt(&self, entries: &mut Dictionary) {
         entries.insert(b"Parent", ObjectVariant::Reference(self.object));
     }
 }
@@ -75,12 +73,12 @@ impl TreeNode {
 /// The page tree of a document, kept in its original shape so that a change to one page
 /// rewrites only the nodes above it.
 #[derive(Clone)]
-pub(crate) struct EditedPageTree {
+pub struct EditedPageTree {
     /// The intermediate nodes. Removed ones stay, unlinked.
     pub(crate) nodes: Vec<TreeNode>,
     /// The pages by their numbers: those the tree was read with, in their order then, followed
     /// by the added ones. Removed ones stay.
-    pub(crate) numbered_pages: Vec<ObjectId>,
+    pub numbered_pages: Vec<ObjectId>,
 }
 
 impl EditedPageTree {
@@ -91,13 +89,13 @@ impl EditedPageTree {
     ///
     /// # Errors
     /// Fails when the tree cannot be read or no object numbers are left.
-    pub(crate) fn load(document: &mut EditedDocument) -> WriteResult<Self> {
-        let catalog = document.catalog()?;
+    pub fn load(document: &mut ObjectEditor<'_>) -> DocumentEditResult<Self> {
+        let catalog = document.objects().catalog()?;
         let root: SourceNode = document.reader().required(&catalog, b"Pages")?;
         let object = catalog.reference(b"Pages");
 
-        let tree = EditedPageTreeLoader::new(&mut document.assets.objects)
-            .load(SourceKid { object, node: root })?;
+        let tree =
+            EditedPageTreeLoader::new(document.changed).load(SourceKid { object, node: root })?;
         if object.is_none()
             && let Some(root) = tree.node(ROOT)
         {
@@ -109,7 +107,7 @@ impl EditedPageTree {
     }
 
     /// Finds the page at `index`.
-    pub(crate) fn locate(&self, index: usize) -> Option<KidPosition> {
+    pub fn locate(&self, index: usize) -> Option<KidPosition> {
         let mut remaining = index;
         let mut parent = ROOT;
         'descend: loop {
@@ -136,7 +134,7 @@ impl EditedPageTree {
 
     /// Finds the place for a page inserted before the one at `index`, or after the last one
     /// when `index` is the page count.
-    pub(crate) fn insertion_point(&self, index: usize) -> Option<KidPosition> {
+    pub fn insertion_point(&self, index: usize) -> Option<KidPosition> {
         let root = self.node(ROOT)?;
         if index < root.page_count {
             return self.locate(index);
@@ -158,7 +156,7 @@ impl EditedPageTree {
     }
 
     /// The object of the page at `position`.
-    pub(crate) fn page(&self, position: KidPosition) -> Option<ObjectId> {
+    pub fn page(&self, position: KidPosition) -> Option<ObjectId> {
         match self.node(position.parent)?.kids.get(position.position)? {
             Kid::Page(object) => Some(*object),
             Kid::Branch(_) => None,
@@ -166,42 +164,42 @@ impl EditedPageTree {
     }
 
     /// The object of `node`.
-    pub(crate) fn object(&self, node: NodeIndex) -> Option<ObjectRef<PageTree>> {
-        self.node(node).map(|node| ObjectRef::from_id(node.object))
+    pub fn object(&self, node: NodeIndex) -> Option<ObjectId> {
+        self.node(node).map(|node| node.object)
     }
 
     /// The entries of `node` and of each node above it, which pages inherit from.
-    pub(crate) fn ancestry(&self, node: NodeIndex) -> impl Iterator<Item = &Dictionary> {
+    pub fn ancestry(&self, node: NodeIndex) -> impl Iterator<Item = &Dictionary> {
         iter::successors(self.node(node), |node| self.node(node.parent?))
             .map(|node| &node.dictionary)
     }
 
     /// Adds the boxes and rotation that a page below `node` inherits to its `entries`.
-    pub(crate) fn inherit_geometry(&self, node: NodeIndex, entries: &mut Dictionary) {
+    pub fn inherit_geometry(&self, node: NodeIndex, entries: &mut Dictionary) {
         for ancestor in self.ancestry(node) {
             entries.fill_absent(ancestor, &INHERITED_GEOMETRY);
         }
     }
 
     /// Lists the new `page` at `position`, and gives it the next number.
-    pub(crate) fn add(&mut self, position: KidPosition, page: ObjectRef<Page>) {
-        self.numbered_pages.push(page.id());
+    pub fn add(&mut self, position: KidPosition, page: ObjectId) {
+        self.numbered_pages.push(page);
         self.insert(position, page);
     }
 
     /// Lists `page`, which has a number, at `position`.
-    pub(crate) fn insert(&mut self, position: KidPosition, page: ObjectRef<Page>) {
+    pub fn insert(&mut self, position: KidPosition, page: ObjectId) {
         let KidPosition { parent, position } = position;
         let Some(node) = self.nodes.get_mut(parent.0) else {
             return;
         };
         let position = position.min(node.kids.len());
-        node.kids.insert(position, Kid::Page(page.id()));
+        node.kids.insert(position, Kid::Page(page));
         self.update_counts(parent, |count| count.saturating_add(1));
     }
 
     /// Unlists the page at `position`, along with the nodes it leaves empty.
-    pub(crate) fn remove(&mut self, position: KidPosition) {
+    pub fn remove(&mut self, position: KidPosition) {
         let KidPosition { parent, position } = position;
         let Some(node) = self.nodes.get_mut(parent.0) else {
             return;
@@ -214,7 +212,7 @@ impl EditedPageTree {
     }
 
     /// The pages in their current order.
-    pub(crate) fn pages(&self) -> Vec<ObjectId> {
+    pub fn pages(&self) -> Vec<ObjectId> {
         let mut pages = Vec::new();
         let mut pending = vec![Kid::Branch(ROOT)];
         while let Some(kid) = pending.pop() {
@@ -231,7 +229,7 @@ impl EditedPageTree {
 
     /// The numbers of the pages in their current order. Entries for the same page object are
     /// told apart by their order.
-    pub(crate) fn page_numbers(&self) -> Vec<usize> {
+    pub fn page_numbers(&self) -> Vec<usize> {
         let mut numbers: HashMap<ObjectId, VecDeque<usize>> = HashMap::new();
         for (number, page) in self.numbered_pages.iter().enumerate() {
             numbers.entry(*page).or_default().push_back(number);
@@ -243,7 +241,7 @@ impl EditedPageTree {
     }
 
     /// Whether the page `object` is listed anywhere.
-    pub(crate) fn lists(&self, object: ObjectId) -> bool {
+    pub fn lists(&self, object: ObjectId) -> bool {
         self.nodes
             .iter()
             .any(|node| node.kids.contains(&Kid::Page(object)))
@@ -253,7 +251,7 @@ impl EditedPageTree {
     ///
     /// # Errors
     /// Fails when there are more pages than PDF can count.
-    pub(crate) fn write(&self, objects: &mut ObjectStore) -> WriteResult<()> {
+    pub fn write(&self, objects: &mut ObjectStore) -> DocumentEditResult<()> {
         for node in self.nodes.iter().filter(|node| node.changed) {
             let kids = node
                 .kids
@@ -264,7 +262,8 @@ impl EditedPageTree {
                 })
                 .map(ObjectVariant::Reference)
                 .collect();
-            let count = i64::try_from(node.page_count)?;
+            let count =
+                i64::try_from(node.page_count).map_err(|_| DocumentEditError::TooManyPages)?;
             let mut dictionary = node.dictionary.clone();
             dictionary.insert(b"Kids", ObjectVariant::Array(kids));
             dictionary.insert(b"Count", ObjectVariant::Integer(count));
@@ -274,7 +273,7 @@ impl EditedPageTree {
     }
 
     /// The node `index` identifies.
-    pub(crate) fn node(&self, index: NodeIndex) -> Option<&TreeNode> {
+    pub fn node(&self, index: NodeIndex) -> Option<&TreeNode> {
         self.nodes.get(index.0)
     }
 

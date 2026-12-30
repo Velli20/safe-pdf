@@ -1,6 +1,7 @@
 //! Content added after that of an existing page.
 
 use pdf_content_stream::ContentStream;
+use pdf_document_edit::edited_objects::EditedObjects;
 use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_kind::ObjectKind,
     object_variant::ObjectVariant, pdf_array::PdfArray,
@@ -8,8 +9,8 @@ use pdf_object_reader::{
 use pdf_object_writer::ObjectStore;
 
 use crate::{
-    content_effects::ContentEffects, content_sections::ContentSections,
-    edited_objects::EditedObjects, error::WriteResult, resource_builder::ResourceBuilder,
+    content_effects::ContentEffects, content_sections::ContentSections, error::WriteResult,
+    resource_builder::ResourceBuilder,
 };
 
 /// The content of an existing page, with its effects.

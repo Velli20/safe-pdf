@@ -8,18 +8,19 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    edited_document::EditedDocument,
     edited_objects::EditedObjects,
-    error::{WriteError, WriteResult},
+    error::DocumentEditResult,
     field_ancestry::FieldAncestry,
-    field_tree::{FieldNodeContent, FieldTree, NAME_SEPARATOR},
-    form_font::FormFont,
-    interactive_form::{InteractiveFormBuilder, SIGNED_FORM_FLAGS},
-    stored_field::StoredField,
+    object_editor::ObjectEditor,
+    stored_field::{NAME_SEPARATOR, StoredField},
 };
 
+/// The `/SigFlags` of a form with a signature: there are signatures, and changes may only be
+/// appended to the file.
+pub const SIGNED_FORM_FLAGS: i64 = 0b11;
+
 /// The form of an edited document, with every entry it has.
-pub(crate) struct EditedForm {
+pub struct EditedForm {
     /// The object holding the form; `None` when the catalog holds it, or there is none.
     object: Option<ObjectId>,
     /// The entries.
@@ -33,7 +34,7 @@ impl EditedForm {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read.
-    pub(crate) fn read(document: &EditedDocument) -> WriteResult<Self> {
+    pub fn read(document: EditedObjects<'_>) -> DocumentEditResult<Self> {
         let catalog = document.catalog()?;
         let reader = document.reader();
         let dictionary: Option<Dictionary> = reader.lenient(&catalog, b"AcroForm");
@@ -49,41 +50,15 @@ impl EditedForm {
 
     /// Removes the description of the form in another format, which has its own copy of the
     /// fields and would still show them as they were.
-    pub(crate) fn remove_xfa(&mut self) {
+    pub fn remove_xfa(&mut self) {
         self.changed |= self.dictionary.take(b"XFA").is_some();
-    }
-
-    /// Adds those of `fonts` the form has no font by the same name for.
-    ///
-    /// # Errors
-    /// Fails when no object numbers are left.
-    pub(crate) fn add_fonts(
-        &mut self,
-        fonts: &BTreeSet<FormFont>,
-        document: &mut EditedDocument,
-    ) -> WriteResult<()> {
-        let mut known = self.fonts(document)?;
-        let count = known.len();
-        for font in fonts {
-            if known.get(font.resource_name()).is_none() {
-                let font_object = document.assets.objects.add(font)?;
-                known.insert(
-                    font.resource_name(),
-                    ObjectVariant::Reference(font_object.id()),
-                );
-            }
-        }
-        if known.len() > count {
-            self.set_fonts(known, document)?;
-        }
-        Ok(())
     }
 
     /// The fonts that the appearances of fields can name.
     ///
     /// # Errors
     /// Fails when the resources of the form cannot be read.
-    pub(crate) fn fonts(&self, document: &EditedDocument) -> WriteResult<Dictionary> {
+    pub fn fonts(&self, document: EditedObjects<'_>) -> DocumentEditResult<Dictionary> {
         let reader = document.reader();
         let resources: Option<Dictionary> = reader.optional(&self.dictionary, b"DR")?;
         let fonts = resources.map(|resources| reader.optional(&resources, b"Font"));
@@ -94,11 +69,11 @@ impl EditedForm {
     ///
     /// # Errors
     /// Fails when the resources of the form cannot be read.
-    pub(crate) fn set_fonts(
+    pub fn set_fonts(
         &mut self,
         fonts: Dictionary,
-        document: &EditedDocument,
-    ) -> WriteResult<()> {
+        document: EditedObjects<'_>,
+    ) -> DocumentEditResult<()> {
         let resources: Option<Dictionary> = document.reader().optional(&self.dictionary, b"DR")?;
         let mut resources = resources.unwrap_or_default();
         resources.insert(b"Font", ObjectVariant::Dictionary(fonts));
@@ -109,19 +84,19 @@ impl EditedForm {
     }
 
     /// The entries of the form.
-    pub(crate) fn entries(&self) -> &Dictionary {
+    pub fn entries(&self) -> &Dictionary {
         &self.dictionary
     }
 
     /// Makes viewers draw the fields anew when they open the document.
-    pub(crate) fn request_appearances(&mut self) {
+    pub fn request_appearances(&mut self) {
         self.dictionary
             .insert(b"NeedAppearances", ObjectVariant::Boolean(true));
         self.changed = true;
     }
 
     /// The objects of all fields, groups and widgets the form lists.
-    pub(crate) fn nodes(&self, document: &EditedDocument) -> BTreeSet<ObjectId> {
+    pub fn nodes(&self, document: EditedObjects<'_>) -> BTreeSet<ObjectId> {
         let reader = document.reader();
         let mut nodes = BTreeSet::new();
         let mut pending: Vec<PdfArray> = reader
@@ -141,64 +116,15 @@ impl EditedForm {
         nodes
     }
 
-    /// Writes the fields of `added` and lists them, in the groups the form already has where
-    /// their names say so.
-    ///
-    /// # Errors
-    /// Fails when a name is taken or the value of a field cannot be written.
-    pub(crate) fn add_fields(
-        &mut self,
-        added: &InteractiveFormBuilder,
-        document: &mut EditedDocument,
-    ) -> WriteResult<()> {
-        self.place(&added.names, None, added, document)
-    }
-
-    /// Writes the fields and groups in `tree` below the existing group `group`.
-    fn place(
-        &mut self,
-        tree: &FieldTree,
-        group: Option<ObjectId>,
-        added: &InteractiveFormBuilder,
-        document: &mut EditedDocument,
-    ) -> WriteResult<()> {
-        let mut members = self.members(group, document)?;
-        let count = members.len();
-        for node in &tree.nodes {
-            let reader = document.reader();
-            let named = members
-                .iter()
-                .take(count)
-                .filter_map(|member| StoredField::from_member(member, &reader).ok())
-                .find(|existing| existing.name(&reader).as_ref() == Some(&node.name));
-            drop(reader);
-            let Some(named) = named else {
-                let object = added.write_node(node, group, &mut document.assets.objects)?;
-                members.push(ObjectVariant::Reference(object));
-                continue;
-            };
-            match (named.as_group(), &node.content) {
-                (Some(group), FieldNodeContent::Group(tree)) => {
-                    self.place(tree, Some(group), added, document)?;
-                }
-                _ => return Err(WriteError::FieldNameTaken(node.name.clone())),
-            }
-        }
-        if members.len() > count {
-            self.set_members(group, members, document)?;
-        }
-        Ok(())
-    }
-
     /// Declares that one of the fields holds a signature.
-    pub(crate) fn declare_signature(&mut self) {
+    pub fn declare_signature(&mut self) {
         self.dictionary
             .insert(b"SigFlags", ObjectVariant::Integer(SIGNED_FORM_FLAGS));
         self.changed = true;
     }
 
     /// The fields that have a type. What cannot be read is left out.
-    pub(crate) fn fields(&self, document: &EditedDocument) -> Vec<ExistingField> {
+    pub fn fields(&self, document: EditedObjects<'_>) -> Vec<ExistingField> {
         let reader = document.reader();
         let top_level = reader.lenient::<PdfArray>(&self.dictionary, b"Fields");
         let mut fields = Vec::new();
@@ -239,11 +165,11 @@ impl EditedForm {
     ///
     /// # Errors
     /// Fails when the field or the list it is in cannot be read.
-    pub(crate) fn remove_field(
+    pub fn remove_field(
         &mut self,
         id: ObjectId,
-        document: &mut EditedDocument,
-    ) -> WriteResult<()> {
+        document: &mut ObjectEditor<'_>,
+    ) -> DocumentEditResult<()> {
         let mut removed = id;
         loop {
             let reader = document.reader();
@@ -251,11 +177,8 @@ impl EditedForm {
             let group = FieldAncestry::above(&node.entries, &reader).next();
             let group = group.and_then(|group| group.object);
             drop(reader);
-            document
-                .assets
-                .objects
-                .replace(removed, ObjectVariant::Null);
-            let mut members = self.members(group, document)?;
+            document.changed.replace(removed, ObjectVariant::Null);
+            let mut members = self.members(group, document.objects())?;
             members.retain(|member| *member != ObjectVariant::Reference(removed));
             let is_empty = members.is_empty();
             self.set_members(group, members, document)?;
@@ -267,11 +190,11 @@ impl EditedForm {
     }
 
     /// The fields and groups in `group`, or those in none.
-    pub(crate) fn members(
+    pub fn members(
         &self,
         group: Option<ObjectId>,
-        document: &EditedDocument,
-    ) -> WriteResult<Vec<ObjectVariant>> {
+        document: EditedObjects<'_>,
+    ) -> DocumentEditResult<Vec<ObjectVariant>> {
         let reader = document.reader();
         let members: PdfArray = match group {
             Some(group) => StoredField::read(group, &reader)?.kids(&reader)?,
@@ -283,12 +206,12 @@ impl EditedForm {
     }
 
     /// Replaces the fields and groups in `group`, or those in none.
-    pub(crate) fn set_members(
+    pub fn set_members(
         &mut self,
         group: Option<ObjectId>,
         members: Vec<ObjectVariant>,
-        document: &mut EditedDocument,
-    ) -> WriteResult<()> {
+        document: &mut ObjectEditor<'_>,
+    ) -> DocumentEditResult<()> {
         let Some(group) = group else {
             self.dictionary
                 .insert(b"Fields", ObjectVariant::Array(members.into()));
@@ -302,14 +225,14 @@ impl EditedForm {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read or no object numbers are left.
-    pub(crate) fn write(self, document: &mut EditedDocument) -> WriteResult<()> {
+    pub fn write(self, document: &mut ObjectEditor<'_>) -> DocumentEditResult<()> {
         if !self.changed {
             return Ok(());
         }
         let object = match self.object {
             Some(object) => object,
             None => {
-                let object = document.assets.objects.allocate()?;
+                let object = document.changed.allocate()?;
                 document.edit_catalog(|catalog| {
                     catalog.insert(b"AcroForm", ObjectVariant::Reference(object));
                 })?;
@@ -317,8 +240,7 @@ impl EditedForm {
             }
         };
         document
-            .assets
-            .objects
+            .changed
             .replace(object, ObjectVariant::Dictionary(self.dictionary));
         Ok(())
     }
@@ -334,11 +256,11 @@ struct PendingNode {
 
 /// A field of the source document, or a group while its fields are read.
 #[derive(Clone)]
-pub(crate) struct ExistingField {
+pub struct ExistingField {
     /// The object holding the field.
-    pub(crate) object: ObjectId,
+    pub object: ObjectId,
     /// The full name.
-    pub(crate) name: String,
+    pub name: String,
     /// The type, which may be stated by a group above.
     kind: Option<PdfName>,
     /// Whether the field or a group above states a value.
@@ -372,14 +294,14 @@ impl ExistingField {
     }
 
     /// Whether the field is for signatures.
-    pub(crate) fn is_signature(&self) -> bool {
+    pub fn is_signature(&self) -> bool {
         self.kind
             .as_ref()
             .is_some_and(|kind| kind.as_bytes() == b"Sig")
     }
 
     /// Whether the field holds a signature.
-    pub(crate) fn is_signed(&self) -> bool {
+    pub fn is_signed(&self) -> bool {
         self.is_signature() && self.has_value
     }
 }

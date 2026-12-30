@@ -6,6 +6,9 @@ use pdf_annotation_core::{
     models::Annotation,
     pdf_data::AppearanceStreams,
 };
+use pdf_document_edit::{
+    entry_changes::EntryChanges, field_ancestry::FieldAncestry, stored_field::StoredField,
+};
 use pdf_object_reader::{
     object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     string_kind::StringKind,
@@ -14,8 +17,7 @@ use pdf_object_writer::{DictionaryEncoder, ObjectRef, ToPdfEntries};
 
 use crate::{
     annotation_object::AnnotationObject, appearance_frame::OFF_STATE,
-    edited_document::EditedDocument, entry_changes::EntryChanges, error::WriteResult,
-    field_ancestry::FieldAncestry, field_object::FieldObject, stored_field::StoredField,
+    edited_document::EditedDocument, error::WriteResult, field_object::FieldObject,
 };
 
 /// The entries of a dictionary that is both a field and its only widget which belong to the

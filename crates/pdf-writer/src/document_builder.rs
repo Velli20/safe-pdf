@@ -11,6 +11,7 @@ use pdf_annotation_core::{
     models::NewAnnotation,
     pdf_data::ExplicitDestination,
 };
+use pdf_document_edit::name_tree::NameTree;
 use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
@@ -31,7 +32,6 @@ use crate::{
     interactive_form::InteractiveFormBuilder,
     marked_page::MarkedPage,
     metadata::DocumentMetadata,
-    name_tree::NameTree,
     outline::Outline,
     output_intent::OutputIntent,
     page::{Page, PageSetup},

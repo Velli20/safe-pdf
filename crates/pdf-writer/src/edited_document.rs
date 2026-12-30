@@ -1,29 +1,20 @@
 //! An existing document together with the changes made to it.
 
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
 use bytes::Bytes;
-use pdf_document::{
-    document::PdfDocument, document_destinations::DocumentDestinations,
-    revised_page::RevisedObjects,
-};
+use pdf_document::{document::PdfDocument, revised_page::RevisedObjects};
+use pdf_document_edit::{edited_objects::EditedObjects, object_editor::ObjectEditor};
 use pdf_object_reader::{
-    ObjectReadError, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
-    object_kind::ObjectKind, object_variant::ObjectVariant, stream::StreamObject,
+    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    stream::StreamObject,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
-use crate::{
-    document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult,
-    field_ancestry::FieldAncestry, stored_field::StoredField,
-};
-
-/// The places in an edited document.
-pub(crate) type EditedPlaces<'a> = DocumentDestinations<'a, EditedObjects<'a>>;
+use crate::{document_assets::DocumentAssets, error::WriteResult};
 
 /// A document as edited so far.
 #[derive(Clone)]
@@ -57,15 +48,42 @@ impl EditedDocument {
         EditedObjects::new(&self.source, &self.assets.objects)
     }
 
-    /// Whether there is an object `id` that is not null.
-    pub(crate) fn has_object(&self, id: ObjectId) -> bool {
-        let object = self.objects().get(id.number);
-        object.is_some_and(|object| *object != ObjectVariant::Null)
+    /// Changes the current objects.
+    pub(crate) fn editor(&mut self) -> ObjectEditor<'_> {
+        ObjectEditor::new(&self.source, &mut self.assets.objects)
     }
 
     /// A reader of the current objects.
     pub(crate) fn reader(&self) -> ObjectReader<EditedObjects<'_>> {
         self.objects().reader()
+    }
+
+    /// The entries of the catalog.
+    ///
+    /// # Errors
+    /// Fails as [`EditedObjects::catalog`] does.
+    pub(crate) fn catalog(&self) -> WriteResult<Dictionary> {
+        Ok(self.objects().catalog()?)
+    }
+
+    /// Changes the entries of the dictionary `id`.
+    ///
+    /// # Errors
+    /// Fails when `id` is not a dictionary.
+    pub(crate) fn edit_dictionary(
+        &mut self,
+        id: ObjectId,
+        edit: impl FnOnce(&mut Dictionary),
+    ) -> WriteResult<()> {
+        Ok(self.editor().edit_dictionary(id, edit)?)
+    }
+
+    /// Changes the entries of the catalog.
+    ///
+    /// # Errors
+    /// Fails as [`EditedObjects::catalog`] does.
+    pub(crate) fn edit_catalog(&mut self, edit: impl FnOnce(&mut Dictionary)) -> WriteResult<()> {
+        Ok(self.editor().edit_catalog(edit)?)
     }
 
     /// The embedded fonts as they would be written now. They are written once editing ends, so
@@ -121,105 +139,5 @@ impl EditedDocument {
         entries.insert(b"Contents", ObjectVariant::Reference(added.id()));
         self.rewritten_contents.insert(page, added);
         Ok(())
-    }
-
-    /// Changes the entries of the dictionary `id`.
-    ///
-    /// # Errors
-    /// Fails when `id` is not a dictionary.
-    pub(crate) fn edit_dictionary(
-        &mut self,
-        id: ObjectId,
-        edit: impl FnOnce(&mut Dictionary),
-    ) -> WriteResult<()> {
-        let mut dictionary = self.reader().read_indirect(id)?;
-        edit(&mut dictionary);
-        self.assets
-            .objects
-            .replace(id, ObjectVariant::Dictionary(dictionary));
-        Ok(())
-    }
-
-    /// Changes the form field, group or widget that the object `id` holds.
-    ///
-    /// # Errors
-    /// Fails when `id` is not a dictionary.
-    pub(crate) fn edit_field(
-        &mut self,
-        id: ObjectId,
-        edit: impl FnOnce(&mut StoredField),
-    ) -> WriteResult<()> {
-        let mut node = StoredField::read(id, &self.reader())?;
-        edit(&mut node);
-        self.assets
-            .objects
-            .replace(id, ObjectVariant::Dictionary(node.entries));
-        Ok(())
-    }
-
-    /// Makes `entries` the dictionary `id`, unless it is the same already.
-    pub(crate) fn replace_if_changed(&mut self, id: ObjectId, entries: Dictionary) {
-        let entries = ObjectVariant::Dictionary(entries);
-        if self.objects().get(id.number) != Some(&entries) {
-            self.assets.objects.replace(id, entries);
-        }
-    }
-
-    /// The object holding the field that the widget `widget` displays: the widget itself if it
-    /// has a name, or nothing readable above it, and the one above otherwise.
-    ///
-    /// # Errors
-    /// Fails when the widget cannot be read.
-    pub(crate) fn field_of(&self, widget: ObjectId) -> WriteResult<ObjectId> {
-        let reader = self.reader();
-        let node = StoredField::read(widget, &reader)?;
-        if node.is_named() {
-            return Ok(widget);
-        }
-        let field = FieldAncestry::above(&node.entries, &reader).next();
-        Ok(field.and_then(|field| field.object).unwrap_or(widget))
-    }
-
-    /// The object holding the catalog.
-    ///
-    /// # Errors
-    /// Fails when the trailer holds the catalog itself instead of referring to it.
-    pub(crate) fn catalog_object(&self) -> WriteResult<ObjectId> {
-        match self.source.origin().trailer().dictionary.get(b"Root") {
-            Some(ObjectVariant::Reference(id)) => Ok(*id),
-            root => Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::Reference,
-                actual: root.map_or(ObjectKind::Null, ObjectVariant::kind),
-            }
-            .into()),
-        }
-    }
-
-    /// The entries of the catalog.
-    ///
-    /// # Errors
-    /// Fails as [`Self::catalog_object`] does, or when the catalog is not a dictionary.
-    pub(crate) fn catalog(&self) -> WriteResult<Dictionary> {
-        Ok(self.reader().read_indirect(self.catalog_object()?)?)
-    }
-
-    /// The places that links and bookmarks can lead to, on the pages `pages`.
-    ///
-    /// # Errors
-    /// Fails as [`Self::catalog`] does.
-    pub(crate) fn destinations<'a>(
-        &'a self,
-        pages: impl Into<Cow<'a, [ObjectId]>>,
-    ) -> WriteResult<EditedPlaces<'a>> {
-        let catalog = self.catalog()?;
-        Ok(DocumentDestinations::read(self.reader(), &catalog, pages))
-    }
-
-    /// Changes the entries of the catalog.
-    ///
-    /// # Errors
-    /// Fails as [`Self::catalog`] does.
-    pub(crate) fn edit_catalog(&mut self, edit: impl FnOnce(&mut Dictionary)) -> WriteResult<()> {
-        self.edit_dictionary(self.catalog_object()?, edit)
     }
 }

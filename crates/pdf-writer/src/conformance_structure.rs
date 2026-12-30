@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pdf_annotation_core::metadata::AnnotationFlags;
+use pdf_document_edit::field_ancestry::FieldAncestry;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_name::PdfName,
@@ -11,7 +12,6 @@ use pdf_object_writer::ObjectStore;
 
 use crate::{
     conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
-    field_ancestry::FieldAncestry,
     structure_role::{ListNumbering, StructureRole},
     structure_tree::{
         CellSpan, StructureContent, StructureElement, StructureElementId, StructureTree,

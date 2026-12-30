@@ -13,6 +13,7 @@ pdf-color-space = { path = "../pdf-color-space" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
+pdf-document-edit = { path = "../pdf-document-edit" }
 pdf-encryption = { path = "../pdf-encryption" }
 pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }

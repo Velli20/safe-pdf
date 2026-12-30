@@ -10,7 +10,7 @@ use crate::stored_field::StoredField;
 /// for a widget the field it displays.
 ///
 /// It ends at a node that cannot be read, or that was reached before.
-pub(crate) struct FieldAncestry<'reader, S: ObjectSource> {
+pub struct FieldAncestry<'reader, S: ObjectSource> {
     /// Reads the nodes.
     reader: &'reader ObjectReader<S>,
     /// The next node.
@@ -21,7 +21,7 @@ pub(crate) struct FieldAncestry<'reader, S: ObjectSource> {
 
 impl<'reader, S: ObjectSource> FieldAncestry<'reader, S> {
     /// The nodes above the one with the entries `node`, which `reader` reads.
-    pub(crate) fn above(node: &Dictionary, reader: &'reader ObjectReader<S>) -> Self {
+    pub fn above(node: &Dictionary, reader: &'reader ObjectReader<S>) -> Self {
         Self {
             reader,
             next: node.reference(b"Parent"),

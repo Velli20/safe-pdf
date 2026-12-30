@@ -4,14 +4,14 @@ use pdf_annotation_core::{
     kind::AnnotationKind,
     models::{Annotation, NewAnnotation},
 };
+use pdf_document_edit::{edited_form::EditedForm, edited_page_tree::EditedPageTree};
 use pdf_font_embedding::EmbeddedFont;
 use pdf_object_writer::ObjectRef;
 
 use crate::{
     annotation_object::AnnotationObject, annotation_remover::AnnotationRemover,
     annotation_store::AnnotationStore, edited_annotation::EditedAnnotation,
-    edited_annotations::EditedAnnotations, edited_document::EditedDocument,
-    edited_form::EditedForm, edited_page_tree::EditedPageTree, error::WriteResult,
+    edited_annotations::EditedAnnotations, edited_document::EditedDocument, error::WriteResult,
     field_editor::FieldEditor,
 };
 
@@ -39,7 +39,7 @@ impl<'a> AnnotationEditor<'a> {
         font: Option<ObjectRef<EmbeddedFont>>,
         edits: &'a EditedAnnotations<'a>,
     ) -> WriteResult<Self> {
-        let form = EditedForm::read(document)?;
+        let form = EditedForm::read(document.objects())?;
         Ok(Self {
             edits,
             font,

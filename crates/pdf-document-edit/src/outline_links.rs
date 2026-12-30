@@ -6,12 +6,12 @@ use pdf_object_reader::{
 };
 
 /// Links bookmarks to those around them.
-pub(crate) struct OutlineLinker {
+pub struct OutlineLinker {
     /// The object above all bookmarks.
-    pub(crate) root: ObjectId,
+    pub root: ObjectId,
     /// The bookmarks, each after the one above it, and in order among those with the same
     /// parent.
-    pub(crate) bookmarks: Vec<StoredBookmark>,
+    pub bookmarks: Vec<StoredBookmark>,
 }
 
 /// The bookmarks around one in the hierarchy.
@@ -40,7 +40,7 @@ struct OutlineLinks {
 impl OutlineLinker {
     /// Brings the entries of the bookmarks and `root_entries`, those of the object above them,
     /// up to date. Returns the bookmarks.
-    pub(crate) fn link(self, root_entries: &mut Dictionary) -> Vec<StoredBookmark> {
+    pub fn link(self, root_entries: &mut Dictionary) -> Vec<StoredBookmark> {
         let mut links = OutlineLinks {
             root: BookmarkLinks::default(),
             bookmarks: vec![BookmarkLinks::default(); self.bookmarks.len()],

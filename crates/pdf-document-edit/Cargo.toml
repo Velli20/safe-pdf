@@ -1,0 +1,16 @@
+[package]
+name = "pdf-document-edit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pdf-annotation-core = { path = "../pdf-annotation-core" }
+pdf-document = { path = "../pdf-document" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
+pdf-optional-content = { path = "../pdf-optional-content" }
+thiserror = "2.0.12"

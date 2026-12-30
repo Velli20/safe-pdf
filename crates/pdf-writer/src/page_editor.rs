@@ -5,6 +5,12 @@ use std::{collections::BTreeSet, sync::Arc};
 use pdf_annotation_core::{Validate, models::NewAnnotation};
 use pdf_content_stream::ContentStream;
 use pdf_document::{document::PdfDocument, page_geometry::PageGeometry, revised_page::RevisedPage};
+use pdf_document_edit::{
+    edited_destinations::EditedDestinations,
+    edited_page_tree::{EditedPageTree, KidPosition},
+    page_copy_report::PageCopyReport,
+    resource_usage::ResourceUsage,
+};
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -21,9 +27,7 @@ use crate::{
     copied_objects::CopiedObjects,
     drawn_content::DrawnContent,
     edited_annotation_list::EditedAnnotationList,
-    edited_destinations::EditedDestinations,
     edited_document::EditedDocument,
-    edited_page_tree::{EditedPageTree, KidPosition},
     error::{WriteError, WriteResult},
     existing_content::ExistingContent,
     form_editor::OpenForm,
@@ -32,11 +36,9 @@ use crate::{
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_copier::{PageCopier, SourcePage},
-    page_copy_report::PageCopyReport,
     page_retainer::PageRetainer,
     pasted_objects::PastedObjects,
     resource_builder::ResourceBuilder,
-    resource_usage::ResourceUsage,
 };
 
 /// Changes pages, by their index in the document as edited so far.
@@ -233,7 +235,7 @@ impl PageEditor<'_> {
         let content = assets.draw_content(content, ResourceBuilder::default(), draw)?;
         let inserted = Page {
             setup,
-            parent,
+            parent: ObjectRef::from_id(parent),
             content,
             annotations: Vec::new(),
         };
@@ -241,7 +243,7 @@ impl PageEditor<'_> {
             assets.structure.forget_page(page);
             return Err(error.into());
         }
-        self.tree.add(position, page);
+        self.tree.add(position, page.id());
         Ok(page)
     }
 
@@ -336,7 +338,7 @@ impl PageEditor<'_> {
             .tree
             .insertion_point(to)
             .ok_or(WriteError::PageOutOfRange(to))?;
-        self.tree.insert(target, ObjectRef::from_id(source.object));
+        self.tree.insert(target, source.object);
         if target.parent == source.position.parent {
             return Ok(());
         }
@@ -376,7 +378,7 @@ impl PageEditor<'_> {
         pages: &[usize],
     ) -> WriteResult<PageCopyReport> {
         let mut source = EditedDocument::new(source);
-        let mut tree = EditedPageTree::load(&mut source)?;
+        let mut tree = EditedPageTree::load(&mut source.editor())?;
         let editor = PageEditor {
             document: &mut source,
             tree: &mut tree,
@@ -390,7 +392,9 @@ impl PageEditor<'_> {
             }
             copied.push(source_page);
         }
-        let destinations = source.destinations(tree.numbered_pages.as_slice())?;
+        let destinations = source
+            .objects()
+            .destinations(tree.numbered_pages.as_slice())?;
         PageCopier::new(&source, Some(&destinations), self.document, self.tree).copy(copied, index)
     }
 

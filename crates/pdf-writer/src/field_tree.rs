@@ -1,14 +1,12 @@
 //! The hierarchy the names of form fields describe.
 
 use pdf_annotation_core::fields::FieldId;
+use pdf_document_edit::stored_field::NAME_SEPARATOR;
 
 use crate::{
     error::{WriteError, WriteResult},
     signature_field::SignatureField,
 };
-
-/// The character between the parts of a field's full name.
-pub(crate) const NAME_SEPARATOR: char = '.';
 
 /// A field, or a group of fields whose names start alike.
 #[derive(Debug)]

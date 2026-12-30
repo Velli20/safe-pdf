@@ -7,18 +7,19 @@ use std::{
 
 use pdf_annotation_core::pdf_data::ExplicitDestination;
 use pdf_document::search_tree_reader::SearchTreeReader;
-use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
+use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ByteString, ObjectStore};
 
 use crate::{
-    edited_document::EditedDocument,
-    error::{WriteError, WriteResult},
+    edited_objects::EditedObjects,
+    error::{DocumentEditError, DocumentEditResult},
+    object_editor::ObjectEditor,
     search_tree::{KeyedValue, SearchTree},
 };
 
 /// The destinations of a document that links can name.
 #[derive(Clone)]
-pub(crate) struct EditedDestinations {
+pub struct EditedDestinations {
     /// The destinations by name. Those the document had are kept as they are stored, which is
     /// often not as objects of their own.
     entries: BTreeMap<Vec<u8>, ObjectVariant>,
@@ -29,7 +30,7 @@ impl EditedDestinations {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read.
-    pub(crate) fn read(document: &EditedDocument) -> WriteResult<Self> {
+    pub fn read(document: EditedObjects<'_>) -> DocumentEditResult<Self> {
         let names = document.catalog_names()?;
         let reader = document.reader();
         let mut entries = BTreeMap::new();
@@ -45,14 +46,14 @@ impl EditedDestinations {
     ///
     /// # Errors
     /// Fails when another destination has the name or no object numbers are left.
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         name: &str,
         destination: ExplicitDestination,
         objects: &mut ObjectStore,
-    ) -> WriteResult<()> {
+    ) -> DocumentEditResult<()> {
         let Entry::Vacant(entry) = self.entries.entry(name.as_bytes().to_vec()) else {
-            return Err(WriteError::DestinationNameTaken(name.to_owned()));
+            return Err(DocumentEditError::DestinationNameTaken(name.to_owned()));
         };
         let destination = objects.add(&destination)?;
         entry.insert(ObjectVariant::Reference(destination.id()));
@@ -60,12 +61,12 @@ impl EditedDestinations {
     }
 
     /// The destinations with their names.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Vec<u8>, &ObjectVariant)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&Vec<u8>, &ObjectVariant)> {
         self.entries.iter()
     }
 
     /// Keeps the destinations for which `keep` returns `true`, and tells whether some were not.
-    pub(crate) fn retain(&mut self, keep: impl Fn(&ObjectVariant) -> bool) -> bool {
+    pub fn retain(&mut self, keep: impl Fn(&ObjectVariant) -> bool) -> bool {
         let count = self.entries.len();
         self.entries.retain(|_, destination| keep(destination));
         self.entries.len() < count
@@ -75,7 +76,7 @@ impl EditedDestinations {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read or no object numbers are left.
-    pub(crate) fn write(&self, document: &mut EditedDocument) -> WriteResult<()> {
+    pub fn write(&self, document: &mut ObjectEditor<'_>) -> DocumentEditResult<()> {
         let values = self
             .entries
             .iter()
@@ -84,20 +85,11 @@ impl EditedDestinations {
                 value: destination.clone(),
             })
             .collect();
-        let tree = document.assets.objects.add(&SearchTree { values })?;
-        let mut names = document.catalog_names()?;
+        let tree = document.changed.add(&SearchTree { values })?;
+        let mut names = document.objects().catalog_names()?;
         names.insert(b"Dests", ObjectVariant::Reference(tree.id()));
         document.edit_catalog(|catalog| {
             catalog.insert(b"Names", ObjectVariant::Dictionary(names));
         })
-    }
-}
-
-impl EditedDocument {
-    /// The name trees of the catalog, by what they name.
-    fn catalog_names(&self) -> WriteResult<Dictionary> {
-        let catalog = self.catalog()?;
-        let names = self.reader().lenient(&catalog, b"Names");
-        Ok(names.unwrap_or_default())
     }
 }

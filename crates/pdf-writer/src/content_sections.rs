@@ -4,12 +4,10 @@ use pdf_content_stream_operators::{
     marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
     variants::PdfOperatorVariant,
 };
+use pdf_document_edit::edited_objects::EditedObjects;
 use pdf_object_reader::{ObjectReader, dictionary::Dictionary};
 
-use crate::{
-    edited_objects::EditedObjects,
-    resource_builder::{ResourceBuilder, ResourceCategory},
-};
+use crate::resource_builder::{ResourceBuilder, ResourceCategory};
 
 /// Where the parts of existing content are.
 #[derive(Default)]

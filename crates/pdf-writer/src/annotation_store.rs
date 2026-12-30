@@ -6,6 +6,7 @@ use pdf_annotation_core::{
     fields::FieldId,
     models::{Annotation, AnnotationId},
 };
+use pdf_document_edit::{edited_page_tree::EditedPageTree, entry_changes::EntryChanges};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::ObjectRef;
 
@@ -16,8 +17,6 @@ use crate::{
     edited_annotations::EditedAnnotations,
     edited_document::EditedDocument,
     edited_field::EditedField,
-    edited_page_tree::EditedPageTree,
-    entry_changes::EntryChanges,
     error::{WriteError, WriteResult},
 };
 
@@ -144,7 +143,7 @@ impl<'a> AnnotationStore<'a> {
         let Some(object) = located else {
             return Ok(None);
         };
-        let field = self.document.field_of(object)?;
+        let field = self.document.objects().field_of(object)?;
         self.located_fields.insert(id, field);
         Ok(Some(field))
     }

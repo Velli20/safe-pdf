@@ -1,14 +1,13 @@
 //! Changes to the logical structure of an existing document.
 
+use pdf_document_edit::{edited_objects::EditedObjects, name_tree::NameTree};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
 };
 
 use crate::{
     edited_document::EditedDocument,
-    edited_objects::EditedObjects,
     error::WriteResult,
-    name_tree::NameTree,
     parent_tree::ParentTree,
     role_map::RoleMap,
     save_options::PdfVersion,

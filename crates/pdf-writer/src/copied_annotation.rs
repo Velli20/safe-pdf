@@ -1,12 +1,12 @@
 //! Copies of the annotations on copied pages.
 
+use pdf_document_edit::{object_copier::ObjectCopier, stored_field::StoredField};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
     copied_form_fonts::CopiedFormFonts, edited_document::EditedDocument, error::WriteResult,
-    object_copier::ObjectCopier, stored_field::StoredField,
 };
 
 /// The entries that refer to other annotations of the page.

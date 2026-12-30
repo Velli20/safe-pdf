@@ -2,23 +2,23 @@
 
 use std::collections::BTreeMap;
 
+use pdf_document_edit::{
+    edited_form::EditedForm,
+    edited_objects::EditedObjects,
+    field_ancestry::FieldAncestry,
+    field_placement::FieldPlacement,
+    object_copier::ObjectCopier,
+    page_copy_report::{PageCopyReport, RenamedField},
+    stored_field::NAME_SEPARATOR,
+    stored_field::StoredField,
+};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
-    copied_annotation::CopiedAnnotation,
-    copied_form_fonts::CopiedFormFonts,
-    edited_document::EditedDocument,
-    edited_form::EditedForm,
-    edited_objects::EditedObjects,
-    error::WriteResult,
-    field_ancestry::FieldAncestry,
-    field_placement::FieldPlacement,
-    field_tree::NAME_SEPARATOR,
-    object_copier::ObjectCopier,
-    page_copy_report::{PageCopyReport, RenamedField},
-    stored_field::StoredField,
+    copied_annotation::CopiedAnnotation, copied_form_fonts::CopiedFormFonts,
+    edited_document::EditedDocument, error::WriteResult,
 };
 
 /// The entries that a field takes from the groups above it.
@@ -205,11 +205,11 @@ impl<'a> CopiedFields<'a> {
                 objects.replace(field.target, ObjectVariant::Dictionary(copy.entries));
             }
             let from = field.path.join(NAME_SEPARATOR.encode_utf8(&mut [0; 4]));
-            let to = placement.place(&field.path, field.target, document)?;
+            let to = placement.place(&field.path, field.target, &mut document.editor())?;
             if from != to {
                 report.renamed_fields.push(RenamedField { from, to });
             }
         }
-        placement.finish(document)
+        Ok(placement.finish(&mut document.editor())?)
     }
 }

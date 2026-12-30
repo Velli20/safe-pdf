@@ -4,16 +4,16 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
+use pdf_document_edit::{
+    edited_form::EditedForm, edited_objects::EditedObjects, object_copier::ObjectCopier,
+};
 use pdf_filter::filter::DecodedStream;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
 
-use crate::{
-    content_builder::ContentBuilder, edited_document::EditedDocument, edited_form::EditedForm,
-    edited_objects::EditedObjects, error::WriteResult, object_copier::ObjectCopier,
-};
+use crate::{content_builder::ContentBuilder, edited_document::EditedDocument, error::WriteResult};
 
 /// The entries of an appearance dictionary.
 const APPEARANCES: [&[u8]; 3] = [b"N", b"R", b"D"];
@@ -244,7 +244,7 @@ impl<'a> CopiedFormFonts<'a> {
         document: &EditedDocument,
     ) -> WriteResult<()> {
         if self.is_changed {
-            form.set_fonts(self.target, document)?;
+            form.set_fonts(self.target, document.objects())?;
         }
         Ok(())
     }

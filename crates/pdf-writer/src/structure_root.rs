@@ -1,5 +1,6 @@
 //! The root of a structure tree.
 
+use pdf_document_edit::{edited_objects::EditedObjects, name_tree::NameTree};
 use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray,
@@ -9,9 +10,7 @@ use pdf_object_writer::{
 };
 
 use crate::{
-    edited_objects::EditedObjects,
     error::WriteResult,
-    name_tree::NameTree,
     parent_tree::{ParentTree, StructureParents},
     role_map::RoleMap,
     save_options::PdfVersion,

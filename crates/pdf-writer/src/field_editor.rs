@@ -8,16 +8,17 @@ use pdf_annotation_core::{
     pdf_data::NativeAnnotation,
     widgets::WidgetBinding,
 };
+use pdf_document_edit::{edited_form::EditedForm, entry_changes::EntryChanges};
 use pdf_font_embedding::EmbeddedFont;
+use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, ToPdfObject};
 
 use crate::{
     annotation_object::AnnotationObject,
     annotation_store::AnnotationStore,
     edited_annotations::EditedAnnotations,
+    edited_document::EditedDocument,
     edited_field::EditedField,
-    edited_form::EditedForm,
-    entry_changes::EntryChanges,
     error::WriteResult,
     form_font::FormFont,
     interactive_form::InteractiveFormBuilder,
@@ -240,7 +241,8 @@ impl<'a> FieldEditor<'a> {
                 continue;
             }
             if let Some(object) = annotations.locate_field(field.id)? {
-                self.form.remove_field(object, annotations.document)?;
+                self.form
+                    .remove_field(object, &mut annotations.document.editor())?;
                 self.form.remove_xfa();
             }
         }
@@ -255,10 +257,26 @@ impl<'a> FieldEditor<'a> {
         let document = &mut *annotations.document;
         if !self.new_fields.is_empty() {
             self.fonts.extend(&self.new_fields.fonts);
-            self.form.add_fields(&self.new_fields, document)?;
+            self.new_fields.write_to(&mut self.form, document)?;
             self.form.remove_xfa();
         }
-        self.form.add_fonts(&self.fonts, document)?;
-        self.form.write(document)
+        self.add_fonts(document)?;
+        Ok(self.form.write(&mut document.editor())?)
+    }
+
+    /// Adds the fonts the form has no font by the same name for.
+    fn add_fonts(&mut self, document: &mut EditedDocument) -> WriteResult<()> {
+        let mut known = self.form.fonts(document.objects())?;
+        let count = known.len();
+        for font in &self.fonts {
+            if known.get(font.resource_name()).is_none() {
+                let object = document.assets.objects.add(font)?;
+                known.insert(font.resource_name(), ObjectVariant::Reference(object.id()));
+            }
+        }
+        if known.len() > count {
+            self.form.set_fonts(known, document.objects())?;
+        }
+        Ok(())
     }
 }

@@ -1,5 +1,9 @@
 //! Addition of a signature to an existing document.
 
+use pdf_document_edit::{
+    edited_form::{EditedForm, ExistingField},
+    edited_page_tree::EditedPageTree,
+};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -8,8 +12,6 @@ use pdf_object_writer::ObjectRef;
 use crate::{
     edited_annotation_list::EditedAnnotationList,
     edited_document::EditedDocument,
-    edited_form::{EditedForm, ExistingField},
-    edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
     interactive_form::InteractiveFormBuilder,
     page_editor::PageEditor,
@@ -34,7 +36,7 @@ impl<'a> SignatureEditor<'a> {
     pub(crate) fn new(pages: PageEditor<'a>) -> WriteResult<Self> {
         let PageEditor { document, tree } = pages;
         Ok(Self {
-            form: EditedForm::read(document)?,
+            form: EditedForm::read(document.objects())?,
             document,
             tree,
         })
@@ -47,7 +49,7 @@ impl<'a> SignatureEditor<'a> {
     /// Fails when the field is signed already or is not for signatures, when a certifying
     /// signature would not be the first, or when a new field has no page to be on.
     pub(crate) fn add(mut self, request: &SignatureRequest<'_>) -> WriteResult<ObjectId> {
-        let fields = self.form.fields(self.document);
+        let fields = self.form.fields(self.document.objects());
         if request.certification.is_some() && fields.iter().any(ExistingField::is_signed) {
             return Err(WriteError::CertificationNotFirst);
         }
@@ -62,7 +64,7 @@ impl<'a> SignatureEditor<'a> {
             self.certify(signature)?;
         }
         self.form.declare_signature();
-        self.form.write(self.document)?;
+        self.form.write(&mut self.document.editor())?;
         Ok(signature)
     }
 
@@ -95,7 +97,7 @@ impl<'a> SignatureEditor<'a> {
         let objects = &mut self.document.assets.objects;
         let mut added = InteractiveFormBuilder::default();
         let field = added.add_signature(request, ObjectRef::from_id(page), objects)?;
-        self.form.add_fields(&added, self.document)?;
+        added.write_to(&mut self.form, self.document)?;
 
         let mut annotations = EditedAnnotationList::load(page, true, self.document);
         annotations.append(field.widget);
