@@ -1,5 +1,6 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
 import { COPY_OFFSET, ContentEditor } from './pkg/content_editor.js';
+import { FallbackFonts } from './fallback_fonts.js';
 import { TextSearch } from './text_search.js';
 import init, {
   WebAnnotationEvent,
@@ -92,6 +93,7 @@ class PdfViewer {
         'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
         'copy-object', 'paste-object', 'form-tools', 'all-uses', 'close-form', 'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
+        'font', 'missing-scripts',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -127,6 +129,7 @@ class PdfViewer {
       this.scheduleSelection(true);
     }, { rootMargin: '200px' });
     this.search = new TextSearch(this);
+    this.fallbackFonts = new FallbackFonts(this);
     this.bindEvents();
   }
 
@@ -146,7 +149,7 @@ class PdfViewer {
   }
 
   setDocumentControlsEnabled(enabled) {
-    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find']) this.elements[name].disabled = !enabled;
+    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find', 'font']) this.elements[name].disabled = !enabled;
     this.elements.mark.hidden = !enabled;
   }
 
@@ -475,6 +478,7 @@ class PdfViewer {
       this.renderPage(index);
     }
     this.refreshAnnotations([]);
+    this.fallbackFonts.check(indices);
     this.search.repeat();
     this.scheduleSelection(true);
   }
@@ -660,12 +664,14 @@ class PdfViewer {
       // A slower fetch or file read must not replace a more recent choice.
       if (request !== this.loadRequest) return;
       const next = new WebDocument(new Uint8Array(bytes));
+      this.fallbackFonts.attach(next);
       this.disposeDocument();
       this.pdf = next;
       this.setDocumentControlsEnabled(true);
       this.arrangePages();
       this.renderPages();
       this.search.repeat();
+      this.fallbackFonts.check();
       const diagnostics = JSON.parse(next.annotation_diagnostics());
       if (diagnostics.length) this.showError(diagnostics.map(d => `Page ${d.page + 1}${d.object ? `, object ${d.object.number}` : ''}: ${d.message}`).join('\n'));
     } catch (error) {
@@ -796,6 +802,7 @@ class PdfViewer {
 
   refreshAnnotations(changed) {
     this.updateEditingControls();
+    if (changed.length) this.fallbackFonts.check(changed);
     const revision = this.pdf.annotation_revision();
     for (const page of this.pages.values()) page.nativeLayer?.advanceRevision(revision);
     for (const index of changed) {

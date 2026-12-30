@@ -5,6 +5,7 @@ use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 use pdf_content_stream::ContentStream;
 
+use crate::cjk_collection::CjkCollection;
 use crate::error::FontError;
 use crate::flags::FontFlags;
 use crate::font::FontSource;
@@ -147,16 +148,13 @@ impl PdfFontSpec {
         }
     }
 
-    /// Returns whether this font uses one of the predefined CJK CID collections.
+    /// Returns the predefined CJK collection that the CIDs of this font are from, if any.
     #[must_use]
-    pub fn is_cjk_spec(&self) -> bool {
+    pub fn cjk_collection(&self) -> Option<CjkCollection> {
         let Self::Type0(font) = self else {
-            return false;
+            return None;
         };
-        matches!(
-            font.descendant.system_info.ordering.as_ref(),
-            b"Japan1" | b"GB1" | b"CNS1" | b"Korea1"
-        )
+        CjkCollection::from_ordering(font.descendant.system_info.ordering.as_ref())
     }
 
     /// Returns the Standard 14 identity whose bundled face substitutes for this font.

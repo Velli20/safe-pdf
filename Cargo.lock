@@ -2241,10 +2241,6 @@ dependencies = [
 [[package]]
 name = "pdf-font-script-fallback"
 version = "0.1.0"
-dependencies = [
- "bytes",
- "pdf-font",
-]
 
 [[package]]
 name = "pdf-font-subset"
@@ -2526,6 +2522,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-object-reader",
  "thiserror 2.0.12",
+ "unicode-script",
 ]
 
 [[package]]

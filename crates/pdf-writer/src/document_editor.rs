@@ -93,6 +93,12 @@ impl DocumentEditor {
         }
     }
 
+    /// The fonts that existing text is read and changed with. More can be added to them.
+    #[must_use]
+    pub fn font_system(&self) -> &Arc<FontSystem> {
+        &self.font_system
+    }
+
     /// Uses `font_system` to read and change existing text, instead of the bundled fonts.
     #[must_use]
     pub fn with_font_system(self, font_system: Arc<FontSystem>) -> Self {

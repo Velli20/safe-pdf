@@ -19,6 +19,7 @@ cargo bench -p pdf-writer --bench page_edit  # Edits, undo and the cost of page 
 cargo xtask emscripten --features skia-wasm # Build WASM target
 cargo xtask web-canvas --profile debug      # Fast build for the Canvas 2D web example
 cargo xtask web-canvas --profile debug --serve --port 8080 # Build and serve at http://127.0.0.1:8080
+cargo xtask web-canvas --no-script-fallback # Without the bundled CJK and Hebrew fonts, about 16 MB
 cargo fuzz run parse_object                 # Fuzz the parser
 ```
 

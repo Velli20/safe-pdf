@@ -8,7 +8,3 @@ publish = false
 # Inherit all lint configurations from the workspace root
 [lints]
 workspace = true
-
-[dependencies]
-bytes = "1.10.1"
-pdf-font = { path = "../pdf-font" }

@@ -102,6 +102,7 @@ where
             pen: self.pen,
             advance,
             unicode: decoded.unicode,
+            is_missing: resolved.is_missing,
         };
         (self.visitor)(resolved.face_arc(font), glyph)?;
         self.pen.translate(advance);

@@ -242,3 +242,6 @@ Noto Sans CJK Japanese Regular, under the SIL Open Font License 1.1. See `crates
 Hebrew glyphs fall back to Noto Sans Hebrew Regular, also under the SIL Open
 Font License 1.1. See `crates/pdf-font-script-fallback/assets/NotoSansHebrew-OFL.txt` and
 `crates/pdf-font-script-fallback/assets/NotoSansHebrew-NOTICE.txt`.
+
+Applications can add other fallback fonts at run time with `Document::add_fallback_font`, also
+without this feature. `Page::missing_characters` tells which characters still have no font.

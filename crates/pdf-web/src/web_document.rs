@@ -279,6 +279,38 @@ impl WebDocument {
         serde_json::to_string(&found).map_err(error)
     }
 
+    /// Adds the font at `face_index`, or else the first, of the TrueType or OpenType file or
+    /// collection `file`, for characters that the fonts of the document and the bundled ones
+    /// lack. Fonts for Chinese, Japanese and Korean also stand in for such fonts that the
+    /// document does not embed. New text uses it too, if it may be embedded. The font added last
+    /// is tried first.
+    ///
+    /// Mounted pages show it after `repaint`. WOFF files have to be unpacked first.
+    pub fn add_fallback_font(&self, file: Vec<u8>, face_index: Option<u32>) -> Result<(), JsValue> {
+        self.renderer
+            .font_system()
+            .add_fallback_font(file, face_index.unwrap_or_default())
+            .map_err(error)
+    }
+
+    /// The characters of a page, with its annotations and fields, that no available font can
+    /// draw. Returns a JSON object with the characters of each script by its ISO 15924 code, such
+    /// as `Hebr` or `Hani`, which is empty when nothing is missing. Those that several scripts
+    /// share are listed under `Zyyy`. The page does not have to be mounted.
+    pub fn missing_characters(&self, page: u32) -> Result<String, JsValue> {
+        self.page(page)?;
+        let missing = self.renderer.missing_characters(page, &self.overlay);
+        serde_json::to_string(&missing.map_err(error)?.by_script()).map_err(error)
+    }
+
+    /// The characters of `text`, which is not in the document yet, that no available font can
+    /// draw, as `missing_characters` returns them. Fonts added with `add_font` do not count, nor
+    /// do fallback fonts whose license forbids to embed them.
+    pub fn missing_characters_in(&self, text: &str) -> Result<String, JsValue> {
+        let missing = self.edits.missing_characters_in(text);
+        serde_json::to_string(&missing.map_err(error)?.by_script()).map_err(error)
+    }
+
     /// Returns the bookmarks as a JSON array of `WebBookmark` values, each followed by those
     /// below it. Those that lead to removed pages have no destination. What is damaged is left
     /// out. Changes to pages, undoing and redoing can change them.

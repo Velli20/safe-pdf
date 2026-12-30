@@ -74,6 +74,16 @@ impl Document {
         Ok(destinations.resolve(destination))
     }
 
+    /// Adds the face at `face_index` of the TrueType or OpenType font or collection `file`, for
+    /// characters that the fonts of the document and the bundled ones lack.
+    /// [`Page::missing_characters`] tells which. Fonts for Chinese, Japanese and Korean also
+    /// stand in for such fonts that the document does not embed. The font added last is tried
+    /// first.
+    pub fn add_fallback_font(&self, file: Vec<u8>, face_index: u32) -> Result<(), Error> {
+        let fonts = self.renderer.font_system();
+        Ok(fonts.add_fallback_font(file, face_index)?)
+    }
+
     /// Starts to change the document, which can then be saved.
     pub fn edit(self) -> Editor {
         let font_system = Arc::clone(self.renderer.font_system());

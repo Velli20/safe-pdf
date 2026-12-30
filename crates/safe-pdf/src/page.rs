@@ -1,6 +1,6 @@
 //! One page of an opened document.
 
-use crate::{CanvasBackend, Error};
+use crate::{CanvasBackend, Error, MissingCharacters};
 use pdf_document::page::PdfPage;
 use pdf_page_content::{TextMatch, TextQuery};
 use pdf_renderer::{PdfRenderer, RecordedPage};
@@ -51,6 +51,12 @@ impl<'a> Page<'a> {
     /// coordinates of the unrotated page. Text that continues on another line is not found.
     pub fn find(&self, query: &TextQuery) -> Result<Vec<TextMatch>, Error> {
         Ok(self.renderer.page_text(self.index)?.find(query))
+    }
+
+    /// Returns the characters of the page, without annotations, that no available font can draw.
+    /// [`Document::add_fallback_font`](crate::Document::add_fallback_font) adds a font for them.
+    pub fn missing_characters(&self) -> Result<MissingCharacters, Error> {
+        Ok(self.renderer.missing_characters(self.index, &[])?)
     }
 
     /// Draws the page content (without annotations) onto `backend`, fitted to the

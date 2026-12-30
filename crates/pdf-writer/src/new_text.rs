@@ -3,11 +3,11 @@
 use pdf_font_embedding::{EmbeddedFont, FontSet};
 use pdf_graphics::{Size, point::Point};
 use pdf_object_writer::ObjectRef;
-use unicode_script::{Script, UnicodeScript};
 
 use crate::{
     color::ColorSpec,
     content_canvas::ContentCanvas,
+    divided_text::{FontRun, TextClusters},
     error::{WriteError, WriteResult},
     layout_character::LayoutCharacter,
     layout_line_breaking::LineBreaker,
@@ -57,48 +57,45 @@ impl NewText {
         Ok(())
     }
 
+    /// The characters, with the marks on them, that none of the fonts has. `fonts` holds the
+    /// fonts. Adding the text to a page fails when there are any.
+    ///
+    /// # Errors
+    /// Fails when a font is not in `fonts`, or the text is too long.
+    pub fn undrawable_characters(&self, fonts: &FontSet) -> WriteResult<String> {
+        let mut undrawable = String::new();
+        for cluster in self.text.clusters() {
+            if self.font_for(cluster, None, fonts)?.is_none() {
+                undrawable.push_str(cluster);
+            }
+        }
+        Ok(undrawable)
+    }
+
     /// Divides the text by the font that draws it.
     fn runs(&self, fonts: &FontSet) -> WriteResult<Vec<TextRun>> {
-        let mut runs: Vec<TextRun> = Vec::new();
-        let mut undrawable = String::new();
-        let mut rest = self.text.as_str();
-        while !rest.is_empty() {
-            let (cluster, others) = rest
-                .split_at_checked(rest.cluster_len())
-                .unwrap_or((rest, ""));
-            rest = others;
-            let Some(font) = self.font_for(cluster, runs.last(), fonts)? else {
-                undrawable.push_str(cluster);
-                continue;
-            };
-            if let Some(run) = runs.last_mut()
-                && run.style.font == font
-            {
-                run.text.push_str(cluster);
-                continue;
-            }
-            let style = TextStyle {
-                font,
-                size: self.size,
-                color: self.color.clone(),
-            };
-            runs.push(TextRun::new(cluster, style));
-        }
-        if undrawable.is_empty() {
-            return Ok(runs);
-        }
-        Err(WriteError::UndrawableText(undrawable))
+        let runs = FontRun::divide(&self.text, |cluster, previous| {
+            self.font_for(cluster, previous.copied(), fonts)
+        })?;
+        let style = |font| TextStyle {
+            font,
+            size: self.size,
+            color: self.color.clone(),
+        };
+        Ok(runs
+            .into_iter()
+            .map(|run| TextRun::new(run.text, style(run.font)))
+            .collect())
     }
 
     /// The first font that has all of `cluster`, which follows `previous`.
     fn font_for(
         &self,
         cluster: &str,
-        previous: Option<&TextRun>,
+        previous: Option<ObjectRef<EmbeddedFont>>,
         fonts: &FontSet,
     ) -> WriteResult<Option<ObjectRef<EmbeddedFont>>> {
         if cluster.chars().all(char::needs_no_glyph) {
-            let previous = previous.map(|run| run.style.font);
             return Ok(previous.or_else(|| self.fonts.first().copied()));
         }
         for font in &self.fonts {
@@ -108,19 +105,5 @@ impl NewText {
             }
         }
         Ok(None)
-    }
-}
-
-/// Division of text into characters with their marks.
-trait TextClusters {
-    /// The length of the first character with the marks on it, in bytes.
-    fn cluster_len(&self) -> usize;
-}
-
-impl TextClusters for str {
-    fn cluster_len(&self) -> usize {
-        let marks = self.char_indices().skip(1);
-        let mut others = marks.skip_while(|(_, character)| character.script() == Script::Inherited);
-        others.next().map_or(self.len(), |(start, _)| start)
     }
 }

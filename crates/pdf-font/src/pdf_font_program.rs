@@ -6,7 +6,7 @@ use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 use crate::{
     error::FontError,
-    font::{FontProgramFormat, FontSource},
+    font::{FontProgramFormat, FontSource, OPEN_TYPE_CFF_SIGNATURE},
     pdf::PdfFontDescriptor,
 };
 
@@ -196,9 +196,6 @@ impl FromPdfObject for ProgramStream {
         Ok(Self(context.stream()?.stream().shared_data()))
     }
 }
-
-/// The `sfnt` version tag of an OpenType container with CFF outlines.
-const OPEN_TYPE_CFF_SIGNATURE: &[u8] = b"OTTO";
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]

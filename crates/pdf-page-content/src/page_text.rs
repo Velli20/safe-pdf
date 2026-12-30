@@ -7,7 +7,7 @@ use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
 use pdf_document::page::PdfPage;
 use pdf_graphics::{geometry::Bounds, quad::Quad};
 use pdf_resources::{form::FormXObject, resource::Resource, resources::Resources};
-use pdf_text_engine::FontSystem;
+use pdf_text_engine::{FontSystem, MissingCharacters};
 
 use crate::{
     content_interpreter::ContentInterpreter,
@@ -47,20 +47,36 @@ impl PageText {
             return Self::default();
         };
         let resources = page.resources.clone().unwrap_or_default();
-        let mut reader = TextReader {
-            fonts,
-            parts: Vec::new(),
-            open_forms: Vec::new(),
-            forms_left: MOST_FORMS,
-        };
-        reader.read(
-            &content.operators,
-            &resources,
-            &ContentPlace::within(visible),
-        );
-        Self {
-            parts: reader.parts,
+        let place = ContentPlace::within(visible);
+        TextReader::new(fonts, None).read_all(content, &resources, &place)
+    }
+
+    /// Reads the text that `content`, that of the appearance of an annotation, shows with
+    /// `resources`. Fonts they lack are taken from `fallback_fonts`. Positions are in the
+    /// coordinates of the appearance.
+    #[must_use]
+    pub fn read_appearance(
+        content: &ContentStream,
+        resources: &Resources,
+        fallback_fonts: Option<&Resources>,
+        fonts: &FontSystem,
+    ) -> Self {
+        let place = ContentPlace::default();
+        TextReader::new(fonts, fallback_fonts).read_all(content, resources, &place)
+    }
+
+    /// The characters that no available font can draw. Those of invisible text, such as the
+    /// recognized text of a scan, are not among them, nor are those that the document does not
+    /// name.
+    #[must_use]
+    pub fn missing_characters(&self) -> MissingCharacters {
+        let mut missing = MissingCharacters::default();
+        for object in self.parts.iter().flat_map(|part| &part.objects) {
+            if let PageObjectKind::Text(text) = &object.kind {
+                missing.extend(text.missing_characters());
+            }
         }
+        missing
     }
 
     /// Where `query` occurs, without overlaps, in drawing order; what is in forms comes after the
@@ -166,6 +182,8 @@ struct MatchArea {
 struct TextReader<'a> {
     /// Loads fonts and lays out text.
     fonts: &'a FontSystem,
+    /// Where fonts are that the resources of the content lack.
+    fallback_fonts: Option<&'a Resources>,
     /// What was read so far.
     parts: Vec<TextPart>,
     /// The forms around what is read now.
@@ -174,10 +192,33 @@ struct TextReader<'a> {
     forms_left: usize,
 }
 
-impl TextReader<'_> {
+impl<'a> TextReader<'a> {
+    /// Starts without any text.
+    fn new(fonts: &'a FontSystem, fallback_fonts: Option<&'a Resources>) -> Self {
+        Self {
+            fonts,
+            fallback_fonts,
+            parts: Vec::new(),
+            open_forms: Vec::new(),
+            forms_left: MOST_FORMS,
+        }
+    }
+
+    /// Reads the text that `content` shows at `place`, including that in its forms.
+    fn read_all(
+        mut self,
+        content: &ContentStream,
+        resources: &Resources,
+        place: &ContentPlace,
+    ) -> PageText {
+        self.read(&content.operators, resources, place);
+        PageText { parts: self.parts }
+    }
+
     /// Reads the text that `operators` show at `place`, and then that of the forms they paint.
     fn read(&mut self, operators: &[Operator], resources: &Resources, place: &ContentPlace) {
         let objects = ContentInterpreter::new(resources, self.fonts)
+            .with_fallback_fonts(self.fallback_fonts)
             .starting_at(place)
             .interpret(operators);
         let forms: Vec<PageObject> = objects

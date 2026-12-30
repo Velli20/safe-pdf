@@ -7,8 +7,11 @@ use pdf_font::{
     simple_font_spec::SimpleFontSpec,
 };
 use pdf_graphics::{LineStyle, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform};
-use pdf_text_engine::FontSystem;
-use pdf_writer::{ColorSpec, DocumentAssets, PathFill, PathPaint, PathStroke};
+use pdf_text_engine::{FontSystem, MissingCharacters, PdfTextEncoder};
+use pdf_writer::{
+    ColorSpec, DocumentAssets, NewText, ParagraphStyle, PathFill, PathPaint, PathStroke,
+    WriteResult,
+};
 use serde::Deserialize;
 
 use crate::error::{WebError, WebResult};
@@ -184,11 +187,7 @@ impl NewTextFonts {
     /// # Errors
     /// Fails when it cannot be embedded in documents.
     pub(crate) fn add(&mut self, file: Vec<u8>) -> WebResult<usize> {
-        let source = FontSource::Memory {
-            data: file.into(),
-            format: FontProgramFormat::TrueType,
-            face_index: 0,
-        };
+        let source = FontSource::from_file(file.into(), 0);
         // Only to find out now whether it can be embedded.
         DocumentAssets::default().embed_font(source.clone())?;
         self.added.push(source);
@@ -211,11 +210,11 @@ impl NewTextFonts {
         }))
     }
 
-    /// The program of `font`, followed by the one for characters it lacks.
+    /// The program of `font`, followed by those for characters of `text` it lacks.
     ///
     /// # Errors
     /// Fails when the host did not add `font` or it cannot be prepared.
-    pub(crate) fn choose(&self, font: WebFont) -> WebResult<Vec<FontSource>> {
+    pub(crate) fn choose(&self, font: WebFont, text: &str) -> WebResult<Vec<FontSource>> {
         let chosen = match font {
             WebFont::Bundled {
                 family,
@@ -228,6 +227,51 @@ impl NewTextFonts {
             }
         };
         let fallback = self.bundled(Standard14Font::Helvetica)?;
-        Ok(chosen.into_iter().chain(fallback).collect())
+        let others = self.beyond_standard(text)?;
+        Ok(chosen.into_iter().chain(fallback).chain(others).collect())
+    }
+
+    /// The fallback fonts for the characters of `text` that the standard fonts lack. Those that
+    /// may not be embedded are left out.
+    fn beyond_standard(&self, text: &str) -> WebResult<Vec<FontSource>> {
+        let spec = SimpleFontSpec::win_ansi(Standard14Font::Helvetica);
+        let standard = PdfTextEncoder::new(&PdfFontSpec::Simple(spec))?;
+        let is_beyond = |character: &char| standard.code(*character).is_none();
+        let beyond: String = text.chars().filter(is_beyond).collect();
+        let mut fonts = self.system.fallback_fonts_for(&beyond);
+        fonts.retain(Self::can_embed);
+        Ok(fonts)
+    }
+
+    /// The characters of `text` that cannot be added in the bundled sans serif font: neither it
+    /// nor a fallback font that may be embedded has them with their marks.
+    ///
+    /// # Errors
+    /// Fails when the bundled font cannot be prepared, or the text is too long.
+    pub(crate) fn missing_characters(&self, text: &str) -> WebResult<MissingCharacters> {
+        let font = WebFont::Bundled {
+            family: WebFontFamily::SansSerif,
+            bold: false,
+            italic: false,
+        };
+        let mut assets = DocumentAssets::default();
+        let fonts = self.choose(font, text)?.into_iter();
+        let text = NewText {
+            text: text.to_owned(),
+            fonts: fonts
+                .map(|font| assets.embed_font(font))
+                .collect::<WriteResult<_>>()?,
+            size: 1.0,
+            color: ColorSpec::Gray(0.0),
+            style: ParagraphStyle::default(),
+        };
+        let mut missing = MissingCharacters::default();
+        missing.extend(text.undrawable_characters(&assets.fonts)?.chars());
+        Ok(missing)
+    }
+
+    /// Whether `font` can be embedded in documents.
+    fn can_embed(font: &FontSource) -> bool {
+        DocumentAssets::default().embed_font(font.clone()).is_ok()
     }
 }
