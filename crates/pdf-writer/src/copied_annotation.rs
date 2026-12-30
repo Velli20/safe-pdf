@@ -1,12 +1,12 @@
 //! Copies of the annotations on copied pages.
 
+use pdf_document_edit::{object_copier::ObjectCopier, stored_field::StoredField};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
     copied_form_fonts::CopiedFormFonts, edited_document::EditedDocument, error::WriteResult,
-    object_copier::ObjectCopier,
 };
 
 /// The entries that refer to other annotations of the page.
@@ -46,8 +46,8 @@ impl CopiedAnnotation {
         entries.take(b"StructParent");
         for key in RELATED_ENTRIES {
             // What the page does not list has no copy, and must not be shared with the original.
-            if let Some(ObjectVariant::Reference(related)) = entries.get(key)
-                && copier.copy_of(*related).is_none()
+            if let Some(related) = entries.reference(key)
+                && copier.copy_of(related).is_none()
             {
                 entries.take(key);
             }
@@ -57,12 +57,16 @@ impl CopiedAnnotation {
             fonts.copy_appearances(&entries, copier, document)?;
         }
         let objects = &mut document.assets.objects;
-        let mut copy = copier.copy_dictionary(&entries, objects)?;
-        copy.insert(b"P", ObjectVariant::Reference(self.page));
-        if let Some(field) = self.field {
-            copy.insert(b"Parent", ObjectVariant::Reference(field));
+        let mut copy = StoredField {
+            object: Some(self.target),
+            entries: copier.copy_dictionary(&entries, objects)?,
+        };
+        copy.entries
+            .insert(b"P", ObjectVariant::Reference(self.page));
+        if self.field.is_some() {
+            copy.set_parent(self.field);
         }
-        objects.replace(self.target, ObjectVariant::Dictionary(copy));
+        objects.replace(self.target, ObjectVariant::Dictionary(copy.entries));
         Ok(())
     }
 }

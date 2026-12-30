@@ -1,24 +1,25 @@
 //! Copies of pages, within a document or from another one.
 
 use pdf_document::document_destinations::LinkTarget;
+use pdf_document_edit::{
+    copied_layers::CopiedLayers,
+    edited_form::EditedForm,
+    edited_objects::EditedPlaces,
+    edited_outline::EditedOutline,
+    edited_page_tree::EditedPageTree,
+    object_copier::{CopyScope, ObjectCopier},
+    page_copy_report::PageCopyReport,
+};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
-use pdf_object_writer::ObjectRef;
 
 use crate::{
     copied_annotation::CopiedAnnotation,
     copied_fields::CopiedFields,
     copied_form_fonts::CopiedFormFonts,
-    copied_layers::CopiedLayers,
     edited_document::EditedDocument,
-    edited_document::EditedPlaces,
-    edited_form::EditedForm,
-    edited_outline::EditedOutline,
-    edited_page_tree::EditedPageTree,
     error::{WriteError, WriteResult},
-    object_copier::{CopyScope, ObjectCopier},
-    page_copy_report::PageCopyReport,
 };
 
 /// The entries of a page that lead to its place in the document or to other pages.
@@ -90,8 +91,8 @@ impl<'a> PageCopier<'a> {
         index: usize,
     ) -> WriteResult<PageCopyReport> {
         let is_import = self.destinations.is_some();
-        let source_form = EditedForm::read(self.source)?;
-        let mut form = EditedForm::read(self.document)?;
+        let source_form = EditedForm::read(self.source.objects())?;
+        let mut form = EditedForm::read(self.document.objects())?;
 
         // Objects can refer to each other, so all get a number before any is copied.
         let mut annotations = Vec::new();
@@ -111,14 +112,14 @@ impl<'a> PageCopier<'a> {
         }
 
         let source_fonts = if is_import {
-            source_form.fonts(self.source).unwrap_or_default()
+            source_form.fonts(self.source.objects()).unwrap_or_default()
         } else {
             Dictionary::default()
         };
         let mut fonts = CopiedFormFonts::new(
             self.source.reader(),
             source_fonts,
-            form.fonts(self.document)?,
+            form.fonts(self.document.objects())?,
         );
         for annotation in annotations {
             annotation.write(&mut fonts, &mut self.copier, self.document)?;
@@ -139,7 +140,7 @@ impl<'a> PageCopier<'a> {
             if needs_appearances == Some(&ObjectVariant::Boolean(true)) {
                 form.request_appearances();
             }
-            form.write(self.document)?;
+            form.write(&mut self.document.editor())?;
         }
         if let Some(destinations) = self.destinations {
             self.copy_outline(destinations)?;
@@ -147,7 +148,8 @@ impl<'a> PageCopier<'a> {
         self.copier
             .copy_pending(&mut self.document.assets.objects)?;
         if is_import {
-            CopiedLayers::find(self.source, &self.copier)?.write(self.document)?;
+            CopiedLayers::find(self.source.objects(), &self.copier)?
+                .write(&mut self.document.editor())?;
         }
         Ok(self.report)
     }
@@ -216,7 +218,7 @@ impl<'a> PageCopier<'a> {
         for page in destinations.pages() {
             self.copier.leave_out(*page);
         }
-        for node in form.nodes(self.source) {
+        for node in form.nodes(self.source.objects()) {
             self.copier.leave_out(node);
         }
     }
@@ -249,33 +251,38 @@ impl<'a> PageCopier<'a> {
                 .ok_or(WriteError::PageOutOfRange(index))?;
             let parent = self
                 .tree
-                .object(position.parent)
+                .node(position.parent)
                 .ok_or(WriteError::PageOutOfRange(index))?;
             let objects = &mut self.document.assets.objects;
             let mut copy = self.copier.copy_dictionary(&page.entries, objects)?;
-            copy.insert(b"Parent", ObjectVariant::Reference(parent.id()));
+            parent.adopt(&mut copy);
             if !page.annotations.is_empty() {
                 let annotations = page.annotations.into_iter().map(ObjectVariant::Reference);
                 copy.insert(b"Annots", ObjectVariant::Array(annotations.collect()));
             }
             objects.replace(page.target, ObjectVariant::Dictionary(copy));
-            self.tree.add(position, ObjectRef::from_id(page.target));
+            self.tree.add(position, page.target);
         }
         Ok(())
     }
 
     /// Copies the bookmarks that lead to the copied pages.
     fn copy_outline(&mut self, destinations: &EditedPlaces<'_>) -> WriteResult<()> {
-        let source = EditedOutline::read(self.source)?;
+        let source = EditedOutline::read(self.source.objects())?;
         if source.is_empty() {
             return Ok(());
         }
-        let mut outline = EditedOutline::read(self.document)?;
+        let mut outline = EditedOutline::read(self.document.objects())?;
         let count = outline.len();
-        outline.append(source, destinations, &mut self.copier, self.document)?;
+        outline.append(
+            source,
+            destinations,
+            &mut self.copier,
+            &mut self.document.editor(),
+        )?;
         if outline.len() == count {
             return Ok(());
         }
-        outline.write(self.document)
+        Ok(outline.write(&mut self.document.editor())?)
     }
 }

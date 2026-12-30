@@ -2,17 +2,17 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
+use pdf_document_edit::{
+    copied_layers::CopiedLayers,
+    edited_form::EditedForm,
+    object_copier::{CopyScope, ObjectCopier},
+    resource_usage::ResourceUsage,
+};
 use pdf_object_reader::object_id::ObjectId;
 
 use crate::{
-    copied_layers::CopiedLayers,
-    copied_objects::CopiedObjects,
-    edited_document::EditedDocument,
-    edited_form::EditedForm,
-    error::WriteResult,
-    object_copier::{CopyScope, ObjectCopier},
+    copied_objects::CopiedObjects, edited_document::EditedDocument, error::WriteResult,
     resource_builder::ResourceBuilder,
-    resource_usage::ResourceUsage,
 };
 
 /// Copied objects as the document they are pasted into can draw them.
@@ -42,7 +42,7 @@ impl<'a> PastedObjects<'a> {
         } = copied;
         let pending = source.pending_fonts()?;
         let objects = source.objects().with_pending(&pending);
-        let places = source.destinations(pages.as_slice())?;
+        let places = source.objects().destinations(pages.as_slice())?;
         let mut copier = ObjectCopier::new(objects, CopyScope::Import(&places));
         if Arc::ptr_eq(&source.source, &document.source) {
             copier.keep(shared_objects(source, document, resources, open));
@@ -51,13 +51,14 @@ impl<'a> PastedObjects<'a> {
         for page in pages {
             copier.leave_out(*page);
         }
-        for node in EditedForm::read(source)?.nodes(source) {
+        for node in EditedForm::read(source.objects())?.nodes(source.objects()) {
             copier.leave_out(node);
         }
         let store = &mut document.assets.objects;
-        let resources = resources.try_map(|resource| copier.copy_value(resource, store))?;
+        let resources =
+            resources.try_map(|resource| WriteResult::Ok(copier.copy_value(resource, store)?))?;
         copier.copy_pending(store)?;
-        CopiedLayers::find(source, &copier)?.write(document)?;
+        CopiedLayers::find(source.objects(), &copier)?.write(&mut document.editor())?;
         Ok(Self { copied, resources })
     }
 }

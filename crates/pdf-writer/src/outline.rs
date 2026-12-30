@@ -2,10 +2,9 @@
 
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_document::stored_outline::StoredBookmark;
+use pdf_document_edit::outline_links::OutlineLinker;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
 use pdf_object_writer::{DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString};
-
-use crate::outline_links::OutlineLinker;
 
 /// The bookmarks of a document.
 #[derive(Debug, Clone, Default, PartialEq)]

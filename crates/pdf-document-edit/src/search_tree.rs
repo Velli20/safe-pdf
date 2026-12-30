@@ -7,23 +7,28 @@ use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdf
 const NODE_CAPACITY: usize = 64;
 
 /// A key of a search tree.
-pub(crate) trait SearchKey: Copy + ToPdfObject {
+pub trait SearchKey: Copy + ToPdfObject {
     /// The entry of a node that lists keys with their values.
     const PAIRS_ENTRY: &'static [u8];
 }
 
+/// The key of a number tree.
+impl SearchKey for i64 {
+    const PAIRS_ENTRY: &'static [u8] = b"Nums";
+}
+
 /// A value with its key.
-pub(crate) struct KeyedValue<K> {
+pub struct KeyedValue<K> {
     /// The key.
-    pub(crate) key: K,
+    pub key: K,
     /// The value.
-    pub(crate) value: ObjectVariant,
+    pub value: ObjectVariant,
 }
 
 /// Values in ascending order of their keys.
-pub(crate) struct SearchTree<K> {
+pub struct SearchTree<K> {
     /// The values.
-    pub(crate) values: Vec<KeyedValue<K>>,
+    pub values: Vec<KeyedValue<K>>,
 }
 
 /// The least and greatest key at or below a node.

@@ -11,6 +11,10 @@ use pdf_document::{
     document::PdfDocument, document_destinations::ResolvedDestination,
     document_outline::DocumentOutline, revised_page::RevisedPage,
 };
+use pdf_document_edit::{
+    edited_destinations::EditedDestinations, edited_objects::EditedPlaces,
+    edited_page_tree::EditedPageTree, page_copy_report::PageCopyReport,
+};
 use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
@@ -25,20 +29,17 @@ use crate::{
     annotation_editor::AnnotationEditor,
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
+    copied_document::CopiedDocument,
     copied_objects::CopiedObjects,
     document_assets::DocumentAssets,
     edited_annotations::EditedAnnotations,
-    edited_destinations::EditedDestinations,
-    edited_document::{EditedDocument, EditedPlaces},
-    edited_page_tree::EditedPageTree,
+    edited_document::EditedDocument,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     form_uses::FormUses,
     metadata::DocumentMetadata,
-    object_copier::{CopiedDocument, CopyScope, ObjectCopier},
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
-    page_copy_report::PageCopyReport,
     page_editor::PageEditor,
     save_options::SaveOptions,
     signature::SignatureRequest,
@@ -79,10 +80,8 @@ impl DocumentEditor {
     #[must_use]
     pub fn new(document: impl Into<Arc<PdfDocument>>) -> Self {
         let document = document.into();
-        let information = match document.origin().trailer().dictionary.get(b"Info") {
-            Some(ObjectVariant::Reference(id)) => Some(ObjectRef::from_id(*id)),
-            _ => None,
-        };
+        let trailer = &document.origin().trailer().dictionary;
+        let information = trailer.reference(b"Info").map(ObjectRef::from_id);
         Self {
             document: EditedDocument::new(document),
             page_tree: None,
@@ -190,7 +189,7 @@ impl DocumentEditor {
     /// The places that links and bookmarks can lead to now.
     fn places(&mut self) -> WriteResult<EditedPlaces<'_>> {
         let pages = self.pages()?.tree.pages();
-        let mut places = self.document.destinations(pages)?;
+        let mut places = self.document.objects().destinations(pages)?;
         // Those that were added are not in the catalog yet.
         let named = self.destinations.iter().flat_map(EditedDestinations::iter);
         places.add_named(named.map(|(name, place)| (name.clone(), place.clone())));
@@ -525,9 +524,9 @@ impl DocumentEditor {
     ) -> WriteResult<()> {
         let destinations = match &mut self.destinations {
             Some(destinations) => destinations,
-            unread => unread.insert(EditedDestinations::read(&self.document)?),
+            unread => unread.insert(EditedDestinations::read(self.document.objects())?),
         };
-        destinations.add(name, destination, &mut self.document.assets.objects)
+        Ok(destinations.add(name, destination, &mut self.document.assets.objects)?)
     }
 
     /// Writes the annotations and field values of `snapshot`, the edited state of the
@@ -724,8 +723,8 @@ impl DocumentEditor {
         self.information_object()?;
 
         let roots = self.finish()?;
-        let copier = ObjectCopier::new(self.document.objects(), CopyScope::Document);
-        let CopiedDocument { objects, roots } = copier.copy_document(roots)?;
+        let CopiedDocument { objects, roots } =
+            CopiedDocument::new(self.document.objects(), roots)?;
         FileWriter::new(FileRevision::Complete(options), entropy)
             .write(objects, roots, None, output)
     }
@@ -734,7 +733,7 @@ impl DocumentEditor {
     fn pages(&mut self) -> WriteResult<PageEditor<'_>> {
         let tree = match &mut self.page_tree {
             Some(tree) => tree,
-            unread => unread.insert(EditedPageTree::load(&mut self.document)?),
+            unread => unread.insert(EditedPageTree::load(&mut self.document.editor())?),
         };
         Ok(PageEditor {
             document: &mut self.document,
@@ -756,13 +755,13 @@ impl DocumentEditor {
         fonts.finish(objects)?;
         let added = mem::take(structure);
         if let Some(destinations) = &self.destinations {
-            destinations.write(&mut self.document)?;
+            destinations.write(&mut self.document.editor())?;
         }
         if !added.is_empty() {
             self.document.add_structure(&added)?;
         }
         Ok(DocumentRoots {
-            catalog: ObjectRef::from_id(self.document.catalog_object()?),
+            catalog: ObjectRef::from_id(self.document.objects().catalog_object()?),
             information: self.information,
         })
     }

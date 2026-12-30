@@ -624,7 +624,7 @@ impl<'input> XrefRecovery<'input> {
         if !table.indexes_catalog() {
             return false;
         }
-        let Some(ObjectVariant::Reference(root)) = table.trailer.dictionary.get(b"Root") else {
+        let Some(root) = table.trailer.dictionary.reference(b"Root") else {
             return true;
         };
         let Some(CrossReferenceEntryType::Normal { byte_offset, .. }) =

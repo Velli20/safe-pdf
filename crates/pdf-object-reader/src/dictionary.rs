@@ -1,4 +1,4 @@
-use crate::{object_variant::ObjectVariant, pdf_name::PdfName};
+use crate::{object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName};
 
 /// Stores an immutable PDF dictionary.
 ///
@@ -32,6 +32,15 @@ impl Dictionary {
     pub fn get(&self, key: &[u8]) -> Option<&ObjectVariant> {
         let index = self.position(key).ok()?;
         self.entries.get(index).map(|(_, value)| value)
+    }
+
+    /// Returns the identifier of the object the entry `key` refers to, or `None` when the
+    /// entry is missing or not an indirect reference.
+    pub fn reference(&self, key: &[u8]) -> Option<ObjectId> {
+        match self.get(key) {
+            Some(ObjectVariant::Reference(id)) => Some(*id),
+            _ => None,
+        }
     }
 
     /// Iterates the entries in key order, yielding each PDF Name key as a byte slice.
@@ -92,6 +101,18 @@ impl Dictionary {
             Err(index) => {
                 self.entries.insert(index, (key, value));
                 None
+            }
+        }
+    }
+
+    /// Copies those of the entries `keys` from `source` that this dictionary does not have.
+    pub fn fill_absent(&mut self, source: &Self, keys: &[&[u8]]) {
+        for key in keys {
+            if let Err(index) = self.position(key)
+                && let Some(value) = source.get(key)
+            {
+                let entry = (PdfName::from_bytes(key), value.clone());
+                self.entries.insert(index, entry);
             }
         }
     }

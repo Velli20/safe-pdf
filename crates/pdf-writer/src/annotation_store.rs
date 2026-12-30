@@ -6,9 +6,8 @@ use pdf_annotation_core::{
     fields::FieldId,
     models::{Annotation, AnnotationId},
 };
-use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-};
+use pdf_document_edit::{edited_page_tree::EditedPageTree, entry_changes::EntryChanges};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::ObjectRef;
 
 use crate::{
@@ -18,8 +17,6 @@ use crate::{
     edited_annotations::EditedAnnotations,
     edited_document::EditedDocument,
     edited_field::EditedField,
-    edited_page_tree::EditedPageTree,
-    entry_changes::EntryChanges,
     error::{WriteError, WriteResult},
 };
 
@@ -127,8 +124,7 @@ impl<'a> AnnotationStore<'a> {
         }
     }
 
-    /// The object holding the existing field `id`: that of its widget if the widget has a
-    /// name, or no field above it, and the one above otherwise.
+    /// The object holding the existing field `id`.
     ///
     /// # Errors
     /// Fails as [`Self::locate`] does, or when the widget cannot be read.
@@ -147,17 +143,7 @@ impl<'a> AnnotationStore<'a> {
         let Some(object) = located else {
             return Ok(None);
         };
-        let reader = self.document.reader();
-        let entries: Dictionary = reader.read_indirect(object)?;
-        let has_parent = reader
-            .optional::<Dictionary>(&entries, b"Parent")?
-            .is_some();
-        let field = match entries.get(b"Parent") {
-            Some(ObjectVariant::Reference(parent)) if has_parent && entries.get(b"T").is_none() => {
-                *parent
-            }
-            _ => object,
-        };
+        let field = self.document.objects().field_of(object)?;
         self.located_fields.insert(id, field);
         Ok(Some(field))
     }

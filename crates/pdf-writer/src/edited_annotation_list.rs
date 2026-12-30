@@ -73,7 +73,7 @@ impl EditedAnnotationList {
             .map(|(index, _)| index)
             .collect();
         let is_gone = |element: &ObjectVariant| match element {
-            ObjectVariant::Reference(id) => !document.has_object(*id),
+            ObjectVariant::Reference(id) => !document.objects().has_object(*id),
             _ => false,
         };
         Self {

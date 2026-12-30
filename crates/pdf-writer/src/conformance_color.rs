@@ -27,17 +27,17 @@ impl OutputProfiles {
         let intents: Option<Vec<Dictionary>> = reader.lenient(catalog, b"OutputIntents");
         let mut output = Self::default();
         for intent in intents.unwrap_or_default() {
-            let Some(ObjectVariant::Reference(profile)) = intent.get(b"DestOutputProfile") else {
+            let Some(profile) = intent.reference(b"DestOutputProfile") else {
                 continue;
             };
-            if output.profiles.contains(profile) {
+            if output.profiles.contains(&profile) {
                 continue;
             }
             if output.profiles.is_empty() {
-                output.color_space = IccHeader::read_object(reader.source(), *profile)
+                output.color_space = IccHeader::read_object(reader.source(), profile)
                     .map(|header| header.color_space);
             }
-            output.profiles.push(*profile);
+            output.profiles.push(profile);
         }
         output
     }

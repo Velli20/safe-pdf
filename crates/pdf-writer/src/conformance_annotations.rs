@@ -1,6 +1,7 @@
 //! Checks of what annotations are and how they look.
 
 use pdf_annotation_core::metadata::AnnotationFlags;
+use pdf_document_edit::field_ancestry::FieldAncestry;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{ObjectReader, dictionary::Dictionary, pdf_name::PdfName};
 use pdf_object_writer::ObjectStore;
@@ -86,8 +87,10 @@ impl AnnotationRules<'_, '_> {
             ConformanceViolation::ForbiddenAction,
         );
         // Buttons need an appearance for each state, which push buttons do not have.
-        let field: Option<Dictionary> = self.reader.lenient(widget, b"Parent");
-        let kind: Option<PdfName> = field.and_then(|field| self.reader.lenient(&field, b"FT"));
+        let own_kind: Option<PdfName> = self.reader.lenient(widget, b"FT");
+        let kind = own_kind.or_else(|| {
+            FieldAncestry::above(widget, self.reader).find_map(|node| node.kind(self.reader))
+        });
         let is_button = kind.is_some_and(|kind| kind.as_bytes() == b"Btn");
         let states: Option<Dictionary> =
             appearance.and_then(|appearance| self.reader.lenient(&appearance, b"N"));

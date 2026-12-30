@@ -1,6 +1,7 @@
 //! The root object of a document.
 
 use pdf_annotation_core::pdf_data::ExplicitDestination;
+use pdf_document_edit::name_tree::NameTree;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -10,9 +11,9 @@ use pdf_object_writer::{
 use pdf_optional_content::LayerProperties;
 
 use crate::{
-    attachment::Attachment, interactive_form::InteractiveFormBuilder, name_tree::NameTree,
-    outline::Outline, output_intent::OutputIntent, page_tree::PageTree,
-    structure_tree::StructureTree, xmp_packet::XmpPacket,
+    attachment::Attachment, interactive_form::InteractiveFormBuilder, outline::Outline,
+    output_intent::OutputIntent, page_tree::PageTree, structure_tree::StructureTree,
+    xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.

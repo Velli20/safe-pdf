@@ -9,15 +9,15 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    edited_document::EditedDocument, edited_document::EditedPlaces, error::WriteResult,
-    object_copier::ObjectCopier, outline_links::OutlineLinker,
+    edited_objects::EditedObjects, edited_objects::EditedPlaces, error::DocumentEditResult,
+    object_copier::ObjectCopier, object_editor::ObjectEditor, outline_links::OutlineLinker,
 };
 
 /// The entries that link a bookmark to others.
 const LINK_ENTRIES: [&[u8]; 6] = [b"Parent", b"Prev", b"Next", b"First", b"Last", b"Count"];
 
 /// The bookmarks of a document.
-pub(crate) struct EditedOutline {
+pub struct EditedOutline {
     /// The object above all bookmarks, if the document has one.
     root: Option<ObjectId>,
     /// Its entries.
@@ -32,7 +32,7 @@ impl EditedOutline {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read.
-    pub(crate) fn read(document: &EditedDocument) -> WriteResult<Self> {
+    pub fn read(document: EditedObjects<'_>) -> DocumentEditResult<Self> {
         let StoredOutline {
             root,
             entries,
@@ -46,17 +46,17 @@ impl EditedOutline {
     }
 
     /// The number of bookmarks.
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.bookmarks.len()
     }
 
     /// Whether there are no bookmarks.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.bookmarks.is_empty()
     }
 
     /// Keeps the bookmarks for which `keep` returns `true`, and those above them.
-    pub(crate) fn retain(&mut self, keep: impl Fn(&Dictionary) -> bool) {
+    pub fn retain(&mut self, keep: impl Fn(&Dictionary) -> bool) {
         let mut kept: Vec<bool> = self
             .bookmarks
             .iter()
@@ -88,18 +88,18 @@ impl EditedOutline {
     ///
     /// # Errors
     /// Fails when no object numbers are left.
-    pub(crate) fn append(
+    pub fn append(
         &mut self,
         mut other: Self,
         destinations: &EditedPlaces<'_>,
         copier: &mut ObjectCopier<'_>,
-        document: &mut EditedDocument,
-    ) -> WriteResult<()> {
+        document: &mut ObjectEditor<'_>,
+    ) -> DocumentEditResult<()> {
         other.retain(|entries| match destinations.target(entries) {
             LinkTarget::Page(page) => copier.copy_of(page).is_some(),
             LinkTarget::Missing | LinkTarget::Other => false,
         });
-        let objects = &mut document.assets.objects;
+        let objects = &mut *document.changed;
         let start = self.bookmarks.len();
         for mut bookmark in other.bookmarks {
             for key in LINK_ENTRIES {
@@ -129,12 +129,12 @@ impl EditedOutline {
     ///
     /// # Errors
     /// Fails when the catalog cannot be read or no object numbers are left.
-    pub(crate) fn write(self, document: &mut EditedDocument) -> WriteResult<()> {
+    pub fn write(self, document: &mut ObjectEditor<'_>) -> DocumentEditResult<()> {
         let root = match self.root {
             Some(root) => root,
             None if self.is_empty() => return Ok(()),
             None => {
-                let root = document.assets.objects.allocate()?;
+                let root = document.changed.allocate()?;
                 document.edit_catalog(|catalog| {
                     catalog.insert(b"Outlines", ObjectVariant::Reference(root));
                 })?;

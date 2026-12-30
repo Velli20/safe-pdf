@@ -2170,6 +2170,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-document-edit"
+version = "0.1.0"
+dependencies = [
+ "pdf-annotation-core",
+ "pdf-document",
+ "pdf-object-reader",
+ "pdf-object-writer",
+ "pdf-optional-content",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-encryption"
 version = "0.1.0"
 dependencies = [
@@ -2574,6 +2586,7 @@ dependencies = [
  "pdf-content-stream",
  "pdf-content-stream-operators",
  "pdf-document",
+ "pdf-document-edit",
  "pdf-encryption",
  "pdf-filter",
  "pdf-font",

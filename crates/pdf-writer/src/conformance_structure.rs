@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pdf_annotation_core::metadata::AnnotationFlags;
+use pdf_document_edit::field_ancestry::FieldAncestry;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_name::PdfName,
@@ -252,12 +253,12 @@ impl StructureRules<'_> {
 
         let has_contents = self.has_text(annotation, b"Contents");
         let has_alternative_text = parent.is_some_and(StructureElement::has_alternative_text);
-        let field: Option<Dictionary> = self.reader.lenient(annotation, b"Parent");
         let is_described = match (report.conformance(), subtype) {
             (_, b"Widget") => {
                 // A widget can be its own field.
-                let field = field.as_ref().unwrap_or(annotation);
-                let is_labeled = self.has_text(annotation, b"TU") || self.has_text(field, b"TU");
+                let field = FieldAncestry::above(annotation, self.reader).next();
+                let is_labeled = self.has_text(annotation, b"TU")
+                    || field.is_some_and(|field| self.has_text(&field.entries, b"TU"));
                 is_labeled || has_contents || has_alternative_text
             }
             (Conformance::PdfUa1, b"Link") => has_contents,

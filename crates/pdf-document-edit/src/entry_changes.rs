@@ -9,14 +9,14 @@ use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, p
 /// Applied to the dictionary the value was read from, they leave alone what the value does
 /// not represent and what stayed the same.
 #[derive(Debug, Default)]
-pub(crate) struct EntryChanges {
+pub struct EntryChanges {
     /// The changed entries; `None` removes one.
     entries: BTreeMap<PdfName, Option<ObjectVariant>>,
 }
 
 impl EntryChanges {
     /// The changes that turn `before` into `after`.
-    pub(crate) fn between(before: &Dictionary, after: &Dictionary) -> Self {
+    pub fn between(before: &Dictionary, after: &Dictionary) -> Self {
         let removed = before
             .keys()
             .filter(|key| after.get(key).is_none())
@@ -32,22 +32,22 @@ impl EntryChanges {
 
     /// Sets the entry `key` to `value`, or removes it without one, whatever was to become of
     /// it before.
-    pub(crate) fn put(&mut self, key: &[u8], value: Option<ObjectVariant>) {
+    pub fn put(&mut self, key: &[u8], value: Option<ObjectVariant>) {
         self.entries.insert(PdfName::from_bytes(key), value);
     }
 
     /// Adds the changes in `other`, which win over these.
-    pub(crate) fn merge(&mut self, other: Self) {
+    pub fn merge(&mut self, other: Self) {
         self.entries.extend(other.entries);
     }
 
     /// Whether nothing changes.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     /// Makes the changes in `dictionary`.
-    pub(crate) fn apply(self, dictionary: &mut Dictionary) {
+    pub fn apply(self, dictionary: &mut Dictionary) {
         for (key, value) in self.entries {
             match value {
                 Some(value) => dictionary.insert(key, value),

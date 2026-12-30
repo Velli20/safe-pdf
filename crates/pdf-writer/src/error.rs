@@ -6,6 +6,7 @@ use pdf_annotation_core::{
     AnnotationLayerError, error::ValidationError, fields::FieldId, models::AnnotationId,
 };
 use pdf_content_stream::error::ContentEncodeError;
+use pdf_document_edit::error::DocumentEditError;
 use pdf_encryption::EncryptionError;
 use pdf_filter::error::FilterError;
 use pdf_font::FontError;
@@ -197,6 +198,17 @@ pub enum WriteError {
     /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
+}
+
+impl From<DocumentEditError> for WriteError {
+    fn from(error: DocumentEditError) -> Self {
+        match error {
+            DocumentEditError::ObjectWrite(error) => Self::Object(error),
+            DocumentEditError::ObjectRead(error) => Self::ObjectRead(error),
+            DocumentEditError::DestinationNameTaken(name) => Self::DestinationNameTaken(name),
+            DocumentEditError::TooManyPages => Self::FileTooLarge,
+        }
+    }
 }
 
 /// Only for lengths, counts and offsets in the file. Other conversions, such as those of numbers

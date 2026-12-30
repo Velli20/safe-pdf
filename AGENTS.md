@@ -81,6 +81,7 @@ structure.
 
 Supporting crates:
 - `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`) and of objects as PDF syntax (`ObjectSerializer`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
+- `pdf-document-edit`: Changes to the object trees of an existing document (pages, form fields, bookmarks, named destinations) and copies of its objects, for `pdf-writer`; it knows nothing of fonts, content or files, and its types keep `/Parent` and `/Kids` in step
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature

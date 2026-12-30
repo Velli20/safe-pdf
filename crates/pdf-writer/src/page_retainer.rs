@@ -3,14 +3,16 @@
 use std::collections::BTreeSet;
 
 use pdf_document::document_destinations::LinkTarget;
+use pdf_document_edit::{
+    edited_destinations::EditedDestinations, edited_form::EditedForm, edited_objects::EditedPlaces,
+    edited_outline::EditedOutline,
+};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 
 use crate::{
-    edited_destinations::EditedDestinations, edited_document::EditedDocument,
-    edited_document::EditedPlaces, edited_form::EditedForm, edited_outline::EditedOutline,
-    error::WriteResult, structure_pruner::StructurePruner,
+    edited_document::EditedDocument, error::WriteResult, structure_pruner::StructurePruner,
 };
 
 /// Removes what belongs only to removed pages.
@@ -78,7 +80,7 @@ impl<'a> PageRetainer<'a> {
         document: &mut EditedDocument,
         named: &mut Option<EditedDestinations>,
     ) -> WriteResult<()> {
-        let destinations = self.before.destinations(self.pages)?;
+        let destinations = self.before.objects().destinations(self.pages)?;
         self.prune_named(&destinations, document, named)?;
         self.prune_outline(&destinations, document)?;
         self.prune_fields(document)?;
@@ -104,7 +106,7 @@ impl<'a> PageRetainer<'a> {
         let is_kept = |place: &ObjectVariant| !self.is_removed(destinations.page(place));
         let mut current = match named {
             Some(named) => named.clone(),
-            None => EditedDestinations::read(document)?,
+            None => EditedDestinations::read(document.objects())?,
         };
         if current.retain(is_kept) {
             *named = Some(current);
@@ -135,41 +137,38 @@ impl<'a> PageRetainer<'a> {
         destinations: &EditedPlaces<'_>,
         document: &mut EditedDocument,
     ) -> WriteResult<()> {
-        let mut outline = EditedOutline::read(document)?;
+        let mut outline = EditedOutline::read(document.objects())?;
         let count = outline.len();
         outline.retain(|bookmark| !self.is_removed(destinations.target(bookmark)));
         if outline.len() == count {
             return Ok(());
         }
-        outline.write(document)
+        Ok(outline.write(&mut document.editor())?)
     }
 
     /// Removes the fields that only removed pages display, and their widgets from others.
     fn prune_fields(&self, document: &mut EditedDocument) -> WriteResult<()> {
-        let mut form = EditedForm::read(document)?;
-        let listed = form.nodes(document);
+        let mut form = EditedForm::read(document.objects())?;
+        let listed = form.nodes(document.objects());
         let mut is_changed = false;
         for widget in self.annotations.intersection(&listed) {
             is_changed = true;
-            let entries: Dictionary = document.reader().read_indirect(*widget)?;
-            let field = match entries.get(b"Parent") {
-                Some(ObjectVariant::Reference(field)) if entries.get(b"T").is_none() => *field,
-                _ => {
-                    form.remove_field(*widget, document)?;
-                    continue;
-                }
-            };
-            let mut widgets = form.members(Some(field), document)?;
+            let field = document.objects().field_of(*widget)?;
+            if field == *widget {
+                form.remove_field(field, &mut document.editor())?;
+                continue;
+            }
+            let mut widgets = form.members(Some(field), document.objects())?;
             widgets.retain(|kid| *kid != ObjectVariant::Reference(*widget));
             if widgets.is_empty() {
-                form.remove_field(field, document)?;
+                form.remove_field(field, &mut document.editor())?;
             } else {
-                form.set_members(Some(field), widgets, document)?;
+                form.set_members(Some(field), widgets, &mut document.editor())?;
             }
         }
         if is_changed {
             form.remove_xfa();
         }
-        form.write(document)
+        Ok(form.write(&mut document.editor())?)
     }
 }

@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 
 use num_traits::ToPrimitive;
 use pdf_document::search_tree_reader::SearchTreeReader;
+use pdf_document_edit::{
+    edited_objects::EditedObjects,
+    search_tree::{KeyedValue, SearchTree},
+};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray,
@@ -11,15 +15,9 @@ use pdf_object_reader::{
 use pdf_object_writer::{ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfObject};
 
 use crate::{
-    edited_objects::EditedObjects,
     error::{WriteError, WriteResult},
-    search_tree::{KeyedValue, SearchKey, SearchTree},
     structure_tree::{StructureContent, StructureTree},
 };
-
-impl SearchKey for i64 {
-    const PAIRS_ENTRY: &'static [u8] = b"Nums";
-}
 
 /// The structure elements that pages and annotations belong to, by the key each states.
 #[derive(Debug, Default)]

@@ -19,7 +19,7 @@ enum ResourceUser {
 }
 
 /// Which objects the resources of pages lead to, directly or through other objects.
-pub(crate) struct ResourceUsage<'a> {
+pub struct ResourceUsage<'a> {
     /// The objects of the document.
     objects: EditedObjects<'a>,
     /// What refers to each object found, by its number.
@@ -28,7 +28,7 @@ pub(crate) struct ResourceUsage<'a> {
 
 impl<'a> ResourceUsage<'a> {
     /// Starts without pages.
-    pub(crate) fn new(objects: EditedObjects<'a>) -> Self {
+    pub fn new(objects: EditedObjects<'a>) -> Self {
         Self {
             objects,
             users: BTreeMap::new(),
@@ -36,7 +36,7 @@ impl<'a> ResourceUsage<'a> {
     }
 
     /// Adds the page at `index` with its `resources`, including inherited ones.
-    pub(crate) fn add_page(&mut self, index: usize, resources: &ObjectVariant) {
+    pub fn add_page(&mut self, index: usize, resources: &ObjectVariant) {
         let mut found = Vec::new();
         self.add_references(ResourceUser::Page(index), resources, &mut found);
         while let Some(number) = found.pop() {
@@ -74,7 +74,7 @@ impl<'a> ResourceUsage<'a> {
     }
 
     /// The indices of the pages that lead to the object `number`.
-    pub(crate) fn pages_of(&self, number: u32) -> BTreeSet<usize> {
+    pub fn pages_of(&self, number: u32) -> BTreeSet<usize> {
         let users = self.users_of([number]);
         let users = users.iter().filter_map(|number| self.users.get(number));
         users
@@ -87,12 +87,12 @@ impl<'a> ResourceUsage<'a> {
     }
 
     /// The numbers of the objects found.
-    pub(crate) fn objects(&self) -> impl Iterator<Item = u32> {
+    pub fn objects(&self) -> impl Iterator<Item = u32> {
         self.users.keys().copied()
     }
 
     /// The objects `numbers` and those that lead to them.
-    pub(crate) fn users_of(&self, numbers: impl IntoIterator<Item = u32>) -> BTreeSet<u32> {
+    pub fn users_of(&self, numbers: impl IntoIterator<Item = u32>) -> BTreeSet<u32> {
         let mut visited: BTreeSet<u32> = numbers.into_iter().collect();
         let mut pending: Vec<u32> = visited.iter().copied().collect();
         while let Some(number) = pending.pop() {

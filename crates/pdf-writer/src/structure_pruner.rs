@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, iter};
 
+use pdf_document_edit::{edited_objects::EditedObjects, name_tree::NameTree};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray, pdf_name::PdfName,
@@ -9,9 +10,8 @@ use pdf_object_reader::{
 use pdf_object_writer::DictionaryEncoder;
 
 use crate::{
-    edited_document::EditedDocument, edited_objects::EditedObjects, error::WriteResult,
-    name_tree::NameTree, parent_tree::ParentTree, structure_root::StructureNode,
-    structure_tree::StructureElement,
+    edited_document::EditedDocument, error::WriteResult, parent_tree::ParentTree,
+    structure_root::StructureNode, structure_tree::StructureElement,
 };
 
 /// What a kid of a structure element is.
@@ -95,15 +95,15 @@ impl<'a> StructurePruner<'a> {
         let mut names: NameTree<StructureElement> = NameTree::read(identifiers.as_ref(), &reader);
         names
             .entries
-            .retain(|_, element| self.document.has_object(element.id()));
+            .retain(|_, element| self.document.objects().has_object(element.id()));
         let mut parents = ParentTree::read(&entries, iter::empty(), &reader);
         parents.retain(|parents| match reader.read::<PdfArray>(parents) {
             Ok(elements) => elements.iter().any(|element| match element {
-                ObjectVariant::Reference(id) => self.document.has_object(*id),
+                ObjectVariant::Reference(id) => self.document.objects().has_object(*id),
                 _ => false,
             }),
             Err(_) => match parents {
-                ObjectVariant::Reference(id) => self.document.has_object(*id),
+                ObjectVariant::Reference(id) => self.document.objects().has_object(*id),
                 _ => true,
             },
         });
@@ -152,7 +152,7 @@ impl<'a> StructurePruner<'a> {
             let Ok(entries) = reader.read::<Dictionary>(&value) else {
                 continue;
             };
-            let page = Self::reference(&entries, b"Pg").or(page);
+            let page = entries.reference(b"Pg").or(page);
             let parent = elements.len();
             let node = StructureNode {
                 object: object.unwrap_or(root.object),
@@ -207,22 +207,12 @@ impl<'a> StructurePruner<'a> {
         let Ok(entries) = reader.read::<Dictionary>(kid) else {
             return KidKind::Kept;
         };
-        let page = Self::reference(&entries, b"Pg").or(page);
+        let page = entries.reference(b"Pg").or(page);
         let kind: Option<PdfName> = reader.lenient(&entries, b"Type");
         match kind.as_ref().map(PdfName::as_bytes) {
             Some(b"MCR") => content(is_removed(page)),
-            Some(b"OBJR") => {
-                content(is_removed(page) || is_removed(Self::reference(&entries, b"Obj")))
-            }
+            Some(b"OBJR") => content(is_removed(page) || is_removed(entries.reference(b"Obj"))),
             _ => KidKind::Element,
-        }
-    }
-
-    /// The object that the entry `key` of `entries` refers to.
-    fn reference(entries: &Dictionary, key: &[u8]) -> Option<ObjectId> {
-        match entries.get(key) {
-            Some(ObjectVariant::Reference(id)) => Some(*id),
-            _ => None,
         }
     }
 
@@ -240,7 +230,7 @@ impl<'a> StructurePruner<'a> {
             } = element;
             let was_empty = kids.is_empty();
             let kept: PdfArray = kids.into_iter().flatten().collect();
-            let page = Self::reference(&entries, b"Pg");
+            let page = entries.reference(b"Pg");
             let lost_page = page.is_some_and(|page| self.removed.contains(&page.number));
             let is_gone = kept.is_empty() && (is_changed || (was_empty && lost_page));
             if is_changed {

@@ -9,26 +9,27 @@ use pdf_annotation_core::{
     fields::{Field, FieldId, NewField, OptionId},
     style::ResolvedStyle,
 };
+use pdf_document_edit::{
+    edited_form::{EditedForm, SIGNED_FORM_FLAGS},
+    stored_field::StoredField,
+};
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, TextString,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfEntries,
     ToPdfObject,
 };
 
 use crate::{
     annotation_object::AnnotationObject,
+    edited_document::EditedDocument,
     error::{WriteError, WriteResult},
-    field_object::{DisplayingWidget, FieldObject, PlacedField},
+    field_object::{DisplayingWidget, FieldObject, FieldPlace, PlacedField},
     field_tree::{FieldNode, FieldNodeContent, FieldTree},
     form_font::FormFont,
     page::Page,
     signature::SignatureRequest,
     signature_field::{PlacedSignatureField, SignatureField},
 };
-
-/// The `/SigFlags` of a form with a signature: there are signatures, and changes may only be
-/// appended to the file.
-pub(crate) const SIGNED_FORM_FLAGS: i64 = 0b11;
 
 /// The interactive form of a document. A form without fields is not written.
 #[derive(Debug, Default)]
@@ -182,47 +183,88 @@ impl InteractiveFormBuilder {
             .collect()
     }
 
+    /// Writes the fields and lists them in `form`, the form of `document`, in the groups it
+    /// already has where their names say so.
+    ///
+    /// # Errors
+    /// Fails when a name is taken or the value of a field cannot be written.
+    pub(crate) fn write_to(
+        &self,
+        form: &mut EditedForm,
+        document: &mut EditedDocument,
+    ) -> WriteResult<()> {
+        self.place(&self.names, None, form, document)
+    }
+
+    /// Writes the fields and groups in `tree` below the existing group `group` of `form`.
+    fn place(
+        &self,
+        tree: &FieldTree,
+        group: Option<ObjectId>,
+        form: &mut EditedForm,
+        document: &mut EditedDocument,
+    ) -> WriteResult<()> {
+        let mut members = form.members(group, document.objects())?;
+        let count = members.len();
+        for node in &tree.nodes {
+            let reader = document.reader();
+            let named = members
+                .iter()
+                .take(count)
+                .filter_map(|member| StoredField::from_member(member, &reader).ok())
+                .find(|existing| existing.name(&reader).as_ref() == Some(&node.name));
+            drop(reader);
+            let Some(named) = named else {
+                let object = self.write_node(node, group, &mut document.assets.objects)?;
+                members.push(ObjectVariant::Reference(object));
+                continue;
+            };
+            match (named.as_group(), &node.content) {
+                (Some(group), FieldNodeContent::Group(tree)) => {
+                    self.place(tree, Some(group), form, document)?;
+                }
+                _ => return Err(WriteError::FieldNameTaken(node.name.clone())),
+            }
+        }
+        if members.len() > count {
+            form.set_members(group, members, &mut document.editor())?;
+        }
+        Ok(())
+    }
+
     /// Writes the field or group `node`, which is in the group `group`, and returns a
     /// reference to it.
     ///
     /// # Errors
     /// Fails as [`Self::write`] does.
-    pub(crate) fn write_node(
+    fn write_node(
         &self,
         node: &FieldNode,
         group: Option<ObjectId>,
         objects: &mut ObjectStore,
     ) -> WriteResult<ObjectId> {
+        let place = FieldPlace {
+            name: &node.name,
+            group,
+        };
         let object = match &node.content {
             FieldNodeContent::Field(id) => {
                 let object = self.field(*id)?;
                 let reference = object.reference.id();
-                let field = PlacedField {
-                    object,
-                    name: &node.name,
-                    group,
-                };
+                let field = PlacedField { object, place };
                 objects.define(reference, &field)?;
                 reference
             }
             FieldNodeContent::Signature(field) => {
                 let reference = field.widget.id();
-                let field = PlacedSignatureField {
-                    field,
-                    name: &node.name,
-                    group,
-                };
+                let field = PlacedSignatureField { field, place };
                 objects.define(reference, &field)?;
                 reference
             }
             FieldNodeContent::Group(tree) => {
                 let reference = objects.allocate()?;
                 let kids = self.write_fields(tree, Some(reference), objects)?;
-                let field_group = FieldGroup {
-                    name: &node.name,
-                    group,
-                    kids,
-                };
+                let field_group = FieldGroup { place, kids };
                 objects.define(reference, &field_group)?;
                 reference
             }
@@ -233,10 +275,8 @@ impl InteractiveFormBuilder {
 
 /// A group of fields.
 struct FieldGroup<'a> {
-    /// The part of the group's full name that the groups above do not state.
-    name: &'a str,
-    /// The group this one is in.
-    group: Option<ObjectId>,
+    /// Where it is in the form.
+    place: FieldPlace<'a>,
     /// The fields and groups in it.
     kids: Vec<ObjectId>,
 }
@@ -244,8 +284,7 @@ struct FieldGroup<'a> {
 impl ToPdfObject for FieldGroup<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.entry(b"T", &TextString(self.name))?;
-        dictionary.optional(b"Parent", self.group)?;
+        self.place.describe(&mut dictionary)?;
         dictionary.entry(b"Kids", self.kids.as_slice())?;
         Ok(dictionary.finish())
     }

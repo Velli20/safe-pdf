@@ -13,9 +13,9 @@ use crate::{
 
 /// Objects by name, in the byte order a name tree requires.
 #[derive(Debug, Clone)]
-pub(crate) struct NameTree<T> {
+pub struct NameTree<T> {
     /// The named objects.
-    pub(crate) entries: BTreeMap<Vec<u8>, ObjectRef<T>>,
+    pub entries: BTreeMap<Vec<u8>, ObjectRef<T>>,
 }
 
 impl<T> Default for NameTree<T> {
@@ -29,17 +29,14 @@ impl<T> Default for NameTree<T> {
 impl<T> NameTree<T> {
     /// Whether nothing is named.
     #[must_use]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
 
 impl<T> NameTree<T> {
     /// Reads the tree with the root `root`. What is damaged is left out.
-    pub(crate) fn read(
-        root: Option<&ObjectVariant>,
-        reader: &ObjectReader<EditedObjects<'_>>,
-    ) -> Self {
+    pub fn read(root: Option<&ObjectVariant>, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
         let mut tree = Self::default();
         for pair in SearchTreeReader::new(reader).read(root) {
             let name = reader.read::<Arc<[u8]>>(&pair.key);

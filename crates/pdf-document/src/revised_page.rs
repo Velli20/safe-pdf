@@ -72,10 +72,7 @@ impl RevisedPage {
         objects: RevisedObjects,
     ) -> ReadResult<Self> {
         let trailer = &objects.document.origin().trailer().dictionary;
-        let catalog = match trailer.get(b"Root") {
-            Some(ObjectVariant::Reference(catalog)) => Some(*catalog),
-            _ => None,
-        };
+        let catalog = trailer.reference(b"Root");
         let objects = ObjectReader::new(objects);
         let mut page: PdfPage = objects.read(&ObjectVariant::Dictionary(entries))?;
         page.object_id = Some(object_id);

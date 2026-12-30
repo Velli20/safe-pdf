@@ -7,7 +7,7 @@ use pdf_object_writer::ObjectStore;
 
 use crate::{
     edited_page_tree::{EditedPageTree, Kid, NodeIndex, TreeNode},
-    error::WriteResult,
+    error::DocumentEditResult,
     source_page_tree::SourceKid,
 };
 
@@ -38,7 +38,7 @@ impl<'a> EditedPageTreeLoader<'a> {
     ///
     /// # Errors
     /// Fails when no object numbers are left.
-    pub(crate) fn load(mut self, root: SourceKid) -> WriteResult<EditedPageTree> {
+    pub(crate) fn load(mut self, root: SourceKid) -> DocumentEditResult<EditedPageTree> {
         self.add_branch(root, None)?;
         Ok(self.tree)
     }
@@ -48,7 +48,7 @@ impl<'a> EditedPageTreeLoader<'a> {
         &mut self,
         branch: SourceKid,
         parent: Option<NodeIndex>,
-    ) -> WriteResult<NodeIndex> {
+    ) -> DocumentEditResult<NodeIndex> {
         let SourceKid { object, node } = branch;
         let kept = object.filter(|object| self.loaded.insert(object.number));
         let object = match kept {
@@ -57,7 +57,7 @@ impl<'a> EditedPageTreeLoader<'a> {
         };
         let mut dictionary = node.dictionary;
         if let Some(parent) = parent.and_then(|parent| self.tree.node(parent)) {
-            dictionary.insert(b"Parent", ObjectVariant::Reference(parent.object));
+            parent.adopt(&mut dictionary);
         }
         let index = NodeIndex(self.tree.nodes.len());
         self.tree.nodes.push(TreeNode {
@@ -85,7 +85,7 @@ impl<'a> EditedPageTreeLoader<'a> {
         kid: SourceKid,
         parent: NodeIndex,
         moved: bool,
-    ) -> WriteResult<()> {
+    ) -> DocumentEditResult<()> {
         let source = kid.object;
         let index = self.add_branch(kid, Some(parent))?;
         let Some(branch) = self.tree.nodes.get_mut(index.0) else {
@@ -100,7 +100,12 @@ impl<'a> EditedPageTreeLoader<'a> {
 
     /// Adds the page `kid` below `parent`, writing it anew if it is no object yet or the
     /// parent has `moved`.
-    fn add_page(&mut self, kid: SourceKid, parent: NodeIndex, moved: bool) -> WriteResult<()> {
+    fn add_page(
+        &mut self,
+        kid: SourceKid,
+        parent: NodeIndex,
+        moved: bool,
+    ) -> DocumentEditResult<()> {
         let object = match kid.object {
             Some(object) => object,
             None => self.objects.allocate()?,
@@ -110,7 +115,7 @@ impl<'a> EditedPageTreeLoader<'a> {
             && let Some(parent) = self.tree.node(parent)
         {
             let mut dictionary = kid.node.dictionary;
-            dictionary.insert(b"Parent", ObjectVariant::Reference(parent.object));
+            parent.adopt(&mut dictionary);
             self.objects
                 .replace(object, ObjectVariant::Dictionary(dictionary));
         }
