@@ -16,11 +16,16 @@ use crate::{
     content_patch::ContentPatch,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    object_edit::{CodeBoundary, ObjectEdit, TextEdit},
+    object_edit::{CodeBoundary, CutEnd, ObjectEdit, TextEdit},
+    placed_text::{ObjectLayout, PlacedContent},
     replacement_fonts::{PreparedContent, ReplacementFonts},
     resource_builder::{ResourceBuilder, ResourceCategory},
     text_operators::TextOperators,
 };
+
+/// How far the baseline of text on one line can seem to shift by rounding, in fractions of the font
+/// size.
+const LARGEST_SHIFT: f32 = 0.001;
 
 /// What new content uses.
 pub(crate) struct RewriteContext<'a> {
@@ -133,8 +138,8 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             self.patch
                 .push(PdfOperatorVariant::SetTextMatrix { matrix });
         }
-        self.show_changed(operator)?;
-        if own_transform.is_some() {
+        self.show_changed(operator, own_transform)?;
+        if own_transform.is_some() || self.edit.layout.is_some() {
             self.return_to_end()?;
         }
         Ok(())
@@ -159,7 +164,8 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             return Ok(());
         };
         let start = self.text.start.matrix;
-        let matrix = match self.own_transform()? {
+        let own_transform = self.own_transform()?;
+        let matrix = match own_transform {
             Some(transform) => transform.post_concatenated(&start),
             None => start,
         };
@@ -167,7 +173,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         self.set_spacing(operator);
         self.patch
             .push(PdfOperatorVariant::SetTextMatrix { matrix });
-        self.show_changed(operator)?;
+        self.show_changed(operator, own_transform)?;
         self.patch.push(PdfOperatorVariant::EndText);
         Ok(())
     }
@@ -181,15 +187,24 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         }
     }
 
-    /// Shows what `operator` does in the new look, and returns to the old one.
-    fn show_changed(&mut self, operator: &PdfOperatorVariant) -> WriteResult<()> {
+    /// Shows what `operator` does in the new look, and returns to the old one. `own_transform` moves
+    /// the text itself.
+    fn show_changed(
+        &mut self,
+        operator: &PdfOperatorVariant,
+        own_transform: Option<Transform>,
+    ) -> WriteResult<()> {
         let style = &self.edit.style;
         self.patch.select_colors(style, self.context.resources);
         if style.font_size.is_some() {
             self.select_own_font()?;
         }
 
-        self.show(operator.shown_text().unwrap_or_default())?;
+        let items = operator.shown_text().unwrap_or_default();
+        match &self.edit.layout {
+            Some(layout) => self.show_layout(layout, items, own_transform)?,
+            None => self.show(items)?,
+        }
 
         if style.fill.is_some() {
             self.patch
@@ -250,6 +265,66 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             position = cut.end.boundary;
         }
         self.keep(items, position, CodeBoundary::END);
+        self.flush();
+        Ok(())
+    }
+
+    /// Shows the parts of `layout`, whose glyphs are in `items`. `own_transform` moves them.
+    fn show_layout(
+        &mut self,
+        layout: &ObjectLayout,
+        items: &[PdfTextItem],
+        own_transform: Option<Transform>,
+    ) -> WriteResult<()> {
+        let from_page = self.object.transform.try_inverse();
+        let from_page = from_page.map_err(|_| WriteError::UnusableTransform)?;
+        let mut pen: Option<Transform> = None;
+        for part in &layout.parts {
+            let start = from_page.map_point(part.start);
+            let mut matrix = Transform {
+                tx: start.x,
+                ty: start.y,
+                ..self.text.start.matrix
+            };
+            // A gap at the end of what an operator shows would not count as a space between words,
+            // so text in another font is placed by itself.
+            let is_own = match &part.content {
+                PlacedContent::Kept(_) => true,
+                PlacedContent::New(new) => matches!(new.content, PreparedContent::Own(_)),
+            };
+            let distance = pen
+                .filter(|_| is_own && self.is_own_font)
+                .and_then(|pen| pen.distance_on_line(&matrix, self.font_size()));
+            match distance {
+                Some(distance) => self.move_by(distance),
+                None => {
+                    self.flush();
+                    let matrix = match own_transform {
+                        Some(transform) => transform.post_concatenated(&matrix),
+                        None => matrix,
+                    };
+                    self.patch
+                        .push(PdfOperatorVariant::SetTextMatrix { matrix });
+                }
+            }
+            let width = match &part.content {
+                PlacedContent::Kept(glyphs) => {
+                    let start = CutEnd::before(self.text, glyphs.start);
+                    let end = CutEnd::after_previous(self.text, glyphs.end);
+                    let (start, end) = start.zip(end).ok_or(WriteError::UnknownText)?;
+                    self.return_to_own_font()?;
+                    self.keep(items, start.boundary, end.boundary);
+                    end.offset.x - start.offset.x
+                }
+                PlacedContent::New(new) => {
+                    self.show_prepared(new.content.clone())?;
+                    new.width
+                }
+            };
+            matrix.post_translate(width, 0.0);
+            pen = Some(matrix);
+        }
+        self.return_to_own_font()?;
         self.flush();
         Ok(())
     }
@@ -429,5 +504,20 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let elements = mem::take(&mut self.items);
         self.patch
             .push(PdfOperatorVariant::ShowTextArray { elements });
+    }
+}
+
+/// Text that continues other text.
+trait TextPen {
+    /// How far `next` is from this along the line, in text space, or `None` when it is on another
+    /// line. Both map text space, with its origin where text is shown, to user space.
+    fn distance_on_line(&self, next: &Self, font_size: f32) -> Option<Point>;
+}
+
+impl TextPen for Transform {
+    fn distance_on_line(&self, next: &Self, font_size: f32) -> Option<Point> {
+        let relative = self.try_inverse().ok()?.post_concatenated(next);
+        let is_level = relative.ty.abs() <= LARGEST_SHIFT * font_size.abs();
+        is_level.then(|| Point::new(relative.tx, 0.0))
     }
 }

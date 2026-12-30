@@ -20,6 +20,7 @@ use crate::{
 const SPACE_WIDTH: f32 = 280.0;
 
 /// Chooses fonts for new text that looks like existing text.
+#[derive(Clone)]
 pub(crate) struct ReplacementFonts<'a> {
     /// Loads fonts and tells what they can draw.
     pub(crate) fonts: &'a FontSystem,
@@ -65,7 +66,7 @@ enum Candidate {
 }
 
 /// New text in one font, ready to be shown.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct PreparedText {
     /// The text in its font.
     pub(crate) content: PreparedContent,
@@ -74,7 +75,7 @@ pub(crate) struct PreparedText {
 }
 
 /// New text as the operators for its font take it.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) enum PreparedContent {
     /// Strings for the font of the existing text.
     Own(Vec<PdfTextItem>),
@@ -87,6 +88,19 @@ pub(crate) enum PreparedContent {
         /// The strings.
         items: Vec<PdfTextItem>,
     },
+}
+
+impl PreparedContent {
+    /// Whether it shows glyphs, instead of only leaving a gap for spaces.
+    pub(crate) fn shows_glyphs(&self) -> bool {
+        match self {
+            Self::Embedded(_) => true,
+            Self::Own(items) | Self::Standard { items, .. } => {
+                let mut items = items.iter();
+                items.any(|item| matches!(item, PdfTextItem::Text(_)))
+            }
+        }
+    }
 }
 
 impl ReplacementFonts<'_> {

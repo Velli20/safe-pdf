@@ -8,11 +8,12 @@ use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
     ColorSource, GlyphPosition, LineCharacter, PageContent, PageObject, PageObjectId,
-    PageObjectKind, TextLine, TextObject, TextSpan,
+    PageObjectKind, TextColumn, TextLine, TextObject, TextSpan,
 };
 use unicode_bidi::BidiInfo;
 
 use crate::{
+    common_ends::CommonEnds,
     content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
     content_sections::ContentSections,
@@ -24,6 +25,7 @@ use crate::{
     new_text::NewText,
     object_changes::{ObjectChanges, ObjectCopy},
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
+    paragraph_edit::{ParagraphEdit, ParagraphReplacement},
     pasted_objects::PastedObjects,
     resource_builder::ResourceBuilder,
 };
@@ -320,6 +322,9 @@ impl<'a> PageContentEditor<'a> {
                     return Err(WriteError::UneditableObject("its font has no name"));
                 }
                 // The text matrix keeps scaling the text.
+                if self.changes.objects.changes_paragraph_of(id) {
+                    return Err(WriteError::UneditableObject("its text is laid out again"));
+                }
                 let factor = size / object.font_size().unwrap_or_default();
                 let size = text.parameters.font_size * factor;
                 if !size.is_finite() || size == 0.0 {
@@ -410,17 +415,13 @@ impl<'a> PageContentEditor<'a> {
             .characters
             .get(span.characters.clone())
             .ok_or(WriteError::UnknownText)?;
-        let common = CommonEnds::new(removed, replacement);
+        let removed: Vec<char> = removed.iter().map(|found| found.character).collect();
+        let common = CommonEnds::new(&removed, replacement);
         let mut span = TextSpan {
             line: span.line,
             characters: common.trim(&span.characters),
         };
-        let kept_length = replacement.chars().count().saturating_sub(common.suffix);
-        let mut replacement: String = replacement
-            .chars()
-            .take(kept_length)
-            .skip(common.prefix)
-            .collect();
+        let mut replacement = common.trim_text(replacement);
         if let Some(character) = line.split_by_insertion(&span) {
             // Text can only be inserted between glyphs, so the glyph is replaced.
             span.characters.end = span.characters.end.saturating_add(1);
@@ -475,6 +476,109 @@ impl<'a> PageContentEditor<'a> {
         Ok(())
     }
 
+    /// Replaces parts of the paragraph of `column` with this `index`, and breaks its lines again.
+    /// The column is one of those of [`Self::content`]; its
+    /// [`paragraph_text`](PageContent::paragraph_text) has the characters that `replacements` refer
+    /// to.
+    ///
+    /// The new text looks as that of [`Self::replace_text`] does. The paragraph keeps its width and
+    /// alignment. Lines before the first change stay as they are, and so do those after the last
+    /// one from where a line starts as before, except that they move up or down with the text.
+    /// Lines are added below the paragraph, over anything that is there: other paragraphs, and
+    /// lines and areas drawn around the text, such as those of links, stay where they are.
+    ///
+    /// A hyphen between small letters that ended a line is removed when the word is whole again,
+    /// also from words that always have one.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such text, replacements overlap, the
+    /// paragraph is changed already, or it is text that cannot be laid out again: text that runs
+    /// from right to left or top to bottom or is drawn twice, and list markers. The edit of the
+    /// page fails when no font has some of the characters, or text would leave the clip it is
+    /// drawn in.
+    pub fn replace_in_paragraph(
+        &mut self,
+        column: &TextColumn,
+        index: usize,
+        replacements: &[ParagraphReplacement],
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<()> {
+        let edit = self.paragraph_edit(column, index, replacements, fallback)?;
+        self.changes.objects.paragraphs.extend(edit);
+        Ok(())
+    }
+
+    /// The change that [`Self::replace_in_paragraph`] makes; `None` when it makes none.
+    fn paragraph_edit(
+        &self,
+        column: &TextColumn,
+        index: usize,
+        replacements: &[ParagraphReplacement],
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<Option<ParagraphEdit>> {
+        let edit = ParagraphEdit::new(self.content, column, index, replacements, fallback)?;
+        let changes = &self.changes.objects;
+        for id in edit.iter().flat_map(ParagraphEdit::objects) {
+            let edited = changes.edits.get(&id);
+            if changes.changes_paragraph_of(id)
+                || edited.is_some_and(|edited| !edited.text.is_empty())
+            {
+                return Err(WriteError::OverlappingTextEdits);
+            }
+            if edited.is_some_and(|edited| edited.style.font_size.is_some()) {
+                return Err(WriteError::UneditableObject("its size is changed as well"));
+            }
+        }
+        Ok(edit)
+    }
+
+    /// Replaces the characters of each of `spans` by `replacement`, and breaks the lines of the
+    /// paragraphs they are in again, as [`Self::replace_in_paragraph`] does.
+    ///
+    /// # Errors
+    /// Fails as [`Self::replace_in_paragraph`] does, without changing any of the paragraphs.
+    pub fn replace_text_reflowed(
+        &mut self,
+        spans: &[TextSpan],
+        replacement: &str,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<()> {
+        if spans.is_empty() {
+            return Ok(());
+        }
+        let mut found = 0_usize;
+        let mut edits = Vec::new();
+        for column in self.content.text_columns() {
+            for (index, paragraph) in column.paragraphs.iter().enumerate() {
+                let is_inside = |span: &&TextSpan| {
+                    let mut lines = paragraph.rows.iter().flatten();
+                    lines.any(|line| *line == span.line)
+                };
+                let mut inside = spans.iter().filter(is_inside).peekable();
+                if inside.peek().is_none() {
+                    continue;
+                }
+                let text = self.content.paragraph_text(paragraph);
+                let text = text.ok_or(WriteError::UnknownText)?;
+                let replacements = inside
+                    .map(|span| {
+                        Ok(ParagraphReplacement {
+                            characters: text.characters_of(span).ok_or(WriteError::UnknownText)?,
+                            text: replacement.to_owned(),
+                        })
+                    })
+                    .collect::<WriteResult<Vec<_>>>()?;
+                found = found.saturating_add(replacements.len());
+                edits.extend(self.paragraph_edit(&column, index, &replacements, fallback)?);
+            }
+        }
+        if found < spans.len() {
+            return Err(WriteError::UnknownText);
+        }
+        self.changes.objects.paragraphs.extend(edits);
+        Ok(())
+    }
+
     /// Fails when the glyphs of `run` cannot be replaced, or already are.
     fn check_text_edit(&self, run: &GlyphRun) -> WriteResult<()> {
         let PageObjectKind::Text(text) = &self.object(run.object)?.kind else {
@@ -487,6 +591,9 @@ impl<'a> PageContentEditor<'a> {
         let overlaps = |other: &TextEdit| {
             other.glyphs.start == start || (other.glyphs.start < end && start < other.glyphs.end)
         };
+        if self.changes.objects.changes_paragraph_of(run.object) {
+            return Err(WriteError::OverlappingTextEdits);
+        }
         let edited = self.changes.objects.edits.get(&run.object);
         if edited.is_some_and(|edited| edited.text.iter().any(overlaps)) {
             return Err(WriteError::OverlappingTextEdits);
@@ -540,36 +647,6 @@ impl<'a> PageContentEditor<'a> {
             return Err(WriteError::UnusableTransform);
         }
         Ok(())
-    }
-}
-
-/// The characters that old and new text have in common.
-struct CommonEnds {
-    /// The number of them at the start.
-    prefix: usize,
-    /// The number of them at the end, apart from those at the start.
-    suffix: usize,
-}
-
-impl CommonEnds {
-    /// Compares `old` with `new`.
-    fn new(old: &[LineCharacter], new: &str) -> Self {
-        let is_same = |(old, new): &(&LineCharacter, char)| old.character == *new;
-        let prefix = old.iter().zip(new.chars()).take_while(is_same).count();
-        let shortest = old.len().min(new.chars().count());
-        let old_end = old.iter().rev();
-        let suffix = old_end
-            .zip(new.chars().rev())
-            .take(shortest.saturating_sub(prefix))
-            .take_while(is_same)
-            .count();
-        Self { prefix, suffix }
-    }
-
-    /// The part of `characters` between them.
-    fn trim(&self, characters: &Range<usize>) -> Range<usize> {
-        let start = characters.start.saturating_add(self.prefix);
-        start..characters.end.saturating_sub(self.suffix)
     }
 }
 

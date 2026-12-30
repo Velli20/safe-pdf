@@ -142,6 +142,21 @@ impl Editor {
         Ok(replaced)
     }
 
+    /// Replaces `text` as [`Self::replace_text`] does, and breaks the lines of the paragraphs it is
+    /// in again. Other paragraphs stay where they are.
+    pub fn replace_text_reflowed(
+        &mut self,
+        index: usize,
+        text: &str,
+        replacement: &str,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> Result<usize, Error> {
+        let replaced = self
+            .editor
+            .replace_text_reflowed(index, text, replacement, fallback)?;
+        Ok(replaced)
+    }
+
     /// Moves the page at `from` so that its index becomes `to`. Links and bookmarks to it still
     /// lead to it.
     pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), Error> {

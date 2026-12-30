@@ -11,6 +11,7 @@ use pdf_page_content::TextObject;
 use crate::{
     color::ColorSpec,
     error::{WriteError, WriteResult},
+    placed_text::ObjectLayout,
 };
 
 /// The look of an object. What is `None` stays as it is.
@@ -68,6 +69,9 @@ pub(crate) struct ObjectEdit {
     pub(crate) style: ObjectStyle,
     /// The changes to its text, which do not overlap, in order.
     pub(crate) text: Vec<TextEdit>,
+    /// Where all of its text is shown, if it was laid out again. There are no other changes to the
+    /// text then.
+    pub(crate) layout: Option<ObjectLayout>,
     /// The image drawn instead.
     pub(crate) image: Option<ImageReplacement>,
     /// The part of the image that stays visible, in the unit square it is drawn in.
@@ -75,6 +79,12 @@ pub(crate) struct ObjectEdit {
 }
 
 impl ObjectEdit {
+    /// Whether it shows other text than before.
+    pub(crate) fn changes_text(&self) -> bool {
+        let layout = self.layout.as_ref();
+        !self.text.is_empty() || layout.is_some_and(|layout| layout.changes_text)
+    }
+
     /// Changes nothing.
     pub(crate) const UNCHANGED: &Self = &Self {
         is_deleted: false,
@@ -85,6 +95,7 @@ impl ObjectEdit {
             font_size: None,
         },
         text: Vec::new(),
+        layout: None,
         image: None,
         crop: None,
     };
@@ -163,7 +174,7 @@ pub(crate) struct CutEnd {
 
 impl CutEnd {
     /// Before the glyph `index` of `text`.
-    fn before(text: &TextObject, index: usize) -> Option<Self> {
+    pub(crate) fn before(text: &TextObject, index: usize) -> Option<Self> {
         text.glyphs.get(index).map(|glyph| Self {
             boundary: CodeBoundary {
                 item: glyph.item,
@@ -174,7 +185,7 @@ impl CutEnd {
     }
 
     /// After the glyph before `index` in `text`.
-    fn after_previous(text: &TextObject, index: usize) -> Option<Self> {
+    pub(crate) fn after_previous(text: &TextObject, index: usize) -> Option<Self> {
         let glyph = text.glyphs.get(index.checked_sub(1)?)?;
         Some(Self {
             boundary: CodeBoundary {

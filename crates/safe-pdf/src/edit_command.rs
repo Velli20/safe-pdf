@@ -35,6 +35,8 @@ pub(crate) enum PageEdit {
         new: String,
         /// The font file for characters the page has no font for.
         font: Option<PathBuf>,
+        /// Whether the lines of the paragraphs around it are broken again.
+        is_reflowed: bool,
     },
     /// Changes one object.
     ChangeObject {
@@ -157,7 +159,12 @@ impl EditCommand {
         out: &mut impl Write,
     ) -> Result<(), CliError> {
         match &self.edit {
-            PageEdit::ReplaceText { old, new, font } => {
+            PageEdit::ReplaceText {
+                old,
+                new,
+                font,
+                is_reflowed,
+            } => {
                 let font = match font {
                     Some(path) => Some(editor.embed_font(read_file(path)?)?),
                     None => None,
@@ -165,7 +172,11 @@ impl EditCommand {
                 let pages = page.map_or(0..page_count, |page| page..page.saturating_add(1));
                 let mut replaced = 0_usize;
                 for page in pages {
-                    let found = editor.replace_text(page, old, new, font)?;
+                    let found = if *is_reflowed {
+                        editor.replace_text_reflowed(page, old, new, font)?
+                    } else {
+                        editor.replace_text(page, old, new, font)?
+                    };
                     replaced = replaced.saturating_add(found);
                 }
                 if replaced == 0 {
