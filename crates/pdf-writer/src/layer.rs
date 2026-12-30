@@ -24,28 +24,32 @@ pub struct Layer {
     pub printed: bool,
 }
 
-/// The layers of a document, in the order they are listed to the reader.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct OptionalContent {
-    /// The layers.
-    layers: Vec<ListedLayer>,
-    /// Whether to leave out what makes viewers print layers by their print state, when that
-    /// is the same as what is shown.
-    pub(crate) omits_print_states: bool,
+/// When a document makes viewers print its layers by their print state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrintStates {
+    /// Always, so that hiding or showing a layer does not change what is printed.
+    Always,
+    /// Only when a layer is not printed as it is shown when the document opens.
+    WhenDifferent,
 }
 
-/// A layer of a document.
-#[derive(Debug, Clone, Copy)]
+/// The layers of a new document, in the order they are listed to the reader.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LayerList {
+    /// The layers.
+    layers: Vec<ListedLayer>,
+}
+
+/// A layer that has been written.
+#[derive(Debug, Clone)]
 struct ListedLayer {
     /// The layer's object.
     reference: ObjectRef<Layer>,
-    /// Whether the layer is shown when the document opens.
-    visible: bool,
-    /// Whether the layer is printed.
-    printed: bool,
+    /// The layer.
+    layer: Layer,
 }
 
-impl OptionalContent {
+impl LayerList {
     /// Writes `layer` and lists it below the existing ones.
     ///
     /// # Errors
@@ -58,53 +62,92 @@ impl OptionalContent {
         let reference = objects.add(layer)?;
         self.layers.push(ListedLayer {
             reference,
-            visible: layer.visible,
-            printed: layer.printed,
+            layer: layer.clone(),
         });
         Ok(reference)
     }
 
-    /// Whether the document has no layers.
+    /// The catalog's entry for the layers. `None` when there are none.
     #[must_use]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.layers.is_empty()
+    pub(crate) fn into_properties(self, print_states: PrintStates) -> Option<LayerProperties> {
+        if self.layers.is_empty() {
+            return None;
+        }
+        Some(LayerProperties {
+            layers: self.layers,
+            print_states,
+        })
     }
 }
 
-impl ToPdfObject for OptionalContent {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let all: Vec<_> = self.layers.iter().map(|layer| layer.reference).collect();
-        let hidden: Vec<_> = self
-            .layers
+/// The `/OCProperties` of a new document.
+#[derive(Debug, Clone)]
+pub(crate) struct LayerProperties {
+    /// The layers.
+    layers: Vec<ListedLayer>,
+    /// When layers are printed by their print state.
+    print_states: PrintStates,
+}
+
+impl LayerProperties {
+    /// The objects of all layers.
+    fn references(&self) -> Vec<ObjectRef<Layer>> {
+        self.layers.iter().map(|listed| listed.reference).collect()
+    }
+
+    /// The objects of the layers that are hidden when the document opens.
+    fn hidden(&self) -> Vec<ObjectRef<Layer>> {
+        self.layers
             .iter()
-            .filter(|layer| !layer.visible)
-            .map(|layer| layer.reference)
-            .collect();
+            .filter(|listed| !listed.layer.visible)
+            .map(|listed| listed.reference)
+            .collect()
+    }
 
-        // Printing follows each layer's print state instead of what is shown.
-        let mut printing = DictionaryEncoder::new(objects);
-        printing.name(b"Event", b"Print");
-        let print_category = vec![ObjectVariant::name_from_bytes(b"Print")];
-        printing.object(b"Category", ObjectVariant::Array(print_category.into()));
-        printing.entry(b"OCGs", all.as_slice())?;
-        let printing = printing.finish();
+    /// Whether viewers are told to print layers by their print state.
+    fn declares_print_states(&self) -> bool {
+        match self.print_states {
+            PrintStates::Always => true,
+            PrintStates::WhenDifferent => self
+                .layers
+                .iter()
+                .any(|listed| listed.layer.visible != listed.layer.printed),
+        }
+    }
 
-        let prints_as_shown = self
-            .layers
-            .iter()
-            .all(|layer| layer.visible == layer.printed);
-
+    /// The configuration that applies when the document opens.
+    fn configuration(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let print_usage = if self.declares_print_states() {
+            Some(self.print_usage(objects)?)
+        } else {
+            None
+        };
         let mut configuration = DictionaryEncoder::new(objects);
         configuration.entry(b"Name", &TextString(CONFIGURATION_NAME))?;
-        configuration.entry(b"Order", all.as_slice())?;
-        configuration.entry(b"OFF", hidden.as_slice())?;
-        if !(self.omits_print_states && prints_as_shown) {
-            configuration.object(b"AS", ObjectVariant::Array(vec![printing].into()));
+        configuration.entry(b"Order", self.references().as_slice())?;
+        configuration.entry(b"OFF", self.hidden().as_slice())?;
+        if let Some(print_usage) = print_usage {
+            configuration.object(b"AS", ObjectVariant::Array(vec![print_usage].into()));
         }
-        let configuration = configuration.finish();
+        Ok(configuration.finish())
+    }
 
+    /// What makes printing follow the print state of each layer instead of what is shown.
+    fn print_usage(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let category = vec![ObjectVariant::name_from_bytes(b"Print")];
+        let mut usage = DictionaryEncoder::new(objects);
+        usage.name(b"Event", b"Print");
+        usage.object(b"Category", ObjectVariant::Array(category.into()));
+        usage.entry(b"OCGs", self.references().as_slice())?;
+        Ok(usage.finish())
+    }
+}
+
+impl ToPdfObject for LayerProperties {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let configuration = self.configuration(objects)?;
         let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.entry(b"OCGs", all.as_slice())?;
+        dictionary.entry(b"OCGs", self.references().as_slice())?;
         dictionary.object(b"D", configuration);
         Ok(dictionary.finish())
     }

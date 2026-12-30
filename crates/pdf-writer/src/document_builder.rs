@@ -29,7 +29,7 @@ use crate::{
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     interactive_form::InteractiveFormBuilder,
-    layer::{Layer, OptionalContent},
+    layer::{Layer, LayerList, PrintStates},
     marked_page::MarkedPage,
     metadata::DocumentMetadata,
     name_tree::NameTree,
@@ -69,7 +69,7 @@ pub struct DocumentBuilder {
     /// The embedded files.
     attachments: NameTree<Attachment>,
     /// The layers.
-    layers: OptionalContent,
+    layers: LayerList,
     /// The output conditions.
     output_intents: Vec<ObjectRef<OutputIntent>>,
 }
@@ -296,7 +296,12 @@ impl DocumentBuilder {
         let form = self.form.write(objects)?;
         let structure = self.write_structure(options.version)?;
 
-        self.layers.omits_print_states = !options.conformance.is_empty();
+        // PDF/A does not allow declaring them.
+        let print_states = if options.conformance.is_empty() {
+            PrintStates::Always
+        } else {
+            PrintStates::WhenDifferent
+        };
         let catalog = self.assets.objects.add(&Catalog {
             pages,
             metadata,
@@ -308,7 +313,7 @@ impl DocumentBuilder {
             certification: self.certification,
             destinations: self.destinations,
             attachments: self.attachments,
-            layers: self.layers,
+            layers: self.layers.into_properties(print_states),
             output_intents: self.output_intents,
         })?;
         ConformanceSubject {
