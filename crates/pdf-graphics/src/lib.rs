@@ -19,6 +19,7 @@ pub mod quad;
 mod quarter_turn;
 pub mod rect;
 pub mod size;
+mod text_alignment;
 pub mod transform;
 pub mod viewport;
 
@@ -35,6 +36,7 @@ pub use mask_mode::MaskMode;
 use num_derive::FromPrimitive;
 pub use quarter_turn::QuarterTurn;
 pub use size::Size;
+pub use text_alignment::TextAlignment;
 
 /// Specifies the shape to be used at the end of open subpaths when they are stroked.
 #[derive(Debug, Clone, Copy, PartialEq, FromPrimitive)]
