@@ -318,6 +318,7 @@ mod pasted_objects;
 mod path_paint;
 mod pattern;
 mod pdf_date;
+mod replacement_fonts;
 mod resource_builder;
 mod revision_trailer;
 mod role_map;

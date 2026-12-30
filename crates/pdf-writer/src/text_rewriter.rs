@@ -1,10 +1,9 @@
 //! New operators for text that was changed.
 
-use std::{mem, sync::Arc};
+use std::mem;
 
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
-use pdf_font::{Standard14Font, pdf_font_handle::PdfFontHandle};
-use pdf_font_embedding::{EmbeddedFont, StandardFont};
+use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{PaintTarget, point::Point, transform::Transform};
 use pdf_object_reader::{
     inline_bytes::InlineBytes, object_variant::ObjectVariant, pdf_name::PdfName,
@@ -15,18 +14,13 @@ use pdf_text_engine::{FontSystem, text_parameters::TextParameters};
 
 use crate::{
     content_patch::ContentPatch,
-    divided_text::FontRun,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    fallback_fonts::FallbackFonts,
     object_edit::{CodeBoundary, ObjectEdit, TextEdit},
+    replacement_fonts::{PreparedContent, ReplacementFonts},
     resource_builder::{ResourceBuilder, ResourceCategory},
     text_operators::TextOperators,
 };
-
-/// The width of a space shown as a gap, in thousandths of the font size, for fonts without a
-/// glyph for it.
-const SPACE_WIDTH: f32 = 280.0;
 
 /// What new content uses.
 pub(crate) struct RewriteContext<'a> {
@@ -36,6 +30,54 @@ pub(crate) struct RewriteContext<'a> {
     pub(crate) resources: &'a mut ResourceBuilder,
     /// Loads fonts and tells what they can draw.
     pub(crate) fonts: &'a FontSystem,
+}
+
+impl<'a> RewriteContext<'a> {
+    /// The fonts for new text that looks like `text`, which `operators` show, at the size
+    /// `font_size`. `fallback` draws what its font cannot.
+    ///
+    /// # Errors
+    /// Fails when the text has no font.
+    pub(crate) fn replacement_fonts<'t>(
+        &self,
+        operators: &[PdfOperatorVariant],
+        text: &'t TextObject,
+        font_size: f32,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<ReplacementFonts<'t>>
+    where
+        'a: 't,
+    {
+        let own = text.font.as_ref().ok_or(WriteError::UnknownText)?;
+        let embedded = self.embedded_font(operators, own);
+        Ok(ReplacementFonts {
+            fonts: self.fonts,
+            own: &own.handle,
+            embedded: embedded.into_iter().chain(fallback).collect(),
+            parameters: TextParameters {
+                font_size,
+                ..text.parameters
+            },
+        })
+    }
+
+    /// The font that was selected as `font`, if it was embedded while editing. Unlike the font as
+    /// it is read from the page, it still has the glyphs that are not used yet.
+    fn embedded_font(
+        &self,
+        operators: &[PdfOperatorVariant],
+        font: &TextFont,
+    ) -> Option<ObjectRef<EmbeddedFont>> {
+        let PdfOperatorVariant::SetFont { name, .. } = operators.get(font.operator)? else {
+            return None;
+        };
+        let resource = self.resources.get(ResourceCategory::Font, name)?;
+        let ObjectVariant::Reference(id) = resource else {
+            return None;
+        };
+        let font = ObjectRef::from_id(*id);
+        self.assets.fonts.get(font).is_ok().then_some(font)
+    }
 }
 
 /// Writes the operators that show one text object with its changes.
@@ -52,6 +94,8 @@ pub(crate) struct TextRewriter<'a, 'patch, 'context> {
     edit: &'patch ObjectEdit,
     /// The strings and adjustments not written yet.
     items: Vec<PdfTextItem>,
+    /// Whether the font of the text is selected, instead of one for new text.
+    is_own_font: bool,
 }
 
 impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
@@ -70,6 +114,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             text,
             edit,
             items: Vec::new(),
+            is_own_font: true,
         }
     }
 
@@ -249,174 +294,65 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         if text.is_empty() {
             return Ok(());
         }
-        let own = self.own_font()?;
-        if self.show_own(&text)? {
-            return Ok(());
+        let operators = &self.patch.source().operators;
+        let fonts = self.context.replacement_fonts(
+            operators,
+            self.text,
+            self.font_size(),
+            edit.fallback,
+        )?;
+        for run in fonts.choose(&text, self.context.assets)? {
+            let prepared = fonts.prepare(&run.font, &run.text, self.context.assets)?;
+            self.show_prepared(prepared.content)?;
         }
-        for font in self.own_embedded_font().into_iter().chain(edit.fallback) {
-            if self.show_embedded(font, &text)? {
-                return self.select_own_font();
-            }
-        }
-        let standard = self.standard_font(&own.handle)?;
-        if self.show_standard(&standard, &text)? {
-            return self.select_own_font();
-        }
-        let fallback = FallbackFonts::load(self.context.fonts, &text);
-        if let Some(index) = fallback.covering(&text)?
-            && self.show_fallback(&fallback, index, &text)?
-        {
-            return self.select_own_font();
-        }
-        self.show_divided(&text, edit, &standard, &fallback)
+        self.return_to_own_font()
     }
 
-    /// Shows `text`, which no font has all characters of, in several fonts.
-    fn show_divided(
-        &mut self,
-        text: &str,
-        edit: &TextEdit,
-        standard: &LoadedStandardFont,
-        fallback: &FallbackFonts,
-    ) -> WriteResult<()> {
-        let own = self.own_font()?;
-        let embedded = self.own_embedded_font().into_iter().chain(edit.fallback);
-        let mut fonts = vec![RunFont::Own];
-        fonts.extend(embedded.map(RunFont::Embedded));
-        fonts.push(RunFont::Standard);
-        let runs = FontRun::divide(text, |cluster, previous| {
-            // Spaces do not divide words of the same font.
-            let previous = previous.filter(|_| cluster == " ");
-            for font in previous.into_iter().chain(&fonts).copied() {
-                let has_cluster = match font {
-                    RunFont::Own => self.can_show(&own.handle, cluster)?,
-                    RunFont::Standard => self.can_show(&standard.handle, cluster)?,
-                    RunFont::Embedded(font) => {
-                        let shaped = self.context.assets.shape(font, self.font_size(), cluster)?;
-                        shaped.is_complete()
-                    }
-                    RunFont::Fallback(index) => fallback.has(index, cluster)?,
-                };
-                if has_cluster {
-                    return Ok(Some(font));
-                }
+    /// Shows new text, and leaves its font selected.
+    fn show_prepared(&mut self, content: PreparedContent) -> WriteResult<()> {
+        match content {
+            PreparedContent::Own(items) => {
+                self.return_to_own_font()?;
+                self.items.extend(items);
             }
-            Ok(fallback.covering(cluster)?.map(RunFont::Fallback))
-        })?;
-        for (index, run) in runs.iter().enumerate() {
-            // Neighboring runs have different fonts, and the font of the text is selected first.
-            if index > 0 && run.font == RunFont::Own {
-                self.select_own_font()?;
+            PreparedContent::Embedded(shaped) => {
+                self.flush();
+                self.context.assets.fonts.record_usage(&shaped)?;
+                let name = self.context.resources.name(shaped.font);
+                self.select_font(name);
+                let program = self.context.assets.fonts.get(shaped.font)?;
+                TextOperators::new(&mut self.patch.content, program, shaped.size).show(&shaped)?;
+                // Shaping can raise glyphs, as for marks above letters.
+                let rise = self.text.parameters.rise;
+                self.patch.push(PdfOperatorVariant::SetTextRise { rise });
+                self.is_own_font = false;
             }
-            let is_shown = match run.font {
-                RunFont::Own => self.show_own(&run.text)?,
-                RunFont::Embedded(font) => self.show_embedded(font, &run.text)?,
-                RunFont::Standard => self.show_standard(standard, &run.text)?,
-                RunFont::Fallback(index) => self.show_fallback(fallback, index, &run.text)?,
-            };
-            if !is_shown {
-                return Err(WriteError::UndrawableText(run.text.clone()));
+            PreparedContent::Standard { font, items } => {
+                self.flush();
+                let assets = &mut *self.context.assets;
+                let font = assets.fonts.standard(font, &mut assets.objects)?;
+                let name = self.context.resources.name(font);
+                self.select_font(name);
+                self.items.extend(items);
+                self.flush();
+                self.is_own_font = false;
             }
-        }
-        if runs.last().is_some_and(|run| run.font != RunFont::Own) {
-            self.select_own_font()?;
         }
         Ok(())
     }
 
-    /// Whether `font`, which is not embedded while editing, has all of `text`.
-    fn can_show(&self, font: &PdfFontHandle, text: &str) -> WriteResult<bool> {
-        Ok(self.context.fonts.show_in(font, text)?.is_some())
-    }
-
-    /// Embeds the font of `fallback` at `index` and shows `text` in it, unless it lacks a
-    /// character.
-    fn show_fallback(
-        &mut self,
-        fallback: &FallbackFonts,
-        index: usize,
-        text: &str,
-    ) -> WriteResult<bool> {
-        let Some(source) = fallback.source(index) else {
-            return Ok(false);
-        };
-        let font = self.context.assets.embed_font(source.clone())?;
-        self.show_embedded(font, text)
-    }
-
-    /// Shows `text` in the font of the text, which is selected, unless it lacks a character.
-    fn show_own(&mut self, text: &str) -> WriteResult<bool> {
-        let own = self.own_font()?;
-        let Some(items) = self.context.fonts.show_in(&own.handle, text)? else {
-            return Ok(false);
-        };
-        self.items.extend(items);
-        Ok(true)
-    }
-
-    /// Shows `text` in the embedded font `font`, unless it lacks a character.
-    fn show_embedded(&mut self, font: ObjectRef<EmbeddedFont>, text: &str) -> WriteResult<bool> {
-        let shaped = self.context.assets.shape(font, self.font_size(), text)?;
-        if !shaped.is_complete() {
-            return Ok(false);
+    /// Selects the font of the text again after new text in another one.
+    fn return_to_own_font(&mut self) -> WriteResult<()> {
+        if !self.is_own_font {
+            self.select_own_font()?;
+            self.is_own_font = true;
         }
-        self.flush();
-        self.context.assets.fonts.record_usage(&shaped)?;
-        let name = self.context.resources.name(font);
-        self.select_font(name);
-        let program = self.context.assets.fonts.get(font)?;
-        TextOperators::new(&mut self.patch.content, program, shaped.size).show(&shaped)?;
-        // Shaping can raise glyphs, as for marks above letters.
-        let rise = self.text.parameters.rise;
-        self.patch.push(PdfOperatorVariant::SetTextRise { rise });
-        Ok(true)
-    }
-
-    /// Loads the standard font that looks most like `own`.
-    fn standard_font(&self, own: &PdfFontHandle) -> WriteResult<LoadedStandardFont> {
-        let font = match own.spec().substitute_standard14() {
-            // They have no letters.
-            Standard14Font::Symbol | Standard14Font::ZapfDingbats => Standard14Font::Helvetica,
-            font => font,
-        };
-        let spec = Arc::new(StandardFont(font).spec()?);
-        let handle = self.context.fonts.load_pdf_font(spec)?;
-        Ok(LoadedStandardFont { font, handle })
-    }
-
-    /// Shows `text` in the font `standard`, unless it lacks a character.
-    fn show_standard(&mut self, standard: &LoadedStandardFont, text: &str) -> WriteResult<bool> {
-        let Some(items) = self.context.fonts.show_in(&standard.handle, text)? else {
-            return Ok(false);
-        };
-        self.flush();
-        let assets = &mut *self.context.assets;
-        let font = assets.fonts.standard(standard.font, &mut assets.objects)?;
-        let name = self.context.resources.name(font);
-        self.select_font(name);
-        self.items.extend(items);
-        self.flush();
-        Ok(true)
+        Ok(())
     }
 
     /// The font the text is shown in.
     fn own_font(&self) -> WriteResult<&'patch TextFont> {
         self.text.font.as_ref().ok_or(WriteError::UnknownText)
-    }
-
-    /// The font of the text, if it was embedded while editing. Unlike the font as it is read
-    /// from the page, it still has the glyphs that are not used yet.
-    fn own_embedded_font(&self) -> Option<ObjectRef<EmbeddedFont>> {
-        let selected = self.patch.existing(self.text.font.as_ref()?.operator)?;
-        let PdfOperatorVariant::SetFont { name, .. } = selected else {
-            return None;
-        };
-        let resource = self.context.resources.get(ResourceCategory::Font, name)?;
-        let ObjectVariant::Reference(id) = resource else {
-            return None;
-        };
-        let font = ObjectRef::from_id(*id);
-        self.context.assets.fonts.get(font).is_ok().then_some(font)
     }
 
     /// Selects the font of the text, at its new size if it has one.
@@ -493,55 +429,5 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let elements = mem::take(&mut self.items);
         self.patch
             .push(PdfOperatorVariant::ShowTextArray { elements });
-    }
-}
-
-/// A standard font that new text can be shown in.
-struct LoadedStandardFont {
-    /// Which one it is.
-    font: Standard14Font,
-    /// The font as it is drawn.
-    handle: PdfFontHandle,
-}
-
-/// A font that part of new text is shown in.
-#[derive(Clone, Copy, PartialEq)]
-enum RunFont {
-    /// The one the text had.
-    Own,
-    /// One embedded while editing.
-    Embedded(ObjectRef<EmbeddedFont>),
-    /// The standard font that looks most like that of the text.
-    Standard,
-    /// The one of the [`FallbackFonts`] at this index.
-    Fallback(usize),
-}
-
-/// Showing new text in fonts of the document.
-trait ShowText {
-    /// The strings that show `text` in `font`, or `None` when it lacks a character. Spaces it
-    /// has no glyph for become gaps, as many documents show them.
-    fn show_in(&self, font: &PdfFontHandle, text: &str) -> WriteResult<Option<Vec<PdfTextItem>>>;
-}
-
-impl ShowText for FontSystem {
-    fn show_in(&self, font: &PdfFontHandle, text: &str) -> WriteResult<Option<Vec<PdfTextItem>>> {
-        let string = |codes: Vec<u8>| PdfTextItem::Text(codes.into());
-        if let Some(codes) = self.encode_drawable(font, text)? {
-            return Ok(Some(vec![string(codes)]));
-        }
-        let mut items = Vec::new();
-        for (index, word) in text.split(' ').enumerate() {
-            if index > 0 {
-                items.push(PdfTextItem::Adjustment(-SPACE_WIDTH));
-            }
-            let Some(codes) = self.encode_drawable(font, word)? else {
-                return Ok(None);
-            };
-            if !codes.is_empty() {
-                items.push(string(codes));
-            }
-        }
-        Ok(Some(items))
     }
 }
