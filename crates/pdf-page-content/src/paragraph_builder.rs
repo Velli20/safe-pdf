@@ -19,11 +19,9 @@ const JUSTIFIED_TOLERANCE: f32 = 0.03;
 const LARGEST_INDENT: f32 = 4.0;
 /// How much larger the distance to the next paragraph is than that between rows around it.
 const PARAGRAPH_DISTANCE: f32 = 1.2;
-/// The largest distance of two baselines in a paragraph without others to compare it with, in
-/// fractions of the font size.
+/// The largest usual distance of two baselines in a paragraph, in fractions of the font size.
+/// Larger ones need others like them.
 const LARGEST_SPACING: f32 = 1.8;
-/// How many distances on each side one is compared with.
-const COMPARED_DISTANCES: usize = 2;
 /// The space that is left on a row although the next word fits, in fractions of the font size:
 /// that between the words and some more, as words are not always moved up.
 const LEFT_SPACE: f32 = 0.75;
@@ -66,18 +64,24 @@ impl PlacedColumn {
         let mut blocks = Vec::new();
         let mut block = Vec::new();
         for (index, row) in self.rows.into_iter().enumerate() {
+            let distance = distances.get(index).copied().flatten();
+            let usual = LARGEST_SPACING * row.size;
+            // Comparing usual distances with farther ones would let two tight rows divide all
+            // those near them. Wide ones are often between paragraphs of a single row.
+            let reach = if distance.is_some_and(|distance| distance > usual) {
+                2
+            } else {
+                1
+            };
             let around = distances.iter().enumerate();
             let around = around
-                .skip(index.saturating_sub(COMPARED_DISTANCES))
-                .take_while(|(other, _)| *other <= index.saturating_add(COMPARED_DISTANCES))
+                .skip(index.saturating_sub(reach))
+                .take_while(|(other, _)| *other <= index.saturating_add(reach))
                 .filter(|(other, _)| *other != index)
                 .filter_map(|(_, distance)| *distance)
                 .reduce(f32::min);
-            let largest = around.map_or(LARGEST_SPACING * row.size, |around| {
-                PARAGRAPH_DISTANCE * around
-            });
+            let largest = around.map_or(usual, |around| PARAGRAPH_DISTANCE * around);
             block.push(row);
-            let distance = distances.get(index).copied().flatten();
             if distance.is_none_or(|distance| distance > largest) {
                 blocks.push(std::mem::take(&mut block));
             }
