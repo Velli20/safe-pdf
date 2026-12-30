@@ -75,6 +75,18 @@ impl<'a> DictionaryEncoder<'a> {
         }
     }
 
+    /// Encodes `value` and puts it in place of the entry `key`, which is removed without one.
+    pub fn replace(
+        &mut self,
+        key: &[u8],
+        value: Option<impl ToPdfObject>,
+    ) -> ObjectWriteResult<()> {
+        if value.is_none() {
+            self.dictionary.take(key);
+        }
+        self.optional(key, value)
+    }
+
     /// The entries.
     pub fn into_dictionary(self) -> Dictionary {
         self.dictionary

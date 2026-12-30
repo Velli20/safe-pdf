@@ -35,7 +35,6 @@ use crate::{
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     form_uses::FormUses,
-    information_dictionary::InformationDictionary,
     metadata::DocumentMetadata,
     object_copier::{CopiedDocument, CopyScope, ObjectCopier},
     page::{Page, PageSetup},
@@ -67,7 +66,9 @@ pub struct DocumentEditor {
     /// The current named destinations, read once one is added.
     destinations: Option<EditedDestinations>,
     /// The object holding the information dictionary, if there is one.
-    information: Option<ObjectRef<InformationDictionary>>,
+    information: Option<ObjectRef<DocumentMetadata>>,
+    /// The metadata stream that replaces the document's own, once its metadata is replaced.
+    metadata_stream: Option<ObjectRef<XmpPacket>>,
     /// Whether edited annotations have been written.
     has_applied_annotations: bool,
     /// Loads the fonts of existing content.
@@ -88,6 +89,7 @@ impl DocumentEditor {
             page_tree: None,
             destinations: None,
             information,
+            metadata_stream: None,
             has_applied_annotations: false,
             font_system: FontSystem::bundled(),
         }
@@ -594,13 +596,20 @@ impl DocumentEditor {
     /// Fails when the catalog cannot be read or the document has no object numbers left.
     pub fn set_metadata(&mut self, metadata: &DocumentMetadata) -> WriteResult<()> {
         let objects = &mut self.document.assets.objects;
-        let packet = objects.add(&XmpPacket::new(metadata, &[]))?;
+        let packet = XmpPacket::new(metadata, &[]);
+        let stream = match self.metadata_stream {
+            Some(stream) => {
+                objects.fill(stream, &packet)?;
+                stream
+            }
+            None => *self.metadata_stream.insert(objects.add(&packet)?),
+        };
         let language = metadata.language.as_deref().map(TextString);
         let language = language
             .map(|language| language.to_pdf_object(objects))
             .transpose()?;
         self.document.edit_catalog(|catalog| {
-            catalog.insert(b"Metadata", ObjectVariant::Reference(packet.id()));
+            catalog.insert(b"Metadata", ObjectVariant::Reference(stream.id()));
             if let Some(language) = language {
                 catalog.insert(b"Lang", language);
             }
@@ -614,27 +623,25 @@ impl DocumentEditor {
             return Ok(());
         };
         // An unreadable dictionary has nothing to keep.
-        let mut information: InformationDictionary = self
-            .document
-            .reader()
-            .read_indirect(target.id())
-            .unwrap_or_default();
+        let entries = self.document.reader().read_indirect(target.id());
         let objects = &mut self.document.assets.objects;
-        information.describe(metadata, objects)?;
-        objects.fill(target, &information)?;
+        let entries = metadata.update_information(entries.unwrap_or_default(), objects)?;
+        objects.replace(target.id(), ObjectVariant::Dictionary(entries));
         Ok(())
     }
 
     /// The object holding the information dictionary, if the document has one. A dictionary
     /// that the trailer holds itself, instead of referring to it, is moved to a new object.
-    fn information_object(&mut self) -> WriteResult<Option<ObjectRef<InformationDictionary>>> {
+    fn information_object(&mut self) -> WriteResult<Option<ObjectRef<DocumentMetadata>>> {
         if self.information.is_none() {
             let trailer = &self.document().origin().trailer().dictionary;
-            let direct: Option<InformationDictionary> =
-                self.document.reader().lenient(trailer, b"Info");
-            self.information = direct
-                .map(|direct| self.document.assets.objects.add(&direct))
-                .transpose()?;
+            let Some(direct) = self.document.reader().lenient(trailer, b"Info") else {
+                return Ok(None);
+            };
+            let objects = &mut self.document.assets.objects;
+            let id = objects.allocate()?;
+            objects.replace(id, ObjectVariant::Dictionary(direct));
+            self.information = Some(ObjectRef::from_id(id));
         }
         Ok(self.information)
     }

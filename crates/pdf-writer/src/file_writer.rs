@@ -8,9 +8,9 @@ use pdf_object_reader::object_id::ObjectId;
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteError};
 
 use crate::{
-    catalog::Catalog, error::WriteResult, file_body::FileBody,
-    information_dictionary::InformationDictionary, revision_trailer::RevisionTrailer,
-    save_options::SaveOptions, signature::Signer, signature_placeholder::SignaturePlaceholder,
+    catalog::Catalog, error::WriteResult, file_body::FileBody, metadata::DocumentMetadata,
+    revision_trailer::RevisionTrailer, save_options::SaveOptions, signature::Signer,
+    signature_placeholder::SignaturePlaceholder,
 };
 
 /// What a save produces.
@@ -32,7 +32,7 @@ pub(crate) struct DocumentRoots {
     pub(crate) catalog: ObjectRef<Catalog>,
     /// The information dictionary, if the document has one. New documents describe
     /// themselves in their metadata stream only.
-    pub(crate) information: Option<ObjectRef<InformationDictionary>>,
+    pub(crate) information: Option<ObjectRef<DocumentMetadata>>,
 }
 
 /// The signature to write into a file.
