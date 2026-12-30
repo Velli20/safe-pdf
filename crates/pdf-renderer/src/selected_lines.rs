@@ -2,13 +2,12 @@
 
 use pdf_canvas::text::TextGlyph;
 use pdf_graphics::{
+    LineFrame,
     quad::Quad,
     rect::Rect,
     size::Size,
     viewport::{PageViewport, ViewportError},
 };
-
-use crate::line_frame::LineFrame;
 
 /// Fraction of the shorter glyph's height two glyphs must share across the line to be on one
 /// line. Half tolerates superscripts and mixed font sizes while separating wrapped lines,

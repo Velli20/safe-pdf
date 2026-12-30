@@ -16,18 +16,3 @@ pub enum TextAlignment {
     /// and those before a line break in the text.
     Justify,
 }
-
-impl TextAlignment {
-    /// A lower-case word for the alignment.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::Center => "center",
-            Self::End => "end",
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Justify => "justify",
-        }
-    }
-}

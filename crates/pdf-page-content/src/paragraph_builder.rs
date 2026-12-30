@@ -40,11 +40,8 @@ impl PlacedColumn {
             if is_right_to_left {
                 rows = rows.into_iter().map(PlacedRow::mirrored).collect();
             }
-            let block = RowBlock {
-                rows: &rows,
-                is_right_to_left,
-            };
-            paragraphs.extend(block.paragraphs().iter().filter_map(RowBlock::describe));
+            let block = RowBlock(&rows).paragraphs().into_iter();
+            paragraphs.extend(block.filter_map(|rows| rows.describe(is_right_to_left)));
         }
         Some(TextColumn { bounds, paragraphs })
     }
@@ -73,12 +70,10 @@ impl PlacedColumn {
             } else {
                 1
             };
-            let around = distances.iter().enumerate();
-            let around = around
-                .skip(index.saturating_sub(reach))
-                .take_while(|(other, _)| *other <= index.saturating_add(reach))
-                .filter(|(other, _)| *other != index)
-                .filter_map(|(_, distance)| *distance)
+            let nearby = index.saturating_sub(reach)..=index.saturating_add(reach);
+            let around = nearby
+                .filter(|other| *other != index)
+                .filter_map(|other| distances.get(other).copied().flatten())
                 .reduce(f32::min);
             let largest = around.map_or(usual, |around| PARAGRAPH_DISTANCE * around);
             block.push(row);
@@ -90,14 +85,9 @@ impl PlacedColumn {
     }
 }
 
-/// Rows with text of one size and even distances.
+/// Rows with text of one size and even distances, placed in the direction their text is read in.
 #[derive(Clone, Copy)]
-struct RowBlock<'a> {
-    /// The rows, placed in the direction their text is read in.
-    rows: &'a [PlacedRow],
-    /// Whether most of the text is read from right to left. The rows are then mirrored.
-    is_right_to_left: bool,
-}
+struct RowBlock<'a>(&'a [PlacedRow]);
 
 impl<'a> RowBlock<'a> {
     /// Divides the block into paragraphs.
@@ -109,12 +99,11 @@ impl<'a> RowBlock<'a> {
         let end = self.common_end();
         let mut paragraphs = Vec::new();
         let mut start = 0_usize;
-        for index in 1..self.rows.len() {
-            let (Some(rows), Some(row)) = (self.rows.get(start..index), self.rows.get(index))
-            else {
+        for index in 1..self.0.len() {
+            let (Some(rows), Some(row)) = (self.0.get(start..index), self.0.get(index)) else {
                 break;
             };
-            let paragraph = Self { rows, ..self };
+            let paragraph = Self(rows);
             let continues = if is_even {
                 !row.has_bullet()
             } else {
@@ -125,15 +114,15 @@ impl<'a> RowBlock<'a> {
                 start = index;
             }
         }
-        if let Some(rows) = self.rows.get(start..) {
-            paragraphs.push(Self { rows, ..self });
+        if let Some(rows) = self.0.get(start..) {
+            paragraphs.push(Self(rows));
         }
         paragraphs
     }
 
     /// Whether `row`, the one after this paragraph, belongs to it, in text that ends at `end`.
     fn continues_with(&self, row: &PlacedRow, end: f32) -> bool {
-        let (Some(first), Some(last)) = (self.rows.first(), self.rows.last()) else {
+        let (Some(first), Some(last)) = (self.0.first(), self.0.last()) else {
             return true;
         };
         // The first word would have been on the row before, unless a new paragraph began.
@@ -149,7 +138,7 @@ impl<'a> RowBlock<'a> {
             return true;
         }
         // Only the first row can start elsewhere. That of a list item is never farther in.
-        self.rows.len() == 1 && (shift > 0.0 || first.marker.is_none())
+        self.0.len() == 1 && (shift > 0.0 || first.marker.is_none())
     }
 
     /// Whether `row`, the one after this paragraph, starts a list item. `is_same_edge` tells
@@ -161,13 +150,13 @@ impl<'a> RowBlock<'a> {
         if row.has_bullet() || !is_same_edge {
             return true;
         }
-        let item = self.rows.first().and_then(|first| first.marker.as_ref());
+        let item = self.0.first().and_then(|first| first.marker.as_ref());
         item.is_some_and(|item| item.kind == marker.kind)
     }
 
     /// Where full rows end: the farthest end that two rows share, or else that of any.
     fn common_end(&self) -> f32 {
-        let mut rows: Vec<_> = self.rows.iter().collect();
+        let mut rows: Vec<_> = self.0.iter().collect();
         rows.sort_by(|a, b| b.extent.right.total_cmp(&a.extent.right));
         let shared = rows
             .array_windows()
@@ -178,80 +167,58 @@ impl<'a> RowBlock<'a> {
 
     /// The largest font size.
     fn size(&self) -> f32 {
-        self.rows.iter().map(|row| row.size).fold(0.0, f32::max)
-    }
-
-    /// Whether `edge` is at the same place in all rows.
-    fn shares(&self, edge: impl Fn(&PlacedRow) -> f32) -> bool {
-        self.spread(edge) <= EDGE_TOLERANCE * self.size()
+        self.0.iter().map(|row| row.size).fold(0.0, f32::max)
     }
 
     /// How far apart the places of `edge` are.
     fn spread(&self, edge: impl Fn(&PlacedRow) -> f32) -> f32 {
-        let places = || self.rows.iter().map(&edge);
+        let places = || self.0.iter().map(&edge);
         let farthest = places().fold(f32::NEG_INFINITY, f32::max);
         farthest - places().fold(f32::INFINITY, f32::min)
     }
 
-    /// Whether the rows have a common center, but no common edges.
-    fn is_centered(&self) -> bool {
-        self.shares(|row| f32::midpoint(row.extent.left, row.extent.right))
-            && !self.shares(|row| row.extent.left)
-            && !self.shares(|row| row.extent.right)
-    }
-
-    /// Whether the rows only have a common end, and do not merely differ by an indent.
-    fn is_against_end(&self) -> bool {
-        if !self.shares(|row| row.extent.right) || self.shares(|row| row.extent.left) {
-            return false;
-        }
-        let is_wider_than_indent =
-            self.spread(|row| row.extent.left) > LARGEST_INDENT * self.size();
-        is_wider_than_indent || !self.has_common_start()
-    }
-
     /// Whether most rows start at the same place, that of the farthest out.
     fn has_common_start(&self) -> bool {
-        let starts = || self.rows.iter().map(|row| row.extent.left);
+        let starts = || self.0.iter().map(|row| row.extent.left);
         let farthest = starts().fold(f32::INFINITY, f32::min);
         let tolerance = EDGE_TOLERANCE * self.size();
         let shared = starts().filter(|start| start - farthest <= tolerance);
-        shared.count().saturating_mul(2) >= self.rows.len()
+        shared.count().saturating_mul(2) >= self.0.len()
     }
 
     /// How the rows fill the width; `None` when they do not tell.
     fn alignment(&self) -> Option<TextAlignment> {
-        let (_, after_first) = self.rows.split_first()?;
-        let (_, before_last) = self.rows.split_last()?;
+        let (_, after_first) = self.0.split_first()?;
+        let (_, before_last) = self.0.split_last()?;
         if after_first.is_empty() {
             return None;
         }
-        if self.is_centered() {
-            return Some(TextAlignment::Center);
+        let tolerance = EDGE_TOLERANCE * self.size();
+        let start = |row: &PlacedRow| row.extent.left;
+        let end = |row: &PlacedRow| row.extent.right;
+        let indent = self.spread(start);
+        if indent > tolerance {
+            let shares_end = self.spread(end) <= tolerance;
+            // Rows with a common end can also merely differ by the indent of the first.
+            if shares_end && (indent > LARGEST_INDENT * self.size() || !self.has_common_start()) {
+                return Some(TextAlignment::End);
+            }
+            let center = |row: &PlacedRow| f32::midpoint(start(row), end(row));
+            if !shares_end && self.spread(center) <= tolerance {
+                return Some(TextAlignment::Center);
+            }
         }
-        if self.is_against_end() {
-            return Some(TextAlignment::End);
-        }
-        if !(Self {
-            rows: after_first,
-            ..*self
-        })
-        .shares(|row| row.extent.left)
-        {
+        let others = Self(after_first);
+        if others.spread(start) > EDGE_TOLERANCE * others.size() {
             return None;
         }
         // A single full row does not tell whether others would end at the same place.
         let full = if before_last.len() > 1 {
-            before_last
+            Self(before_last)
         } else {
-            self.rows
+            *self
         };
-        let ends = Self {
-            rows: full,
-            ..*self
-        }
-        .spread(|row| row.extent.right);
-        if ends <= JUSTIFIED_TOLERANCE * self.size() {
+        if full.spread(end) <= JUSTIFIED_TOLERANCE * self.size() {
             return Some(TextAlignment::Justify);
         }
         Some(TextAlignment::Start)
@@ -259,7 +226,7 @@ impl<'a> RowBlock<'a> {
 
     /// The usual distance between baselines.
     fn line_spacing(&self) -> Option<f32> {
-        let following = self.rows.array_windows();
+        let following = self.0.array_windows();
         let mut distances: Vec<_> = following
             .map(|[row, next]| next.baseline - row.baseline)
             .collect();
@@ -269,7 +236,7 @@ impl<'a> RowBlock<'a> {
 
     /// How much farther in the first row starts than the others.
     fn first_line_indent(&self) -> f32 {
-        let Some((first, others)) = self.rows.split_first() else {
+        let Some((first, others)) = self.0.split_first() else {
             return 0.0;
         };
         let start = others.iter().map(|row| row.extent.left);
@@ -280,24 +247,24 @@ impl<'a> RowBlock<'a> {
 
     /// The extent in page space.
     fn bounds(&self) -> Option<Rect> {
-        let bounds = self.rows.iter().map(|row| row.bounds);
+        let bounds = self.0.iter().map(|row| row.bounds);
         bounds.reduce(|all, next| all.union(&next))
     }
 
-    /// Describes the rows as one paragraph.
-    fn describe(&self) -> Option<TextParagraph> {
+    /// Describes the rows as one paragraph, whose text is read in the direction given.
+    fn describe(self, is_right_to_left: bool) -> Option<TextParagraph> {
         let alignment = self.alignment();
         let has_start = matches!(
             alignment,
             Some(TextAlignment::Start | TextAlignment::Justify)
         );
-        let rows = self.rows.iter().map(|row| ParagraphRow {
+        let rows = self.0.iter().map(|row| ParagraphRow {
             lines: row.lines.clone(),
         });
         Some(TextParagraph {
             rows: rows.collect(),
             bounds: self.bounds()?,
-            is_right_to_left: self.is_right_to_left,
+            is_right_to_left,
             alignment,
             line_spacing: self.line_spacing(),
             first_line_indent: if has_start {
@@ -305,7 +272,7 @@ impl<'a> RowBlock<'a> {
             } else {
                 0.0
             },
-            marker: self.rows.first()?.marker.clone(),
+            marker: self.0.first()?.marker.clone(),
         })
     }
 }

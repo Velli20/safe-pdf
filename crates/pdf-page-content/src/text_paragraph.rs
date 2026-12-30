@@ -44,6 +44,7 @@ pub struct TextParagraph {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParagraphRow {
     /// The indices of its lines among those of the page, from the start of the row. There are
-    /// several when wide gaps divide it, as after a bullet.
+    /// several when wide gaps divide it, as after a bullet. Text that is drawn twice, as to look
+    /// bold, is among them twice.
     pub lines: Vec<usize>,
 }

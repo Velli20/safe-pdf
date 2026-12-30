@@ -87,7 +87,7 @@ impl PageContent {
     /// continue across them. Lines without visible characters belong to no paragraph.
     #[must_use]
     pub fn text_columns(&self) -> Vec<TextColumn> {
-        let groups = DirectedRows::read(self, 0..self.lines.len()).into_iter();
+        let groups = DirectedRows::read(self).into_iter();
         let mut columns: Vec<_> = groups.flat_map(DirectedRows::into_columns).collect();
         columns.sort_by_key(PlacedColumn::first_line);
         columns

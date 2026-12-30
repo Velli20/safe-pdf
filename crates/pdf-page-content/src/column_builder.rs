@@ -1,7 +1,9 @@
 //! Division of the text of a page into columns.
 
+use pdf_graphics::LineFrame;
+
 use crate::{
-    line_placement::{PlacedRow, ReadingFrame},
+    line_placement::{PlacedRow, PlacedText},
     page_content::PageContent,
 };
 
@@ -18,26 +20,25 @@ const LEAST_OVERLAP: f32 = 0.5;
 /// The text of a page that runs in one direction.
 pub(crate) struct DirectedRows {
     /// The coordinate system the rows are placed in.
-    frame: ReadingFrame,
+    frame: LineFrame,
     /// The rows, one for each line.
     rows: Vec<PlacedRow>,
 }
 
 impl DirectedRows {
-    /// Groups the visible ones of `lines`, the indices of lines of `content`, by their direction.
-    pub(crate) fn read(content: &PageContent, lines: impl Iterator<Item = usize>) -> Vec<Self> {
+    /// Groups the visible lines of `content` by their direction.
+    pub(crate) fn read(content: &PageContent) -> Vec<Self> {
         let mut groups: Vec<Self> = Vec::new();
-        for index in lines {
-            let line = content.lines.get(index);
-            let Some(frame) = line.and_then(|line| ReadingFrame::of(content, line)) else {
+        for (index, line) in content.lines.iter().enumerate() {
+            let Some(frame) = PlacedText::frame_of(content, line) else {
                 continue;
             };
             let same = groups
                 .iter_mut()
-                .find(|group| group.frame.is_parallel(&frame));
+                .find(|group| group.frame.is_parallel_to(&frame));
             // Positions are only comparable when they are measured in the same frame.
             let frame = same.as_ref().map_or(frame, |group| group.frame);
-            let Some(row) = PlacedRow::of_line(content, index, &frame) else {
+            let Some(row) = PlacedRow::of_line(content, line, index, &frame) else {
                 continue;
             };
             match same {

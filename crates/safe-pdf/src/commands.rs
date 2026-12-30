@@ -2,7 +2,7 @@
 
 use std::{fmt, io::Write, ops::Range, path::Path};
 
-use pdf_graphics::{TextAlignment, rect::Rect};
+use pdf_graphics::rect::Rect;
 use pdf_page_content::{PageContent, PageObjectKind, TextLine, TextParagraph};
 use safe_pdf::{BookmarkTarget, Document, Page, TextQuery, annotation::pdf_data::AnnotationAction};
 
@@ -194,12 +194,11 @@ impl Invocation {
         content: &PageContent,
         out: &mut impl Write,
     ) -> Result<(), CliError> {
-        let alignment = paragraph.alignment.map(TextAlignment::name);
-        write!(
-            out,
-            "    paragraph, {}",
-            alignment.unwrap_or("unknown alignment")
-        )?;
+        let alignment = paragraph.alignment.map_or_else(
+            || "unknown alignment".to_owned(),
+            |alignment| format!("{alignment:?}").to_lowercase(),
+        );
+        write!(out, "    paragraph, {alignment}")?;
         if paragraph.is_right_to_left {
             write!(out, ", right to left")?;
         }

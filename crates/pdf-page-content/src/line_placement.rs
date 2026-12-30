@@ -1,11 +1,10 @@
 //! Where lines of text are, seen in the direction the text runs in.
 
-use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{LineFrame, rect::Rect, transform::Transform};
 use unicode_bidi::{BidiClass, bidi_class};
 use unicode_script::{Script, UnicodeScript};
 
 use crate::{
-    line_builder::LARGEST_TURN,
     list_marker::ListMarker,
     page_content::PageContent,
     page_object::{PageObject, PageObjectId, PageObjectKind},
@@ -18,62 +17,26 @@ const ROW_SHIFT: f32 = 0.3;
 /// How much larger text of the same paragraph can be.
 const LARGEST_RATIO: f32 = 1.08;
 
-/// A coordinate system in which x grows along the lines and y towards the next one.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ReadingFrame {
-    /// Maps page space to it, without scaling.
-    from_page: Transform,
-}
-
-impl ReadingFrame {
-    /// The frame of `line`; `None` when it shows nothing visible.
-    pub(crate) fn of(content: &PageContent, line: &TextLine) -> Option<Self> {
-        let PlacedText { text, to_frame, .. } =
-            PlacedText::longest(content, line, &Transform::identity())?;
-        let [start, end, ..] = text
-            .parameters
-            .reading_quad(&Rect::UNIT_RECT, text.writing_mode())
-            // Positions far from the origin would round the difference of the corners.
-            .transformed(&to_frame.linear())
-            .corners;
-        let run = Point::new(end.x - start.x, end.y - start.y);
-        let length = run.x.hypot(run.y);
-        if !length.is_normal() {
-            return None;
-        }
-        let (x, y) = (run.x / length, run.y / length);
-        Some(Self {
-            from_page: Transform::from_row(x, y, y, -x, 0.0, 0.0),
-        })
-    }
-
-    /// Whether text of `other` runs in the same direction on the page.
-    pub(crate) fn is_parallel(&self, other: &Self) -> bool {
-        let (run, other) = (&self.from_page, &other.from_page);
-        let cosine = run.sx * other.sx + run.ky * other.ky;
-        let sine = run.sx * other.ky - run.ky * other.sx;
-        cosine > 0.0 && sine.abs() <= LARGEST_TURN
-    }
-
-    /// The cells of those of `characters` that are not spaces, without the spacing after the last
-    /// one; `None` when there are no others.
-    fn cell_of<'a>(
+impl PageContent {
+    /// The extent in `frame` of those of `characters` that are not spaces, without the spacing
+    /// after the last one; `None` when there are no others.
+    fn extent_in<'a>(
         &self,
-        content: &PageContent,
+        frame: &LineFrame,
         characters: impl Iterator<Item = &'a LineCharacter>,
     ) -> Option<Rect> {
         characters
             .filter(|found| !found.character.is_whitespace())
             .filter_map(|found| {
                 let position = found.glyph?;
-                PlacedText::find(content, position.object, &self.from_page)?.cell(position.glyph)
+                PlacedText::find(self, position.object, frame.transform())?.cell(position.glyph)
             })
             .reduce(|all, cell| all.union(&cell))
     }
 }
 
 /// A text object of a line.
-struct PlacedText<'a> {
+pub(crate) struct PlacedText<'a> {
     /// The object.
     object: &'a PageObject,
     /// Its text.
@@ -105,6 +68,17 @@ impl<'a> PlacedText<'a> {
             .filter_map(|id| Self::find(content, *id, from_page))
             .max_by_key(length)
             .filter(|text| length(text) > 0)
+    }
+
+    /// The frame of `line`, in which x grows along it and y towards the next one; `None` when it
+    /// shows nothing visible.
+    pub(crate) fn frame_of(content: &'a PageContent, line: &TextLine) -> Option<LineFrame> {
+        let Self { text, to_frame, .. } = Self::longest(content, line, &Transform::identity())?;
+        let cell = text
+            .parameters
+            .reading_quad(&Rect::UNIT_RECT, text.writing_mode());
+        // Positions far from the origin would round the difference of the corners.
+        LineFrame::of(&cell.transformed(&to_frame.linear()))
     }
 
     /// The glyphs that are not spaces.
@@ -153,20 +127,20 @@ pub(crate) struct PlacedRow {
 }
 
 impl PlacedRow {
-    /// Places the line with this `index`; `None` when it shows nothing visible.
+    /// Places `line`, the one with this `index`; `None` when it shows nothing visible.
     pub(crate) fn of_line(
         content: &PageContent,
+        line: &TextLine,
         index: usize,
-        frame: &ReadingFrame,
+        frame: &LineFrame,
     ) -> Option<Self> {
-        let line = content.lines.get(index)?;
-        let longest = PlacedText::longest(content, line, &frame.from_page)?;
+        let longest = PlacedText::longest(content, line, frame.transform())?;
         let size = longest.object.font_size()?;
         let origin = longest.glyphs().next()?.offset;
         let baseline = longest.to_frame.map_point(origin).y;
 
         let characters = || line.characters.iter();
-        let extent = frame.cell_of(content, characters())?;
+        let extent = content.extent_in(frame, characters())?;
         let is_finite = [baseline, size, extent.left, extent.right]
             .iter()
             .all(|value| value.is_finite());
@@ -174,8 +148,8 @@ impl PlacedRow {
             return None;
         }
 
-        let first_word = frame.cell_of(content, LineCharacter::first_word(characters()));
-        let last_word = frame.cell_of(content, LineCharacter::first_word(characters().rev()));
+        let first_word = content.extent_in(frame, LineCharacter::first_word(characters()));
+        let last_word = content.extent_in(frame, LineCharacter::first_word(characters().rev()));
         let right_to_left = line.right_to_left();
         let marker = ListMarker::at_start_of(line, index).filter(|_| right_to_left <= 0);
         Some(Self {
@@ -185,7 +159,7 @@ impl PlacedRow {
             extent,
             first_word: first_word.map_or(0.0, |word| word.width()),
             last_word: last_word.map_or(0.0, |word| word.width()),
-            bounds: frame.from_page.inverse_map_rect(&extent).ok()?,
+            bounds: frame.transform().inverse_map_rect(&extent).ok()?,
             right_to_left,
             is_only_marker: marker.as_ref().is_some_and(|marker| marker.is_all_of(line)),
             marker,
@@ -217,13 +191,16 @@ impl PlacedRow {
 
     /// Joins the text of `next`, which is on the same baseline and starts after this row.
     pub(crate) fn join(mut self, next: Self) -> Self {
+        // Text that is drawn twice can end before the text it covers.
+        if next.extent.right >= self.extent.right {
+            self.last_word = next.last_word;
+        }
         if next.extent.width() > self.extent.width() {
             self.baseline = next.baseline;
             self.size = next.size;
         }
         self.lines.extend(next.lines);
         self.extent = self.extent.union(&next.extent);
-        self.last_word = next.last_word;
         self.bounds = self.bounds.union(&next.bounds);
         self.right_to_left = self.right_to_left.saturating_add(next.right_to_left);
         self.is_only_marker = false;

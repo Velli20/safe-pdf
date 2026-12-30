@@ -1,6 +1,6 @@
 //! Division of text into lines.
 
-use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{line_frame::LARGEST_TURN, point::Point, rect::Rect, transform::Transform};
 
 use crate::{
     page_object::{PageObject, PageObjectId, PageObjectKind},
@@ -16,8 +16,6 @@ const WIDEST_GAP: f32 = 2.0;
 const DEEPEST_OVERLAP: f32 = 0.5;
 /// How far the baseline can move within a line, as for superscripts.
 const BASELINE_SHIFT: f32 = 0.5;
-/// How much the directions of two texts on one line can differ, as the sine of the angle.
-pub(crate) const LARGEST_TURN: f32 = 0.02;
 
 /// Collects the text objects of a page into lines.
 #[derive(Default)]
