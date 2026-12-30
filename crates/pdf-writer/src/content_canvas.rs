@@ -12,6 +12,7 @@ use pdf_graphics::{
 use pdf_image::ImageXObject;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::ObjectRef;
+use pdf_optional_content::Layer;
 use pdf_resources::form::{FormAttributes, FormXObject};
 
 use crate::{
@@ -21,7 +22,6 @@ use crate::{
     drawn_content::DrawnContent,
     error::WriteResult,
     graphics_state::GraphicsState,
-    layer::Layer,
     pasted_objects::PastedObjects,
     path_paint::PathPaint,
     pattern::Gradient,

@@ -284,7 +284,6 @@ mod free_text_entries;
 mod graphics_state;
 mod information_dictionary;
 mod interactive_form;
-mod layer;
 mod layout_area;
 mod layout_block;
 mod layout_character;
@@ -384,11 +383,11 @@ pub use page_content_editor::PageContentEditor;
 
 // Resources.
 pub use graphics_state::{GraphicsState, SoftMask};
-pub use layer::Layer;
 pub use pattern::{Gradient, GradientStop, TilingPattern};
 pub use pdf_color_space::icc_profile::IccProfile;
 pub use pdf_color_space::spot_color::SpotColor;
 pub use pdf_image::ImageXObject;
+pub use pdf_optional_content::Layer;
 pub use pdf_resources::form::FormXObject;
 
 // Text.

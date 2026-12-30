@@ -4,45 +4,38 @@ use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray, pdf_name::PdfName,
 };
+use pdf_optional_content::{
+    OptionalContentBaseState, OptionalContentGroupId, OptionalContentProperties,
+    OptionalContentState,
+};
 
 use crate::{
     edited_document::EditedDocument, edited_objects::EditedObjects, error::WriteResult,
     object_copier::ObjectCopier,
 };
 
-/// The layers of a document with how they are shown when it opens.
-struct LayerProperties {
+/// The layers a document declares.
+struct DeclaredLayers {
     /// The entries of the properties.
     entries: Dictionary,
     /// The entries of the default configuration.
     configuration: Dictionary,
-    /// Whether layers that the configuration does not name are hidden.
-    hides_others: bool,
+    /// What the entries say about which layers are shown.
+    properties: OptionalContentProperties,
 }
 
-impl LayerProperties {
+impl DeclaredLayers {
     /// Reads the layers of the document with the entries `catalog`. One without layers has empty
     /// properties.
     fn read(catalog: &Dictionary, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
         let entries: Dictionary = reader.lenient(catalog, b"OCProperties").unwrap_or_default();
-        let configuration: Dictionary = reader.lenient(&entries, b"D").unwrap_or_default();
-        let base: Option<PdfName> = reader.lenient(&configuration, b"BaseState");
+        let configuration = reader.lenient(&entries, b"D").unwrap_or_default();
+        let properties = reader.lenient(catalog, b"OCProperties").unwrap_or_default();
         Self {
             entries,
             configuration,
-            hides_others: base.is_some_and(|base| base.as_bytes() == b"OFF"),
+            properties,
         }
-    }
-
-    /// Whether `layer` is hidden.
-    fn hides(&self, layer: ObjectId, reader: &ObjectReader<EditedObjects<'_>>) -> bool {
-        let key: &[u8] = if self.hides_others { b"ON" } else { b"OFF" };
-        let named: Option<PdfArray> = reader.lenient(&self.configuration, key);
-        let is_named = named.is_some_and(|named| {
-            let layer = ObjectVariant::Reference(layer);
-            named.iter().any(|named| *named == layer)
-        });
-        is_named != self.hides_others
     }
 }
 
@@ -72,8 +65,9 @@ impl CopiedLayers {
     /// Fails when the catalog cannot be read.
     pub(crate) fn find(source: &EditedDocument, copier: &ObjectCopier<'_>) -> WriteResult<Self> {
         let reader = source.reader();
-        let properties = LayerProperties::read(&source.catalog()?, &reader);
-        let listed: Option<PdfArray> = reader.lenient(&properties.entries, b"OCGs");
+        let declared = DeclaredLayers::read(&source.catalog()?, &reader);
+        let state = OptionalContentState::from_properties(&declared.properties);
+        let listed: Option<PdfArray> = reader.lenient(&declared.entries, b"OCGs");
         let layers: Vec<_> = listed
             .into_iter()
             .flatten()
@@ -81,15 +75,17 @@ impl CopiedLayers {
                 ObjectVariant::Reference(layer) => Some(CopiedLayer {
                     source: layer,
                     target: copier.copy_of(layer)?,
-                    is_hidden: properties.hides(layer, &reader),
+                    is_hidden: !state.group_visible(&OptionalContentGroupId::Object {
+                        number: layer.number(),
+                    }),
                 }),
                 _ => None,
             })
             .collect();
 
         let mut usages: Vec<Dictionary> = Vec::new();
-        let declared: Option<PdfArray> = reader.lenient(&properties.configuration, b"AS");
-        for usage in declared.into_iter().flatten() {
+        let usage_entries: Option<PdfArray> = reader.lenient(&declared.configuration, b"AS");
+        for usage in usage_entries.into_iter().flatten() {
             let Ok(mut usage) = reader.read::<Dictionary>(&usage) else {
                 continue;
             };
@@ -132,11 +128,13 @@ impl CopiedLayers {
             return Ok(());
         }
         let reader = document.reader();
-        let LayerProperties {
+        let DeclaredLayers {
             mut entries,
             mut configuration,
-            hides_others,
-        } = LayerProperties::read(&document.catalog()?, &reader);
+            properties,
+        } = DeclaredLayers::read(&document.catalog()?, &reader);
+        let hides_others =
+            properties.default_configuration.base_state == OptionalContentBaseState::Off;
         let extend = |entries: &mut Dictionary, key: &[u8], added: Vec<ObjectVariant>| {
             if added.is_empty() {
                 return;

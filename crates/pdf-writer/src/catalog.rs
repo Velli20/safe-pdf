@@ -6,12 +6,13 @@ use pdf_object_reader::{
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+use pdf_optional_content::LayerProperties;
 
 use crate::{
     attachment::Attachment, destination::NamedDestination,
-    interactive_form::InteractiveFormBuilder, layer::OptionalContent, name_tree::NameTree,
-    outline::Outline, output_intent::OutputIntent, page_tree::PageTree,
-    structure_tree::StructureTree, xmp_packet::XmpPacket,
+    interactive_form::InteractiveFormBuilder, name_tree::NameTree, outline::Outline,
+    output_intent::OutputIntent, page_tree::PageTree, structure_tree::StructureTree,
+    xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.
@@ -38,7 +39,7 @@ pub(crate) struct Catalog {
     /// The embedded files.
     pub(crate) attachments: NameTree<Attachment>,
     /// The optional-content layers.
-    pub(crate) layers: OptionalContent,
+    pub(crate) layers: Option<LayerProperties>,
     /// The output conditions colors are meant for.
     pub(crate) output_intents: Vec<ObjectRef<OutputIntent>>,
 }
@@ -83,9 +84,7 @@ impl ToPdfObject for Catalog {
             let files: Vec<_> = self.attachments.entries.values().copied().collect();
             dictionary.entry(b"AF", files.as_slice())?;
         }
-        if !self.layers.is_empty() {
-            dictionary.entry(b"OCProperties", &self.layers)?;
-        }
+        dictionary.optional(b"OCProperties", self.layers.as_ref())?;
         if !self.output_intents.is_empty() {
             dictionary.entry(b"OutputIntents", self.output_intents.as_slice())?;
         }
