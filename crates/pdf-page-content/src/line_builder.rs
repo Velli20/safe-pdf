@@ -17,7 +17,7 @@ const DEEPEST_OVERLAP: f32 = 0.5;
 /// How far the baseline can move within a line, as for superscripts.
 const BASELINE_SHIFT: f32 = 0.5;
 /// How much the directions of two texts on one line can differ, as the sine of the angle.
-const LARGEST_TURN: f32 = 0.02;
+pub(crate) const LARGEST_TURN: f32 = 0.02;
 
 /// Collects the text objects of a page into lines.
 #[derive(Default)]

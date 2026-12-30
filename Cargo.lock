@@ -2440,6 +2440,8 @@ dependencies = [
  "pdf-object-reader",
  "pdf-resources",
  "pdf-text-engine",
+ "unicode-bidi",
+ "unicode-script",
 ]
 
 [[package]]

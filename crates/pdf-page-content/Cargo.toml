@@ -17,3 +17,5 @@ pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-resources = { path = "../pdf-resources" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
+unicode-bidi = "0.3.18"
+unicode-script = "0.5.7"

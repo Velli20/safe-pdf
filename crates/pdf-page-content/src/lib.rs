@@ -5,6 +5,9 @@
 //! state they are painted in. Text is also grouped into [`TextLine`]s, since producers often
 //! show a line one word or letter at a time.
 //!
+//! [`PageContent::text_columns`] finds the paragraphs that the lines form, and
+//! [`PageContent::paragraph_of`] describes lines that the caller knows to form one.
+//!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
 //!
 //! A form XObject is one object of the content that paints it. [`PageContent::read_form`] lists
@@ -13,25 +16,32 @@
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
+mod column_builder;
 mod content_interpreter;
 mod content_place;
 mod graphics_state;
 mod ligature;
 mod line_builder;
+mod line_placement;
+mod list_marker;
 mod page_content;
 mod page_object;
 mod page_text;
+mod paragraph_builder;
 mod text_line;
 mod text_match;
 mod text_object;
+mod text_paragraph;
 mod text_query;
 
 pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
+pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_text::PageText;
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};
 pub use text_match::TextMatch;
 pub use text_object::{TextFont, TextGlyph, TextObject};
+pub use text_paragraph::{ParagraphRow, TextColumn, TextParagraph};
 pub use text_query::TextQuery;

@@ -5,11 +5,13 @@ use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 use crate::{
+    column_builder::{DirectedRows, PlacedColumn},
     content_interpreter::ContentInterpreter,
     content_place::ContentPlace,
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId},
     text_line::{TextLine, TextSpan},
+    text_paragraph::{TextColumn, TextParagraph},
     text_query::TextQuery,
 };
 
@@ -74,6 +76,34 @@ impl PageContent {
     #[must_use]
     pub fn object(&self, id: PageObjectId) -> Option<&PageObject> {
         self.objects.get(id.0)
+    }
+
+    /// The columns that the lines form, divided into paragraphs. Columns come in the order their
+    /// text is drawn in, which can differ from the one they are read in.
+    ///
+    /// Pages only place glyphs, so this is a guess from positions and sizes. The cells of a table
+    /// can form columns, and a line that is broken by wide gaps can end one. Columns less than two
+    /// font sizes apart are not divided when they are drawn row by row, as [`TextLine`]s then
+    /// continue across them. Lines without visible characters belong to no paragraph.
+    #[must_use]
+    pub fn text_columns(&self) -> Vec<TextColumn> {
+        let groups = DirectedRows::read(self, 0..self.lines.len()).into_iter();
+        let mut columns: Vec<_> = groups.flat_map(DirectedRows::into_columns).collect();
+        columns.sort_by_key(PlacedColumn::first_line);
+        columns
+            .iter()
+            .filter_map(PlacedColumn::text_column)
+            .collect()
+    }
+
+    /// Describes the lines with the indices `lines`, in any order, as one paragraph. This joins
+    /// or splits paragraphs that [`Self::text_columns`] did not find as they are meant.
+    ///
+    /// `None` when there are no lines, one does not exist or has no visible characters, or they
+    /// run in different directions.
+    #[must_use]
+    pub fn paragraph_of(&self, lines: &[usize]) -> Option<TextParagraph> {
+        PlacedColumn::of_lines(self, lines)?.paragraph()
     }
 
     /// Where `query` occurs, without overlaps. It is only found within lines, and not in form

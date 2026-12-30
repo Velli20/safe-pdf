@@ -23,6 +23,7 @@ usage:
   safe-pdf text    <file.pdf> [--page N]
   safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
   safe-pdf objects <file.pdf> [--page N] [--in-form ID[,ID...]]
+  safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
 
@@ -57,6 +58,9 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 `outline` lists the bookmarks with the pages they lead to.
 
 `find` lists where the text occurs within a line, between the text around it.
+
+`paragraphs` lists the columns of text with the paragraphs found in them, and how
+those are set. Distances are in points.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
@@ -109,6 +113,7 @@ pub(crate) enum Command {
     Text,
     Render { output: PathBuf, scale: f32 },
     Objects(FormPath),
+    Paragraphs(FormPath),
     Outline,
     Find(TextQuery),
     Edit(EditCommand),
@@ -252,6 +257,7 @@ impl Arguments {
             "info" => Command::Info,
             "text" => Command::Text,
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
+            "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
             "find" => {
                 let text = self.positional("text to find")?;
