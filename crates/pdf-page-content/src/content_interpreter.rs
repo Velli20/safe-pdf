@@ -424,6 +424,7 @@ impl<'a> ContentInterpreter<'a> {
             kind,
             operators,
             bounds: bounds.and_then(|bounds| self.state.visible(bounds)),
+            clip: self.state.clip.map(ClipBounds::area),
             transform: self.state.transform,
             scope: None,
             fill: self.state.fill,

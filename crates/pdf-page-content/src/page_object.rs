@@ -25,6 +25,8 @@ pub struct PageObject {
     /// The visible part in page space, as far as rectangles tell; `None` when nothing of it can
     /// be seen or its extent is unknown.
     pub bounds: Option<Rect>,
+    /// The bounds of the clip it is painted in, in page space; `None` when nothing restricts it.
+    pub clip: Option<Rect>,
     /// Maps the user space it is painted in to page space.
     pub transform: Transform,
     /// The group that holds nothing else, if there is one.
@@ -44,7 +46,8 @@ impl PageObject {
     }
 
     /// The text it shows; `None` for other objects.
-    pub(crate) fn text(&self) -> Option<&TextObject> {
+    #[must_use]
+    pub fn text(&self) -> Option<&TextObject> {
         match &self.kind {
             PageObjectKind::Text(text) => Some(text),
             _ => None,
@@ -52,7 +55,8 @@ impl PageObject {
     }
 
     /// Maps the space that the glyphs of its text are placed in to page space.
-    pub(crate) fn text_to_page(&self) -> Option<Transform> {
+    #[must_use]
+    pub fn text_to_page(&self) -> Option<Transform> {
         let start = &self.text()?.start;
         Some(self.transform.post_concatenated(&start.matrix))
     }
