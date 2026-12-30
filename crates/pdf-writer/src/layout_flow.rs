@@ -1,6 +1,6 @@
 //! Arrangement of content over pages.
 
-use pdf_graphics::{Size, point::Point};
+use pdf_graphics::{Size, point::Point, rect::Rect};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 
@@ -21,32 +21,6 @@ use crate::{
     page::{Page, PageSetup},
     structure_tree::StructureElementId,
 };
-
-/// The space between the edges of a page and its content, in points.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Margins {
-    /// Above the content.
-    pub top: f32,
-    /// Right of the content.
-    pub right: f32,
-    /// Below the content.
-    pub bottom: f32,
-    /// Left of the content.
-    pub left: f32,
-}
-
-impl Margins {
-    /// The same margin on every side.
-    #[must_use]
-    pub const fn uniform(margin: f32) -> Self {
-        Self {
-            top: margin,
-            right: margin,
-            bottom: margin,
-            left: margin,
-        }
-    }
-}
 
 /// An image placed between other blocks.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,7 +83,10 @@ impl Flow {
     /// Draws the content on new pages of `document`, tagging it in reading order. Without
     /// content there are no pages.
     ///
-    /// `margins` are those of the page as it is displayed, within its crop box if it has one.
+    /// Each edge of `margins` is the space in points between that edge of the page and the
+    /// content, not a coordinate. The page is taken as it is displayed, within its crop box if
+    /// it has one.
+    ///
     /// Paragraphs and list items are divided between pages, and so are tables between their rows. A heading
     /// stays on the page of the block after it. Space that does not fit ends the page and does
     /// not continue on the next one.
@@ -122,7 +99,7 @@ impl Flow {
         &self,
         document: &mut DocumentBuilder,
         setup: &PageSetup,
-        margins: &Margins,
+        margins: &Rect,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
         self.draw_with_bands(document, setup, margins, |_| PageBands::default())
     }
@@ -137,7 +114,7 @@ impl Flow {
         &self,
         document: &mut DocumentBuilder,
         setup: &PageSetup,
-        margins: &Margins,
+        margins: &Rect,
         bands: impl FnMut(PageNumber) -> PageBands,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
         self.draw_on(FlowTarget::New(document), setup, margins, bands)
@@ -155,7 +132,7 @@ impl Flow {
         editor: &mut DocumentEditor,
         index: usize,
         setup: &PageSetup,
-        margins: &Margins,
+        margins: &Rect,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
         self.insert_with_bands(editor, index, setup, margins, |_| PageBands::default())
     }
@@ -170,7 +147,7 @@ impl Flow {
         editor: &mut DocumentEditor,
         index: usize,
         setup: &PageSetup,
-        margins: &Margins,
+        margins: &Rect,
         bands: impl FnMut(PageNumber) -> PageBands,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
         let target = FlowTarget::Existing { editor, index };
@@ -183,7 +160,7 @@ impl Flow {
         &self,
         mut target: FlowTarget<'_>,
         setup: &PageSetup,
-        margins: &Margins,
+        margins: &Rect,
         bands: impl FnMut(PageNumber) -> PageBands,
     ) -> WriteResult<Vec<ObjectRef<Page>>> {
         let area = ContentArea::new(setup, margins)?;
