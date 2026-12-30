@@ -19,8 +19,10 @@ pub struct TextColumn {
 /// vertical text start at the top.
 #[derive(Debug, Clone)]
 pub struct TextParagraph {
-    /// The rows, from the first to the last.
-    pub rows: Vec<ParagraphRow>,
+    /// The rows, from the first to the last. Each holds the indices of its lines among those of the
+    /// page, from the start of the row. There are several when wide gaps divide it, as after a
+    /// bullet. Text that is drawn twice, as to look bold, is among them twice.
+    pub rows: Vec<Vec<usize>>,
     /// The extent in page space, including parts that are clipped.
     pub bounds: Rect,
     /// Whether most of the text is read from right to left.
@@ -38,13 +40,4 @@ pub struct TextParagraph {
     /// The bullet or number that the paragraph starts with. Those of text that runs from right to
     /// left are not found.
     pub marker: Option<ListMarker>,
-}
-
-/// The text on one baseline of a paragraph.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParagraphRow {
-    /// The indices of its lines among those of the page, from the start of the row. There are
-    /// several when wide gaps divide it, as after a bullet. Text that is drawn twice, as to look
-    /// bold, is among them twice.
-    pub lines: Vec<usize>,
 }

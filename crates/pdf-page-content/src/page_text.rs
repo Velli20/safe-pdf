@@ -151,13 +151,10 @@ impl TextPart {
     /// The area of `glyphs` of the text object `id`.
     fn area(&self, id: PageObjectId, glyphs: impl Iterator<Item = usize>) -> Option<MatchArea> {
         let object = self.objects.get(id.0)?;
-        let PageObjectKind::Text(text) = &object.kind else {
-            return None;
-        };
+        let text = object.text()?;
         let cells = glyphs.filter_map(|glyph| text.glyphs.get(glyph).map(|glyph| glyph.cell));
         let cell = cells.reduce(|area, cell| area.union(&cell))?;
-        let text_to_page = object.text_to_page(text);
-        let quad = Quad::from(cell).transformed(&text_to_page);
+        let quad = Quad::from(cell).transformed(&object.text_to_page()?);
         // The bounds of the object are those of the part inside the clip.
         let seen = object
             .bounds

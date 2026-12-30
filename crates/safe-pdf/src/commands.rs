@@ -17,13 +17,9 @@ struct Extent(Rect);
 
 impl fmt::Display for Extent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Rect {
-            left,
-            top,
-            right,
-            bottom,
-        } = self.0;
-        write!(f, "{left:.1},{top:.1} to {right:.1},{bottom:.1}")
+        let Self(area) = self;
+        write!(f, "{:.1},{:.1} to ", area.left, area.top)?;
+        write!(f, "{:.1},{:.1}", area.right, area.bottom)
     }
 }
 
@@ -198,26 +194,23 @@ impl Invocation {
             || "unknown alignment".to_owned(),
             |alignment| format!("{alignment:?}").to_lowercase(),
         );
-        write!(out, "    paragraph, {alignment}")?;
-        if paragraph.is_right_to_left {
-            write!(out, ", right to left")?;
-        }
-        if let Some(spacing) = paragraph.line_spacing {
-            write!(out, ", line spacing {spacing:.1}")?;
-        }
-        if paragraph.first_line_indent.abs() >= 0.05 {
-            write!(
-                out,
-                ", first line indent {:.1}",
-                paragraph.first_line_indent
-            )?;
-        }
-        if let Some(marker) = &paragraph.marker {
-            write!(out, ", {}", marker.kind.name())?;
-        }
-        writeln!(out)?;
+        let indent = paragraph.first_line_indent;
+        let marker = paragraph.marker.as_ref();
+        let properties = [
+            Some(alignment),
+            paragraph
+                .is_right_to_left
+                .then(|| "right to left".to_owned()),
+            paragraph
+                .line_spacing
+                .map(|spacing| format!("line spacing {spacing:.1}")),
+            (indent.abs() >= 0.05).then(|| format!("first line indent {indent:.1}")),
+            marker.map(|marker| format!("{:?}", marker.kind).to_lowercase()),
+        ];
+        let properties: Vec<_> = properties.into_iter().flatten().collect();
+        writeln!(out, "    paragraph, {}", properties.join(", "))?;
         for row in &paragraph.rows {
-            let lines = row.lines.iter().filter_map(|line| content.lines.get(*line));
+            let lines = row.iter().filter_map(|line| content.lines.get(*line));
             let text: Vec<_> = lines.map(TextLine::text).collect();
             writeln!(out, "      {:?}", text.join(" "))?;
         }

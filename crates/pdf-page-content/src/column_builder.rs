@@ -2,10 +2,7 @@
 
 use pdf_graphics::LineFrame;
 
-use crate::{
-    line_placement::{PlacedRow, PlacedText},
-    page_content::PageContent,
-};
+use crate::{line_placement::PlacedRow, page_content::PageContent};
 
 /// The widest gap between a list marker and its text, in fractions of the font size.
 const WIDEST_MARKER_GAP: f32 = 5.0;
@@ -30,7 +27,10 @@ impl DirectedRows {
     pub(crate) fn read(content: &PageContent) -> Vec<Self> {
         let mut groups: Vec<Self> = Vec::new();
         for (index, line) in content.lines.iter().enumerate() {
-            let Some(frame) = PlacedText::frame_of(content, line) else {
+            let Some(longest) = line.longest_text(content) else {
+                continue;
+            };
+            let Some(frame) = longest.text_frame() else {
                 continue;
             };
             let same = groups
@@ -38,7 +38,7 @@ impl DirectedRows {
                 .find(|group| group.frame.is_parallel_to(&frame));
             // Positions are only comparable when they are measured in the same frame.
             let frame = same.as_ref().map_or(frame, |group| group.frame);
-            let Some(row) = PlacedRow::of_line(content, line, index, &frame) else {
+            let Some(row) = PlacedRow::of_line(content, index, longest, &frame) else {
                 continue;
             };
             match same {

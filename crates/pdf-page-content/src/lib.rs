@@ -42,5 +42,5 @@ pub use page_text::PageText;
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};
 pub use text_match::TextMatch;
 pub use text_object::{TextFont, TextGlyph, TextObject};
-pub use text_paragraph::{ParagraphRow, TextColumn, TextParagraph};
+pub use text_paragraph::{TextColumn, TextParagraph};
 pub use text_query::TextQuery;

@@ -1,13 +1,13 @@
 //! Where lines of text are, seen in the direction the text runs in.
 
-use pdf_graphics::{LineFrame, rect::Rect, transform::Transform};
+use pdf_graphics::{Bounds, LineFrame, rect::Rect, transform::Transform};
 use unicode_bidi::{BidiClass, bidi_class};
 use unicode_script::{Script, UnicodeScript};
 
 use crate::{
     list_marker::ListMarker,
     page_content::PageContent,
-    page_object::{PageObject, PageObjectId, PageObjectKind},
+    page_object::PageObject,
     text_line::{LineCharacter, TextLine},
     text_object::{TextGlyph, TextObject},
 };
@@ -17,88 +17,79 @@ const ROW_SHIFT: f32 = 0.3;
 /// How much larger text of the same paragraph can be.
 const LARGEST_RATIO: f32 = 1.08;
 
-impl PageContent {
-    /// The extent in `frame` of those of `characters` that are not spaces, without the spacing
-    /// after the last one; `None` when there are no others.
-    fn extent_in<'a>(
-        &self,
-        frame: &LineFrame,
-        characters: impl Iterator<Item = &'a LineCharacter>,
-    ) -> Option<Rect> {
-        characters
-            .filter(|found| !found.character.is_whitespace())
-            .filter_map(|found| {
-                let position = found.glyph?;
-                PlacedText::find(self, position.object, frame.transform())?.cell(position.glyph)
-            })
-            .reduce(|all, cell| all.union(&cell))
-    }
-}
-
-/// A text object of a line.
-pub(crate) struct PlacedText<'a> {
-    /// The object.
-    object: &'a PageObject,
-    /// Its text.
-    text: &'a TextObject,
-    /// Maps the space its glyphs are placed in to the frame.
-    to_frame: Transform,
-}
-
-impl<'a> PlacedText<'a> {
-    /// The text object `id`, in the frame that `from_page` maps to.
-    fn find(content: &'a PageContent, id: PageObjectId, from_page: &Transform) -> Option<Self> {
-        let object = content.object(id)?;
-        let PageObjectKind::Text(text) = &object.kind else {
-            return None;
-        };
-        Some(Self {
-            object,
-            text,
-            to_frame: from_page.post_concatenated(&object.text_to_page(text)),
-        })
-    }
-
-    /// The text object of `line` that shows the most, which is not a superscript or initial;
-    /// `None` when nothing is visible.
-    fn longest(content: &'a PageContent, line: &TextLine, from_page: &Transform) -> Option<Self> {
-        let length = |text: &Self| text.glyphs().count();
-        let objects = line.objects.iter();
-        objects
-            .filter_map(|id| Self::find(content, *id, from_page))
-            .max_by_key(length)
-            .filter(|text| length(text) > 0)
-    }
-
-    /// The frame of `line`, in which x grows along it and y towards the next one; `None` when it
-    /// shows nothing visible.
-    pub(crate) fn frame_of(content: &'a PageContent, line: &TextLine) -> Option<LineFrame> {
-        let Self { text, to_frame, .. } = Self::longest(content, line, &Transform::identity())?;
+impl PageObject {
+    /// The frame of its text, in which x grows along the line and y towards the next one.
+    pub(crate) fn text_frame(&self) -> Option<LineFrame> {
+        let text = self.text()?;
         let cell = text
             .parameters
             .reading_quad(&Rect::UNIT_RECT, text.writing_mode());
         // Positions far from the origin would round the difference of the corners.
-        LineFrame::of(&cell.transformed(&to_frame.linear()))
+        LineFrame::of(&cell.transformed(&self.text_to_page()?.linear()))
     }
+}
 
+impl TextObject {
     /// The glyphs that are not spaces.
-    fn glyphs(&self) -> impl Iterator<Item = &'a TextGlyph> + use<'a> {
-        self.text.glyphs.iter().filter(|glyph| {
+    fn visible_glyphs(&self) -> impl Iterator<Item = &TextGlyph> {
+        self.glyphs.iter().filter(|glyph| {
             let characters = glyph.unicode.as_slice();
             characters.is_empty() || !characters.iter().all(|found| found.is_whitespace())
         })
     }
 
-    /// The cell of the glyph with this `index` in the frame, without the character spacing that
-    /// is added after it.
-    fn cell(&self, index: usize) -> Option<Rect> {
-        let mut cell = self.to_frame.map_rect(&self.text.glyphs.get(index)?.cell);
-        if self.text.is_horizontal() {
-            let parameters = &self.text.parameters;
-            cell.right -=
-                parameters.character_spacing * parameters.horizontal_scale * self.to_frame.sx;
+    /// The cell of the glyph with this `index` in the frame that `to_frame` maps to, without the
+    /// character spacing that is added after it.
+    fn cell_in(&self, to_frame: &Transform, index: usize) -> Option<Rect> {
+        let mut cell = to_frame.map_rect(&self.glyphs.get(index)?.cell);
+        if self.is_horizontal() {
+            let parameters = &self.parameters;
+            cell.right -= parameters.character_spacing * parameters.horizontal_scale * to_frame.sx;
         }
         Some(cell)
+    }
+}
+
+/// A character of a line and where it is.
+struct PlacedCharacter {
+    /// The character.
+    character: char,
+    /// The cell of its glyph in the frame; `None` for spaces.
+    cell: Option<Rect>,
+}
+
+impl PlacedCharacter {
+    /// Places `found`, a character of a line of `content`.
+    fn new(content: &PageContent, found: &LineCharacter, frame: &LineFrame) -> Self {
+        let visible = found.glyph.filter(|_| !found.character.is_whitespace());
+        let cell = visible.and_then(|position| {
+            let object = content.object(position.object)?;
+            let to_frame = frame.transform().post_concatenated(&object.text_to_page()?);
+            object.text()?.cell_in(&to_frame, position.glyph)
+        });
+        Self {
+            character: found.character,
+            cell,
+        }
+    }
+
+    /// The extent of `characters`; `None` when they are all spaces.
+    fn extent<'a>(characters: impl Iterator<Item = &'a Self>) -> Option<Rect> {
+        let cells = characters.filter_map(|found| found.cell);
+        cells.reduce(|all, cell| all.union(&cell))
+    }
+
+    /// The width of the first word of `characters`. In Chinese and Japanese, which have no spaces,
+    /// it is two characters, since punctuation is kept with the one before it.
+    fn first_word<'a>(characters: impl Iterator<Item = &'a Self>) -> f32 {
+        let is_space = |found: &&Self| found.character.is_whitespace();
+        let mut characters = characters.skip_while(is_space).peekable();
+        let longest = match characters.peek().map(|first| first.character.script()) {
+            Some(Script::Han | Script::Hiragana | Script::Katakana) => 2,
+            _ => usize::MAX,
+        };
+        let word = characters.take_while(|found| !is_space(found));
+        Self::extent(word.take(longest)).map_or(0.0, |word| word.width())
     }
 }
 
@@ -127,29 +118,28 @@ pub(crate) struct PlacedRow {
 }
 
 impl PlacedRow {
-    /// Places `line`, the one with this `index`; `None` when it shows nothing visible.
+    /// Places the line of `content` with this `index`, whose longest text is `longest`; `None` when
+    /// it has no usable position.
     pub(crate) fn of_line(
         content: &PageContent,
-        line: &TextLine,
         index: usize,
+        longest: &PageObject,
         frame: &LineFrame,
     ) -> Option<Self> {
-        let longest = PlacedText::longest(content, line, frame.transform())?;
-        let size = longest.object.font_size()?;
-        let origin = longest.glyphs().next()?.offset;
-        let baseline = longest.to_frame.map_point(origin).y;
-
-        let characters = || line.characters.iter();
-        let extent = content.extent_in(frame, characters())?;
-        let is_finite = [baseline, size, extent.left, extent.right]
-            .iter()
-            .all(|value| value.is_finite());
-        if !is_finite || size <= 0.0 {
+        let line = content.lines.get(index)?;
+        let size = longest.font_size()?;
+        let origin = longest.text()?.visible_glyphs().next()?.offset;
+        let to_page = longest.text_to_page()?;
+        let baseline = frame.transform().map_point(to_page.map_point(origin)).y;
+        if !baseline.is_finite() || !size.is_finite() || size <= 0.0 {
             return None;
         }
 
-        let first_word = content.extent_in(frame, LineCharacter::first_word(characters()));
-        let last_word = content.extent_in(frame, LineCharacter::first_word(characters().rev()));
+        let characters = line.characters.iter();
+        let characters: Vec<_> = characters
+            .map(|found| PlacedCharacter::new(content, found, frame))
+            .collect();
+        let extent = PlacedCharacter::extent(characters.iter())?;
         let right_to_left = line.right_to_left();
         let marker = ListMarker::at_start_of(line, index).filter(|_| right_to_left <= 0);
         Some(Self {
@@ -157,9 +147,9 @@ impl PlacedRow {
             baseline,
             size,
             extent,
-            first_word: first_word.map_or(0.0, |word| word.width()),
-            last_word: last_word.map_or(0.0, |word| word.width()),
-            bounds: frame.transform().inverse_map_rect(&extent).ok()?,
+            first_word: PlacedCharacter::first_word(characters.iter()),
+            last_word: PlacedCharacter::first_word(characters.iter().rev()),
+            bounds: frame.quad(extent).bounds()?,
             right_to_left,
             is_only_marker: marker.as_ref().is_some_and(|marker| marker.is_all_of(line)),
             marker,
@@ -203,12 +193,31 @@ impl PlacedRow {
         self.extent = self.extent.union(&next.extent);
         self.bounds = self.bounds.union(&next.bounds);
         self.right_to_left = self.right_to_left.saturating_add(next.right_to_left);
-        self.is_only_marker = false;
+        self.is_only_marker &= next.is_only_marker;
         self
     }
 }
 
+impl Bounds for PlacedRow {
+    fn bounds(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
+}
+
 impl TextLine {
+    /// The object among those of `content` that shows the most of the line, which is not a
+    /// superscript or initial; `None` when nothing is visible.
+    pub(crate) fn longest_text<'a>(&self, content: &'a PageContent) -> Option<&'a PageObject> {
+        let length = |object: &&PageObject| {
+            let text = object.text();
+            text.map_or(0, |text| text.visible_glyphs().count())
+        };
+        let objects = self.objects.iter().filter_map(|id| content.object(*id));
+        objects
+            .max_by_key(length)
+            .filter(|object| length(object) > 0)
+    }
+
     /// How many more characters are read from right to left than from left to right.
     fn right_to_left(&self) -> i32 {
         let characters = self.characters.iter();
@@ -217,24 +226,5 @@ impl TextLine {
             BidiClass::R | BidiClass::AL => count.saturating_add(1),
             _ => count,
         })
-    }
-}
-
-impl LineCharacter {
-    /// The first word of `characters`. In Chinese and Japanese, which have no spaces, it is two
-    /// characters, since punctuation is kept with the one before it.
-    fn first_word<'a>(
-        characters: impl Iterator<Item = &'a Self>,
-    ) -> impl Iterator<Item = &'a Self> {
-        let is_space = |found: &&Self| found.character.is_whitespace();
-        let mut characters = characters.skip_while(is_space).peekable();
-        let script = characters.peek().map(|first| first.character.script());
-        let longest = match script {
-            Some(Script::Han | Script::Hiragana | Script::Katakana) => 2,
-            _ => usize::MAX,
-        };
-        characters
-            .take_while(move |found| !is_space(found))
-            .take(longest)
     }
 }

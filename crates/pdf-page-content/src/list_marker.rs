@@ -61,25 +61,15 @@ impl ListMarker {
         })
     }
 
-    /// Whether `line`, which it was found in, holds nothing else.
+    /// Whether `line`, which it was found in, holds nothing else. A bullet that is drawn twice, as
+    /// to look bold, is there twice.
     pub(crate) fn is_all_of(&self, line: &TextLine) -> bool {
         let mut rest = line.characters.iter().skip(self.span.characters.end);
-        rest.all(|found| found.character.is_whitespace())
+        rest.all(|found| found.character.is_whitespace() || BULLETS.contains(&found.character))
     }
 }
 
 impl ListMarkerKind {
-    /// A lower-case word for the kind.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Bullet => "bullet",
-            Self::Dash => "dash",
-            Self::Number => "number",
-            Self::Letter => "letter",
-        }
-    }
-
     /// The kind of marker that `word` is, if it is one.
     fn of_word(word: &str) -> Option<Self> {
         if matches!(word, "-" | "*" | "\u{2013}" | "\u{2014}") {

@@ -1,6 +1,6 @@
 //! Division of text into lines.
 
-use pdf_graphics::{line_frame::LARGEST_TURN, point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{LineFrame, point::Point, rect::Rect, transform::Transform};
 
 use crate::{
     page_object::{PageObject, PageObjectId, PageObjectKind},
@@ -42,7 +42,7 @@ impl LineEnd {
     fn gap_to(&self, start: &Transform) -> Option<Point> {
         let relative = self.frame.try_inverse().ok()?.post_concatenated(start);
         let length = relative.sx.hypot(relative.ky);
-        let continues = relative.sx > 0.0 && relative.ky.abs() <= LARGEST_TURN * length;
+        let continues = relative.sx > 0.0 && relative.ky.abs() <= LineFrame::LARGEST_TURN * length;
         continues.then(|| Point::new(relative.tx / self.size, relative.ty / self.size))
     }
 }
@@ -64,7 +64,7 @@ impl LineBuilder {
 
     /// Adds the text of `object`.
     fn add(&mut self, object: &PageObject, text: &TextObject) {
-        let start = object.text_to_page(text);
+        let start = object.transform.post_concatenated(&text.start.matrix);
         if !self.continues_at(&start, text) {
             self.finish_line();
         }

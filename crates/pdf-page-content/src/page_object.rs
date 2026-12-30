@@ -39,17 +39,22 @@ impl PageObject {
     /// The size its text appears at on the page, in points; `None` for other objects.
     #[must_use]
     pub fn font_size(&self) -> Option<f32> {
-        let PageObjectKind::Text(text) = &self.kind else {
-            return None;
-        };
-        let text_to_page = self.text_to_page(text);
-        Some(text.parameters.font_size.abs() * text_to_page.axis_scales().height)
+        let text_to_page = self.text_to_page()?;
+        Some(self.text()?.parameters.font_size.abs() * text_to_page.axis_scales().height)
     }
 
-    /// Maps the space that the glyphs of `text`, which this object shows, are placed in to page
-    /// space.
-    pub(crate) fn text_to_page(&self, text: &TextObject) -> Transform {
-        self.transform.post_concatenated(&text.start.matrix)
+    /// The text it shows; `None` for other objects.
+    pub(crate) fn text(&self) -> Option<&TextObject> {
+        match &self.kind {
+            PageObjectKind::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Maps the space that the glyphs of its text are placed in to page space.
+    pub(crate) fn text_to_page(&self) -> Option<Transform> {
+        let start = &self.text()?.start;
+        Some(self.transform.post_concatenated(&start.matrix))
     }
 }
 

@@ -10,7 +10,7 @@ pub mod geometry;
 mod image;
 pub mod interval;
 pub mod invertible_transform;
-pub mod line_frame;
+mod line_frame;
 mod line_style;
 pub mod mask_mode;
 pub mod pdf_path;

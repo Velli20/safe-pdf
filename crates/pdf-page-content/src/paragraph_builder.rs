@@ -1,12 +1,12 @@
 //! Division of columns into paragraphs, and how those are set.
 
-use pdf_graphics::{TextAlignment, rect::Rect};
+use pdf_graphics::{Bounds, TextAlignment};
 
 use crate::{
     column_builder::PlacedColumn,
     line_placement::PlacedRow,
     list_marker::ListMarkerKind,
-    text_paragraph::{ParagraphRow, TextColumn, TextParagraph},
+    text_paragraph::{TextColumn, TextParagraph},
 };
 
 /// How far edges that are meant to be the same can be apart, in fractions of the font size.
@@ -29,8 +29,7 @@ const LEFT_SPACE: f32 = 0.75;
 impl PlacedColumn {
     /// The column with its paragraphs.
     pub(crate) fn into_text_column(self) -> Option<TextColumn> {
-        let bounds = self.rows.iter().map(|row| row.bounds);
-        let bounds = bounds.reduce(|all, next| all.union(&next))?;
+        let bounds = self.rows.bounds()?;
         let mut paragraphs = Vec::new();
         for mut rows in self.evenly_spaced() {
             // They are read in one direction, since a single row can hold only digits or a
@@ -245,12 +244,6 @@ impl<'a> RowBlock<'a> {
             .map_or(0.0, |start| first.extent.left - start)
     }
 
-    /// The extent in page space.
-    fn bounds(&self) -> Option<Rect> {
-        let bounds = self.0.iter().map(|row| row.bounds);
-        bounds.reduce(|all, next| all.union(&next))
-    }
-
     /// Describes the rows as one paragraph, whose text is read in the direction given.
     fn describe(self, is_right_to_left: bool) -> Option<TextParagraph> {
         let alignment = self.alignment();
@@ -258,12 +251,9 @@ impl<'a> RowBlock<'a> {
             alignment,
             Some(TextAlignment::Start | TextAlignment::Justify)
         );
-        let rows = self.0.iter().map(|row| ParagraphRow {
-            lines: row.lines.clone(),
-        });
         Some(TextParagraph {
-            rows: rows.collect(),
-            bounds: self.bounds()?,
+            rows: self.0.iter().map(|row| row.lines.clone()).collect(),
+            bounds: self.0.bounds()?,
             is_right_to_left,
             alignment,
             line_spacing: self.line_spacing(),

@@ -2,11 +2,8 @@
 
 use crate::{geometry::Bounds, point::Point, quad::Quad, rect::Rect, transform::Transform};
 
-/// How much the directions of two glyphs on one line can differ, as the sine of the angle.
-pub const LARGEST_TURN: f32 = 0.02;
-
-/// Device or page space turned so that text runs along the horizontal axis, and its descender side has
-/// the larger vertical coordinates.
+/// Device or page space turned so that text runs along the horizontal axis, and its descender side
+/// has the larger vertical coordinates.
 #[derive(Debug, Clone, Copy)]
 pub struct LineFrame {
     /// Maps coordinates in this frame to the space it was made in.
@@ -16,6 +13,9 @@ pub struct LineFrame {
 }
 
 impl LineFrame {
+    /// How much the directions of two texts on one line can differ, as the sine of the angle.
+    pub const LARGEST_TURN: f32 = 0.02;
+
     /// The frame of the text that a glyph with the reading-order `cell` belongs to; `None` when
     /// the cell has no width to tell the direction from.
     #[must_use]
@@ -64,6 +64,6 @@ impl LineFrame {
         let cosine = a.sx * b.sx + a.ky * b.ky;
         let sine = a.sx * b.ky - a.ky * b.sx;
         let is_same_side = a.kx * b.kx + a.sy * b.sy > 0.0;
-        cosine > 0.0 && is_same_side && sine.abs() <= LARGEST_TURN
+        cosine > 0.0 && is_same_side && sine.abs() <= Self::LARGEST_TURN
     }
 }
