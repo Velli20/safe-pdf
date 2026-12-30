@@ -15,6 +15,7 @@ use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
 use pdf_object_writer::{ObjectRef, ObjectStore};
+use pdf_optional_content::{Layer, LayerList, PrintStates};
 
 use crate::{
     annotation_builder::AnnotationBuilder,
@@ -29,7 +30,6 @@ use crate::{
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     interactive_form::InteractiveFormBuilder,
-    layer::{Layer, LayerList, PrintStates},
     marked_page::MarkedPage,
     metadata::DocumentMetadata,
     name_tree::NameTree,
@@ -144,7 +144,7 @@ impl DocumentBuilder {
     /// # Errors
     /// Fails when the document has no object numbers left.
     pub fn add_layer(&mut self, layer: &Layer) -> WriteResult<ObjectRef<Layer>> {
-        self.layers.add(layer, &mut self.assets.objects)
+        Ok(self.layers.add(layer, &mut self.assets.objects)?)
     }
 
     /// Adds an annotation, such as a link, on top of its page, with a generated appearance.

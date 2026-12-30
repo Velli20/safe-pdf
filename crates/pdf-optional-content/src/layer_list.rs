@@ -1,32 +1,18 @@
-//! Optional-content layers.
+//! The layers of a new document and the `/OCProperties` that declare them.
 
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
 
-use crate::{
-    error::WriteResult,
-    resource_builder::{Resource, ResourceCategory},
-};
+use crate::layer::Layer;
 
 /// The name of the only configuration, which PDF/A requires.
 const CONFIGURATION_NAME: &str = "Default";
 
-/// A layer the reader can show or hide.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Layer {
-    /// The name shown to the reader.
-    pub name: String,
-    /// Whether the layer is shown when the document opens.
-    pub visible: bool,
-    /// Whether the layer is printed.
-    pub printed: bool,
-}
-
 /// When a document makes viewers print its layers by their print state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PrintStates {
+pub enum PrintStates {
     /// Always, so that hiding or showing a layer does not change what is printed.
     Always,
     /// Only when a layer is not printed as it is shown when the document opens.
@@ -35,7 +21,7 @@ pub(crate) enum PrintStates {
 
 /// The layers of a new document, in the order they are listed to the reader.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct LayerList {
+pub struct LayerList {
     /// The layers.
     layers: Vec<ListedLayer>,
 }
@@ -54,11 +40,11 @@ impl LayerList {
     ///
     /// # Errors
     /// Fails when the document has no object numbers left.
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         layer: &Layer,
         objects: &mut ObjectStore,
-    ) -> WriteResult<ObjectRef<Layer>> {
+    ) -> ObjectWriteResult<ObjectRef<Layer>> {
         let reference = objects.add(layer)?;
         self.layers.push(ListedLayer {
             reference,
@@ -69,7 +55,7 @@ impl LayerList {
 
     /// The catalog's entry for the layers. `None` when there are none.
     #[must_use]
-    pub(crate) fn into_properties(self, print_states: PrintStates) -> Option<LayerProperties> {
+    pub fn into_properties(self, print_states: PrintStates) -> Option<LayerProperties> {
         if self.layers.is_empty() {
             return None;
         }
@@ -82,7 +68,7 @@ impl LayerList {
 
 /// The `/OCProperties` of a new document.
 #[derive(Debug, Clone)]
-pub(crate) struct LayerProperties {
+pub struct LayerProperties {
     /// The layers.
     layers: Vec<ListedLayer>,
     /// When layers are printed by their print state.
@@ -149,27 +135,6 @@ impl ToPdfObject for LayerProperties {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"OCGs", self.references().as_slice())?;
         dictionary.object(b"D", configuration);
-        Ok(dictionary.finish())
-    }
-}
-
-impl Resource for Layer {
-    const CATEGORY: ResourceCategory = ResourceCategory::Properties;
-}
-
-impl ToPdfObject for Layer {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let mut print = DictionaryEncoder::new(objects);
-        print.name(b"PrintState", if self.printed { b"ON" } else { b"OFF" });
-        let print = print.finish();
-        let mut usage = DictionaryEncoder::new(objects);
-        usage.object(b"Print", print);
-        let usage = usage.finish();
-
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.name(b"Type", b"OCG");
-        dictionary.entry(b"Name", &TextString(&self.name))?;
-        dictionary.object(b"Usage", usage);
         Ok(dictionary.finish())
     }
 }

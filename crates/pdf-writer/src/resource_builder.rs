@@ -10,6 +10,7 @@ use pdf_object_reader::{
     object_variant::ObjectVariant, pdf_name::PdfName,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
+use pdf_optional_content::Layer;
 use pdf_resources::form::FormXObject;
 
 use crate::error::WriteResult;
@@ -103,6 +104,10 @@ impl Resource for EmbeddedFont {
 
 impl Resource for StandardFont {
     const CATEGORY: ResourceCategory = ResourceCategory::Font;
+}
+
+impl Resource for Layer {
+    const CATEGORY: ResourceCategory = ResourceCategory::Properties;
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.

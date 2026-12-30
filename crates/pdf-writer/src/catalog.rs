@@ -6,12 +6,13 @@ use pdf_object_reader::{
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+use pdf_optional_content::LayerProperties;
 
 use crate::{
     attachment::Attachment, destination::NamedDestination,
-    interactive_form::InteractiveFormBuilder, layer::LayerProperties, name_tree::NameTree,
-    outline::Outline, output_intent::OutputIntent, page_tree::PageTree,
-    structure_tree::StructureTree, xmp_packet::XmpPacket,
+    interactive_form::InteractiveFormBuilder, name_tree::NameTree, outline::Outline,
+    output_intent::OutputIntent, page_tree::PageTree, structure_tree::StructureTree,
+    xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.
