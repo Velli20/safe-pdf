@@ -282,6 +282,7 @@ mod layout_drawing;
 mod layout_flow;
 mod layout_line;
 mod layout_line_breaking;
+mod layout_line_filler;
 mod layout_link;
 mod layout_list;
 mod layout_page_bands;
