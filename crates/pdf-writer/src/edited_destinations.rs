@@ -11,7 +11,6 @@ use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant};
 use pdf_object_writer::{ByteString, ObjectStore};
 
 use crate::{
-    destination::NamedDestination,
     edited_document::EditedDocument,
     error::{WriteError, WriteResult},
     search_tree::{KeyedValue, SearchTree},
@@ -55,7 +54,7 @@ impl EditedDestinations {
         let Entry::Vacant(entry) = self.entries.entry(name.as_bytes().to_vec()) else {
             return Err(WriteError::DestinationNameTaken(name.to_owned()));
         };
-        let destination = objects.add(&NamedDestination(destination))?;
+        let destination = objects.add(&destination)?;
         entry.insert(ObjectVariant::Reference(destination.id()));
         Ok(())
     }
