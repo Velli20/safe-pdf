@@ -283,7 +283,6 @@ mod form_font;
 mod form_uses;
 mod free_text_entries;
 mod graphics_state;
-mod information_dictionary;
 mod interactive_form;
 mod layout_area;
 mod layout_block;
