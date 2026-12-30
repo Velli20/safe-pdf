@@ -18,6 +18,7 @@ use crate::pdf_array::PdfArray;
 use crate::pdf_name::PdfName;
 use crate::pdf_string::PdfString;
 use crate::reader::ObjectAccess;
+use crate::text_string;
 use crate::{dictionary::Dictionary, stream::StreamObject};
 use pdf_graphics::{color::Color, interval::Interval, rect::Rect, transform::Transform};
 
@@ -370,6 +371,22 @@ impl FromPdfObject for PdfName {
             ObjectVariant::String(value) => Ok(Self::from(value.bytes.clone())),
             other => Err(ObjectReadError::TypeMismatch {
                 expected: ObjectKind::Name,
+                actual: other.kind(),
+            }),
+        }
+    }
+}
+
+/// Reads a text string as [`text_string::decode`] does, accepting a name in its place, since
+/// damaged documents state some texts as names, such as `/Lang /en-US`.
+///
+/// Use [`PdfName`] for names, and `Arc<[u8]>` for strings that are not text.
+impl FromPdfObject for String {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        match context.object() {
+            ObjectVariant::String(text) => Ok(text_string::decode(text.as_bytes())?),
+            other => Err(ObjectReadError::TypeMismatch {
+                expected: ObjectKind::String,
                 actual: other.kind(),
             }),
         }

@@ -26,7 +26,6 @@ use crate::{
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     copied_objects::CopiedObjects,
-    decoded_text::DecodedText,
     document_assets::DocumentAssets,
     edited_annotations::EditedAnnotations,
     edited_destinations::EditedDestinations,
@@ -577,9 +576,8 @@ impl DocumentEditor {
         let Some(metadata) = metadata else {
             return Ok(None);
         };
-        let language = reader.lenient(&self.document.catalog()?, b"Lang");
         Ok(Some(DocumentMetadata {
-            language: language.map(|DecodedText(language)| language),
+            language: reader.lenient(&self.document.catalog()?, b"Lang"),
             ..metadata
         }))
     }

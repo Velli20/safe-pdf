@@ -9,8 +9,6 @@ use pdf_object_reader::{
 use pdf_object_writer::{ObjectStore, ObjectWriteResult, TextString, ToPdfObject};
 use thiserror::Error;
 
-use crate::decoded_text::DecodedText;
-
 /// A date and time with its offset from UTC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PdfDate {
@@ -80,7 +78,7 @@ impl ToPdfObject for PdfDate {
 /// offset is taken to be in UTC.
 impl FromPdfObject for PdfDate {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let DecodedText(text) = context.decode()?;
+        let text: String = context.decode()?;
         let text = text.trim();
         let parts = DateParts {
             rest: text.strip_prefix("D:").unwrap_or(text),

@@ -244,7 +244,6 @@ mod copied_fields;
 mod copied_form_fonts;
 mod copied_layers;
 mod copied_objects;
-mod decoded_text;
 mod displayed_box;
 mod divided_text;
 mod document_assets;

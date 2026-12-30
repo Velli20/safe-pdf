@@ -5,9 +5,7 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::{DictionaryEncoder, ObjectStore, TextString};
 
-use crate::{
-    decoded_text::DecodedText, error::WriteResult, pdf_date::PdfDate, text_list::TextList,
-};
+use crate::{error::WriteResult, pdf_date::PdfDate, text_list::TextList};
 
 /// What a document says about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -59,17 +57,14 @@ impl DocumentMetadata {
 impl FromPdfObject for DocumentMetadata {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut entries = context.dictionary()?;
-        let title = entries.lenient(b"Title");
         let authors: Option<TextList> = entries.lenient(b"Author");
-        let subject = entries.lenient(b"Subject");
         let keywords: Option<TextList> = entries.lenient(b"Keywords");
-        let creator = entries.lenient(b"Creator");
         Ok(Self {
-            title: title.map(|DecodedText(title)| title),
+            title: entries.lenient(b"Title"),
             authors: authors.map_or_else(Vec::new, |authors| authors.texts()),
-            subject: subject.map(|DecodedText(subject)| subject),
+            subject: entries.lenient(b"Subject"),
             keywords: keywords.map_or_else(Vec::new, |keywords| keywords.texts()),
-            creator: creator.map(|DecodedText(creator)| creator),
+            creator: entries.lenient(b"Creator"),
             language: None,
             created: entries.lenient(b"CreationDate"),
             modified: entries.lenient(b"ModDate"),

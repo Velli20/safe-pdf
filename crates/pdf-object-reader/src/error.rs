@@ -146,6 +146,15 @@ impl From<crate::object_error::ObjectError> for ObjectReadError {
     }
 }
 
+impl From<crate::text_string::TextStringError> for ObjectReadError {
+    fn from(source: crate::text_string::TextStringError) -> Self {
+        Self::Decode {
+            target: "text string",
+            source: Box::new(source),
+        }
+    }
+}
+
 impl From<pdf_graphics::dash_pattern::DashPatternError> for ObjectReadError {
     fn from(source: pdf_graphics::dash_pattern::DashPatternError) -> Self {
         Self::Decode {

@@ -290,10 +290,9 @@ impl StructureRules<'_> {
 
     /// Whether the entry `key` is a text that is not empty.
     fn has_text(&self, dictionary: &Dictionary, key: &[u8]) -> bool {
-        match dictionary.get(key) {
-            Some(ObjectVariant::String(text)) => !text.as_bytes().is_empty(),
-            _ => false,
-        }
+        self.reader
+            .lenient(dictionary, key)
+            .is_some_and(|text: String| !text.is_empty())
     }
 }
 

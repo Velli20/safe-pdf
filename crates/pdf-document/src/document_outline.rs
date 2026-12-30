@@ -1,11 +1,9 @@
 //! The bookmarks of a document with the places they lead to.
 
-use std::sync::Arc;
-
 use pdf_annotation_core::pdf_data::AnnotationAction;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectSource, ReadResult, dictionary::Dictionary,
-    object_variant::ObjectVariant, text_string,
+    object_variant::ObjectVariant,
 };
 
 use crate::{
@@ -77,12 +75,10 @@ impl FromPdfObject for BookmarkLabel {
         const BOLD: i64 = 2;
 
         let mut bookmark = context.dictionary()?;
-        let title: Option<Arc<[u8]>> = bookmark.lenient(b"Title");
-        let title = title.and_then(|title| text_string::decode(&title).ok());
         let color: Option<Vec<f32>> = bookmark.lenient(b"C");
         let flags: i64 = bookmark.lenient(b"F").unwrap_or_default();
         Ok(Self {
-            title: title.unwrap_or_default(),
+            title: bookmark.lenient(b"Title").unwrap_or_default(),
             style: BookmarkStyle {
                 color: color
                     .and_then(|color| color.try_into().ok())

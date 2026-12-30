@@ -5,8 +5,6 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::{ObjectStore, ObjectWriteResult, TextString, ToPdfObject};
 
-use crate::decoded_text::DecodedText;
-
 /// Texts that are stored as one, separated by semicolons.
 ///
 /// Commas do not separate texts, since they are also part of names such as `Doe, Jane`.
@@ -41,8 +39,9 @@ impl TextList {
 
 impl FromPdfObject for TextList {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let DecodedText(joined) = context.decode()?;
-        Ok(Self { joined })
+        Ok(Self {
+            joined: context.decode()?,
+        })
     }
 }
 

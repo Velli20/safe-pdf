@@ -1,11 +1,10 @@
 //! Changes to the form of an existing document.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 use pdf_object_reader::{
     ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray, pdf_name::PdfName,
-    text_string,
 };
 
 use crate::{
@@ -401,11 +400,10 @@ impl ExistingNode {
     /// Reads the element `member` of a list of fields. An unreadable one has no name.
     pub(crate) fn read(member: &ObjectVariant, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
         let node: Dictionary = reader.read(member).unwrap_or_default();
-        let name: Option<Arc<[u8]>> = reader.lenient(&node, b"T");
         // What has a type is a field, whose kids are widgets.
         let is_group = node.get(b"FT").is_none() && node.get(b"Kids").is_some();
         Self {
-            name: name.and_then(|name| text_string::decode(&name).ok()),
+            name: reader.lenient(&node, b"T"),
             group: match member {
                 ObjectVariant::Reference(id) if is_group => Some(*id),
                 _ => None,

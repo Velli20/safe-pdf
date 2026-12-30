@@ -4,6 +4,9 @@ use thiserror::Error;
 const UTF16_BIG_ENDIAN_BOM: &[u8] = &[0xFE, 0xFF];
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
+/// The character before and after a language code in UTF-16BE and UTF-8 text strings.
+const LANGUAGE_ESCAPE: char = '\u{1B}';
+
 /// Errors produced while decoding a PDF text string.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum TextStringError {
@@ -16,9 +19,6 @@ pub enum TextStringError {
     /// A BOM-marked UTF-8 string contains invalid UTF-8.
     #[error("PDF text string contains invalid UTF-8")]
     InvalidUtf8,
-    /// Retained for compatibility. [`decode`] replaces undefined PDFDocEncoding bytes.
-    #[error("byte 0x{byte:02X} is undefined in PDFDocEncoding")]
-    UndefinedPdfDocEncodingByte { byte: u8 },
 }
 
 /// Decodes a PDF text string into Unicode.
@@ -26,20 +26,24 @@ pub enum TextStringError {
 /// UTF-16BE and UTF-8 strings are identified by their required byte-order
 /// marks. An unmarked string is decoded using PDFDocEncoding, with one
 /// replacement character (U+FFFD) per undefined byte.
+///
+/// The escape sequences that state the language of the text after them in UTF-16BE and
+/// UTF-8 strings are left out, since they are not part of the text.
 pub fn decode(bytes: &[u8]) -> Result<String, TextStringError> {
     if let Some(body) = bytes.strip_prefix(UTF16_BIG_ENDIAN_BOM) {
         return decode_utf16_big_endian(body);
     }
     if let Some(body) = bytes.strip_prefix(UTF8_BOM) {
         return std::str::from_utf8(body)
-            .map(str::to_owned)
+            .map(|text| without_language_escapes(text.to_owned()))
             .map_err(|_| TextStringError::InvalidUtf8);
     }
 
     Ok(bytes.iter().copied().map(decode_pdf_doc_byte).collect())
 }
 
-/// Encodes Unicode text as a PDF text string, the inverse of [`decode`].
+/// Encodes Unicode text as a PDF text string, the inverse of [`decode`] for text without
+/// language escape sequences.
 ///
 /// The text is written in PDFDocEncoding when every character has a code there, and in
 /// UTF-16BE with a byte-order mark otherwise. Text whose PDFDocEncoding bytes would read
@@ -78,7 +82,36 @@ fn decode_utf16_big_endian(bytes: &[u8]) -> Result<String, TextStringError> {
     units
         .chars()
         .collect::<Result<String, _>>()
+        .map(without_language_escapes)
         .map_err(|_| TextStringError::InvalidUtf16)
+}
+
+/// Removes the escape sequences that state a language from `text`. Other escape characters
+/// are kept.
+fn without_language_escapes(text: String) -> String {
+    if !text.contains(LANGUAGE_ESCAPE) {
+        return text;
+    }
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some((before, after)) = rest.split_once(LANGUAGE_ESCAPE) {
+        plain.push_str(before);
+        rest = match after.split_once(LANGUAGE_ESCAPE) {
+            Some((code, following)) if is_language_code(code) => following,
+            _ => {
+                plain.push(LANGUAGE_ESCAPE);
+                after
+            }
+        };
+    }
+    plain.push_str(rest);
+    plain
+}
+
+/// Whether `code` is a two-letter language code, which a two-letter country code can follow,
+/// such as `en` or `enUS`.
+fn is_language_code(code: &str) -> bool {
+    matches!(code.len(), 2 | 4) && code.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
 
 fn decode_pdf_doc_byte(byte: u8) -> char {
