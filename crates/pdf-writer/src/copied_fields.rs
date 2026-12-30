@@ -1,13 +1,9 @@
 //! Copies of the form fields that copied pages display.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    text_string,
 };
 
 use crate::{
@@ -89,8 +85,7 @@ impl FieldOrigin {
     /// The part of the full name that the node with `entries` states.
     fn own_name(entries: &Dictionary, reader: &ObjectReader<EditedObjects<'_>>) -> Option<String> {
         entries.get(b"T")?;
-        let name: Option<Arc<[u8]>> = reader.lenient(entries, b"T");
-        let name = name.and_then(|name| text_string::decode(&name).ok());
+        let name: Option<String> = reader.lenient(entries, b"T");
         Some(
             name.filter(|name| !name.is_empty())
                 .unwrap_or_else(|| UNNAMED.to_owned()),
