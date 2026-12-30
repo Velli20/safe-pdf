@@ -19,7 +19,7 @@ use pdf_object_writer::{ObjectRef, ObjectStore};
 
 use crate::{
     document_assets::DocumentAssets, edited_objects::EditedObjects, error::WriteResult,
-    field_ancestry::FieldAncestry,
+    field_ancestry::FieldAncestry, stored_field::StoredField,
 };
 
 /// The places in an edited document.
@@ -140,6 +140,23 @@ impl EditedDocument {
         Ok(())
     }
 
+    /// Changes the form field, group or widget that the object `id` holds.
+    ///
+    /// # Errors
+    /// Fails when `id` is not a dictionary.
+    pub(crate) fn edit_field(
+        &mut self,
+        id: ObjectId,
+        edit: impl FnOnce(&mut StoredField),
+    ) -> WriteResult<()> {
+        let mut node = StoredField::read(id, &self.reader())?;
+        edit(&mut node);
+        self.assets
+            .objects
+            .replace(id, ObjectVariant::Dictionary(node.entries));
+        Ok(())
+    }
+
     /// Makes `entries` the dictionary `id`, unless it is the same already.
     pub(crate) fn replace_if_changed(&mut self, id: ObjectId, entries: Dictionary) {
         let entries = ObjectVariant::Dictionary(entries);
@@ -155,12 +172,12 @@ impl EditedDocument {
     /// Fails when the widget cannot be read.
     pub(crate) fn field_of(&self, widget: ObjectId) -> WriteResult<ObjectId> {
         let reader = self.reader();
-        let entries: Dictionary = reader.read_indirect(widget)?;
-        if entries.get(b"T").is_some() {
+        let node = StoredField::read(widget, &reader)?;
+        if node.is_named() {
             return Ok(widget);
         }
-        let field = FieldAncestry::above(&entries, &reader).next();
-        Ok(field.map_or(widget, |field| field.object))
+        let field = FieldAncestry::above(&node.entries, &reader).next();
+        Ok(field.and_then(|field| field.object).unwrap_or(widget))
     }
 
     /// The object holding the catalog.

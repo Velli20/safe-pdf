@@ -18,6 +18,7 @@ use crate::{
     field_tree::NAME_SEPARATOR,
     object_copier::ObjectCopier,
     page_copy_report::{PageCopyReport, RenamedField},
+    stored_field::StoredField,
 };
 
 /// The entries that a field takes from the groups above it.
@@ -31,10 +32,9 @@ const UNNAMED: &str = "field";
 
 /// A field as the document states it.
 struct FieldOrigin {
-    /// The object holding it; `None` when that is the widget.
-    object: Option<ObjectId>,
-    /// Its entries, with those it takes from the groups above.
-    entries: Dictionary,
+    /// The field, with the entries it takes from the groups above. It has no object when the
+    /// widget is the field.
+    node: StoredField,
     /// The parts of its full name.
     path: Vec<String>,
 }
@@ -43,34 +43,32 @@ impl FieldOrigin {
     /// Finds the field that the widget with the entries `widget` displays, if there is one.
     fn of_widget(widget: &Dictionary, reader: &ObjectReader<EditedObjects<'_>>) -> Option<Self> {
         let mut groups = FieldAncestry::above(widget, reader);
-        let (object, mut entries) = if widget.get(b"T").is_some() {
-            (None, widget.clone())
+        let own = StoredField {
+            object: None,
+            entries: widget.clone(),
+        };
+        let mut node = if own.is_named() {
+            own
         } else {
-            let field = groups.find(|group| group.entries.get(b"T").is_some())?;
-            (Some(field.object), field.entries)
+            groups.find(StoredField::is_named)?
         };
 
-        let mut path = vec![Self::own_name(&entries, reader)?];
+        let mut path = vec![Self::own_name(&node, reader)?];
         for group in groups {
-            path.extend(Self::own_name(&group.entries, reader));
-            entries.fill_absent(&group.entries, &INHERITED_ENTRIES);
+            path.extend(Self::own_name(&group, reader));
+            node.entries.fill_absent(&group.entries, &INHERITED_ENTRIES);
         }
         path.reverse();
-        Some(Self {
-            object,
-            entries,
-            path,
-        })
+        Some(Self { node, path })
     }
 
-    /// The part of the full name that the node with `entries` states.
-    fn own_name(entries: &Dictionary, reader: &ObjectReader<EditedObjects<'_>>) -> Option<String> {
-        entries.get(b"T")?;
-        let name: Option<String> = reader.lenient(entries, b"T");
-        Some(
-            name.filter(|name| !name.is_empty())
-                .unwrap_or_else(|| UNNAMED.to_owned()),
-        )
+    /// The part of the full name that `node` states.
+    fn own_name(node: &StoredField, reader: &ObjectReader<EditedObjects<'_>>) -> Option<String> {
+        if !node.is_named() {
+            return None;
+        }
+        let name = node.name(reader).filter(|name| !name.is_empty());
+        Some(name.unwrap_or_else(|| UNNAMED.to_owned()))
     }
 }
 
@@ -136,35 +134,30 @@ impl<'a> CopiedFields<'a> {
     ) -> WriteResult<()> {
         let origin = FieldOrigin::of_widget(&widget.entries, &self.reader);
         widget.entries.take(b"Parent");
-        let Some(FieldOrigin {
-            object,
-            mut entries,
-            path,
-        }) = origin
-        else {
+        let Some(FieldOrigin { mut node, path }) = origin else {
             return Ok(());
         };
-        let known = object.and_then(|object| self.known.get(&object.number));
+        let known = node
+            .object
+            .and_then(|object| self.known.get(&object.number));
         if let Some(field) = known.and_then(|index| self.fields.get_mut(*index)) {
             field.widgets.push(widget.target);
             widget.field = Some(field.target);
             return Ok(());
         }
 
-        entries.fill_absent(&self.defaults, &FORM_DEFAULTS);
-        let is_signature = entries.get(b"FT") == Some(&ObjectVariant::name_from_bytes(b"Sig"));
+        node.entries.fill_absent(&self.defaults, &FORM_DEFAULTS);
+        let is_signature = node.entries.get(b"FT") == Some(&ObjectVariant::name_from_bytes(b"Sig"));
         // A signature covers the document it was made in.
-        if is_signature && entries.take(b"V").is_some() {
+        if is_signature && node.entries.take(b"V").is_some() {
             report
                 .unsigned_fields
                 .push(path.join(NAME_SEPARATOR.encode_utf8(&mut [0; 4])));
         }
-        for key in [b"Parent".as_slice(), b"Kids"] {
-            entries.take(key);
-        }
+        node.detach();
 
-        let Some(object) = object else {
-            widget.entries = entries;
+        let Some(object) = node.object else {
+            widget.entries = node.entries;
             self.fields.push(CopiedField {
                 target: widget.target,
                 path,
@@ -180,7 +173,7 @@ impl<'a> CopiedFields<'a> {
         self.fields.push(CopiedField {
             target,
             path,
-            entries: Some(entries),
+            entries: Some(node.entries),
             widgets: vec![widget.target],
         });
         Ok(())
@@ -203,10 +196,13 @@ impl<'a> CopiedFields<'a> {
             if let Some(mut entries) = field.entries {
                 fonts.adapt(&mut entries, copier, document)?;
                 let objects = &mut document.assets.objects;
-                let mut copy = copier.copy_dictionary(&entries, objects)?;
+                let mut copy = StoredField {
+                    object: Some(field.target),
+                    entries: copier.copy_dictionary(&entries, objects)?,
+                };
                 let widgets = field.widgets.into_iter().map(ObjectVariant::Reference);
-                copy.insert(b"Kids", ObjectVariant::Array(widgets.collect()));
-                objects.replace(field.target, ObjectVariant::Dictionary(copy));
+                copy.set_kids(widgets.collect());
+                objects.replace(field.target, ObjectVariant::Dictionary(copy.entries));
             }
             let from = field.path.join(NAME_SEPARATOR.encode_utf8(&mut [0; 4]));
             let to = placement.place(&field.path, field.target, document)?;

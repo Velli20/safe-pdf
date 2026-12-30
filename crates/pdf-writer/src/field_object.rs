@@ -115,14 +115,27 @@ impl FieldObject {
     }
 }
 
+/// The place of a new field or group in the hierarchy of the form.
+pub(crate) struct FieldPlace<'a> {
+    /// The part of its full name that the groups above do not state.
+    pub(crate) name: &'a str,
+    /// The group it is in.
+    pub(crate) group: Option<ObjectId>,
+}
+
+impl ToPdfEntries for FieldPlace<'_> {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.entry(b"T", &TextString(self.name))?;
+        dictionary.optional(b"Parent", self.group)
+    }
+}
+
 /// A field in its place in the hierarchy of the form.
 pub(crate) struct PlacedField<'a> {
     /// The field.
     pub(crate) object: &'a FieldObject,
-    /// The part of its full name that the groups above do not state.
-    pub(crate) name: &'a str,
-    /// The group the field is in.
-    pub(crate) group: Option<ObjectId>,
+    /// Where it is in the form.
+    pub(crate) place: FieldPlace<'a>,
 }
 
 impl ToPdfObject for PlacedField<'_> {
@@ -136,11 +149,10 @@ impl ToPdfObject for PlacedField<'_> {
             .collect();
 
         let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.entry(b"T", &TextString(self.name))?;
+        self.place.describe(&mut dictionary)?;
         if !definition.label.is_empty() && definition.label != definition.name {
             dictionary.entry(b"TU", &TextString(&definition.label))?;
         }
-        dictionary.optional(b"Parent", self.group)?;
         let flags = self.object.flags();
         if !flags.is_empty() {
             dictionary.entry(b"Ff", &i64::from(flags.bits()))?;

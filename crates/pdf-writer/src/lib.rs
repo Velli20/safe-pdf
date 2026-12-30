@@ -342,6 +342,7 @@ mod signature_field;
 mod signature_placeholder;
 mod source_page_tree;
 mod state_trail;
+mod stored_field;
 mod structure_pruner;
 mod structure_role;
 mod structure_root;

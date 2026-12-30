@@ -11,14 +11,14 @@ use pdf_annotation_core::{
 };
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, TextString,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfEntries,
     ToPdfObject,
 };
 
 use crate::{
     annotation_object::AnnotationObject,
     error::{WriteError, WriteResult},
-    field_object::{DisplayingWidget, FieldObject, PlacedField},
+    field_object::{DisplayingWidget, FieldObject, FieldPlace, PlacedField},
     field_tree::{FieldNode, FieldNodeContent, FieldTree},
     form_font::FormFont,
     page::Page,
@@ -193,36 +193,28 @@ impl InteractiveFormBuilder {
         group: Option<ObjectId>,
         objects: &mut ObjectStore,
     ) -> WriteResult<ObjectId> {
+        let place = FieldPlace {
+            name: &node.name,
+            group,
+        };
         let object = match &node.content {
             FieldNodeContent::Field(id) => {
                 let object = self.field(*id)?;
                 let reference = object.reference.id();
-                let field = PlacedField {
-                    object,
-                    name: &node.name,
-                    group,
-                };
+                let field = PlacedField { object, place };
                 objects.define(reference, &field)?;
                 reference
             }
             FieldNodeContent::Signature(field) => {
                 let reference = field.widget.id();
-                let field = PlacedSignatureField {
-                    field,
-                    name: &node.name,
-                    group,
-                };
+                let field = PlacedSignatureField { field, place };
                 objects.define(reference, &field)?;
                 reference
             }
             FieldNodeContent::Group(tree) => {
                 let reference = objects.allocate()?;
                 let kids = self.write_fields(tree, Some(reference), objects)?;
-                let field_group = FieldGroup {
-                    name: &node.name,
-                    group,
-                    kids,
-                };
+                let field_group = FieldGroup { place, kids };
                 objects.define(reference, &field_group)?;
                 reference
             }
@@ -233,10 +225,8 @@ impl InteractiveFormBuilder {
 
 /// A group of fields.
 struct FieldGroup<'a> {
-    /// The part of the group's full name that the groups above do not state.
-    name: &'a str,
-    /// The group this one is in.
-    group: Option<ObjectId>,
+    /// Where it is in the form.
+    place: FieldPlace<'a>,
     /// The fields and groups in it.
     kids: Vec<ObjectId>,
 }
@@ -244,8 +234,7 @@ struct FieldGroup<'a> {
 impl ToPdfObject for FieldGroup<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.entry(b"T", &TextString(self.name))?;
-        dictionary.optional(b"Parent", self.group)?;
+        self.place.describe(&mut dictionary)?;
         dictionary.entry(b"Kids", self.kids.as_slice())?;
         Ok(dictionary.finish())
     }

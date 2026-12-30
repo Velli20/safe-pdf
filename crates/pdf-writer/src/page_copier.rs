@@ -249,11 +249,11 @@ impl<'a> PageCopier<'a> {
                 .ok_or(WriteError::PageOutOfRange(index))?;
             let parent = self
                 .tree
-                .object(position.parent)
+                .node(position.parent)
                 .ok_or(WriteError::PageOutOfRange(index))?;
             let objects = &mut self.document.assets.objects;
             let mut copy = self.copier.copy_dictionary(&page.entries, objects)?;
-            copy.insert(b"Parent", ObjectVariant::Reference(parent.id()));
+            parent.adopt(&mut copy);
             if !page.annotations.is_empty() {
                 let annotations = page.annotations.into_iter().map(ObjectVariant::Reference);
                 copy.insert(b"Annots", ObjectVariant::Array(annotations.collect()));

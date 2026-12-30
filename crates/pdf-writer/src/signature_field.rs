@@ -4,11 +4,13 @@ use pdf_annotation_core::metadata::AnnotationFlags;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
+    ToPdfObject,
 };
 
 use crate::{
     annotation_object::AnnotationObject,
+    field_object::FieldPlace,
     page::Page,
     structure_role::StructureRole,
     structure_tree::{StructureElement, StructureTree},
@@ -40,10 +42,8 @@ impl SignatureField {
 pub(crate) struct PlacedSignatureField<'a> {
     /// The field.
     pub(crate) field: &'a SignatureField,
-    /// The part of its full name that the groups above do not state.
-    pub(crate) name: &'a str,
-    /// The group the field is in.
-    pub(crate) group: Option<ObjectId>,
+    /// Where it is in the form.
+    pub(crate) place: FieldPlace<'a>,
 }
 
 impl ToPdfObject for PlacedSignatureField<'_> {
@@ -53,9 +53,8 @@ impl ToPdfObject for PlacedSignatureField<'_> {
         dictionary.name(b"Type", b"Annot");
         dictionary.name(b"Subtype", b"Widget");
         dictionary.name(b"FT", b"Sig");
-        dictionary.entry(b"T", &TextString(self.name))?;
+        self.place.describe(&mut dictionary)?;
         dictionary.entry(b"TU", &TextString(&self.field.name))?;
-        dictionary.optional(b"Parent", self.group)?;
         dictionary.entry(b"V", &self.field.signature)?;
         dictionary.entry(b"P", &self.field.page)?;
         dictionary.entry(b"Rect", &Rect::new(0.0, 0.0))?;

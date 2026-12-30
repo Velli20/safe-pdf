@@ -7,15 +7,15 @@ use pdf_annotation_core::{
     pdf_data::AppearanceStreams,
 };
 use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_array::PdfArray, pdf_name::PdfName, pdf_string::PdfString, string_kind::StringKind,
+    object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
+    string_kind::StringKind,
 };
 use pdf_object_writer::{DictionaryEncoder, ObjectRef, ToPdfEntries};
 
 use crate::{
     annotation_object::AnnotationObject, appearance_frame::OFF_STATE,
     edited_document::EditedDocument, entry_changes::EntryChanges, error::WriteResult,
-    field_ancestry::FieldAncestry, field_object::FieldObject,
+    field_ancestry::FieldAncestry, field_object::FieldObject, stored_field::StoredField,
 };
 
 /// The entries of a dictionary that is both a field and its only widget which belong to the
@@ -116,8 +116,8 @@ impl EditedField {
     /// Whether a group above the field states a value.
     fn inherits_value(&self, document: &EditedDocument) -> WriteResult<bool> {
         let reader = document.reader();
-        let field: Dictionary = reader.read_indirect(self.object())?;
-        let mut groups = FieldAncestry::above(&field, &reader);
+        let field = StoredField::read(self.object(), &reader)?;
+        let mut groups = FieldAncestry::above(&field.entries, &reader);
         Ok(groups.any(|group| group.entries.get(b"V").is_some()))
     }
 
@@ -175,37 +175,39 @@ impl EditedField {
         widget: ObjectRef<AnnotationObject>,
         document: &mut EditedDocument,
     ) -> WriteResult<Option<ObjectId>> {
-        let mut field: Dictionary = document.reader().read_indirect(self.object())?;
-        let mut kids = self.widgets(document)?;
+        let reader = document.reader();
+        let mut field = StoredField::read(self.object(), &reader)?;
+        let mut kids: Vec<_> = field.kids(&reader)?.into_iter().collect();
+        drop(reader);
         let mut separated = None;
-        if field.get(b"Subtype").is_some() {
-            let mut own_widget = Dictionary::default();
+        if field.entries.get(b"Subtype").is_some() {
+            let mut own_widget = StoredField::default();
             for key in WIDGET_ENTRIES {
-                if let Some(value) = field.take(key) {
-                    own_widget.insert(key, value);
+                if let Some(value) = field.entries.take(key) {
+                    own_widget.entries.insert(key, value);
                 }
             }
             // The actions may be for the field, for the widget or for both.
             for key in [b"A".as_slice(), b"AA"] {
-                if let Some(value) = field.get(key) {
-                    own_widget.insert(key, value.clone());
+                if let Some(value) = field.entries.get(key) {
+                    own_widget.entries.insert(key, value.clone());
                 }
             }
-            own_widget.insert(b"Parent", ObjectVariant::Reference(self.object()));
+            own_widget.set_parent(Some(self.object()));
             let id = document.assets.objects.allocate()?;
             document
                 .assets
                 .objects
-                .replace(id, ObjectVariant::Dictionary(own_widget));
+                .replace(id, ObjectVariant::Dictionary(own_widget.entries));
             kids.push(ObjectVariant::Reference(id));
             separated = Some(id);
         }
         kids.push(ObjectVariant::Reference(widget.id()));
-        field.insert(b"Kids", ObjectVariant::Array(kids.into()));
+        field.set_kids(kids.into());
         document
             .assets
             .objects
-            .replace(self.object(), ObjectVariant::Dictionary(field));
+            .replace(self.object(), ObjectVariant::Dictionary(field.entries));
         Ok(separated)
     }
 
@@ -225,23 +227,18 @@ impl EditedField {
                 }
             });
         }
-        let mut kids = self.widgets(document)?;
-        kids.retain(|kid| *kid != ObjectVariant::Reference(widget));
-        document.edit_dictionary(self.object(), |field| {
-            field.insert(b"Kids", ObjectVariant::Array(kids.into()));
-        })?;
+        let reader = document.reader();
+        let mut field = StoredField::read(self.object(), &reader)?;
+        let widget_reference = ObjectVariant::Reference(widget);
+        let kids = field.kids(&reader)?.into_iter();
+        field.set_kids(kids.filter(|kid| *kid != widget_reference).collect());
+        drop(reader);
+        document
+            .assets
+            .objects
+            .replace(self.object(), ObjectVariant::Dictionary(field.entries));
         document.assets.objects.replace(widget, ObjectVariant::Null);
         Ok(())
-    }
-
-    /// The widgets listed by the field.
-    fn widgets(&self, document: &EditedDocument) -> WriteResult<Vec<ObjectVariant>> {
-        let reader = document.reader();
-        let field: Dictionary = reader.read_indirect(self.object())?;
-        let kids: Option<PdfArray> = reader.optional(&field, b"Kids")?;
-        Ok(kids
-            .map(|kids| kids.into_iter().collect())
-            .unwrap_or_default())
     }
 }
 

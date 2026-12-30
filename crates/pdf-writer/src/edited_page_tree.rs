@@ -64,6 +64,14 @@ pub(crate) struct TreeNode {
     pub(crate) changed: bool,
 }
 
+impl TreeNode {
+    /// Makes the page or node with `entries` refer to this node as the one above it. Listing it
+    /// among the kids is separate, since only that changes this node.
+    pub(crate) fn adopt(&self, entries: &mut Dictionary) {
+        entries.insert(b"Parent", ObjectVariant::Reference(self.object));
+    }
+}
+
 /// The page tree of a document, kept in its original shape so that a change to one page
 /// rewrites only the nodes above it.
 #[derive(Clone)]

@@ -6,7 +6,7 @@ use pdf_object_reader::{
 
 use crate::{
     copied_form_fonts::CopiedFormFonts, edited_document::EditedDocument, error::WriteResult,
-    object_copier::ObjectCopier,
+    object_copier::ObjectCopier, stored_field::StoredField,
 };
 
 /// The entries that refer to other annotations of the page.
@@ -57,12 +57,16 @@ impl CopiedAnnotation {
             fonts.copy_appearances(&entries, copier, document)?;
         }
         let objects = &mut document.assets.objects;
-        let mut copy = copier.copy_dictionary(&entries, objects)?;
-        copy.insert(b"P", ObjectVariant::Reference(self.page));
-        if let Some(field) = self.field {
-            copy.insert(b"Parent", ObjectVariant::Reference(field));
+        let mut copy = StoredField {
+            object: Some(self.target),
+            entries: copier.copy_dictionary(&entries, objects)?,
+        };
+        copy.entries
+            .insert(b"P", ObjectVariant::Reference(self.page));
+        if self.field.is_some() {
+            copy.set_parent(self.field);
         }
-        objects.replace(self.target, ObjectVariant::Dictionary(copy));
+        objects.replace(self.target, ObjectVariant::Dictionary(copy.entries));
         Ok(())
     }
 }

@@ -15,6 +15,7 @@ use crate::{
     field_tree::{FieldNodeContent, FieldTree, NAME_SEPARATOR},
     form_font::FormFont,
     interactive_form::{InteractiveFormBuilder, SIGNED_FORM_FLAGS},
+    stored_field::StoredField,
 };
 
 /// The form of an edited document, with every entry it has.
@@ -131,9 +132,9 @@ impl EditedForm {
             for member in members {
                 if let ObjectVariant::Reference(id) = member
                     && nodes.insert(id)
-                    && let Ok(node) = reader.read_indirect::<Dictionary>(id)
+                    && let Ok(node) = StoredField::read(id, &reader)
                 {
-                    pending.extend(reader.lenient::<PdfArray>(&node, b"Kids"));
+                    pending.extend(node.kids(&reader));
                 }
             }
         }
@@ -168,21 +169,19 @@ impl EditedForm {
             let named = members
                 .iter()
                 .take(count)
-                .map(|member| ExistingNode::read(member, &reader))
-                .find(|existing| existing.name.as_deref() == Some(&*node.name));
+                .filter_map(|member| StoredField::from_member(member, &reader).ok())
+                .find(|existing| existing.name(&reader).as_ref() == Some(&node.name));
             drop(reader);
-            match (named, &node.content) {
-                (None, _) => {
-                    let object = added.write_node(node, group, &mut document.assets.objects)?;
-                    members.push(ObjectVariant::Reference(object));
+            let Some(named) = named else {
+                let object = added.write_node(node, group, &mut document.assets.objects)?;
+                members.push(ObjectVariant::Reference(object));
+                continue;
+            };
+            match (named.as_group(), &node.content) {
+                (Some(group), FieldNodeContent::Group(tree)) => {
+                    self.place(tree, Some(group), added, document)?;
                 }
-                (
-                    Some(ExistingNode {
-                        group: Some(group), ..
-                    }),
-                    FieldNodeContent::Group(tree),
-                ) => self.place(tree, Some(group), added, document)?,
-                (Some(_), _) => return Err(WriteError::FieldNameTaken(node.name.clone())),
+                _ => return Err(WriteError::FieldNameTaken(node.name.clone())),
             }
         }
         if members.len() > count {
@@ -210,20 +209,19 @@ impl EditedForm {
             .map(|node| PendingNode { node, group: None })
             .collect();
         while let Some(PendingNode { node, group }) = pending.pop() {
-            let ObjectVariant::Reference(object) = node else {
+            let Ok(node) = StoredField::from_member(&node, &reader) else {
                 continue;
             };
-            let Ok(dictionary) = reader.read_indirect::<Dictionary>(object) else {
+            let Some(object) = node.object else {
                 continue;
             };
-            let name = ExistingNode::read(&node, &reader).name;
+            let name = node.name(&reader);
             // Kids without a name are widgets.
             if (name.is_none() && group.is_some()) || !visited.insert(object.number) {
                 continue;
             }
-            let field = ExistingField::read(object, &dictionary, name, group.as_ref(), &reader);
-            let kids = reader.lenient::<PdfArray>(&dictionary, b"Kids");
-            for node in kids.into_iter().flatten() {
+            let field = ExistingField::read(object, &node, name, group.as_ref(), &reader);
+            for node in node.kids(&reader).unwrap_or_default() {
                 pending.push(PendingNode {
                     node,
                     group: Some(field.clone()),
@@ -249,9 +247,9 @@ impl EditedForm {
         let mut removed = id;
         loop {
             let reader = document.reader();
-            let node: Dictionary = reader.read_indirect(removed)?;
-            let group = FieldAncestry::above(&node, &reader).next();
-            let group = group.map(|group| group.object);
+            let node = StoredField::read(removed, &reader)?;
+            let group = FieldAncestry::above(&node.entries, &reader).next();
+            let group = group.and_then(|group| group.object);
             drop(reader);
             document
                 .assets
@@ -275,13 +273,13 @@ impl EditedForm {
         document: &EditedDocument,
     ) -> WriteResult<Vec<ObjectVariant>> {
         let reader = document.reader();
-        let members: Option<PdfArray> = match group {
-            Some(group) => reader.optional(&reader.read_indirect(group)?, b"Kids")?,
-            None => reader.optional(&self.dictionary, b"Fields")?,
+        let members: PdfArray = match group {
+            Some(group) => StoredField::read(group, &reader)?.kids(&reader)?,
+            None => reader
+                .optional(&self.dictionary, b"Fields")?
+                .unwrap_or_default(),
         };
-        Ok(members
-            .map(|members| members.into_iter().collect())
-            .unwrap_or_default())
+        Ok(members.into_iter().collect())
     }
 
     /// Replaces the fields and groups in `group`, or those in none.
@@ -291,15 +289,13 @@ impl EditedForm {
         members: Vec<ObjectVariant>,
         document: &mut EditedDocument,
     ) -> WriteResult<()> {
-        let members = ObjectVariant::Array(members.into());
         let Some(group) = group else {
-            self.dictionary.insert(b"Fields", members);
+            self.dictionary
+                .insert(b"Fields", ObjectVariant::Array(members.into()));
             self.changed = true;
             return Ok(());
         };
-        document.edit_dictionary(group, |group| {
-            group.insert(b"Kids", members);
-        })
+        document.edit_field(group, |group| group.set_kids(members.into()))
     }
 
     /// Writes the form if it changed.
@@ -350,18 +346,17 @@ pub(crate) struct ExistingField {
 }
 
 impl ExistingField {
-    /// Reads the field `object` with the entries `dictionary`, which is named `name` in
+    /// Reads the field `node`, which the object `object` holds and which is named `name` in
     /// `group`.
     fn read(
         object: ObjectId,
-        dictionary: &Dictionary,
+        node: &StoredField,
         name: Option<String>,
         group: Option<&Self>,
         reader: &ObjectReader<EditedObjects<'_>>,
     ) -> Self {
         let name = name.unwrap_or_default();
-        let kind: Option<PdfName> = reader.lenient(dictionary, b"FT");
-        let has_value = dictionary.get(b"V").is_some_and(|value| {
+        let has_value = node.entries.get(b"V").is_some_and(|value| {
             let value = reader.session().resolve(value);
             value.is_ok_and(|value| value.kind() != ObjectKind::Null)
         });
@@ -371,7 +366,7 @@ impl ExistingField {
                 Some(group) => format!("{}{NAME_SEPARATOR}{name}", group.name),
                 None => name,
             },
-            kind: kind.or_else(|| group?.kind.clone()),
+            kind: node.kind(reader).or_else(|| group?.kind.clone()),
             has_value: has_value || group.is_some_and(|group| group.has_value),
         }
     }
@@ -386,29 +381,5 @@ impl ExistingField {
     /// Whether the field holds a signature.
     pub(crate) fn is_signed(&self) -> bool {
         self.is_signature() && self.has_value
-    }
-}
-
-/// A field or group of the source document.
-pub(crate) struct ExistingNode {
-    /// The part of its full name that the groups above do not state.
-    pub(crate) name: Option<String>,
-    /// The object holding the node, if fields can be added to it.
-    pub(crate) group: Option<ObjectId>,
-}
-
-impl ExistingNode {
-    /// Reads the element `member` of a list of fields. An unreadable one has no name.
-    pub(crate) fn read(member: &ObjectVariant, reader: &ObjectReader<EditedObjects<'_>>) -> Self {
-        let node: Dictionary = reader.read(member).unwrap_or_default();
-        // What has a type is a field, whose kids are widgets.
-        let is_group = node.get(b"FT").is_none() && node.get(b"Kids").is_some();
-        Self {
-            name: reader.lenient(&node, b"T"),
-            group: match member {
-                ObjectVariant::Reference(id) if is_group => Some(*id),
-                _ => None,
-            },
-        }
     }
 }

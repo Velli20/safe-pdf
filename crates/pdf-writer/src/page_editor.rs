@@ -340,11 +340,10 @@ impl PageEditor<'_> {
         if target.parent == source.position.parent {
             return Ok(());
         }
-        let parent = self
-            .tree
-            .object(target.parent)
-            .ok_or(WriteError::PageOutOfRange(to))?;
-        entries.insert(b"Parent", ObjectVariant::Reference(parent.id()));
+        self.tree
+            .node(target.parent)
+            .ok_or(WriteError::PageOutOfRange(to))?
+            .adopt(&mut entries);
         let entries = ObjectVariant::Dictionary(entries);
         self.document.assets.objects.replace(source.object, entries);
         Ok(())

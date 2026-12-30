@@ -11,6 +11,7 @@ use pdf_object_writer::ObjectStore;
 
 use crate::{
     conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport},
+    field_ancestry::FieldAncestry,
     structure_role::{ListNumbering, StructureRole},
     structure_tree::{
         CellSpan, StructureContent, StructureElement, StructureElementId, StructureTree,
@@ -252,12 +253,12 @@ impl StructureRules<'_> {
 
         let has_contents = self.has_text(annotation, b"Contents");
         let has_alternative_text = parent.is_some_and(StructureElement::has_alternative_text);
-        let field: Option<Dictionary> = self.reader.lenient(annotation, b"Parent");
         let is_described = match (report.conformance(), subtype) {
             (_, b"Widget") => {
                 // A widget can be its own field.
-                let field = field.as_ref().unwrap_or(annotation);
-                let is_labeled = self.has_text(annotation, b"TU") || self.has_text(field, b"TU");
+                let field = FieldAncestry::above(annotation, self.reader).next();
+                let is_labeled = self.has_text(annotation, b"TU")
+                    || field.is_some_and(|field| self.has_text(&field.entries, b"TU"));
                 is_labeled || has_contents || has_alternative_text
             }
             (Conformance::PdfUa1, b"Link") => has_contents,

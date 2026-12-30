@@ -2,16 +2,12 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
-use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
 use pdf_object_writer::{TextString, ToPdfObject};
 
 use crate::{
-    edited_document::EditedDocument,
-    edited_form::{EditedForm, ExistingNode},
-    error::WriteResult,
-    field_tree::NAME_SEPARATOR,
+    edited_document::EditedDocument, edited_form::EditedForm, error::WriteResult,
+    field_tree::NAME_SEPARATOR, stored_field::StoredField,
 };
 
 /// The fields and groups in one group, or those in none.
@@ -100,20 +96,17 @@ impl<'a> FieldPlacement<'a> {
             };
             level.add(&name, object, index < last);
 
-            let mut entries: Dictionary = if index < last {
-                Dictionary::default()
+            let mut node = if index < last {
+                StoredField::default()
             } else {
-                document.reader().read_indirect(field)?
+                StoredField::read(field, &document.reader())?
             };
-            entries.insert(b"T", title);
-            match group {
-                Some(group) => entries.insert(b"Parent", ObjectVariant::Reference(group)),
-                None => entries.take(b"Parent"),
-            };
+            node.set_name(title);
+            node.set_parent(group);
             document
                 .assets
                 .objects
-                .replace(object, ObjectVariant::Dictionary(entries));
+                .replace(object, ObjectVariant::Dictionary(node.entries));
             if index < last {
                 full_name.push(NAME_SEPARATOR);
                 group = Some(object);
@@ -136,8 +129,8 @@ impl<'a> FieldPlacement<'a> {
         let reader = document.reader();
         let names = members
             .iter()
-            .map(|member| ExistingNode::read(member, &reader))
-            .filter_map(|node| Some((node.name?, node.group)))
+            .filter_map(|member| StoredField::from_member(member, &reader).ok())
+            .filter_map(|node| Some((node.name(&reader)?, node.as_group())))
             .collect();
         Ok(entry.insert(FieldLevel {
             members,

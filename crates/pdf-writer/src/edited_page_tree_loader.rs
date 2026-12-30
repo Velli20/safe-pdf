@@ -57,7 +57,7 @@ impl<'a> EditedPageTreeLoader<'a> {
         };
         let mut dictionary = node.dictionary;
         if let Some(parent) = parent.and_then(|parent| self.tree.node(parent)) {
-            dictionary.insert(b"Parent", ObjectVariant::Reference(parent.object));
+            parent.adopt(&mut dictionary);
         }
         let index = NodeIndex(self.tree.nodes.len());
         self.tree.nodes.push(TreeNode {
@@ -110,7 +110,7 @@ impl<'a> EditedPageTreeLoader<'a> {
             && let Some(parent) = self.tree.node(parent)
         {
             let mut dictionary = kid.node.dictionary;
-            dictionary.insert(b"Parent", ObjectVariant::Reference(parent.object));
+            parent.adopt(&mut dictionary);
             self.objects
                 .replace(object, ObjectVariant::Dictionary(dictionary));
         }
