@@ -80,10 +80,10 @@
 //! use pdf_font::FontSource;
 //! use pdf_writer::{
 //!     Block, ColorSpec, DocumentBuilder, DocumentMetadata, Flow, List, ListItem, ListNumbering,
-//!     Margins, PageBands, PageSetup, Paragraph, SaveOptions, StructureElement, StructureRole,
-//!     TextLink, TextRun, TextStyle, WriteResult,
+//!     PageBands, PageSetup, Paragraph, SaveOptions, StructureElement, StructureRole, TextLink,
+//!     TextRun, TextStyle, WriteResult,
 //! };
-//! use pdf_graphics::{Size, point::Point};
+//! use pdf_graphics::{Size, point::Point, rect::Rect};
 //!
 //! fn create(font: FontSource, entropy: &mut dyn EntropySource) -> WriteResult<Vec<u8>> {
 //!     let mut document = DocumentBuilder::new(DocumentMetadata {
@@ -120,7 +120,7 @@
 //!         items: vec![ListItem::new(vec![Block::Paragraph(Paragraph::new("One.", body.clone()))])],
 //!     }));
 //!     let setup = PageSetup::new(Size::A4);
-//!     flow.draw_with_bands(&mut document, &setup, &Margins::uniform(72.0), |page| {
+//!     flow.draw_with_bands(&mut document, &setup, &Rect::from([72.0; 4]), |page| {
 //!         let text = format!("Page {} of {}", page.number, page.count);
 //!         PageBands {
 //!             footer: vec![Block::Paragraph(Paragraph::new(text, body.clone()))],
@@ -176,9 +176,9 @@
 //! use pdf_document::document::PdfDocument;
 //! use pdf_encryption::EntropySource;
 //! use pdf_font::FontSource;
-//! use pdf_graphics::Size;
+//! use pdf_graphics::{Size, rect::Rect};
 //! use pdf_writer::{
-//!     Block, ColorSpec, DocumentEditor, Flow, Margins, PageSetup, Paragraph, TextStyle, WriteResult,
+//!     Block, ColorSpec, DocumentEditor, Flow, PageSetup, Paragraph, TextStyle, WriteResult,
 //! };
 //!
 //! fn save_changes(
@@ -195,7 +195,7 @@
 //!     let style = TextStyle { font, size: 11.0, color: ColorSpec::Gray(0.0) };
 //!     let mut summary = Flow::default();
 //!     summary.push(Block::Paragraph(Paragraph::new("Summary of the review.", style)));
-//!     summary.insert(&mut editor, 0, &PageSetup::new(Size::A4), &Margins::uniform(72.0))?;
+//!     summary.insert(&mut editor, 0, &PageSetup::new(Size::A4), &Rect::from([72.0; 4]))?;
 //!
 //!     let mut file = Vec::new();
 //!     editor.save_incremental(entropy, &mut file)?;
@@ -245,7 +245,6 @@ mod copied_form_fonts;
 mod copied_layers;
 mod copied_objects;
 mod decoded_text;
-mod destination;
 mod displayed_box;
 mod divided_text;
 mod document_assets;
@@ -318,6 +317,7 @@ mod object_relocation;
 mod object_stream_writer;
 mod object_writer;
 mod outline;
+mod outline_links;
 mod output_intent;
 mod page;
 mod page_content_editor;
@@ -396,7 +396,7 @@ pub use pdf_resources::form::FormXObject;
 pub use pdf_font_embedding::{EmbeddedFont, FontEmbeddingError, FontSet, ShapedGlyph, ShapedText};
 
 // Layout.
-pub use layout_flow::{Block, Figure, Flow, Margins};
+pub use layout_flow::{Block, Figure, Flow};
 pub use layout_line::{Line, LineRun};
 pub use layout_line_breaking::LineBreaker;
 pub use layout_link::TextLink;

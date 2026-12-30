@@ -1,11 +1,10 @@
 //! The part of a page that content is arranged in.
 
-use pdf_graphics::{Size, transform::Transform};
+use pdf_graphics::{Size, rect::Rect, transform::Transform};
 
 use crate::{
     displayed_box::DisplayedBox,
     error::{WriteError, WriteResult},
-    layout_flow::Margins,
     page::PageSetup,
 };
 
@@ -20,8 +19,8 @@ pub(crate) struct ContentArea {
     pub(crate) left: f32,
     /// The distance of the top from the bottom edge of the displayed page.
     pub(crate) top: f32,
-    /// The space around it.
-    pub(crate) margins: Margins,
+    /// The space on each side of it, in points.
+    pub(crate) margins: Rect,
     /// Maps the displayed page, with its bottom left corner at the origin, to the user space
     /// of the page.
     pub(crate) matrix: Transform,
@@ -32,7 +31,7 @@ impl ContentArea {
     ///
     /// # Errors
     /// Fails when they leave nothing.
-    pub(crate) fn new(setup: &PageSetup, margins: &Margins) -> WriteResult<Self> {
+    pub(crate) fn new(setup: &PageSetup, margins: &Rect) -> WriteResult<Self> {
         let no_space = WriteError::ContentTooLarge("the margins leave no space");
         let Some(page) = setup.geometry().visible_box() else {
             return Err(no_space);

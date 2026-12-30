@@ -25,7 +25,6 @@ use crate::{
     conformance_check::ConformanceSubject,
     content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
-    destination::NamedDestination,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
@@ -65,7 +64,7 @@ pub struct DocumentBuilder {
     /// The signature that restricts later changes.
     certification: Option<ObjectId>,
     /// The destinations links can name.
-    destinations: NameTree<NamedDestination>,
+    destinations: NameTree<ExplicitDestination>,
     /// The embedded files.
     attachments: NameTree<Attachment>,
     /// The layers.
@@ -200,7 +199,7 @@ impl DocumentBuilder {
         name: &str,
         destination: ExplicitDestination,
     ) -> WriteResult<()> {
-        let destination = self.assets.objects.add(&NamedDestination(destination))?;
+        let destination = self.assets.objects.add(&destination)?;
         self.destinations
             .entries
             .insert(name.as_bytes().to_vec(), destination);
