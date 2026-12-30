@@ -318,6 +318,7 @@ mod object_relocation;
 mod object_stream_writer;
 mod object_writer;
 mod outline;
+mod outline_links;
 mod output_intent;
 mod page;
 mod page_content_editor;

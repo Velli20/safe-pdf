@@ -10,26 +10,11 @@ use pdf_object_reader::{
 
 use crate::{
     edited_document::EditedDocument, edited_document::EditedPlaces, error::WriteResult,
-    object_copier::ObjectCopier,
+    object_copier::ObjectCopier, outline_links::OutlineLinker,
 };
 
 /// The entries that link a bookmark to others.
 const LINK_ENTRIES: [&[u8]; 6] = [b"Parent", b"Prev", b"Next", b"First", b"Last", b"Count"];
-
-/// The bookmarks around one in the hierarchy.
-#[derive(Clone, Default)]
-struct BookmarkLinks {
-    /// The one before it with the same parent.
-    previous: Option<ObjectId>,
-    /// The one after it with the same parent.
-    next: Option<ObjectId>,
-    /// The first below it.
-    first: Option<ObjectId>,
-    /// The last below it.
-    last: Option<ObjectId>,
-    /// The number shown below it when it is expanded.
-    shown: i64,
-}
 
 /// The bookmarks of a document.
 pub(crate) struct EditedOutline {
@@ -156,86 +141,15 @@ impl EditedOutline {
                 root
             }
         };
-        let mut links = vec![BookmarkLinks::default(); self.bookmarks.len()];
-        let mut top_level = BookmarkLinks::default();
-        // From the last, so that what is below a bookmark is counted before it is.
-        for (index, bookmark) in self.bookmarks.iter().enumerate().rev() {
-            let own = links.get(index).cloned().unwrap_or_default();
-            let below = if bookmark.is_expanded { own.shown } else { 0 };
-            let parent = match bookmark.parent {
-                Some(parent) => links.get_mut(parent),
-                None => Some(&mut top_level),
-            };
-            let Some(parent) = parent else {
-                continue;
-            };
-            let next = parent.first.replace(bookmark.object);
-            parent.last.get_or_insert(bookmark.object);
-            parent.shown = parent.shown.saturating_add(below).saturating_add(1);
-            if let Some(own) = links.get_mut(index) {
-                own.next = next;
-            }
-        }
-        // The same bookmark is the last seen of its parent when the next one is reached.
-        let mut last_seen = vec![None; self.bookmarks.len()];
-        let mut last_top_level = None;
-        for (index, bookmark) in self.bookmarks.iter().enumerate() {
-            let seen = match bookmark.parent {
-                Some(parent) => last_seen.get_mut(parent),
-                None => Some(&mut last_top_level),
-            };
-            if let (Some(seen), Some(own)) = (seen, links.get_mut(index)) {
-                own.previous = seen.replace(bookmark.object);
-            }
-        }
-
-        let parents: Vec<_> = self
-            .bookmarks
-            .iter()
-            .map(|bookmark| bookmark.object)
-            .collect();
-        for (bookmark, links) in self.bookmarks.into_iter().zip(links) {
-            let parent = bookmark.parent.and_then(|parent| parents.get(parent));
-            let mut entries = bookmark.entries;
-            links.link(&mut entries, bookmark.is_expanded);
-            entries.insert(
-                b"Parent",
-                ObjectVariant::Reference(parent.copied().unwrap_or(root)),
-            );
-            document.replace_if_changed(bookmark.object, entries);
-        }
         let mut entries = self.entries;
-        entries.insert(b"Type", ObjectVariant::name_from_bytes(b"Outlines"));
-        top_level.link(&mut entries, true);
+        let linker = OutlineLinker {
+            root,
+            bookmarks: self.bookmarks,
+        };
+        for bookmark in linker.link(&mut entries) {
+            document.replace_if_changed(bookmark.object, bookmark.entries);
+        }
         document.replace_if_changed(root, entries);
         Ok(())
-    }
-}
-
-impl BookmarkLinks {
-    /// Brings `entries` up to date, for a bookmark that is expanded or not.
-    fn link(&self, entries: &mut Dictionary, is_expanded: bool) {
-        for (key, object) in [
-            (b"Prev".as_slice(), self.previous),
-            (b"Next", self.next),
-            (b"First", self.first),
-            (b"Last", self.last),
-        ] {
-            match object {
-                Some(object) => entries.insert(key, ObjectVariant::Reference(object)),
-                None => entries.take(key),
-            };
-        }
-        if self.first.is_none() {
-            entries.take(b"Count");
-            return;
-        }
-        // A negative count marks the bookmark as collapsed.
-        let count = if is_expanded {
-            self.shown
-        } else {
-            self.shown.saturating_neg()
-        };
-        entries.insert(b"Count", ObjectVariant::Integer(count));
     }
 }
