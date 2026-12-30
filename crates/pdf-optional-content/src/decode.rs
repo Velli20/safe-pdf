@@ -28,7 +28,8 @@ impl FromPdfObject for OptionalContentConfiguration {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut context = context.dictionary()?;
         Ok(Self {
-            base_state: context.optional(b"BaseState")?.unwrap_or_default(),
+            // An unsupported base state does not discard which groups are on and off.
+            base_state: context.lenient(b"BaseState").unwrap_or_default(),
             on: context.optional_list(b"ON")?,
             off: context.optional_list(b"OFF")?,
         })

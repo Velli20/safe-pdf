@@ -252,7 +252,7 @@ impl OptionalContentState {
 
     /// Whether one group is on. An untracked group is visible, the safe default for
     /// a document whose `/OCProperties` never declared it.
-    pub(crate) fn group_visible(&self, id: &OptionalContentGroupId) -> bool {
+    pub fn group_visible(&self, id: &OptionalContentGroupId) -> bool {
         self.visible.get(id).copied().unwrap_or(true)
     }
 
