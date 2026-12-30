@@ -2,7 +2,7 @@
 
 use pdf_annotation_core::style::Alignment;
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{color::Color, point::Point, rect::Rect};
+use pdf_graphics::{TextAlignment, color::Color, point::Point, rect::Rect};
 use pdf_object_writer::ObjectRef;
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     layout_character::LayoutCharacter,
     layout_line_breaking::LineBreaker,
     layout_paragraph::Paragraph,
-    layout_style::{TextAlignment, TextStyle},
+    layout_style::TextStyle,
 };
 
 /// Where text is placed vertically.

@@ -1,8 +1,9 @@
 //! Running commands.
 
-use std::{io::Write, path::Path};
+use std::{fmt, io::Write, ops::Range, path::Path};
 
-use pdf_page_content::PageObjectKind;
+use pdf_graphics::rect::Rect;
+use pdf_page_content::{PageContent, PageObjectKind, TextLine, TextParagraph};
 use safe_pdf::{BookmarkTarget, Document, Page, TextQuery, annotation::pdf_data::AnnotationAction};
 
 use crate::{
@@ -10,6 +11,17 @@ use crate::{
     form_path::FormPath,
     invocation::{Command, Invocation, USAGE},
 };
+
+/// Prints two opposite corners of a rectangle.
+struct Extent(Rect);
+
+impl fmt::Display for Extent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(area) = self;
+        write!(f, "{:.1},{:.1} to ", area.left, area.top)?;
+        write!(f, "{:.1},{:.1}", area.right, area.bottom)
+    }
+}
 
 impl Invocation {
     /// Fails when the selected page does not exist.
@@ -46,6 +58,7 @@ impl Invocation {
             Command::Text => self.text(&document, out),
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
             Command::Objects(form) => self.objects(document, form, out),
+            Command::Paragraphs(form) => self.paragraphs(document, form, out),
             Command::Outline => Self::outline(&document, out),
             Command::Find(query) => self.find(&document, query, out),
             Command::Edit(command) => {
@@ -134,6 +147,76 @@ impl Invocation {
         Ok(())
     }
 
+    /// The indices of the selected pages, for a command about what is on them or in `form`.
+    fn content_pages(
+        &self,
+        document: &Document,
+        form: &FormPath,
+    ) -> Result<Range<usize>, CliError> {
+        self.check_page(document)?;
+        Ok(match self.page {
+            Some(index) => index..index.saturating_add(1),
+            // The identities of forms are those on one page.
+            None if !form.forms.is_empty() => 0..1,
+            None => 0..document.page_count(),
+        })
+    }
+
+    /// Lists the columns of text on each selected page, or in `form` on it, with their paragraphs.
+    fn paragraphs(
+        &self,
+        document: Document,
+        form: &FormPath,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
+        let pages = self.content_pages(&document, form)?;
+        let mut editor = document.edit();
+        for index in pages {
+            writeln!(out, "page {}:", index.saturating_add(1))?;
+            let content = editor.form_content(index, &form.forms)?;
+            for column in content.text_columns() {
+                writeln!(out, "  column {}", Extent(column.bounds))?;
+                for paragraph in &column.paragraphs {
+                    Self::paragraph(paragraph, &content, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Prints how `paragraph` of `content` is set, and its rows.
+    fn paragraph(
+        paragraph: &TextParagraph,
+        content: &PageContent,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
+        let alignment = paragraph.alignment.map_or_else(
+            || "unknown alignment".to_owned(),
+            |alignment| format!("{alignment:?}").to_lowercase(),
+        );
+        let indent = paragraph.first_line_indent;
+        let marker = paragraph.marker.as_ref();
+        let properties = [
+            Some(alignment),
+            paragraph
+                .is_right_to_left
+                .then(|| "right to left".to_owned()),
+            paragraph
+                .line_spacing
+                .map(|spacing| format!("line spacing {spacing:.1}")),
+            (indent.abs() >= 0.05).then(|| format!("first line indent {indent:.1}")),
+            marker.map(|marker| format!("{:?}", marker.kind).to_lowercase()),
+        ];
+        let properties: Vec<_> = properties.into_iter().flatten().collect();
+        writeln!(out, "    paragraph, {}", properties.join(", "))?;
+        for row in &paragraph.rows {
+            let lines = row.iter().filter_map(|line| content.lines.get(*line));
+            let text: Vec<_> = lines.map(TextLine::text).collect();
+            writeln!(out, "      {:?}", text.join(" "))?;
+        }
+        Ok(())
+    }
+
     /// Lists the objects of each selected page, or of `form` on it, with their extent and text.
     fn objects(
         &self,
@@ -141,24 +224,14 @@ impl Invocation {
         form: &FormPath,
         out: &mut impl Write,
     ) -> Result<(), CliError> {
-        self.check_page(&document)?;
-        let pages = match self.page {
-            Some(index) => index..index.saturating_add(1),
-            // The identities of forms are those on one page.
-            None if !form.forms.is_empty() => 0..1,
-            None => 0..document.page_count(),
-        };
+        let pages = self.content_pages(&document, form)?;
         let mut editor = document.edit();
         for index in pages {
             writeln!(out, "page {}:", index.saturating_add(1))?;
             for object in editor.form_content(index, &form.forms)?.objects {
                 write!(out, "{:>6} {:<7}", object.id.0, object.kind.name())?;
                 match object.bounds {
-                    Some(bounds) => write!(
-                        out,
-                        " {:.1},{:.1} to {:.1},{:.1}",
-                        bounds.left, bounds.top, bounds.right, bounds.bottom
-                    )?,
+                    Some(bounds) => write!(out, " {}", Extent(bounds))?,
                     None => write!(out, " (extent unknown or not visible)")?,
                 }
                 if let PageObjectKind::Text(text) = &object.kind {

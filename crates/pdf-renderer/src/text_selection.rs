@@ -1,12 +1,9 @@
 //! Page text hit testing, selection geometry, and Unicode copying.
 
-use pdf_graphics::{point::Point, quad::Quad, rect::Rect};
+use pdf_graphics::{LineFrame, point::Point, quad::Quad, rect::Rect};
 use std::sync::OnceLock;
 
-use crate::{
-    line_frame::LineFrame,
-    selected_lines::{LineCollector, is_other_line},
-};
+use crate::selected_lines::{LineCollector, is_other_line};
 
 pub use pdf_canvas::text::TextGlyph;
 

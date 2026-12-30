@@ -386,8 +386,9 @@ pub use layout_link::TextLink;
 pub use layout_list::{List, ListItem};
 pub use layout_page_bands::{PageBands, PageNumber};
 pub use layout_paragraph::{Paragraph, TextRun};
-pub use layout_style::{ParagraphStyle, TextAlignment, TextStyle};
+pub use layout_style::{ParagraphStyle, TextStyle};
 pub use layout_table::{ColumnWidth, Table, TableCell, TableRow};
+pub use pdf_graphics::TextAlignment;
 
 // Navigation and attachments.
 pub use attachment::{Attachment, AttachmentRelationship};

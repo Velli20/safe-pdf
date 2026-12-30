@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use pdf_font_embedding::{FontSet, ShapedText};
-use pdf_graphics::point::Point;
+use pdf_graphics::{TextAlignment, point::Point};
 
 use crate::{
     color::ColorSpec,
@@ -11,7 +11,7 @@ use crate::{
     error::WriteResult,
     layout_character::{LayoutCharacter, SOFT_HYPHEN},
     layout_paragraph_text::ParagraphText,
-    layout_style::{ParagraphStyle, TextAlignment, TextStyle},
+    layout_style::{ParagraphStyle, TextStyle},
 };
 
 /// Part of a line in one style.

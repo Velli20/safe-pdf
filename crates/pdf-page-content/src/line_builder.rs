@@ -1,6 +1,6 @@
 //! Division of text into lines.
 
-use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{LineFrame, point::Point, rect::Rect, transform::Transform};
 
 use crate::{
     page_object::{PageObject, PageObjectId, PageObjectKind},
@@ -16,8 +16,6 @@ const WIDEST_GAP: f32 = 2.0;
 const DEEPEST_OVERLAP: f32 = 0.5;
 /// How far the baseline can move within a line, as for superscripts.
 const BASELINE_SHIFT: f32 = 0.5;
-/// How much the directions of two texts on one line can differ, as the sine of the angle.
-const LARGEST_TURN: f32 = 0.02;
 
 /// Collects the text objects of a page into lines.
 #[derive(Default)]
@@ -44,7 +42,7 @@ impl LineEnd {
     fn gap_to(&self, start: &Transform) -> Option<Point> {
         let relative = self.frame.try_inverse().ok()?.post_concatenated(start);
         let length = relative.sx.hypot(relative.ky);
-        let continues = relative.sx > 0.0 && relative.ky.abs() <= LARGEST_TURN * length;
+        let continues = relative.sx > 0.0 && relative.ky.abs() <= LineFrame::LARGEST_TURN * length;
         continues.then(|| Point::new(relative.tx / self.size, relative.ty / self.size))
     }
 }

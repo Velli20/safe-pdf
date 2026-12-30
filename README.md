@@ -25,6 +25,7 @@ safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
 
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
 safe-pdf objects       file.pdf --page 1                         # what can be edited
+safe-pdf paragraphs    file.pdf --page 1                         # detected paragraphs
 safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5 --rotate 15
 safe-pdf duplicate-object file.pdf out.pdf --object 12 --by 10,-5
 safe-pdf copy-object   file.pdf out.pdf --object 12 --to-page 3    # or --from other.pdf

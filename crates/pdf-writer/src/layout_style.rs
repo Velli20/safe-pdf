@@ -1,6 +1,7 @@
 //! Appearance of laid-out text.
 
 use pdf_font_embedding::{EmbeddedFont, FontSet, LineExtents, ShapedText};
+use pdf_graphics::TextAlignment;
 use pdf_object_writer::ObjectRef;
 
 use crate::{color::ColorSpec, error::WriteResult, layout_character::SOFT_HYPHEN};
@@ -38,25 +39,6 @@ impl TextStyle {
         }
         Ok(hyphen)
     }
-}
-
-/// How lines fill the width available to them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum TextAlignment {
-    /// Against the side the text starts from.
-    #[default]
-    Start,
-    /// Centered.
-    Center,
-    /// Against the side the text ends at.
-    End,
-    /// Against the left side, whichever way the text runs.
-    Left,
-    /// Against the right side, whichever way the text runs.
-    Right,
-    /// Stretched to both sides by widening the spaces between words, except for the last line
-    /// and those before a line break in the text.
-    Justify,
 }
 
 /// The arrangement of a paragraph's lines.
