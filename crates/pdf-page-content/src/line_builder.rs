@@ -66,7 +66,7 @@ impl LineBuilder {
 
     /// Adds the text of `object`.
     fn add(&mut self, object: &PageObject, text: &TextObject) {
-        let start = object.transform.post_concatenated(&text.start.matrix);
+        let start = object.text_to_page(text);
         if !self.continues_at(&start, text) {
             self.finish_line();
         }

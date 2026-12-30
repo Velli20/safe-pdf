@@ -30,34 +30,42 @@ const LEFT_SPACE: f32 = 0.75;
 
 impl PlacedColumn {
     /// The column with its paragraphs.
-    pub(crate) fn text_column(&self) -> Option<TextColumn> {
-        let blocks = self.evenly_spaced().into_iter().map(DirectedBlock::new);
-        Some(TextColumn {
-            bounds: RowBlock { rows: &self.rows }.bounds()?,
-            paragraphs: blocks.flat_map(|block| block.paragraphs()).collect(),
-        })
-    }
-
-    /// All rows as one paragraph.
-    pub(crate) fn paragraph(&self) -> Option<TextParagraph> {
-        let block = DirectedBlock::new(&self.rows);
-        RowBlock { rows: &block.rows }.describe(block.is_right_to_left)
+    pub(crate) fn into_text_column(self) -> Option<TextColumn> {
+        let bounds = self.rows.iter().map(|row| row.bounds);
+        let bounds = bounds.reduce(|all, next| all.union(&next))?;
+        let mut paragraphs = Vec::new();
+        for mut rows in self.evenly_spaced() {
+            // They are read in one direction, since a single row can hold only digits or a
+            // foreign name.
+            let counts = rows.iter().map(|row| row.right_to_left);
+            let is_right_to_left = counts.fold(0, i32::saturating_add) > 0;
+            if is_right_to_left {
+                rows = rows.into_iter().map(PlacedRow::mirrored).collect();
+            }
+            let block = RowBlock {
+                rows: &rows,
+                is_right_to_left,
+            };
+            paragraphs.extend(block.paragraphs().iter().filter_map(RowBlock::describe));
+        }
+        Some(TextColumn { bounds, paragraphs })
     }
 
     /// Divides the rows where the distance grows or the size of the text changes.
-    fn evenly_spaced(&self) -> Vec<&[PlacedRow]> {
-        let following = self.rows.iter().zip(self.rows.iter().skip(1));
+    fn evenly_spaced(self) -> Vec<Vec<PlacedRow>> {
         // Rows with text of different sizes have no distance to compare.
-        let distances: Vec<_> = following
-            .map(|(row, next)| {
+        let distances: Vec<_> = self
+            .rows
+            .array_windows()
+            .map(|[row, next]| {
                 let distance = next.baseline - row.baseline;
                 row.is_as_large_as(next).then_some(distance)
             })
             .collect();
 
         let mut blocks = Vec::new();
-        let mut start = 0_usize;
-        for (index, (row, distance)) in self.rows.iter().zip(&distances).enumerate() {
+        let mut block = Vec::new();
+        for (index, row) in self.rows.into_iter().enumerate() {
             let around = distances.iter().enumerate();
             let around = around
                 .skip(index.saturating_sub(COMPARED_DISTANCES))
@@ -68,61 +76,32 @@ impl PlacedColumn {
             let largest = around.map_or(LARGEST_SPACING * row.size, |around| {
                 PARAGRAPH_DISTANCE * around
             });
+            block.push(row);
+            let distance = distances.get(index).copied().flatten();
             if distance.is_none_or(|distance| distance > largest) {
-                blocks.extend(self.rows.get(start..=index));
-                start = index.saturating_add(1);
+                blocks.push(std::mem::take(&mut block));
             }
         }
-        blocks.extend(self.rows.get(start..));
         blocks
-    }
-}
-
-/// Rows that are placed in the direction their text is read in.
-struct DirectedBlock {
-    /// Whether most of the text is read from right to left. The rows are then mirrored.
-    is_right_to_left: bool,
-    /// The rows.
-    rows: Vec<PlacedRow>,
-}
-
-impl DirectedBlock {
-    /// Finds the direction that `rows` as a whole are read in, since a single one can hold only
-    /// digits or a foreign name.
-    fn new(rows: &[PlacedRow]) -> Self {
-        let counts = rows.iter().map(|row| row.right_to_left);
-        let is_right_to_left = counts.fold(0, i32::saturating_add) > 0;
-        let rows = rows.iter().cloned();
-        Self {
-            is_right_to_left,
-            rows: if is_right_to_left {
-                rows.map(PlacedRow::mirrored).collect()
-            } else {
-                rows.collect()
-            },
-        }
-    }
-
-    /// The paragraphs that the rows form.
-    fn paragraphs(&self) -> Vec<TextParagraph> {
-        let paragraphs = RowBlock { rows: &self.rows }.paragraphs().into_iter();
-        paragraphs
-            .filter_map(|rows| rows.describe(self.is_right_to_left))
-            .collect()
     }
 }
 
 /// Rows with text of one size and even distances.
 #[derive(Clone, Copy)]
 struct RowBlock<'a> {
-    /// The rows.
+    /// The rows, placed in the direction their text is read in.
     rows: &'a [PlacedRow],
+    /// Whether most of the text is read from right to left. The rows are then mirrored.
+    is_right_to_left: bool,
 }
 
 impl<'a> RowBlock<'a> {
     /// Divides the block into paragraphs.
     fn paragraphs(self) -> Vec<Self> {
-        let is_even = self.is_centered() || self.is_against_end();
+        let is_even = matches!(
+            self.alignment(),
+            Some(TextAlignment::Center | TextAlignment::End)
+        );
         let end = self.common_end();
         let mut paragraphs = Vec::new();
         let mut start = 0_usize;
@@ -131,7 +110,7 @@ impl<'a> RowBlock<'a> {
             else {
                 break;
             };
-            let paragraph = Self { rows };
+            let paragraph = Self { rows, ..self };
             let continues = if is_even {
                 !row.has_bullet()
             } else {
@@ -143,7 +122,7 @@ impl<'a> RowBlock<'a> {
             }
         }
         if let Some(rows) = self.rows.get(start..) {
-            paragraphs.push(Self { rows });
+            paragraphs.push(Self { rows, ..self });
         }
         paragraphs
     }
@@ -186,12 +165,10 @@ impl<'a> RowBlock<'a> {
     fn common_end(&self) -> f32 {
         let mut rows: Vec<_> = self.rows.iter().collect();
         rows.sort_by(|a, b| b.extent.right.total_cmp(&a.extent.right));
-        let mut neighbors = rows.iter().zip(rows.iter().skip(1));
-        let shared = neighbors
-            .find(|(row, next)| row.extent.right - next.extent.right <= EDGE_TOLERANCE * row.size);
-        let farthest = shared
-            .map(|(row, _)| *row)
-            .or_else(|| rows.first().copied());
+        let shared = rows
+            .array_windows()
+            .find(|[row, next]| row.extent.right - next.extent.right <= EDGE_TOLERANCE * row.size);
+        let farthest = shared.map(|[row, _]| row).or_else(|| rows.first());
         farthest.map_or(f32::INFINITY, |row| row.extent.right)
     }
 
@@ -251,7 +228,12 @@ impl<'a> RowBlock<'a> {
         if self.is_against_end() {
             return Some(TextAlignment::End);
         }
-        if !(Self { rows: after_first }).shares(|row| row.extent.left) {
+        if !(Self {
+            rows: after_first,
+            ..*self
+        })
+        .shares(|row| row.extent.left)
+        {
             return None;
         }
         // A single full row does not tell whether others would end at the same place.
@@ -260,7 +242,11 @@ impl<'a> RowBlock<'a> {
         } else {
             self.rows
         };
-        let ends = Self { rows: full }.spread(|row| row.extent.right);
+        let ends = Self {
+            rows: full,
+            ..*self
+        }
+        .spread(|row| row.extent.right);
         if ends <= JUSTIFIED_TOLERANCE * self.size() {
             return Some(TextAlignment::Justify);
         }
@@ -269,9 +255,9 @@ impl<'a> RowBlock<'a> {
 
     /// The usual distance between baselines.
     fn line_spacing(&self) -> Option<f32> {
-        let following = self.rows.iter().zip(self.rows.iter().skip(1));
+        let following = self.rows.array_windows();
         let mut distances: Vec<_> = following
-            .map(|(row, next)| next.baseline - row.baseline)
+            .map(|[row, next]| next.baseline - row.baseline)
             .collect();
         distances.sort_by(f32::total_cmp);
         distances.get(distances.len() / 2).copied()
@@ -295,7 +281,7 @@ impl<'a> RowBlock<'a> {
     }
 
     /// Describes the rows as one paragraph.
-    fn describe(&self, is_right_to_left: bool) -> Option<TextParagraph> {
+    fn describe(&self) -> Option<TextParagraph> {
         let alignment = self.alignment();
         let has_start = matches!(
             alignment,
@@ -307,7 +293,7 @@ impl<'a> RowBlock<'a> {
         Some(TextParagraph {
             rows: rows.collect(),
             bounds: self.bounds()?,
-            is_right_to_left,
+            is_right_to_left: self.is_right_to_left,
             alignment,
             line_spacing: self.line_spacing(),
             first_line_indent: if has_start {

@@ -42,8 +42,14 @@ impl PageObject {
         let PageObjectKind::Text(text) = &self.kind else {
             return None;
         };
-        let text_to_page = self.transform.post_concatenated(&text.start.matrix);
+        let text_to_page = self.text_to_page(text);
         Some(text.parameters.font_size.abs() * text_to_page.axis_scales().height)
+    }
+
+    /// Maps the space that the glyphs of `text`, which this object shows, are placed in to page
+    /// space.
+    pub(crate) fn text_to_page(&self, text: &TextObject) -> Transform {
+        self.transform.post_concatenated(&text.start.matrix)
     }
 }
 

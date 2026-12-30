@@ -11,7 +11,7 @@ use crate::{
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId},
     text_line::{TextLine, TextSpan},
-    text_paragraph::{TextColumn, TextParagraph},
+    text_paragraph::TextColumn,
     text_query::TextQuery,
 };
 
@@ -91,19 +91,9 @@ impl PageContent {
         let mut columns: Vec<_> = groups.flat_map(DirectedRows::into_columns).collect();
         columns.sort_by_key(PlacedColumn::first_line);
         columns
-            .iter()
-            .filter_map(PlacedColumn::text_column)
+            .into_iter()
+            .filter_map(PlacedColumn::into_text_column)
             .collect()
-    }
-
-    /// Describes the lines with the indices `lines`, in any order, as one paragraph. This joins
-    /// or splits paragraphs that [`Self::text_columns`] did not find as they are meant.
-    ///
-    /// `None` when there are no lines, one does not exist or has no visible characters, or they
-    /// run in different directions.
-    #[must_use]
-    pub fn paragraph_of(&self, lines: &[usize]) -> Option<TextParagraph> {
-        PlacedColumn::of_lines(self, lines)?.paragraph()
     }
 
     /// Where `query` occurs, without overlaps. It is only found within lines, and not in form

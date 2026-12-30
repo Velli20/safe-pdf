@@ -156,7 +156,7 @@ impl TextPart {
         };
         let cells = glyphs.filter_map(|glyph| text.glyphs.get(glyph).map(|glyph| glyph.cell));
         let cell = cells.reduce(|area, cell| area.union(&cell))?;
-        let text_to_page = object.transform.post_concatenated(&text.start.matrix);
+        let text_to_page = object.text_to_page(text);
         let quad = Quad::from(cell).transformed(&text_to_page);
         // The bounds of the object are those of the part inside the clip.
         let seen = object

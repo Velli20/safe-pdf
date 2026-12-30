@@ -5,8 +5,7 @@
 //! state they are painted in. Text is also grouped into [`TextLine`]s, since producers often
 //! show a line one word or letter at a time.
 //!
-//! [`PageContent::text_columns`] finds the paragraphs that the lines form, and
-//! [`PageContent::paragraph_of`] describes lines that the caller knows to form one.
+//! [`PageContent::text_columns`] finds the paragraphs that the lines form.
 //!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
 //!

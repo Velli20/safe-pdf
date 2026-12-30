@@ -51,9 +51,8 @@ impl DirectedRows {
         groups
     }
 
-    /// Joins the rows on the same baseline for which `belongs` accepts a row and the one after
-    /// it, and sorts the rows.
-    fn join_level(&mut self, belongs: impl Fn(&PlacedRow, &PlacedRow) -> bool) {
+    /// Joins the rows on the same baseline that continue each other, and sorts the rows.
+    fn join_level(&mut self) {
         self.rows.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
         let mut rest = std::mem::take(&mut self.rows).into_iter().peekable();
         while let Some(first) = rest.next() {
@@ -66,7 +65,7 @@ impl DirectedRows {
             level.sort_by(|a, b| a.extent.left.total_cmp(&b.extent.left));
             let mut joined: Vec<PlacedRow> = Vec::new();
             for row in level {
-                let before = joined.pop_if(|before| belongs(before, &row));
+                let before = joined.pop_if(|before| before.is_continued_by(&row));
                 joined.push(match before {
                     Some(before) => before.join(row),
                     None => row,
@@ -79,7 +78,7 @@ impl DirectedRows {
 
     /// Divides the rows into columns.
     pub(crate) fn into_columns(mut self) -> Vec<PlacedColumn> {
-        self.join_level(PlacedRow::is_continued_by);
+        self.join_level();
         let previous = self.previous_rows();
         let mut columns: Vec<PlacedColumn> = Vec::new();
         let mut column_of_row: Vec<usize> = Vec::new();
@@ -163,20 +162,6 @@ pub(crate) struct PlacedColumn {
 }
 
 impl PlacedColumn {
-    /// Places the lines with the indices `lines`, whatever is between them.
-    pub(crate) fn of_lines(content: &PageContent, lines: &[usize]) -> Option<Self> {
-        let mut lines = lines.to_vec();
-        lines.sort_unstable();
-        lines.dedup();
-        let mut placed = DirectedRows::read(content, lines.iter().copied()).pop()?;
-        // Others do not exist, show nothing or run in another direction.
-        if placed.rows.len() != lines.len() {
-            return None;
-        }
-        placed.join_level(|_, _| true);
-        Some(Self { rows: placed.rows })
-    }
-
     /// The index of the line that is drawn first.
     pub(crate) fn first_line(&self) -> Option<usize> {
         self.rows.iter().flat_map(|row| &row.lines).min().copied()
