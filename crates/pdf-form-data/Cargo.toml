@@ -1,0 +1,15 @@
+[package]
+name = "pdf-form-data"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.10.1"
+thiserror = "2.0.12"
+pdf-annotation-core = { path = "../pdf-annotation-core" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
+pdf-parser = { path = "../pdf-parser" }
