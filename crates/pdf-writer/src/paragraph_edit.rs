@@ -10,6 +10,7 @@ use crate::{
         CharacterStyle, Look, ParagraphChanges, RedrawnCharacters, StyledCharacters,
     },
     row_baselines::RowSpacing,
+    row_spaces::RowSpaces,
 };
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::TextAlignment;
@@ -70,6 +71,10 @@ pub(crate) struct ParagraphEdit {
     pub(crate) changes_alignment: bool,
     /// Whether the spaces of the paragraph were widened to fill its rows.
     pub(crate) has_widened_spaces: bool,
+    /// Whether the line of each row was broken on purpose.
+    early_ends: Vec<bool>,
+    /// How narrow spaces can get to fit another word on a row, in fractions of their usual width.
+    pub(crate) narrowest_space: f32,
     /// Whether the rows were not set against their start before.
     pub(crate) was_centered: bool,
     /// The area they fill.
@@ -151,13 +156,25 @@ impl<'a> EditableParagraph<'a> {
         let spacing = RowSpacing::new(self.paragraph.line_spacing, last.size, changes.line_spacing);
         let changes_alignment = alignment.is_some();
         let alignment = alignment.or(before).unwrap_or(TextAlignment::Start);
+        let was_centered = matches!(before, Some(TextAlignment::Center | TextAlignment::End));
+        let early_ends = self.text.early_ends(!was_centered);
         Ok(Some(ParagraphEdit {
             spacing: spacing?,
             alignment,
             changes_alignment,
             has_widened_spaces: before == Some(TextAlignment::Justify),
-            was_centered: matches!(before, Some(TextAlignment::Center | TextAlignment::End)),
-            area: self.area(alignment).ok_or(WriteError::UnknownText)?,
+            narrowest_space: if before == Some(TextAlignment::Justify)
+                && alignment == TextAlignment::Justify
+            {
+                self.text.narrowest_space()
+            } else {
+                1.0
+            },
+            was_centered,
+            area: self
+                .area(alignment, &early_ends)
+                .ok_or(WriteError::UnknownText)?,
+            early_ends,
             changes: replacements,
             styles,
             fallback,
@@ -213,17 +230,23 @@ impl<'a> EditableParagraph<'a> {
         }
     }
 
-    /// Finds where rows start and end when they are set as `alignment` tells.
-    fn area(&self, alignment: TextAlignment) -> Option<RowArea> {
+    /// Where the text of the column starts and ends.
+    fn column_area(&self) -> RowArea {
+        let column = self.text.frame.transform().map_rect(&self.column.bounds);
+        self.text.in_reading_direction(RowExtent {
+            start: column.left,
+            end: column.right,
+        })
+    }
+
+    /// Finds where rows start and end when they are set as `alignment` tells. `early_ends` tells which
+    /// ones end before they have to.
+    fn area(&self, alignment: TextAlignment, early_ends: &[bool]) -> Option<RowArea> {
         let rows = 0..self.text.rows.len();
         let extents: Vec<RowArea> = rows.filter_map(|row| self.text.row_area(row)).collect();
         let (first, others) = extents.split_first()?;
         if others.is_empty() {
-            let column = self.text.frame.transform().map_rect(&self.column.bounds);
-            let column = self.text.in_reading_direction(RowExtent {
-                start: column.left,
-                end: column.right,
-            });
+            let column = self.column_area();
             let size = self.text.rows.first()?.size;
             // Rows that are not set against their start need to know where they end.
             let is_measured = matches!(alignment, TextAlignment::Center | TextAlignment::End);
@@ -246,9 +269,16 @@ impl<'a> EditableParagraph<'a> {
         };
         let starts = unindented.iter().map(|extent| extent.start);
         let ends = extents.iter().map(|extent| extent.end);
+        let end = ends.fold(f32::NEG_INFINITY, f32::max);
+        let is_ragged = matches!(self.paragraph.alignment, None | Some(TextAlignment::Start));
+        // No row has to be as wide as the area then, but others of the column can be.
+        let widest = self
+            .column_area()
+            .end
+            .min(self.text.largest_end(early_ends));
         Some(RowArea {
             start: starts.fold(f32::INFINITY, f32::min),
-            end: ends.fold(f32::NEG_INFINITY, f32::max),
+            end: if is_ragged { end.max(widest) } else { end },
         })
     }
 }
@@ -330,6 +360,28 @@ impl ParagraphEdit {
             styled.characters.start < row.characters.end
                 && row.characters.start < styled.characters.end
         })
+    }
+
+    /// Whether the line that ends with the row with this `index` was broken on purpose, and the
+    /// changes do not join it to the next one.
+    pub(crate) fn keeps_break_after(&self, index: usize) -> bool {
+        let ends_early = self.early_ends.get(index).copied().unwrap_or_default();
+        let Some(row) = self.text.rows.get(index).filter(|_| ends_early) else {
+            return false;
+        };
+        let end = row.characters.end;
+        let last = end.saturating_sub(1);
+        let ends_with_space = self
+            .text
+            .characters
+            .get(last)
+            .is_some_and(|last| last.character.is_whitespace());
+        let joins = |change: &ParagraphChange| {
+            let Range { start, end: after } = change.characters;
+            let removes_space = ends_with_space && start <= last && after == end;
+            (start <= end && after > end) || removes_space
+        };
+        !self.changes.iter().any(joins)
     }
 
     /// Whether characters get another color.

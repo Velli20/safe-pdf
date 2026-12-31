@@ -337,6 +337,7 @@ mod resource_builder;
 mod revision_trailer;
 mod role_map;
 mod row_baselines;
+mod row_spaces;
 mod save_options;
 mod signature;
 mod signature_editor;

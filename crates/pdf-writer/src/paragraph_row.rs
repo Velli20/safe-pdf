@@ -66,7 +66,7 @@ impl<'a> FlowRow<'a> {
         largest.unwrap_or(Look::UNCHANGED.scale)
     }
 
-    /// Divides `space` between the spaces between words.
+    /// Divides `space`, which can be negative, between the spaces between words.
     pub(crate) fn widen_spaces(&mut self, space: f32) {
         let mut spaces: Vec<_> = self
             .visible

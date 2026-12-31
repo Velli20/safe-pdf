@@ -115,7 +115,11 @@ impl<'a> ParagraphReflow<'a> {
         let indent = self.row_start(self.changed.start) - start;
         let clusters = flow.clusters.iter().map(|cluster| MeasuredCluster {
             start: cluster.range.start,
-            width: cluster.width,
+            width: if cluster.is_space {
+                cluster.width * self.edit.narrowest_space
+            } else {
+                cluster.width
+            },
         });
         let clusters: Vec<_> = clusters.collect();
         let lines = LineFiller::new(&flow.text, width, indent).fill(&clusters, |position| {
@@ -223,8 +227,9 @@ impl<'a> ParagraphReflow<'a> {
             _ => first,
         };
         let free = end - first - width;
-        let is_justified = self.edit.alignment == TextAlignment::Justify && !line.is_last;
-        if is_justified && free > 0.0 && free.is_finite() {
+        let is_justified = self.edit.alignment == TextAlignment::Justify;
+        // The last row is only filled when its spaces have to be narrower.
+        if is_justified && free.is_finite() && (free < 0.0 || !line.is_last) {
             row.widen_spaces(free);
         }
 
@@ -370,7 +375,7 @@ impl ParagraphFlow<'_> {
             LineSpan {
                 range: start..end.saturating_sub(hyphen),
                 is_hyphenated: is_divided,
-                is_last: next.is_none(),
+                is_last: next.is_none() || edit.keeps_break_after(row.row),
             }
         })
         .collect()

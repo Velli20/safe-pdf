@@ -20,11 +20,9 @@ use crate::{
     paragraph_style::{CharacterStyle, Look},
     refaced_text::RefacedText,
     replacement_fonts::{ReplacementFont, ReplacementFonts},
+    row_spaces::RowSpaces,
     text_rewriter::RewriteContext,
 };
-
-/// The width of a space where a paragraph has none, in fractions of the font size.
-const USUAL_SPACE: f32 = 0.25;
 
 /// New text in one font, which can be divided between rows.
 pub(crate) struct NewRun<'a> {
@@ -127,7 +125,7 @@ impl<'a> ParagraphFlow<'a> {
             content,
             edit,
             context,
-            space: edit.natural_space(),
+            space: edit.text.natural_space(),
             page_fonts: None,
             refaced: None,
             flow: Self {
@@ -235,6 +233,9 @@ impl<'c: 'a, 'a> FlowBuilder<'a, '_, 'c> {
                 continue;
             }
             self.add_refaced()?;
+            if position > last && self.edit.keeps_break_after(index) {
+                break;
+            }
             if position > last {
                 let characters = text.characters.get(row.characters.clone());
                 let mut before = characters.unwrap_or_default().iter().rev();
@@ -266,7 +267,24 @@ impl<'c: 'a, 'a> FlowBuilder<'a, '_, 'c> {
                 }
             }
         }
-        self.add_refaced()
+        self.add_refaced()?;
+        if self.edit.keeps_break_after(index) {
+            self.add_break();
+        }
+        Ok(())
+    }
+
+    /// Adds the end of a line.
+    fn add_break(&mut self) {
+        let start = self.flow.text.len();
+        self.flow.text.push('\n');
+        self.flow.clusters.push(FlowCluster {
+            content: FlowContent::Gap,
+            range: start..self.flow.text.len(),
+            width: 0.0,
+            is_space: true,
+            level: Some(self.flow.base),
+        });
     }
 
     /// Takes the character at `position` for text that is shown in another font, if it is.
@@ -564,39 +582,5 @@ impl ParagraphEdit {
             }
         }
         widths
-    }
-
-    /// The usual width of the spaces between words. It is that of the last row, which is not
-    /// widened in justified text.
-    fn natural_space(&self) -> f32 {
-        let size = self.text.rows.first().map_or(0.0, |row| row.size);
-        let rows = 0..self.text.rows.len();
-        let usual = rows.rev().find_map(|row| self.usual_space(row));
-        usual.unwrap_or(USUAL_SPACE * size)
-    }
-
-    /// The median width of the spaces in the row with this `index`.
-    fn usual_space(&self, index: usize) -> Option<f32> {
-        let text = self.text.row_text(index)?;
-        let order = self.text.visual_order(index).into_iter();
-        let shown = order.filter(|position| text.contains(position));
-        let characters: Vec<_> = shown
-            .filter_map(|position| self.text.characters.get(position))
-            .collect();
-        let words = characters.split(|found| found.character.is_whitespace());
-        // Several spaces in a row have nothing between them.
-        let words: Vec<_> = words
-            .filter_map(|word| {
-                let glyph = |found: &&ParagraphCharacter| found.glyph;
-                let first = word.iter().find_map(glyph)?;
-                Some(first.start.x..word.iter().rev().find_map(glyph)?.end.x)
-            })
-            .collect();
-        let spaces = words
-            .array_windows()
-            .map(|[word, next]| next.start - word.end);
-        let mut widths: Vec<_> = spaces.filter(|width| *width > 0.0).collect();
-        widths.sort_by(f32::total_cmp);
-        widths.get(widths.len() / 2).copied()
     }
 }
