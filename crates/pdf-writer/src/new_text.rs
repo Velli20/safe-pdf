@@ -3,6 +3,7 @@
 use pdf_font_embedding::{EmbeddedFont, FontSet};
 use pdf_graphics::{Size, point::Point};
 use pdf_object_writer::ObjectRef;
+use pdf_structure::StructureRole;
 
 use crate::{
     color::ColorSpec,
@@ -13,7 +14,6 @@ use crate::{
     layout_line_breaking::LineBreaker,
     layout_paragraph::{Paragraph, TextRun},
     layout_style::{ParagraphStyle, TextStyle},
-    structure_role::StructureRole,
 };
 
 /// Text to add to a page.

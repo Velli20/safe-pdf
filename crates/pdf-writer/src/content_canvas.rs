@@ -11,9 +11,10 @@ use pdf_graphics::{
 };
 use pdf_image::ImageXObject;
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
-use pdf_object_writer::ObjectRef;
+use pdf_object_writer::{ObjectRef, PdfVersion};
 use pdf_optional_content::Layer;
 use pdf_resources::form::{FormAttributes, FormXObject};
+use pdf_structure::{StructureContent, StructureElementId};
 
 use crate::{
     color::ColorSpec,
@@ -26,8 +27,6 @@ use crate::{
     path_paint::PathPaint,
     pattern::Gradient,
     resource_builder::{Resource, ResourceBuilder},
-    save_options::PdfVersion,
-    structure_tree::{StructureContent, StructureElementId},
     text_operators::TextOperators,
 };
 

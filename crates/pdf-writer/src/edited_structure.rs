@@ -4,15 +4,15 @@ use pdf_document_edit::{edited_objects::EditedObjects, name_tree::NameTree};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
 };
+use pdf_object_writer::PdfVersion;
+use pdf_structure::StructureTree;
 
 use crate::{
     edited_document::EditedDocument,
     error::WriteResult,
     parent_tree::ParentTree,
     role_map::RoleMap,
-    save_options::PdfVersion,
     structure_root::{StructureNode, StructureRoot},
-    structure_tree::StructureTree,
 };
 
 /// The version whose structure types added elements use. Those of PDF 1.7 are known to every

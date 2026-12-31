@@ -4,7 +4,7 @@ use pdf_graphics::color::Color;
 
 use crate::{
     cal_gray_color_space::CalGrayColorSpace, cal_rgb_color_space::CalRGBColorSpace,
-    device_n_color_space::DeviceNColorSpace, error::ColorSpaceError,
+    device_color::DeviceColor, device_n_color_space::DeviceNColorSpace, error::ColorSpaceError,
     icc_based_color_space::ICCBasedColorSpace, indexed_color_space::IndexedColorSpace,
     lab_color_space::LabColorSpace, separation_color_space::SeparationColorSpace,
 };
@@ -40,17 +40,24 @@ pub enum ColorSpace {
     Pattern(Option<Arc<ColorSpace>>),
 }
 
+impl From<DeviceColor> for ColorSpace {
+    fn from(color: DeviceColor) -> Self {
+        match color {
+            DeviceColor::Gray => Self::DeviceGray,
+            DeviceColor::Rgb => Self::DeviceRGB,
+            DeviceColor::Cmyk => Self::DeviceCMYK,
+        }
+    }
+}
+
 impl ColorSpace {
     /// Returns the color space `name` always identifies, regardless of resources.
     #[must_use]
     pub fn from_reserved_name(name: &[u8]) -> Option<Self> {
-        match name {
-            b"DeviceGray" => Some(Self::DeviceGray),
-            b"DeviceRGB" => Some(Self::DeviceRGB),
-            b"DeviceCMYK" => Some(Self::DeviceCMYK),
-            b"Pattern" => Some(Self::Pattern(None)),
-            _ => None,
+        if name == b"Pattern" {
+            return Some(Self::Pattern(None));
         }
+        DeviceColor::from_name(name).map(Self::from)
     }
 
     /// Returns the number of color components required as *input* to this color space.
@@ -85,7 +92,34 @@ impl ColorSpace {
     /// Returns `true` if this is a device-dependent color space.
     #[must_use]
     pub const fn is_device_space(&self) -> bool {
-        matches!(self, Self::DeviceGray | Self::DeviceRGB | Self::DeviceCMYK)
+        self.device_color().is_some()
+    }
+
+    /// Returns the device color space this is, if it is one.
+    #[must_use]
+    pub const fn device_color(&self) -> Option<DeviceColor> {
+        match self {
+            Self::DeviceGray => Some(DeviceColor::Gray),
+            Self::DeviceRGB => Some(DeviceColor::Rgb),
+            Self::DeviceCMYK => Some(DeviceColor::Cmyk),
+            _ => None,
+        }
+    }
+
+    /// Returns the space that colors in this one are given or approximated in: the base of
+    /// a palette, the alternate of named colorants, or the space of uncolored patterns.
+    ///
+    /// The alternate of an ICCBased space is not one, since it only stands in for a profile
+    /// that cannot be used.
+    #[must_use]
+    pub fn underlying(&self) -> Option<&Self> {
+        match self {
+            Self::Indexed(indexed) => Some(&indexed.base),
+            Self::Separation(separation) => Some(&separation.alternate_space),
+            Self::DeviceN(device_n) => Some(&device_n.alternate_space),
+            Self::Pattern(underlying) => underlying.as_deref(),
+            _ => None,
+        }
     }
 
     /// Returns the device space that draws this space's samples unchanged, if there is one.

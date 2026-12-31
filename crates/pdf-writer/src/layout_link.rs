@@ -9,6 +9,7 @@ use pdf_annotation_core::{
 };
 use pdf_graphics::{geometry::Bounds, point::Point, quad::Quad, transform::Transform};
 use pdf_object_writer::ObjectRef;
+use pdf_structure::StructureElementId;
 
 use crate::{
     error::WriteResult,
@@ -16,7 +17,6 @@ use crate::{
     layout_paragraph::TextRun,
     layout_target::FlowTarget,
     page::Page,
-    structure_tree::StructureElementId,
 };
 
 /// What text opens when it is clicked.
@@ -182,9 +182,9 @@ impl PageMarks {
             .map(|link| link.annotation(index, matrix))
             .collect();
         let annotations = target.add_links(page, &links)?;
-        let structure = &mut target.assets().structure;
+        let assets = target.assets();
         for (element, annotation) in elements.into_iter().zip(annotations) {
-            structure.attach_annotation(element, annotation, page);
+            assets.attach_annotation(element, annotation, page);
         }
         for place in self.places {
             let position = matrix.map_point(place.position);

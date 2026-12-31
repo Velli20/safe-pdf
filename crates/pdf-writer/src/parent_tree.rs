@@ -13,11 +13,9 @@ use pdf_object_reader::{
     pdf_array::PdfArray,
 };
 use pdf_object_writer::{ObjectStore, ObjectWriteError, ObjectWriteResult, ToPdfObject};
+use pdf_structure::{StructureContent, StructureTree};
 
-use crate::{
-    error::{WriteError, WriteResult},
-    structure_tree::{StructureContent, StructureTree},
-};
+use crate::error::{WriteError, WriteResult};
 
 /// The structure elements that pages and annotations belong to, by the key each states.
 #[derive(Debug, Default)]
@@ -162,7 +160,7 @@ impl PageParents {
 }
 
 /// The pages and annotations that belong to structure elements.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct StructureParents {
     /// The pages with marked content.
     pages: BTreeMap<ObjectId, PageParents>,
@@ -173,21 +171,20 @@ pub(crate) struct StructureParents {
 impl StructureParents {
     /// Collects the content of the elements of `tree`, which are written as `elements`.
     pub(crate) fn new(tree: &StructureTree, elements: &[ObjectId]) -> Self {
-        let mut parents = Self::default();
+        let mut pages: BTreeMap<ObjectId, PageParents> = BTreeMap::new();
         for (element, object) in tree.elements().iter().zip(elements) {
             for content in element.content() {
-                match content {
-                    StructureContent::Marked(marked) => {
-                        let page = parents.pages.entry(marked.page.id()).or_default();
-                        page.elements.insert(marked.identifier, *object);
-                    }
-                    StructureContent::Annotation { annotation, .. } => {
-                        parents.annotations.insert(annotation.id(), *object);
-                    }
-                    StructureContent::Element(_) => {}
+                if let StructureContent::Marked(marked) = content {
+                    let page = pages.entry(marked.page).or_default();
+                    page.elements.insert(marked.identifier, *object);
                 }
             }
         }
-        parents
+        let annotations = tree
+            .annotation_elements()
+            .into_iter()
+            .filter_map(|(annotation, element)| Some((annotation, *element.select(elements)?)))
+            .collect();
+        Self { pages, annotations }
     }
 }

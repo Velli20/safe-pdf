@@ -1,10 +1,11 @@
 //! Positions of table cells.
 
+use pdf_structure::CellSpan;
+
 use crate::{
     error::{WriteError, WriteResult},
     layout_flow::Block,
     layout_table::{TableCell, TableRow},
-    structure_tree::CellSpan,
 };
 
 /// A cell with its place in the table.

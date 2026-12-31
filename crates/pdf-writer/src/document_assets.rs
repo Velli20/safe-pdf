@@ -7,11 +7,12 @@ use pdf_image::ImageXObject;
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{DictionaryEncoder, ObjectRef, ObjectStore, ToPdfEntries};
 use pdf_resources::form::{FormAttributes, FormXObject, TransparencyGroup};
+use pdf_structure::{StructureElementId, StructureTree};
 
 use crate::{
-    content_builder::ContentBuilder, content_canvas::ContentCanvas, drawn_content::DrawnContent,
-    error::WriteResult, pattern::TilingPattern, resource_builder::ResourceBuilder,
-    structure_tree::StructureTree,
+    annotation_object::AnnotationObject, content_builder::ContentBuilder,
+    content_canvas::ContentCanvas, drawn_content::DrawnContent, error::WriteResult, page::Page,
+    pattern::TilingPattern, resource_builder::ResourceBuilder,
 };
 
 /// The objects, fonts and logical structure of a document under construction, whether it is
@@ -35,6 +36,19 @@ impl DocumentAssets {
             fonts: FontSet::default(),
             structure: StructureTree::default(),
         }
+    }
+
+    /// Makes `annotation`, which is on `page`, content of the structure element `element`.
+    ///
+    /// An `element` that is not one of this document makes saving it fail.
+    pub fn attach_annotation(
+        &mut self,
+        element: StructureElementId,
+        annotation: ObjectRef<AnnotationObject>,
+        page: ObjectRef<Page>,
+    ) {
+        self.structure
+            .attach_annotation(element, annotation.id(), page.id());
     }
 
     /// Embeds a font, unless it was embedded before.

@@ -2,7 +2,10 @@ use bytes::Bytes;
 use pdf_graphics::color::Color;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
-use crate::{color_space::ColorSpace, error::ColorSpaceError};
+use crate::{
+    color_space::ColorSpace, device_color::DeviceColor, error::ColorSpaceError,
+    icc_profile::IccHeader,
+};
 
 /// ICC profile-based color space.
 ///
@@ -52,6 +55,12 @@ impl FromPdfObject for ICCBasedColorSpace {
 }
 
 impl ICCBasedColorSpace {
+    /// Returns what the header of the profile declares, or `None` when PDF cannot use it.
+    #[must_use]
+    pub fn header(&self) -> Option<IccHeader> {
+        IccHeader::read(&self.profile_data)
+    }
+
     /// Returns the device space this space draws as: its alternate's device equivalent,
     /// or the device space with its number of components when it names no alternate.
     ///
@@ -59,12 +68,10 @@ impl ICCBasedColorSpace {
     pub(crate) fn device_equivalent(&self) -> Option<ColorSpace> {
         let space = match &self.alternate_space {
             Some(alternate) => alternate.device_equivalent()?,
-            None => match self.num_components {
-                1 => ColorSpace::DeviceGray,
-                3 => ColorSpace::DeviceRGB,
-                4 => ColorSpace::DeviceCMYK,
-                _ => return None,
-            },
+            None => {
+                let count = u8::try_from(self.num_components).ok()?;
+                DeviceColor::from_component_count(count)?.into()
+            }
         };
         (space.num_color_components() == self.num_components).then_some(space)
     }

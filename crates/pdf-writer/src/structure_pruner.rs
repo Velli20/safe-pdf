@@ -8,10 +8,11 @@ use pdf_object_reader::{
     pdf_array::PdfArray, pdf_name::PdfName,
 };
 use pdf_object_writer::DictionaryEncoder;
+use pdf_structure::StructureElement;
 
 use crate::{
     edited_document::EditedDocument, error::WriteResult, parent_tree::ParentTree,
-    structure_root::StructureNode, structure_tree::StructureElement,
+    structure_root::StructureNode,
 };
 
 /// What a kid of a structure element is.

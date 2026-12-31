@@ -10,11 +10,11 @@ use pdf_object_reader::{
 use pdf_object_writer::ObjectStore;
 
 use crate::{
-    conformance::{Conformance, ConformanceViolation, ObjectReport},
-    conformance_actions::ActionRules,
-    conformance_annotations::AnnotationRules,
-    conformance_color::OutputProfiles,
-    conformance_content::ContentRules,
+    action_rules::ActionRules,
+    conformance::{Conformance, ConformanceViolation},
+    content_rules::ContentRules,
+    output_profiles::OutputProfiles,
+    report::ObjectReport,
 };
 
 /// The most bytes PDF/A-2 allows in a string.
@@ -58,7 +58,7 @@ impl ObjectRules<'_> {
             ObjectVariant::Array(array) => {
                 if self.report.conformance().is_archival() {
                     self.output
-                        .check_color_space(array, self.reader, &mut self.report);
+                        .check_color_space(value, self.reader, &mut self.report);
                 }
                 for value in array.iter() {
                     self.check_value(value);
@@ -127,13 +127,6 @@ impl ObjectRules<'_> {
         let kind = kind.as_deref().unwrap_or_default();
         if self.report.conformance().is_archival() {
             self.check_archival(dictionary, kind);
-        }
-        if kind == b"Annot" {
-            AnnotationRules {
-                reader: self.reader,
-                report: &mut self.report,
-            }
-            .check(dictionary);
         }
         // Structure elements keep their attributes in this entry.
         if kind != b"StructElem" {

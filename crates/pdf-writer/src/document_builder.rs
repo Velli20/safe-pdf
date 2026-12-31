@@ -15,15 +15,15 @@ use pdf_document_edit::name_tree::NameTree;
 use pdf_encryption::EntropySource;
 use pdf_font_embedding::EmbeddedFont;
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, text_string};
-use pdf_object_writer::{ObjectRef, ObjectStore};
+use pdf_object_writer::{ObjectRef, ObjectStore, PdfVersion};
 use pdf_optional_content::{Layer, LayerList, PrintStates};
+use pdf_standards::ConformanceSubject;
 
 use crate::{
     annotation_builder::AnnotationBuilder,
     annotation_object::AnnotationObject,
     attachment::Attachment,
     catalog::Catalog,
-    conformance_check::ConformanceSubject,
     content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
     document_assets::DocumentAssets,
@@ -37,7 +37,7 @@ use crate::{
     page::{Page, PageSetup},
     page_tree::PageTree,
     resource_builder::ResourceBuilder,
-    save_options::{PdfVersion, SaveOptions},
+    save_options::SaveOptions,
     signature::SignatureRequest,
     structure_root::{StructureRoot, WrittenStructure},
     xmp_packet::XmpPacket,
@@ -315,14 +315,21 @@ impl DocumentBuilder {
             layers: self.layers.into_properties(print_states),
             output_intents: self.output_intents,
         })?;
-        ConformanceSubject {
-            assets: &self.assets,
-            metadata: &self.metadata,
-            catalog,
+        let issues = ConformanceSubject {
+            objects: &self.assets.objects,
+            fonts: &self.assets.fonts,
+            structure: &self.assets.structure,
             elements: &structure.map_or(Vec::new(), |structure| structure.elements),
-            options,
+            catalog: catalog.id(),
+            title: self.metadata.title.as_deref(),
+            language: self.metadata.language.as_deref(),
+            version: options.version,
+            is_encrypted: options.encryption.is_some(),
         }
-        .check()?;
+        .check(&options.conformance);
+        if !issues.is_empty() {
+            return Err(WriteError::Conformance(issues));
+        }
         Ok(FinishedDocument {
             objects: self.assets.objects,
             roots: DocumentRoots {

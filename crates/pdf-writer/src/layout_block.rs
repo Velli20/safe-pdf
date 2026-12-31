@@ -1,6 +1,7 @@
 //! Blocks with known dimensions.
 
 use pdf_font_embedding::FontSet;
+use pdf_structure::StructureRole;
 
 use crate::{
     error::{WriteError, WriteResult},
@@ -11,7 +12,6 @@ use crate::{
     layout_list::List,
     layout_paragraph::Paragraph,
     layout_table_measure::MeasuredTable,
-    structure_role::StructureRole,
 };
 
 /// The least space between a label and its list item, as a multiple of the label's font size.

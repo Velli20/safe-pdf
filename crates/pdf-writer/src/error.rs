@@ -16,11 +16,11 @@ use pdf_image::ImageFileError;
 use pdf_object_reader::{BoxedError, ObjectReadError, object_id::ObjectId, pdf_name::PdfName};
 use pdf_object_writer::ObjectWriteError;
 use pdf_page_content::PageObjectId;
+use pdf_standards::ConformanceIssue;
+use pdf_structure::{StructureElementId, StructureError};
 use pdf_text_engine::TextError;
 use pdf_xref::error::XrefWriteError;
 use thiserror::Error;
-
-use crate::{conformance::ConformanceIssue, structure_tree::StructureElementId};
 
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
@@ -198,6 +198,15 @@ pub enum WriteError {
     /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
+}
+
+impl From<StructureError> for WriteError {
+    fn from(error: StructureError) -> Self {
+        match error {
+            StructureError::UnknownElement(element) => Self::UnknownStructureElement(element),
+            StructureError::InvalidHeadingLevel => Self::InvalidHeadingLevel,
+        }
+    }
 }
 
 impl From<DocumentEditError> for WriteError {

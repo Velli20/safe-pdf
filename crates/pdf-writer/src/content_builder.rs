@@ -5,11 +5,12 @@ use std::iter;
 use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_graphics::{PaintTarget, pdf_path::PdfPath};
+use pdf_structure::MarkedContent;
 
 use crate::{
     color::{ColorSpec, SelectedColor},
     error::{WriteError, WriteResult},
-    marked_page::{MarkedContent, MarkedPage},
+    marked_page::MarkedPage,
     resource_builder::ResourceBuilder,
 };
 

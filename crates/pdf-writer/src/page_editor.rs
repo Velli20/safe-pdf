@@ -240,7 +240,7 @@ impl PageEditor<'_> {
             annotations: Vec::new(),
         };
         if let Err(error) = assets.objects.fill(page, &inserted) {
-            assets.structure.forget_page(page);
+            assets.structure.forget_page(page.id());
             return Err(error.into());
         }
         self.tree.add(position, page.id());
@@ -285,8 +285,7 @@ impl PageEditor<'_> {
                 .assets
                 .objects
                 .replace(object, ObjectVariant::Null);
-            let page = ObjectRef::from_id(object);
-            self.document.assets.structure.forget_page(page);
+            self.document.assets.structure.forget_page(object);
         }
         Ok(())
     }

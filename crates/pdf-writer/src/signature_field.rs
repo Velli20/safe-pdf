@@ -7,14 +7,9 @@ use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
     ToPdfObject,
 };
+use pdf_structure::{StructureElement, StructureRole, StructureTree};
 
-use crate::{
-    annotation_object::AnnotationObject,
-    field_object::FieldPlace,
-    page::Page,
-    structure_role::StructureRole,
-    structure_tree::{StructureElement, StructureTree},
-};
+use crate::{annotation_object::AnnotationObject, field_object::FieldPlace, page::Page};
 
 /// A signature field that is also its only widget, which shows nothing.
 #[derive(Debug, Clone)]
@@ -34,7 +29,7 @@ impl SignatureField {
     pub(crate) fn tag(&self, tree: &mut StructureTree) {
         let parent = tree.document_element();
         let element = tree.add(parent, StructureElement::new(StructureRole::Form));
-        tree.attach_annotation(element, self.widget, self.page);
+        tree.attach_annotation(element, self.widget.id(), self.page.id());
     }
 }
 

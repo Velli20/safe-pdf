@@ -2,13 +2,14 @@
 
 use std::ops::Range;
 
+use pdf_structure::CellSpan;
+
 use crate::{
     error::WriteResult,
     layout_block::{BlockMeasurer, MeasuredContent},
     layout_table::{Table, TableRow},
     layout_table_grid::TableGrid,
     path_paint::PathStroke,
-    structure_tree::CellSpan,
 };
 
 /// A cell with known dimensions.

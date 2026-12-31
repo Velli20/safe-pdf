@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pdf_graphics::{point::Point, rect::Rect};
+use pdf_structure::{StructureElement, StructureElementId, StructureRole};
 
 use crate::{
     content_canvas::ContentCanvas,
@@ -14,8 +15,6 @@ use crate::{
     layout_pagination::{BlockPart, PlacedPart},
     layout_table_drawing::TableDrawing,
     layout_text_drawing::LinesDrawing,
-    structure_role::StructureRole,
-    structure_tree::{StructureElement, StructureElementId},
 };
 
 /// A page that is drawn.

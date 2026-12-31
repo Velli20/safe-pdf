@@ -11,6 +11,7 @@
 //!   before filling it lets objects refer to each other.
 //! - [`DictionaryEncoder`] builds dictionaries and streams from typed values.
 //! - [`ObjectSerializer`] writes objects in PDF syntax.
+//! - [`PdfVersion`] is the version of PDF the objects are written for.
 //!
 //! Assembling a file from the objects is the work of `pdf-writer`.
 #![deny(missing_docs)]
@@ -22,6 +23,7 @@ mod object_numbers;
 mod object_ref;
 mod object_serializer;
 mod object_store;
+mod pdf_version;
 mod to_pdf_entries;
 mod to_pdf_object;
 
@@ -31,5 +33,6 @@ pub use object_numbers::ObjectNumbers;
 pub use object_ref::ObjectRef;
 pub use object_serializer::ObjectSerializer;
 pub use object_store::ObjectStore;
+pub use pdf_version::PdfVersion;
 pub use to_pdf_entries::ToPdfEntries;
 pub use to_pdf_object::{ByteString, TextString, ToPdfObject};

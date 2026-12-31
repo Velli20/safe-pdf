@@ -3,17 +3,9 @@
 use std::collections::BTreeSet;
 
 use pdf_object_writer::{ObjectRef, ObjectWriteError};
+use pdf_structure::MarkedContent;
 
 use crate::{error::WriteResult, page::Page};
-
-/// Content of a page that belongs to a structure element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MarkedContent {
-    /// The page.
-    pub(crate) page: ObjectRef<Page>,
-    /// The marked-content identifier on that page.
-    pub(crate) identifier: u32,
-}
 
 /// A page being drawn, with the marked-content identifiers it uses.
 #[derive(Debug)]
@@ -49,7 +41,7 @@ impl MarkedPage {
             .ok_or(ObjectWriteError::TooManyObjects)?;
         self.next = identifier.saturating_add(1);
         let marked = MarkedContent {
-            page: self.page,
+            page: self.page.id(),
             identifier,
         };
         self.added.push(marked);

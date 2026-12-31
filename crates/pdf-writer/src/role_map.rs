@@ -1,12 +1,10 @@
 //! The structure types of a document that PDF 1.7 does not define.
 
 use pdf_object_reader::{dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::PdfVersion;
+use pdf_structure::StructureRole;
 
-use crate::{
-    error::{WriteError, WriteResult},
-    save_options::PdfVersion,
-    structure_role::StructureRole,
-};
+use crate::error::{WriteError, WriteResult};
 
 /// The structure types of a document that PDF 1.7 does not define, with those they are
 /// treated as.
