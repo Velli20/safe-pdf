@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pdf_graphics::{LineCap, LineJoin, TextRenderingMode, transform::Transform};
+use pdf_graphics::{LineCap, LineJoin, TextRenderingMode, pdf_path::PdfPath, transform::Transform};
 use pdf_image::InlineImage;
 use pdf_object_reader::{ReadResult, pdf_name::PdfName};
 
@@ -416,6 +416,36 @@ impl PdfOperatorVariant {
             Self::ShowTextArray { elements } => Some(elements),
             _ => None,
         }
+    }
+
+    /// Adds what a path construction operator draws to `path`. Returns whether it is one.
+    pub fn extend_path(&self, path: &mut PdfPath) -> bool {
+        match *self {
+            Self::MoveTo { x, y } => path.move_to(x, y),
+            Self::LineTo { x, y } => path.line_to(x, y),
+            Self::CurveTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x3,
+                y3,
+            } => path.curve_to(x1, y1, x2, y2, x3, y3),
+            Self::CurveToV { x2, y2, x3, y3 } => {
+                let (x1, y1) = path.current_point().unwrap_or((x2, y2));
+                path.curve_to(x1, y1, x2, y2, x3, y3);
+            }
+            Self::CurveToY { x1, y1, x3, y3 } => path.curve_to(x1, y1, x3, y3, x3, y3),
+            Self::Rectangle {
+                x,
+                y,
+                width,
+                height,
+            } => path.rect(x, y, width, height),
+            Self::ClosePath => path.close(),
+            _ => return false,
+        }
+        true
     }
 
     /// Whether the operator adds to the current path.
