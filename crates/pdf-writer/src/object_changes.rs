@@ -2,9 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use pdf_page_content::PageObjectId;
+use pdf_page_content::{PageContent, PageObjectId};
 
-use crate::{content_sections::Place, drawing_order::DrawingOrder, object_edit::ObjectEdit};
+use crate::{
+    content_sections::Place, drawing_order::DrawingOrder, error::WriteResult,
+    object_edit::ObjectEdit, paragraph_edit::ParagraphEdit, paragraph_reflow::ParagraphReflow,
+    text_rewriter::RewriteContext,
+};
 
 /// The changes to the objects of a page.
 #[derive(Default)]
@@ -17,6 +21,8 @@ pub(crate) struct ObjectChanges {
     move_count: i64,
     /// The copies drawn above everything.
     pub(crate) copies: Vec<ObjectCopy>,
+    /// The paragraphs whose text changes, which are not laid out yet.
+    pub(crate) paragraphs: Vec<ParagraphEdit>,
 }
 
 /// A new place of an object.
@@ -56,9 +62,33 @@ impl ObjectChanges {
             .extend(moved.map(|object| (object, ObjectMove { place, rank })));
     }
 
+    /// Lays out the changed paragraphs, which are part of `content`.
+    ///
+    /// # Errors
+    /// Fails when no font can draw new text, or text would leave the clip it is drawn in.
+    pub(crate) fn lay_out_paragraphs(
+        &mut self,
+        content: &PageContent,
+        context: &mut RewriteContext<'_>,
+    ) -> WriteResult<()> {
+        for paragraph in std::mem::take(&mut self.paragraphs) {
+            let layouts = ParagraphReflow::new(content, &paragraph)?.lay_out(context)?;
+            for (id, layout) in layouts {
+                self.edits.entry(id).or_default().layout = Some(layout);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the text of a paragraph that the object `id` shows part of changes.
+    pub(crate) fn changes_paragraph_of(&self, id: PageObjectId) -> bool {
+        let mut paragraphs = self.paragraphs.iter();
+        paragraphs.any(|paragraph| paragraph.contains(id))
+    }
+
     /// Whether nothing changes.
     pub(crate) fn is_empty(&self) -> bool {
-        self.edits.is_empty() && !self.draws_elsewhere()
+        self.edits.is_empty() && self.paragraphs.is_empty() && !self.draws_elsewhere()
     }
 
     /// Whether objects are drawn in other places than theirs.

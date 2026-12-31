@@ -220,6 +220,18 @@ impl Rect<f32> {
             .hypot((self.top - p.y).max(0.0).max(p.y - self.bottom))
     }
 
+    /// Returns how far this rectangle reaches out of `area` on the side where it does the most.
+    pub fn distance_out_of(&self, area: &Self) -> f32 {
+        let rect = self.normalized();
+        let sides = [
+            area.left - rect.left,
+            area.top - rect.top,
+            rect.right - area.right,
+            rect.bottom - area.bottom,
+        ];
+        sides.into_iter().fold(0.0, f32::max)
+    }
+
     /// Returns the axis-aligned transform mapping this rectangle's edges onto `target`'s.
     ///
     /// A `target` whose `top` lies below its `bottom` flips the vertical axis. Returns

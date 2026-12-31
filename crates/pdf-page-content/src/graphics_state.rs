@@ -70,6 +70,16 @@ pub(crate) enum ClipBounds {
     Inside(Rect),
 }
 
+impl ClipBounds {
+    /// The area that can be painted, which is empty when nothing can be.
+    pub(crate) fn area(self) -> Rect {
+        match self {
+            Self::Empty => Rect::default(),
+            Self::Inside(bounds) => bounds,
+        }
+    }
+}
+
 impl GraphicsState {
     /// Restricts painting to `bounds`, the extent of a clip path in page space.
     pub(crate) fn clip_to(&mut self, bounds: Option<Rect>) {

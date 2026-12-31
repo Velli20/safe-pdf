@@ -28,6 +28,7 @@ usage:
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
+                         [--reflow]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
                          [--rotate D]
@@ -98,10 +99,11 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 5] = [
+const SWITCHES: [&str; 6] = [
     "--all-uses",
     "--ignore-case",
     "--incremental",
+    "--reflow",
     "--stretch",
     "--whole-words",
 ];
@@ -295,6 +297,7 @@ impl Arguments {
                     old: self.positional("text to replace")?,
                     new: self.positional("new text")?,
                     font: self.option("--font")?,
+                    is_reflowed: self.switch("--reflow"),
                 });
             }
             EditKind::CopyObject => {

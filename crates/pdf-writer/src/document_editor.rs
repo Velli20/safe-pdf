@@ -378,6 +378,25 @@ impl DocumentEditor {
         })
     }
 
+    /// Replaces `text` by `replacement` as [`Self::replace_text`] does, and breaks the lines of the
+    /// paragraphs it is in again, as [`PageContentEditor::replace_in_paragraph`] describes.
+    ///
+    /// # Errors
+    /// Fails as [`Self::edit_page_content`] and [`PageContentEditor::replace_in_paragraph`] do.
+    pub fn replace_text_reflowed(
+        &mut self,
+        index: usize,
+        text: &str,
+        replacement: &str,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<usize> {
+        self.edit_page_content(index, |page| {
+            let found = page.content().find(&TextQuery::exact(text));
+            page.replace_text_reflowed(&found, replacement, fallback)?;
+            Ok(found.len())
+        })
+    }
+
     /// Inserts a page before the one at `index`, or at the end when `index` is the page count.
     ///
     /// # Errors

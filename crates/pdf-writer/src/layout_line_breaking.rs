@@ -1,15 +1,14 @@
 //! Division of paragraphs into lines.
 
-use std::{collections::BTreeMap, ops::Range};
+use std::collections::BTreeMap;
 
 use pdf_font_embedding::FontSet;
-use unicode_linebreak::{BreakOpportunity, linebreaks};
 
 use crate::{
     error::WriteResult,
-    layout_area::TOLERANCE,
-    layout_character::{LayoutCharacter, SOFT_HYPHEN},
-    layout_line::{Line, LineBuilder, LineSpan},
+    layout_character::LayoutCharacter,
+    layout_line::{Line, LineBuilder},
+    layout_line_filler::{FilledLine, LineFiller, MeasuredCluster},
     layout_paragraph::Paragraph,
     layout_paragraph_text::ParagraphText,
 };
@@ -78,66 +77,11 @@ impl<'a> LineBreaker<'a> {
 
     /// Divides `text`, whose first line is indented by `indent`.
     fn fill(&self, text: &ParagraphText<'_>, indent: f32) -> WriteResult<Vec<FilledLine>> {
-        let mut filler = LineFiller {
-            text,
-            width: self.width,
-            indent,
-            lines: Vec::new(),
-            start: 0,
-            line_width: 0.0,
-            hanging_width: 0.0,
-        };
         let clusters = self.measure(text)?;
-        let mut rest = clusters.as_slice();
-        let mut start = 0;
-        for (end, opportunity) in linebreaks(text.text) {
-            let count = rest.partition_point(|cluster| cluster.start < end);
-            let (clusters, others) = rest.split_at_checked(count).unwrap_or((rest, &[]));
-            rest = others;
-            filler.add(&self.unit(text, start..end, clusters)?);
-            if opportunity == BreakOpportunity::Mandatory {
-                filler.end_line(end, true);
-            }
-            start = end;
-        }
-        // Text that ends with a line break has an empty line after it.
-        if filler.lines.is_empty() || text.text.ends_with(char::ends_line) {
-            filler.end_line(text.text.len(), true);
-        }
-        Ok(filler.lines)
-    }
-
-    /// Measures the text in `range`, which is not broken unless it has to be.
-    fn unit<'c>(
-        &self,
-        text: &ParagraphText<'_>,
-        range: Range<usize>,
-        clusters: &'c [MeasuredCluster],
-    ) -> WriteResult<UnbreakableUnit<'c>> {
-        let content = text.slice(&range);
-        let visible = content
-            .trim_end_matches(|character: char| character.hangs() || character.ends_line())
-            .len();
-        let visible_end = range.start.saturating_add(visible);
-        let mut visible_width: f32 = clusters
-            .iter()
-            .filter(|cluster| cluster.start < visible_end)
-            .map(|cluster| cluster.width)
-            .sum();
-        if content.ends_with(SOFT_HYPHEN)
-            && let Some(style) = text.style_at(visible_end)
-        {
-            visible_width += style.shape_hyphen(self.fonts)?.width();
-        }
-        Ok(UnbreakableUnit {
-            start: range.start,
-            clusters,
-            visible_width,
-            hanging_width: clusters
-                .iter()
-                .filter(|cluster| cluster.start >= visible_end)
-                .map(|cluster| cluster.width)
-                .sum(),
+        let filler = LineFiller::new(text.text, self.width, indent);
+        filler.fill(&clusters, |hyphen| match text.style_at(hyphen) {
+            Some(style) => Ok(style.shape_hyphen(self.fonts)?.width()),
+            None => Ok(0.0),
         })
     }
 
@@ -164,117 +108,5 @@ impl<'a> LineBreaker<'a> {
             })
             .collect();
         Ok(clusters)
-    }
-}
-
-/// The width of characters that are drawn together.
-struct MeasuredCluster {
-    /// The position of the first character.
-    start: usize,
-    /// The width.
-    width: f32,
-}
-
-/// Text between two places a line can be broken at.
-struct UnbreakableUnit<'a> {
-    /// The position of the first character.
-    start: usize,
-    /// What it consists of.
-    clusters: &'a [MeasuredCluster],
-    /// The width when the line ends after it, with a hyphen if that shows one.
-    visible_width: f32,
-    /// The width of the spaces at its end.
-    hanging_width: f32,
-}
-
-/// A line with its approximate width.
-struct FilledLine {
-    /// The text.
-    span: LineSpan,
-    /// The width without spaces at the end.
-    width: f32,
-}
-
-/// Puts as much text as fits on each line.
-struct LineFiller<'a> {
-    /// The paragraph.
-    text: &'a ParagraphText<'a>,
-    /// The width available to lines.
-    width: f32,
-    /// How much less is available to the first line.
-    indent: f32,
-    /// The finished lines.
-    lines: Vec<FilledLine>,
-    /// Where the current line starts.
-    start: usize,
-    /// The width of the current line, with the spaces at its end.
-    line_width: f32,
-    /// The width of the spaces at the end of the current line.
-    hanging_width: f32,
-}
-
-impl LineFiller<'_> {
-    /// Whether the current line can be `width` wide.
-    fn fits(&self, width: f32) -> bool {
-        let indent = if self.lines.is_empty() {
-            self.indent
-        } else {
-            0.0
-        };
-        width <= self.width - indent + TOLERANCE
-    }
-
-    /// Adds `unit` to the current line, or the next one when it does not fit.
-    fn add(&mut self, unit: &UnbreakableUnit<'_>) {
-        if unit.start > self.start && !self.fits(self.line_width + unit.visible_width) {
-            self.end_line(unit.start, false);
-        }
-        if self.fits(self.line_width + unit.visible_width) {
-            self.line_width += unit.clusters.iter().map(|it| it.width).sum::<f32>();
-        } else {
-            self.add_divided(unit);
-        }
-        self.hanging_width = unit.hanging_width;
-    }
-
-    /// Adds `unit`, which is wider than a line, cluster by cluster. Each line gets at least
-    /// one.
-    fn add_divided(&mut self, unit: &UnbreakableUnit<'_>) {
-        let visible_width: f32 =
-            unit.clusters.iter().map(|it| it.width).sum::<f32>() - unit.hanging_width;
-        let mut added = 0.0;
-        for cluster in unit.clusters {
-            // Spaces at the end stay on the line.
-            let is_visible = added + TOLERANCE < visible_width;
-            if is_visible
-                && cluster.start > self.start
-                && !self.fits(self.line_width + cluster.width)
-            {
-                self.end_line(cluster.start, false);
-            }
-            self.line_width += cluster.width;
-            added += cluster.width;
-        }
-    }
-
-    /// Ends the current line before `end`.
-    fn end_line(&mut self, end: usize, is_last: bool) {
-        let drawn = self
-            .text
-            .slice(&(self.start..end))
-            .trim_end_matches(char::ends_line);
-        let word = drawn.strip_suffix(SOFT_HYPHEN).filter(|_| !is_last);
-        let length = word.unwrap_or(drawn).len();
-        self.lines.push(FilledLine {
-            span: LineSpan {
-                range: self.start..self.start.saturating_add(length),
-                is_hyphenated: word.is_some(),
-                is_last,
-            },
-            width: self.line_width - self.hanging_width,
-        });
-        self.start = end;
-        self.line_width = 0.0;
-        self.hanging_width = 0.0;
     }
 }
