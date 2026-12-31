@@ -21,6 +21,7 @@
 mod column_builder;
 mod content_interpreter;
 mod content_place;
+mod glyph_search;
 mod graphics_state;
 mod ligature;
 mod line_builder;
@@ -33,6 +34,7 @@ mod paragraph_builder;
 mod paragraph_caret;
 mod paragraph_search;
 mod paragraph_text;
+mod string_search;
 mod text_line;
 mod text_match;
 mod text_object;

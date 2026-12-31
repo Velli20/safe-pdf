@@ -27,7 +27,7 @@ pub struct LineCharacter {
 }
 
 /// The place of a glyph among the objects of a page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GlyphPosition {
     /// The text object.
     pub object: PageObjectId,

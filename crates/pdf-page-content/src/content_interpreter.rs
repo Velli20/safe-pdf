@@ -121,32 +121,10 @@ impl<'a> ContentInterpreter<'a> {
 
     /// Handles operators that construct a path. Returns whether `operator` is one.
     fn construct_path(&mut self, index: usize, operator: &Operator) -> bool {
-        let path = &mut self.path.path;
-        match *operator {
-            Operator::MoveTo { x, y } => path.move_to(x, y),
-            Operator::LineTo { x, y } => path.line_to(x, y),
-            Operator::CurveTo {
-                x1,
-                y1,
-                x2,
-                y2,
-                x3,
-                y3,
-            } => path.curve_to(x1, y1, x2, y2, x3, y3),
-            Operator::CurveToV { x2, y2, x3, y3 } => {
-                let (x1, y1) = path.current_point().unwrap_or((x2, y2));
-                path.curve_to(x1, y1, x2, y2, x3, y3);
-            }
-            Operator::CurveToY { x1, y1, x3, y3 } => path.curve_to(x1, y1, x3, y3, x3, y3),
-            Operator::Rectangle {
-                x,
-                y,
-                width,
-                height,
-            } => path.rect(x, y, width, height),
-            Operator::ClosePath => path.close(),
-            Operator::ClipNonZero | Operator::ClipEvenOdd => self.path.clips = true,
-            _ => return false,
+        if matches!(operator, Operator::ClipNonZero | Operator::ClipEvenOdd) {
+            self.path.clips = true;
+        } else if !operator.extend_path(&mut self.path.path) {
+            return false;
         }
         self.path.start.get_or_insert(index);
         true
