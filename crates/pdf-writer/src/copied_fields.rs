@@ -9,8 +9,7 @@ use pdf_document_edit::{
     field_placement::FieldPlacement,
     object_copier::ObjectCopier,
     page_copy_report::{PageCopyReport, RenamedField},
-    stored_field::NAME_SEPARATOR,
-    stored_field::StoredField,
+    stored_field::{INHERITED_ENTRIES, NAME_SEPARATOR, StoredField},
 };
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
@@ -20,9 +19,6 @@ use crate::{
     copied_annotation::CopiedAnnotation, copied_form_fonts::CopiedFormFonts,
     edited_document::EditedDocument, error::WriteResult,
 };
-
-/// The entries that a field takes from the groups above it.
-const INHERITED_ENTRIES: [&[u8]; 8] = [b"FT", b"Ff", b"V", b"DV", b"DA", b"Q", b"MaxLen", b"Opt"];
 
 /// The entries that a field takes from the form.
 const FORM_DEFAULTS: [&[u8]; 2] = [b"DA", b"Q"];
