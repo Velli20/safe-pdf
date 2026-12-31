@@ -1,6 +1,6 @@
-//! Encoding of colors, borders and geometry as annotation dictionaries hold them.
+//! Encoding of borders and geometry as annotation dictionaries hold them.
 
-use pdf_graphics::{color::Color, rect::Rect};
+use pdf_graphics::rect::Rect;
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 
@@ -12,24 +12,8 @@ use crate::{
     style::{Alignment, ResolvedStyle},
 };
 
-/// A color as an array of components, which is empty for a transparent one. Other opacities
-/// are not part of it.
-pub struct AnnotationColor(pub Color);
-
-impl ToPdfObject for AnnotationColor {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let Self(color) = self;
-        if *color == color.with_alpha(0.0) {
-            return Ok(ObjectVariant::Array(Vec::new().into()));
-        }
-        [color.r, color.g, color.b]
-            .as_slice()
-            .to_pdf_object(objects)
-    }
-}
-
 /// The border of a style as a `/BS` dictionary.
-pub struct BorderStyleDictionary<'a>(pub &'a ResolvedStyle);
+pub(crate) struct BorderStyleDictionary<'a>(pub(crate) &'a ResolvedStyle);
 
 impl ToPdfObject for BorderStyleDictionary<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
@@ -48,7 +32,7 @@ impl ToPdfObject for BorderStyleDictionary<'_> {
 }
 
 /// The border of a style as a `/Border` array, for annotations without a `/BS`.
-pub struct BorderArray<'a>(pub &'a ResolvedStyle);
+pub(crate) struct BorderArray<'a>(pub(crate) &'a ResolvedStyle);
 
 impl ToPdfObject for BorderArray<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {

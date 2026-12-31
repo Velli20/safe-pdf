@@ -4,7 +4,7 @@ use pdf_graphics::AlphaConstant;
 use pdf_object_writer::{DictionaryEncoder, ObjectWriteResult, ToPdfEntries};
 
 use crate::{
-    encode_styles::{AnnotationColor, BorderArray, BorderStyleDictionary},
+    encode_styles::{BorderArray, BorderStyleDictionary},
     kind::AnnotationKind,
     style::ResolvedStyle,
 };
@@ -34,27 +34,27 @@ impl ToPdfEntries for StyleEntries<'_> {
             | AnnotationKind::Line(_)
             | AnnotationKind::Polygon(_)
             | AnnotationKind::PolyLine(_) => {
-                dictionary.entry(b"C", &AnnotationColor(style.color))?;
-                dictionary.optional(b"IC", style.background.map(AnnotationColor))?;
+                dictionary.entry(b"C", &style.color)?;
+                dictionary.optional(b"IC", style.background)?;
                 dictionary.entry(b"BS", &BorderStyleDictionary(style))
             }
             AnnotationKind::Ink(_) => {
-                dictionary.entry(b"C", &AnnotationColor(style.color))?;
+                dictionary.entry(b"C", &style.color)?;
                 dictionary.entry(b"BS", &BorderStyleDictionary(style))
             }
             // The text color is part of the default appearance.
             AnnotationKind::FreeText(_) => {
-                dictionary.optional(b"C", style.background.map(AnnotationColor))?;
+                dictionary.optional(b"C", style.background)?;
                 dictionary.entry(b"Border", &BorderArray(style))
             }
             AnnotationKind::Widget(_) => dictionary.entry(b"BS", &BorderStyleDictionary(style)),
             AnnotationKind::Link(_) => {
                 let color = style.border_color.unwrap_or(style.color);
-                dictionary.entry(b"C", &AnnotationColor(color))?;
+                dictionary.entry(b"C", &color)?;
                 dictionary.entry(b"Border", &BorderArray(style))
             }
             _ => {
-                dictionary.entry(b"C", &AnnotationColor(style.color))?;
+                dictionary.entry(b"C", &style.color)?;
                 dictionary.entry(b"Border", &BorderArray(style))
             }
         }
