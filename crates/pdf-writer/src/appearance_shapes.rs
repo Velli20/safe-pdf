@@ -1,11 +1,9 @@
 //! Outlines of annotations, drawn into their appearances.
 
-use std::sync::Arc;
-
 use pdf_annotation_core::{Shape, ShapePaint};
 use pdf_graphics::{
-    AlphaConstant, DashPattern, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath,
-    point::Point, polyline::Polyline, rect::Rect, transform::Transform,
+    AlphaConstant, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
+    polyline::Polyline, rect::Rect, transform::Transform,
 };
 
 use crate::{
@@ -148,18 +146,13 @@ impl ShapeBrush<'_> {
     /// The parameters of the outline.
     fn line_style(&self) -> WriteResult<LineStyle> {
         let intervals = self.paint.dash.as_deref().unwrap_or_default().to_vec();
-        let line = LineStyle {
-            width: self.paint.width,
-            dash: DashPattern::new(intervals, 0.0)?.map(Arc::new),
-            ..LineStyle::default()
-        };
+        let line = LineStyle::dashed(self.paint.width, intervals)?;
         if !self.paint.round {
             return Ok(line);
         }
         Ok(LineStyle {
-            cap: LineCap::Round,
-            join: LineJoin::Round,
-            ..line
+            dash: line.dash,
+            ..LineStyle::round(self.paint.width)
         })
     }
 }

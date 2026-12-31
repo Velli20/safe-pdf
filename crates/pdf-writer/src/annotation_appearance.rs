@@ -5,7 +5,7 @@ use pdf_annotation_core::{
 };
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{
-    AlphaConstant, LineCap, LineJoin, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
+    AlphaConstant, LineStyle, geometry::Bounds, pdf_path::PdfPath, point::Point,
     polyline::Polyline, rect::Rect, transform::Transform,
 };
 use pdf_object_writer::ObjectRef;
@@ -147,12 +147,7 @@ impl<'a> AnnotationAppearance<'a> {
         if let Some(callout) = callout {
             let line = PathPaint::stroked(
                 style.border_color.unwrap_or(style.color),
-                LineStyle {
-                    width: style.stroke_width(),
-                    cap: LineCap::Round,
-                    join: LineJoin::Round,
-                    ..LineStyle::default()
-                },
+                LineStyle::round(style.stroke_width()),
             );
             canvas.draw_path(&callout.to_pdf_path(), &line);
         }

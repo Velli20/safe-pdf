@@ -1,7 +1,7 @@
 //! Generated appearances of form fields.
 
-use num_traits::ToPrimitive;
 use pdf_annotation_core::{
+    comb_cells::CombCells,
     fields::{FieldKind, ListBoxField, TextField, TextMode},
     pdf_data::WidgetAnnotation,
     style::{Alignment, ResolvedStyle},
@@ -9,8 +9,8 @@ use pdf_annotation_core::{
 };
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{
-    AlphaConstant, LineCap, LineJoin, LineStyle, QuarterTurn, pdf_path::PdfPath, point::Point,
-    polyline::Polyline, rect::Rect, transform::Transform,
+    AlphaConstant, LineStyle, QuarterTurn, pdf_path::PdfPath, point::Point, polyline::Polyline,
+    rect::Rect, transform::Transform,
 };
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_writer::ObjectRef;
@@ -178,15 +178,7 @@ impl WidgetAppearance<'_> {
         let corners = CHECK_MARK
             .map(|corner| Point::new(left + corner.x * side, bottom + corner.y * side))
             .to_vec();
-        let mark = PathPaint::stroked(
-            self.style.color,
-            LineStyle {
-                width: side * CHECK_MARK_WIDTH,
-                cap: LineCap::Round,
-                join: LineJoin::Round,
-                ..LineStyle::default()
-            },
-        );
+        let mark = PathPaint::stroked(self.style.color, LineStyle::round(side * CHECK_MARK_WIDTH));
         canvas.draw_path(&Polyline::new(corners, false).to_pdf_path(), &mark);
     }
 
@@ -231,29 +223,23 @@ impl WidgetAppearance<'_> {
         cells: u32,
         canvas: &mut ContentCanvas<'_>,
     ) -> WriteResult<()> {
-        let inside = self.frame().inside();
-        let used = text.chars().count().to_u32().unwrap_or(cells);
-        let first = self
-            .style
-            .alignment
-            .leading_cells(cells.saturating_sub(used))
-            .to_f32()
-            .unwrap_or(0.0);
-        let width = inside.width() / cells.to_f32().unwrap_or(1.0);
-        let mut left = inside.left + first * width;
-        for character in text.chars() {
-            let text = character.to_string();
+        let cells = CombCells {
+            count: cells,
+            area: self.frame().inside(),
+            alignment: self.style.alignment,
+        };
+        for cell in cells.place(text) {
+            let text = cell.character.to_string();
             let line = self.line(&text, Alignment::Center);
             AppearanceText {
                 bounds: Rect {
-                    left,
-                    right: left + width,
+                    left: cell.bounds.left,
+                    right: cell.bounds.right,
                     ..line.bounds
                 },
                 ..line
             }
             .draw(canvas)?;
-            left += width;
         }
         Ok(())
     }

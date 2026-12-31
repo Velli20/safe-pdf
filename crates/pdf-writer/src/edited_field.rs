@@ -155,7 +155,7 @@ impl EditedField {
         if !states.iter().any(|state| state.name == name) {
             return None;
         }
-        let state = if self.after.states.is_selected(option) {
+        let state = if self.after.field.definition.content.selects(option) {
             name
         } else {
             PdfName::from_bytes(OFF_STATE)

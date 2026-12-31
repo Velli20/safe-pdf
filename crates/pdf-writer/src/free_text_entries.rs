@@ -1,6 +1,6 @@
 //! The text style and box of free text annotations.
 
-use pdf_annotation_core::{encode_styles::EdgeInsets, style::ResolvedStyle};
+use pdf_annotation_core::{pdf_data::EdgeInsets, style::ResolvedStyle};
 use pdf_graphics::rect::Rect;
 use pdf_object_writer::{DictionaryEncoder, ObjectWriteResult, ToPdfEntries};
 
@@ -31,12 +31,12 @@ impl ToPdfEntries for FreeTextEntries<'_> {
         let Some(bounds) = bounds.filter(|bounds| bounds != rect) else {
             return Ok(());
         };
-        let insets = Rect {
+        let insets = EdgeInsets {
             left: bounds.left - rect.left,
             top: rect.bottom - bounds.bottom,
             right: rect.right - bounds.right,
             bottom: bounds.top - rect.top,
         };
-        dictionary.entry(b"RD", &EdgeInsets(insets))
+        dictionary.entry(b"RD", &insets)
     }
 }

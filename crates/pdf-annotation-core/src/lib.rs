@@ -62,6 +62,8 @@ pub mod annotation_edit;
 mod annotation_source;
 /// Source appearances hosts paint on the page canvas.
 pub mod appearance_paint;
+/// The cells of comb fields.
+pub mod comb_cells;
 mod copied_page;
 mod document_lookup;
 mod document_validation;
@@ -73,8 +75,6 @@ pub mod encode_error;
 mod encode_field_value;
 /// The style of an annotation as entries of its dictionary.
 pub mod encode_style_entries;
-/// Borders and geometry as annotation dictionaries hold them.
-pub mod encode_styles;
 /// Backend-neutral annotation entries projected into one host viewport.
 pub mod entry;
 mod field_validation;
