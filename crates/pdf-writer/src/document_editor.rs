@@ -627,6 +627,12 @@ impl DocumentEditor {
         Ok(())
     }
 
+    /// Whether [`Self::set_annotation_order`] was given an order that was not applied yet.
+    #[must_use]
+    pub fn has_annotation_orders(&self) -> bool {
+        !self.annotation_orders.is_empty()
+    }
+
     /// The order in which the page with the number `page` lists the annotations of `snapshot`,
     /// with those that [`Self::set_annotation_order`] was given in that order. New ones are
     /// last.
