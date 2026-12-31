@@ -32,7 +32,10 @@
 //! - [`DocumentBuilder`] and [`DocumentEditor`] share [`DocumentAssets`] and everything below
 //!   it. They differ in the `FileRevision` they write.
 //! - Randomness and signing come from the host, through
-//!   [`EntropySource`](pdf_encryption::EntropySource) and [`Signer`].
+//!   [`EntropySource`](pdf_encryption::EntropySource) and [`Signer`]. A host that cannot sign
+//!   right away takes a [`PreparedSignature`] and completes it later. Signatures of existing
+//!   documents are validated by `pdf-signature`, which also tells here which of them
+//!   changes would break.
 //! - [`Flow`] measures its blocks, then divides them between pages, and only then draws. Links
 //!   and named places are added to each page once it is drawn. `FlowTarget` hides whether the
 //!   pages go into a new or an existing document.
@@ -407,7 +410,9 @@ pub use pdf_structure::{
 
 // Annotations and signatures.
 pub use annotation_object::AnnotationObject;
-pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signer};
+pub use pdf_signature::{CertificationLevel, SignatureFormat, SignatureImpact};
+pub use signature::{SignatureRequest, Signer};
+pub use signature_placeholder::PreparedSignature;
 
 // Saving.
 pub use output_intent::OutputIntent;

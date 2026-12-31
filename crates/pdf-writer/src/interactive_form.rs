@@ -126,7 +126,7 @@ impl InteractiveFormBuilder {
     /// Fails when the name of the field is invalid or taken.
     pub(crate) fn add_signature(
         &mut self,
-        request: &SignatureRequest<'_>,
+        request: &SignatureRequest,
         page: ObjectRef<Page>,
         objects: &mut ObjectStore,
     ) -> WriteResult<SignatureField> {

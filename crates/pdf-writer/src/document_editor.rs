@@ -22,6 +22,7 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId, PageText, TextQuery};
+use pdf_signature::{DocumentState, PendingChanges, SignatureImpact};
 use pdf_text_engine::FontSystem;
 
 use crate::{
@@ -42,8 +43,9 @@ use crate::{
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
     save_options::SaveOptions,
-    signature::SignatureRequest,
+    signature::{SignatureRequest, Signer},
     signature_editor::SignatureEditor,
+    signature_placeholder::PreparedSignature,
     xmp_packet::XmpPacket,
 };
 
@@ -675,45 +677,80 @@ impl DocumentEditor {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let roots = self.finish()?;
-        self.write_update(roots, None, entropy, output)
-    }
-
-    /// Writes the original file followed by the changes and a signature over all of it.
-    ///
-    /// # Errors
-    /// Fails as [`Self::save_incremental`] does, or when the signer does. Also fails when the
-    /// field to sign holds a signature or is of another type, when a certifying signature
-    /// would not be the first, or when a new field is needed and the document has no pages.
-    pub fn save_incremental_signed(
-        mut self,
-        request: &SignatureRequest<'_>,
-        entropy: &mut dyn EntropySource,
-        output: impl io::Write,
-    ) -> WriteResult<()> {
-        let signature = SignatureEditor::new(self.pages()?)?.add(request)?;
-        let signing = Signing {
-            object: signature,
-            signer: request.signer,
-        };
-        let roots = self.finish()?;
-        self.write_update(roots, Some(signing), entropy, output)
-    }
-
-    /// Writes the original file followed by the changes, which are complete.
-    fn write_update(
-        self,
-        roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
-        entropy: &mut dyn EntropySource,
-        output: impl io::Write,
-    ) -> WriteResult<()> {
         let EditedDocument { source, assets, .. } = self.document;
         FileWriter::new(FileRevision::Update(source.origin()), entropy).write(
             assets.objects,
             roots,
-            signing,
             output,
         )
+    }
+
+    /// Writes the original file followed by the changes and a signature over all of it, which
+    /// `signer` makes.
+    ///
+    /// # Errors
+    /// Fails as [`Self::prepare_signature`] does, or when `signer` or `output` does.
+    pub fn save_incremental_signed(
+        self,
+        request: &SignatureRequest,
+        signer: &dyn Signer,
+        entropy: &mut dyn EntropySource,
+        mut output: impl io::Write,
+    ) -> WriteResult<()> {
+        let prepared = self.prepare_signature(request, signer.max_signature_len(), entropy)?;
+        output.write_all(&prepared.sign(signer)?)?;
+        output.flush()?;
+        Ok(())
+    }
+
+    /// Writes the original file followed by the changes to memory, with room for a signature of
+    /// `reserved_len` bytes over all of it, which the host makes afterwards.
+    ///
+    /// # Errors
+    /// Fails as [`Self::save_incremental`] does. Also fails when the field to sign holds a
+    /// signature or is of another type, when a certifying signature would not be the first, or
+    /// when a new field is needed and the document has no pages.
+    pub fn prepare_signature(
+        mut self,
+        request: &SignatureRequest,
+        reserved_len: usize,
+        entropy: &mut dyn EntropySource,
+    ) -> WriteResult<PreparedSignature> {
+        let object = SignatureEditor::new(self.pages()?)?.add(request)?;
+        let signing = Signing {
+            object,
+            reserved_len,
+        };
+        let roots = self.finish()?;
+        let EditedDocument { source, assets, .. } = self.document;
+        FileWriter::new(FileRevision::Update(source.origin()), entropy).prepare(
+            assets.objects,
+            roots,
+            signing,
+        )
+    }
+
+    /// What saving the changes with [`Self::save_incremental`] means for each signature that the
+    /// document was read with. [`Self::save_rewritten`] keeps none of them intact.
+    ///
+    /// This does not tell whether the signatures are valid now, or what was changed after
+    /// signing before.
+    ///
+    /// # Errors
+    /// Fails when the changes cannot be written.
+    pub fn signature_impacts(&self) -> WriteResult<Vec<SignatureImpact>> {
+        let mut edited = self.clone();
+        let roots = edited.finish()?;
+        let source = &edited.document.source;
+        let mut trailer = (*source.origin().trailer().dictionary).clone();
+        if let Some(information) = roots.information {
+            trailer.insert(b"Info", ObjectVariant::Reference(information.id()));
+        }
+        let pending = PendingChanges {
+            document: source,
+            edited: DocumentState::new(edited.document.objects(), &trailer),
+        };
+        Ok(pending.impacts())
     }
 
     /// Writes a new file with the changes merged in and unreachable objects left out.
@@ -744,8 +781,7 @@ impl DocumentEditor {
         let roots = self.finish()?;
         let CopiedDocument { objects, roots } =
             CopiedDocument::new(self.document.objects(), roots)?;
-        FileWriter::new(FileRevision::Complete(options), entropy)
-            .write(objects, roots, None, output)
+        FileWriter::new(FileRevision::Complete(options), entropy).write(objects, roots, output)
     }
 
     /// The pages, with their tree read on first use.
