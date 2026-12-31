@@ -67,6 +67,7 @@ impl Invocation {
                 crosses_lines: false,
             } => self.find(&document, query, out),
             Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
+            Command::Redact(command) => command.run(document, out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {
                     self.check_page(&document)?;
