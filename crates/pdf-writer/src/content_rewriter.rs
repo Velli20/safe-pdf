@@ -64,7 +64,7 @@ impl<'a, 'context> ContentRewriter<'a, 'context> {
                 .object(*id)
                 .ok_or(WriteError::UnknownPageObject(*id))?;
             if let PageObjectKind::Text(text) = &object.kind
-                && !edit.text.is_empty()
+                && edit.changes_text()
             {
                 self.forget_actual_text(text.actual_text);
             }

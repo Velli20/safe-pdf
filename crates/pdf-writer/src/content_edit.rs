@@ -61,7 +61,7 @@ impl ContentEdit<'_> {
         );
         let result = edit(&mut editor);
         let PageChanges {
-            objects,
+            mut objects,
             added,
             mut resources,
         } = editor.into_changes();
@@ -69,11 +69,12 @@ impl ContentEdit<'_> {
             if objects.is_empty() && added.is_empty() {
                 return Ok(result);
             }
-            let context = RewriteContext {
+            let mut context = RewriteContext {
                 assets: &mut document.assets,
                 resources: &mut resources,
                 fonts: self.fonts,
             };
+            objects.lay_out_paragraphs(self.content, &mut context)?;
             let rewriter = ContentRewriter::new(self.content, &sections, context);
             let rewritten = rewriter.rewrite(&objects)?;
             let effects = if rewritten.returns_to_start {

@@ -55,7 +55,8 @@ impl TextLine {
     }
 
     /// The text of the characters `range`; `None` when the line does not have them.
-    pub(crate) fn text_in(&self, range: Range<usize>) -> Option<String> {
+    #[must_use]
+    pub fn text_in(&self, range: Range<usize>) -> Option<String> {
         let characters = self.characters.get(range)?;
         Some(characters.iter().map(|found| found.character).collect())
     }
@@ -79,16 +80,32 @@ impl TextLine {
         self
     }
 
-    /// The character after the empty span `span`, if the span is within the glyph that shows it,
-    /// as in a ligature.
+    /// The characters `range` with those that share a glyph with them, as in a ligature. An empty
+    /// range within a glyph becomes all of its characters.
     #[must_use]
-    pub fn split_by_insertion(&self, span: &TextSpan) -> Option<char> {
-        if !span.characters.is_empty() {
-            return None;
+    pub fn whole_glyphs(&self, range: &Range<usize>) -> Range<usize> {
+        GlyphPosition::extend(range, |index| self.characters.get(index)?.glyph)
+    }
+}
+
+impl GlyphPosition {
+    /// Extends `range` to all characters of the glyphs at its ends. `glyph_at` returns the glyph
+    /// that shows a character.
+    pub(crate) fn extend(
+        range: &Range<usize>,
+        glyph_at: impl Fn(usize) -> Option<Self>,
+    ) -> Range<usize> {
+        let is_divided = |index: usize| {
+            let before = index.checked_sub(1).and_then(&glyph_at);
+            before.is_some() && before == glyph_at(index)
+        };
+        let Range { mut start, mut end } = range.clone();
+        while is_divided(start) {
+            start = start.saturating_sub(1);
         }
-        let next = self.characters.get(span.characters.start)?;
-        let previous = self.characters.get(span.characters.start.checked_sub(1)?)?;
-        let is_split = next.glyph.is_some() && next.glyph == previous.glyph;
-        is_split.then_some(next.character)
+        while is_divided(end) {
+            end = end.saturating_add(1);
+        }
+        start..end
     }
 }

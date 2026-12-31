@@ -46,11 +46,16 @@
 //!
 //! # Limits of editing content
 //!
-//! Text is not laid out again: what the same operator shows after replaced text moves along, and
-//! everything else stays. Text that runs from right to left or top to bottom can be moved,
-//! deleted and restyled, but not replaced. Patterns and soft masks do not move with an object, and an object that
-//! shares a clip with others stays clipped by it. Replacing the recognized text of a scanned
-//! page does not change the scan.
+//! [`PageContentEditor::replace_text`] does not lay text out again: what the same operator shows
+//! after replaced text moves along, and everything else stays.
+//! [`PageContentEditor::replace_in_paragraph`] breaks the lines of the paragraph again, but moves
+//! nothing else, so a paragraph with more lines can cover what is below it. Lines and areas drawn
+//! around text, such as underlines and links, do not follow it.
+//!
+//! Text that runs from right to left or top to bottom can be moved, deleted and restyled, but not
+//! replaced. Patterns and soft masks do not move with an object, and an object that shares a clip
+//! with others stays clipped by it. Replacing the recognized text of a scanned page does not
+//! change the scan.
 //!
 //! A form XObject is one object of the page. [`DocumentEditor::edit_form_content`] changes what it
 //! draws, in one place or wherever it is used. It still only shows what is within its bounds.
@@ -221,7 +226,9 @@ mod appearance_text;
 mod attachment;
 mod button_states;
 mod catalog;
+mod clip_check;
 mod color;
+mod common_ends;
 mod conformance;
 mod conformance_actions;
 mod conformance_annotations;
@@ -282,6 +289,7 @@ mod layout_drawing;
 mod layout_flow;
 mod layout_line;
 mod layout_line_breaking;
+mod layout_line_filler;
 mod layout_link;
 mod layout_list;
 mod layout_page_bands;
@@ -312,11 +320,17 @@ mod page_copier;
 mod page_editor;
 mod page_retainer;
 mod page_tree;
+mod paragraph_edit;
+mod paragraph_flow;
+mod paragraph_reflow;
+mod paragraph_row;
 mod parent_tree;
 mod pasted_objects;
 mod path_paint;
 mod pattern;
 mod pdf_date;
+mod placed_text;
+mod replacement_fonts;
 mod resource_builder;
 mod revision_trailer;
 mod role_map;
@@ -365,6 +379,7 @@ pub use form_uses::FormUses;
 pub use new_text::NewText;
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
+pub use paragraph_edit::ParagraphReplacement;
 
 // Resources.
 pub use graphics_state::{GraphicsState, SoftMask};

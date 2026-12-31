@@ -28,6 +28,11 @@ impl<'a> ContentPatch<'a> {
         }
     }
 
+    /// The existing content.
+    pub(crate) fn source(&self) -> &'a ContentStream {
+        self.source
+    }
+
     /// The operator `index` of the existing content.
     pub(crate) fn existing(&self, index: usize) -> Option<&'a PdfOperatorVariant> {
         self.source.operators.get(index)
