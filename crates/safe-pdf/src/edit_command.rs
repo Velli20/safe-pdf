@@ -14,6 +14,7 @@ use crate::{
     cli_error::{CliError, open_document, read_file, write_file},
     form_path::FormPath,
     page_list::PageList,
+    paragraph_command::ParagraphCommand,
 };
 
 /// A command that writes an edited document.
@@ -40,6 +41,8 @@ pub(crate) enum PageEdit {
         /// broken again.
         is_reflowed: bool,
     },
+    /// Changes the look of paragraphs.
+    StyleParagraphs(ParagraphCommand),
     /// Changes one object.
     ChangeObject {
         /// The object.
@@ -198,6 +201,9 @@ impl EditCommand {
                     });
                 }
                 writeln!(out, "replaced {replaced} occurrences")?;
+            }
+            PageEdit::StyleParagraphs(command) => {
+                command.run(&mut editor, page, page_count, out)?;
             }
             PageEdit::ChangeObject { target, change } => {
                 change.apply(&mut editor, page.unwrap_or_default(), target)?;

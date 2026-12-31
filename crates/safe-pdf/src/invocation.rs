@@ -15,6 +15,9 @@ use crate::{
     cli_error::CliError,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
     form_path::FormPath,
+    paragraph_command::{
+        AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
+    },
 };
 
 pub(crate) const USAGE: &str = "\
@@ -30,6 +33,12 @@ usage:
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
                          [--ignore-case] [--whole-words] [--reflow]
+  safe-pdf style-text    <file.pdf> <out.pdf> <text> [--page N] [--ignore-case]
+                         [--whole-words] [LOOK]
+  safe-pdf style-paragraph <file.pdf> <out.pdf> --paragraph C,I [--page N] [LOOK]
+                         [--align start|center|end|left|right|justify] [--line-spacing S]
+                         [--join C,I] [--end-row N]
+  LOOK is [--font FILE | --weight regular|bold] [--font-size S] [--fill RRGGBB]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
                          [--rotate D]
@@ -64,7 +73,12 @@ With --across-lines, it also finds text of a paragraph that continues on the nex
 line, but not text in forms.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
-those are set. Distances are in points.
+those are set. Distances are in points. Each has the number of its column and its
+own, as --paragraph takes them.
+
+`style-text` and `style-paragraph` break the lines of paragraphs again. Where the
+paragraphs are found wrongly, --join adds another one to the end of --paragraph,
+and --end-row leaves out its rows from the one with this number on, counted from 0.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
@@ -279,6 +293,23 @@ impl Arguments {
         })
     }
 
+    /// Takes the new look of text.
+    fn look(&mut self) -> Result<TextLook, CliError> {
+        let weight: Option<WeightName> = self.option("--weight")?;
+        let look = TextLook {
+            font: self.option("--font")?,
+            weight: weight.map(|weight| weight.0),
+            size: self.option("--font-size")?,
+            color: self.option("--fill")?.map(HexColor::into_spec),
+        };
+        if look.font.is_some() && look.weight.is_some() {
+            return Err(CliError::Usage(
+                "--font and --weight exclude each other".into(),
+            ));
+        }
+        Ok(look)
+    }
+
     /// Takes the arguments of the command `name`.
     fn command(&mut self, name: &str) -> Result<Command, CliError> {
         Ok(match name {
@@ -318,6 +349,31 @@ impl Arguments {
                     font: self.option("--font")?,
                     is_reflowed: self.switch("--reflow"),
                 });
+            }
+            EditKind::StyleText => {
+                let query = self.query()?;
+                let look = self.look()?;
+                if look.is_empty() {
+                    let message = "missing --font, --weight, --font-size or --fill";
+                    return Err(CliError::Usage(message.into()));
+                }
+                let command = ParagraphCommand::StyleText { query, look };
+                return Ok(PageEdit::StyleParagraphs(command));
+            }
+            EditKind::StyleParagraph => {
+                let ParagraphNumber(paragraph) = self.required("--paragraph")?;
+                let next: Option<ParagraphNumber> = self.option("--join")?;
+                let alignment: Option<AlignmentName> = self.option("--align")?;
+                let styling = ParagraphStyling {
+                    paragraph,
+                    next: next.map(|next| next.0),
+                    end_row: self.option("--end-row")?,
+                    look: self.look()?,
+                    alignment: alignment.map(|alignment| alignment.0),
+                    line_spacing: self.option("--line-spacing")?,
+                };
+                let command = ParagraphCommand::StyleParagraph(styling);
+                return Ok(PageEdit::StyleParagraphs(command));
             }
             EditKind::CopyObject => {
                 let to = self.page_index("--to-page")?;
@@ -443,6 +499,8 @@ impl Arguments {
 #[derive(Clone, Copy)]
 enum EditKind {
     ReplaceText,
+    StyleText,
+    StyleParagraph,
     DeleteObject,
     MoveObject,
     DuplicateObject,
@@ -465,6 +523,8 @@ impl EditKind {
     fn named(name: &str) -> Option<Self> {
         Some(match name {
             "replace-text" => Self::ReplaceText,
+            "style-text" => Self::StyleText,
+            "style-paragraph" => Self::StyleParagraph,
             "delete-object" => Self::DeleteObject,
             "move-object" => Self::MoveObject,
             "duplicate-object" => Self::DuplicateObject,

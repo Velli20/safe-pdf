@@ -9,8 +9,9 @@ use pdf_object_reader::BoxedError;
 use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses, ImageXObject, ObjectRef,
-    PageContentEditor, PageCopyReport, ReplacementReport, SaveOptions, WriteError, WriteResult,
+    CharacterStyle, CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses,
+    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, ReplacementReport, SaveOptions,
+    WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -157,6 +158,26 @@ impl Editor {
             .editor
             .replace_text_reflowed(index, query, replacement, fallback)?;
         Ok(replaced)
+    }
+
+    /// Changes the look of what `query` finds in the paragraphs of the page at `index`, also where it
+    /// continues on the next line, and breaks the lines of those paragraphs again where it takes
+    /// more or less space. `fallback` draws text in another weight that no other font has. What
+    /// cannot be changed is returned with the reason.
+    ///
+    /// [`Self::edit_page`] with [`PageContentEditor::change_paragraph`] changes one paragraph, also
+    /// its alignment and line spacing.
+    pub fn restyle_text_reflowed(
+        &mut self,
+        index: usize,
+        query: &TextQuery,
+        style: &CharacterStyle,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> Result<ReplacementReport, Error> {
+        let changed = self
+            .editor
+            .restyle_text_reflowed(index, query, style, fallback)?;
+        Ok(changed)
     }
 
     /// Moves the page at `from` so that its index becomes `to`. Links and bookmarks to it still
