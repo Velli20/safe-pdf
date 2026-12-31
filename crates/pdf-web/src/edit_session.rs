@@ -616,11 +616,7 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
-        let mut editor = self.history.editor().clone();
-        if self.history.has_annotation_changes() {
-            let font = self.annotation_font(&mut editor)?;
-            editor.apply_annotations(&overlay.snapshot(), font)?;
-        }
+        let editor = self.finished_editor(overlay)?;
         let is_encrypted = editor.is_encrypted();
         let mut file = Vec::new();
         if is_encrypted {
@@ -632,6 +628,42 @@ impl EditSession {
             file,
             keeps_removed_content: is_encrypted,
         })
+    }
+
+    /// Writes the document as it was opened, followed by its changes, so that signatures stay
+    /// intact unless a change breaks them.
+    ///
+    /// # Errors
+    /// Fails when a changed annotation or field cannot be written.
+    pub fn save_incremental(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
+        let mut file = Vec::new();
+        self.finished_editor(overlay)?
+            .save_incremental(&mut BrowserEntropy, &mut file)?;
+        Ok(SavedDocument {
+            file,
+            keeps_removed_content: true,
+        })
+    }
+
+    /// The document as it was opened, without the changes.
+    pub(crate) fn opened_document(&self) -> &PdfDocument {
+        self.history.editor().document()
+    }
+
+    /// A copy of the document with all changes, including those of `overlay`.
+    ///
+    /// # Errors
+    /// Fails when a changed annotation or field cannot be written.
+    pub(crate) fn finished_editor(
+        &self,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<DocumentEditor> {
+        let mut editor = self.history.editor().clone();
+        if self.history.has_annotation_changes() {
+            let font = self.annotation_font(&mut editor)?;
+            editor.apply_annotations(&overlay.snapshot(), font)?;
+        }
+        Ok(editor)
     }
 
     /// Embeds the font for the text of new appearances of annotations and fields.

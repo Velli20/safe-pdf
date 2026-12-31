@@ -6,6 +6,7 @@ use crate::{
     content_target::WebContentTarget,
     copied_content::WebCopiedContent,
     document_navigation::DestinationMapper,
+    document_signing::WebPreparedSignature,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
@@ -679,6 +680,48 @@ impl WebDocument {
         self.edits
             .save(&self.overlay)
             .map(WebSavedDocument::from_saved)
+            .map_err(error)
+    }
+
+    /// Writes the document as it was opened, followed by all changes. Unlike [`Self::save`], this
+    /// keeps signatures that the changes do not break.
+    pub fn save_incremental(&self) -> Result<WebSavedDocument, JsValue> {
+        self.edits
+            .save_incremental(&self.overlay)
+            .map(WebSavedDocument::from_saved)
+            .map_err(error)
+    }
+
+    /// Validates the signatures of the document as it was opened, and returns them as a JSON
+    /// array of `WebSignature` values.
+    ///
+    /// Only the certificates `trusted`, in PEM or DER format, and those issued by them are
+    /// trusted. `now` is the current time as `Date.now()` returns it.
+    pub fn signatures(&self, trusted: Option<Vec<u8>>, now: f64) -> Result<String, JsValue> {
+        self.edits
+            .signatures(trusted.as_deref(), now)
+            .map_err(error)
+    }
+
+    /// What the changes made since the document was opened mean for each of its signatures when
+    /// they are saved with [`Self::save_incremental`] or signed, as a JSON array of
+    /// `WebSignatureImpact` values. [`Self::save`] breaks all signatures of a document that is
+    /// not encrypted.
+    pub fn signature_impacts(&self) -> Result<String, JsValue> {
+        self.edits.signature_impacts(&self.overlay).map_err(error)
+    }
+
+    /// Prepares signing the document with all changes. `request` is a JSON
+    /// `WebSignatureRequest`, and `certificates` are those of the signer, first, and of the
+    /// issuers, in PEM or DER format. The host signs the bytes and passes only the signature
+    /// back.
+    pub fn prepare_signature(
+        &self,
+        request: &str,
+        certificates: Vec<u8>,
+    ) -> Result<WebPreparedSignature, JsValue> {
+        self.edits
+            .prepare_signature(&self.overlay, request, &certificates)
             .map_err(error)
     }
 

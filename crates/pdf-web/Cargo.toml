@@ -25,6 +25,7 @@ pdf-document = { path = "../pdf-document", features = ["serde"] }
 pdf-renderer = { path = "../pdf-renderer", default-features = false }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-page-content = { path = "../pdf-page-content" }
+pdf-signature = { path = "../pdf-signature" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 pdf-writer = { path = "../pdf-writer" }
 serde_json = "1"
