@@ -1,7 +1,7 @@
 //! Description of decoded inline images, for writing them again.
 
 use bytes::Bytes;
-use pdf_color_space::color_space::ColorSpace;
+use pdf_color_space::{color_space::ColorSpace, device_color::DeviceColor};
 use pdf_filter::image_payload::{DctColor, ImagePayload};
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{
@@ -104,7 +104,10 @@ impl PdfImage {
         let size = Rect::<usize>::from_size(image.width, image.height);
         let mut dictionary = image_dictionary(&size, image.interpolate)?;
         dictionary.insert(b"BitsPerComponent", ObjectVariant::Integer(8));
-        dictionary.insert(b"ColorSpace", ObjectVariant::name_from_bytes(b"DeviceRGB"));
+        dictionary.insert(
+            b"ColorSpace",
+            ObjectVariant::name_from_bytes(DeviceColor::Rgb.name()),
+        );
         let samples: Vec<u8> = image
             .rgba_pixels()
             .flat_map(|[red, green, blue, _]| [red, green, blue])
@@ -177,13 +180,8 @@ fn inline_color_space(color_space: &ColorSpace) -> Option<ObjectVariant> {
 
 /// Returns the name of a device color space.
 fn device_name(color_space: &ColorSpace) -> Option<ObjectVariant> {
-    let name: &[u8] = match color_space {
-        ColorSpace::DeviceGray => b"DeviceGray",
-        ColorSpace::DeviceRGB => b"DeviceRGB",
-        ColorSpace::DeviceCMYK => b"DeviceCMYK",
-        _ => return None,
-    };
-    Some(ObjectVariant::name_from_bytes(name))
+    let color = color_space.device_color()?;
+    Some(ObjectVariant::name_from_bytes(color.name()))
 }
 
 /// Returns a count as an object.
