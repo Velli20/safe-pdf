@@ -203,31 +203,32 @@ pub struct AppearanceCharacteristics {
     pub alternate_caption: Option<Arc<[u8]>>,
 }
 
-/// Owned AppearanceDictionary data retained from the source PDF.
+/// An `/AP` appearance dictionary, whose streams are referred to by an `S`: those of a
+/// source PDF by a handle that decodes them when they are drawn.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AppearanceDictionary {
+pub struct AppearanceDictionary<S = LazyHandle<FormXObject>> {
     /// The `/N` appearance, kept for hosts that paint it.
-    pub normal: Option<AppearanceStreams>,
+    pub normal: Option<AppearanceStreams<S>>,
     /// The `/D` appearance shown while the annotation is pressed.
-    pub down: Option<AppearanceStreams>,
+    pub down: Option<AppearanceStreams<S>>,
 }
 
 /// An `/AP` entry: one appearance stream, or appearance streams keyed by state name.
 #[derive(Clone, Debug, PartialEq)]
-pub enum AppearanceStreams {
+pub enum AppearanceStreams<S = LazyHandle<FormXObject>> {
     /// A single appearance stream drawn whatever the state.
-    Stream(LazyHandle<FormXObject>),
+    Stream(S),
     /// Appearance streams by state name, in key order.
-    States(Vec<AppearanceState>),
+    States(Vec<AppearanceState<S>>),
 }
 
 /// One named state of an `/AP` state dictionary.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AppearanceState {
+pub struct AppearanceState<S = LazyHandle<FormXObject>> {
     /// The state name.
     pub name: PdfName,
     /// The state's appearance stream.
-    pub stream: LazyHandle<FormXObject>,
+    pub stream: S,
 }
 
 /// Owned FileSpecification data retained from the source PDF.

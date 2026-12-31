@@ -122,8 +122,7 @@ impl CheckedAnnotation<'_> {
     /// Whether `widget` has an appearance for each state if it is a button. Push buttons have
     /// no states.
     fn has_required_states(&self, widget: &WidgetAnnotation) -> bool {
-        let appearance = self.annotation.appearance.as_ref();
-        let normal = appearance.and_then(|appearance| appearance.normal.as_ref());
+        let normal = self.annotation.normal_streams();
         !widget.is_button() || matches!(normal, Some(AppearanceStreams::States(_)))
     }
 

@@ -3,7 +3,7 @@
 use pdf_annotation_core::{
     comb_cells::CombCells,
     fields::{FieldKind, ListBoxField, TextField, TextMode},
-    pdf_data::WidgetAnnotation,
+    pdf_data::{AppearanceDictionary, AppearanceState, AppearanceStreams, WidgetAnnotation},
     style::{Alignment, ResolvedStyle},
     widgets::OFF_STATE,
 };
@@ -17,7 +17,7 @@ use pdf_object_writer::ObjectRef;
 
 use crate::{
     appearance_box::AppearanceBox,
-    appearance_frame::{AppearanceFrame, AppearanceStreams},
+    appearance_frame::{AppearanceFrame, DrawnAppearance},
     appearance_text::{AppearanceText, TextPlacement},
     button_states::ButtonState,
     color::ColorSpec,
@@ -80,7 +80,7 @@ impl WidgetAppearance<'_> {
     ///
     /// # Errors
     /// Fails when there is text but no font to draw it with.
-    pub(crate) fn draw(&self, assets: &mut DocumentAssets) -> WriteResult<AppearanceStreams> {
+    pub(crate) fn draw(&self, assets: &mut DocumentAssets) -> WriteResult<DrawnAppearance> {
         let frame = AppearanceFrame {
             bounds: self.bounds,
             opacity: AlphaConstant::new(self.style.opacity),
@@ -92,7 +92,7 @@ impl WidgetAppearance<'_> {
                 self.frame()
                     .draw_inside(canvas, |canvas| self.draw_value(canvas))
             })?;
-            return Ok(AppearanceStreams::Single(form));
+            return Ok(form.into());
         };
         let off = frame.draw(assets, |canvas| {
             self.turn(canvas);
@@ -104,16 +104,22 @@ impl WidgetAppearance<'_> {
             self.draw_mark(canvas);
             Ok(())
         })?;
-        let current = if state.selected {
-            state.name.clone()
-        } else {
-            PdfName::from_bytes(OFF_STATE)
-        };
-        Ok(AppearanceStreams::Button {
-            on_state: state.name.clone(),
-            on,
-            off,
-            current,
+        let states = vec![
+            AppearanceState {
+                name: state.name.clone(),
+                stream: on,
+            },
+            AppearanceState {
+                name: PdfName::from_bytes(OFF_STATE),
+                stream: off,
+            },
+        ];
+        Ok(DrawnAppearance {
+            streams: AppearanceDictionary {
+                normal: Some(AppearanceStreams::States(states)),
+                down: None,
+            },
+            state: Some(state.current()),
         })
     }
 

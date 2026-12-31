@@ -40,6 +40,7 @@ pub use pdf_data::{
 /// Device-independent style hosts present.
 pub mod style;
 
+mod source_appearance;
 mod source_decode;
 mod source_decode_actions;
 mod source_decode_subtypes;

@@ -12,7 +12,7 @@ use pdf_object_writer::ObjectRef;
 
 use crate::{
     appearance_box::AppearanceBox,
-    appearance_frame::{AppearanceFrame, AppearanceStreams},
+    appearance_frame::{AppearanceFrame, DrawnAppearance},
     appearance_shapes::PlacedShapes,
     appearance_text::{AppearanceText, TextPlacement},
     color::ColorSpec,
@@ -81,10 +81,7 @@ impl<'a> AnnotationAppearance<'a> {
     ///
     /// # Errors
     /// Fails when there is text but no font to draw it with.
-    pub(crate) fn draw(
-        &self,
-        assets: &mut DocumentAssets,
-    ) -> WriteResult<Option<AppearanceStreams>> {
+    pub(crate) fn draw(&self, assets: &mut DocumentAssets) -> WriteResult<Option<DrawnAppearance>> {
         let has_appearance = !matches!(
             self.content.payload,
             AnnotationKind::Link(_) | AnnotationKind::Popup { .. } | AnnotationKind::Unknown { .. }
@@ -97,7 +94,7 @@ impl<'a> AnnotationAppearance<'a> {
             opacity: AlphaConstant::new(self.content.style.opacity),
         };
         let form = frame.draw(assets, |canvas| self.draw_content(canvas))?;
-        Ok(Some(AppearanceStreams::Single(form)))
+        Ok(Some(form.into()))
     }
 
     /// Draws what this kind of annotation shows.

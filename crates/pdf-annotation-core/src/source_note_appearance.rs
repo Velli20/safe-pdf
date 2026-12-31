@@ -20,10 +20,7 @@ impl SourceAnnotation {
     pub(crate) fn draws_note_icon(&self) -> bool {
         matches!(self.kind, NativeAnnotation::Text(_))
             && self.rect.is_some()
-            && self
-                .appearance
-                .as_ref()
-                .is_none_or(|appearance| appearance.normal.is_none())
+            && self.normal_streams().is_none()
     }
 
     /// The rectangle this annotation is drawn in: the note icon's square at the

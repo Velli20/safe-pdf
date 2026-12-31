@@ -1,10 +1,11 @@
 //! Appearance streams and the area they fill.
 
-use pdf_annotation_core::widgets::OFF_STATE;
+use pdf_annotation_core::pdf_data::{AppearanceDictionary, AppearanceStreams};
+use pdf_document_edit::entry_changes::EntryChanges;
 use pdf_graphics::{AlphaConstant, rect::Rect, transform::Transform};
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::{
-    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+    DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfEntries, ToPdfObject,
 };
 use pdf_resources::form::{FormXObject, TransparencyGroup};
 
@@ -13,50 +14,47 @@ use crate::{
     graphics_state::GraphicsState,
 };
 
-/// The normal appearance of an annotation.
+/// The appearance drawn for an annotation, and the state it is in.
 #[derive(Debug, Clone)]
-pub(crate) enum AppearanceStreams {
-    /// One appearance.
-    Single(ObjectRef<FormXObject>),
-    /// The appearances of a checkbox or radio button.
-    Button {
-        /// The name of the state in which the button is on.
-        on_state: PdfName,
-        /// The appearance in that state.
-        on: ObjectRef<FormXObject>,
-        /// The appearance when the button is off.
-        off: ObjectRef<FormXObject>,
-        /// The name of the current state.
-        current: PdfName,
-    },
+pub(crate) struct DrawnAppearance {
+    /// The streams.
+    pub(crate) streams: AppearanceDictionary<ObjectRef<FormXObject>>,
+    /// The name of the current state, if there are several.
+    pub(crate) state: Option<PdfName>,
 }
 
-impl AppearanceStreams {
-    /// The name of the current state, if there are several.
-    pub(crate) fn state(&self) -> Option<&PdfName> {
-        match self {
-            Self::Single(_) => None,
-            Self::Button { current, .. } => Some(current),
+impl DrawnAppearance {
+    /// The changes that give an existing annotation this appearance.
+    ///
+    /// # Errors
+    /// Fails when the appearance cannot be encoded.
+    pub(crate) fn changes(&self, objects: &mut ObjectStore) -> ObjectWriteResult<EntryChanges> {
+        let state = self.state.as_ref();
+        let state = state.map(|state| ObjectVariant::name_from_bytes(state.as_bytes()));
+        let mut changes = EntryChanges::default();
+        changes.put(b"AP", Some(self.streams.to_pdf_object(objects)?));
+        changes.put(b"AS", state);
+        Ok(changes)
+    }
+}
+
+/// An appearance without states.
+impl From<ObjectRef<FormXObject>> for DrawnAppearance {
+    fn from(form: ObjectRef<FormXObject>) -> Self {
+        Self {
+            streams: AppearanceDictionary {
+                normal: Some(AppearanceStreams::Stream(form)),
+                down: None,
+            },
+            state: None,
         }
     }
 }
 
-impl ToPdfObject for AppearanceStreams {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let normal = match self {
-            Self::Single(form) => form.to_pdf_object(objects)?,
-            Self::Button {
-                on_state, on, off, ..
-            } => {
-                let mut states = DictionaryEncoder::new(objects);
-                states.entry(on_state.as_bytes(), on)?;
-                states.entry(OFF_STATE, off)?;
-                states.finish()
-            }
-        };
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.object(b"N", normal);
-        Ok(dictionary.finish())
+impl ToPdfEntries for DrawnAppearance {
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.entry(b"AP", &self.streams)?;
+        dictionary.optional(b"AS", self.state.as_ref())
     }
 }
 
