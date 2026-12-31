@@ -21,6 +21,8 @@ pub(crate) enum CliError {
     Output(#[from] std::io::Error),
     #[error(transparent)]
     Pdf(#[from] safe_pdf::Error),
+    #[error(transparent)]
+    FormData(#[from] safe_pdf::FormDataError),
     #[error("page {} does not exist; the document has {count} pages", .index.saturating_add(1))]
     NoSuchPage {
         /// The zero-based index asked for.

@@ -3,6 +3,7 @@
 mod cli_error;
 mod commands;
 mod edit_command;
+mod form_command;
 mod form_path;
 mod invocation;
 mod page_list;
