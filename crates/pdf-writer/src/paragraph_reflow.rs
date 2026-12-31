@@ -7,12 +7,15 @@ use pdf_page_content::{GlyphPosition, PageContent, PageObjectId, PlacedGlyph};
 
 use crate::{
     error::{WriteError, WriteResult},
+    layout_character::SOFT_HYPHEN,
     layout_line::LineSpan,
-    layout_line_filler::{FilledLine, LineFiller, MeasuredCluster},
-    paragraph_edit::{ParagraphEdit, RowArea},
+    layout_line_filler::{LineFiller, MeasuredCluster},
+    paragraph_edit::{ParagraphEdit, ReadingDirection, RowArea},
     paragraph_flow::{FlowContent, ParagraphFlow},
-    paragraph_row::{NewPart, RowPart},
+    paragraph_row::{FlowRow, NewPart, RowPart},
+    paragraph_style::Look,
     placed_text::{ObjectLayout, PlacedContent, PlacedText},
+    row_baselines::RowBaselines,
     text_rewriter::RewriteContext,
 };
 
@@ -27,7 +30,7 @@ pub(crate) struct ParagraphReflow<'a> {
     edit: &'a ParagraphEdit,
     /// Maps the frame of the paragraph to page space.
     to_page: Transform,
-    /// The rows from the first to the last changed one.
+    /// The rows from the first to the last one whose text is placed again.
     changed: Range<usize>,
     /// The new text of its objects.
     layouts: BTreeMap<PageObjectId, Vec<PlacedText>>,
@@ -54,7 +57,7 @@ impl<'a> ParagraphReflow<'a> {
             content,
             edit,
             to_page: to_page.map_err(|_| WriteError::UnusableTransform)?,
-            changed: edit.changed_rows().ok_or(WriteError::UnknownText)?,
+            changed: edit.changed_rows(),
             layouts: BTreeMap::new(),
         })
     }
@@ -68,62 +71,81 @@ impl<'a> ParagraphReflow<'a> {
         context: &mut RewriteContext<'_>,
     ) -> WriteResult<BTreeMap<PageObjectId, ObjectLayout>> {
         let start = self.changed.start;
-        let flow = ParagraphFlow::read(self.content, self.edit, start, context)?;
-        let lines = self.fill(&flow)?;
-        let resumed = self.resumed_row(&flow, &lines);
-
-        self.clear_rows(start..resumed.row);
-        if start == 0 {
-            self.move_characters(0..self.edit.text.text_start, 0.0);
+        let edit = self.edit;
+        let mut baselines = RowBaselines::new(&edit.text.rows, edit.spacing);
+        for index in 0..start {
+            self.move_row(index, baselines.next(Look::UNCHANGED.scale));
         }
-        let mut index = start;
-        for FilledLine { mut span, .. } in lines.into_iter().take(resumed.line) {
+        if start == edit.text.rows.len() {
+            return self.finish();
+        }
+
+        let flow = ParagraphFlow::read(self.content, edit, start, context)?;
+        let lines = if edit.breaks_lines() {
+            self.fill(&flow)?
+        } else {
+            flow.unchanged_lines(edit)
+        };
+        let resumed = self.resumed_row(&flow, &lines);
+        self.clear_rows(start..resumed.row);
+        for (mut span, index) in lines.into_iter().take(resumed.line).zip(start..) {
             // Spaces that the next row starts with stay with it.
             span.range.end = span.range.end.min(resumed.first);
-            self.place_line(&flow, &span, index, context)?;
-            index = index.saturating_add(1);
-        }
-        if index != resumed.row {
-            let rows = self.edit.text.rows.iter().skip(resumed.row);
-            for (row, index) in rows.zip(index..) {
-                let distance = self.baseline(index) - row.baseline;
-                self.move_characters(row.characters.clone(), distance);
+            let row = flow.row(&span, context)?;
+            let baseline = baselines.next(row.largest_scale());
+            if index == 0 {
+                self.move_marker(baseline);
             }
+            self.place_row(row, &span, index, baseline);
+        }
+        for index in resumed.row..edit.text.rows.len() {
+            self.move_row(index, baselines.next(Look::UNCHANGED.scale));
         }
         self.finish()
     }
 
     /// Divides `flow` into lines.
-    fn fill(&self, flow: &ParagraphFlow<'_>) -> WriteResult<Vec<FilledLine>> {
-        let RowArea { left, right } = self.edit.area;
-        let width = if right > left {
-            right - left
+    fn fill(&self, flow: &ParagraphFlow<'_>) -> WriteResult<Vec<LineSpan>> {
+        let RowArea { start, end } = self.edit.area;
+        let width = if end > start {
+            end - start
         } else {
             f32::INFINITY
         };
-        let indent = self.row_start(self.changed.start) - left;
+        let indent = self.row_start(self.changed.start) - start;
         let clusters = flow.clusters.iter().map(|cluster| MeasuredCluster {
             start: cluster.range.start,
             width: cluster.width,
         });
         let clusters: Vec<_> = clusters.collect();
-        LineFiller::new(&flow.text, width, indent).fill(&clusters, |position| {
+        let lines = LineFiller::new(&flow.text, width, indent).fill(&clusters, |position| {
             Ok(flow.hyphen_at(position).map_or(0.0, |hyphen| hyphen.width))
-        })
+        })?;
+        Ok(lines.into_iter().map(|line| line.span).collect())
     }
 
     /// The row after the changes from which on `lines`, those of `flow`, start as before.
-    fn resumed_row(&self, flow: &ParagraphFlow<'_>, lines: &[FilledLine]) -> ResumedRow {
-        let resumed = lines.iter().enumerate().find_map(|(index, line)| {
-            let start = line.span.range.start;
-            let mut rows = flow.row_starts.iter();
-            let same = rows.find(|same| same.row >= self.changed.end && same.position == start)?;
-            Some(ResumedRow {
-                line: index,
-                row: same.row,
-                first: same.first,
-            })
-        });
+    fn resumed_row(&self, flow: &ParagraphFlow<'_>, lines: &[LineSpan]) -> ResumedRow {
+        // All rows move along when the alignment changes, up to the end of the text.
+        let lines_to_compare = if self.edit.changes_alignment {
+            &[]
+        } else {
+            lines
+        };
+        let resumed = lines_to_compare
+            .iter()
+            .enumerate()
+            .find_map(|(index, line)| {
+                let start = line.range.start;
+                let mut rows = flow.row_starts.iter();
+                let same =
+                    rows.find(|same| same.row >= self.changed.end && same.position == start)?;
+                Some(ResumedRow {
+                    line: index,
+                    row: same.row,
+                    first: same.first,
+                })
+            });
         resumed.unwrap_or(ResumedRow {
             line: lines.len(),
             row: self.edit.text.rows.len(),
@@ -131,28 +153,17 @@ impl<'a> ParagraphReflow<'a> {
         })
     }
 
-    /// Where the row with this `index` starts, unless it is set against its end or center. The
-    /// first changed one starts where it did.
+    /// Where the row with this `index` starts in the direction of reading, unless it is set against
+    /// its end or center. The first changed one starts where it did.
     fn row_start(&self, index: usize) -> f32 {
-        let is_against_start = !matches!(
-            self.edit.alignment,
-            TextAlignment::Center | TextAlignment::End
-        );
-        let extent = self.edit.text.row_extent(index);
-        extent
-            .filter(|_| is_against_start && index == self.changed.start)
-            .map_or(self.edit.area.left, |extent| extent.start)
-    }
-
-    /// The baseline of the row with this `index`, which can be after the last one.
-    fn baseline(&self, index: usize) -> f32 {
-        let rows = &self.edit.text.rows;
-        if let Some(row) = rows.get(index) {
-            return row.baseline;
-        }
-        let last = rows.last().map_or(0.0, |row| row.baseline);
-        let added = rows.len()..=index;
-        last + added.map(|_| self.edit.line_spacing).sum::<f32>()
+        let edit = self.edit;
+        // The place of a row that was not set against its start says nothing about an indent.
+        let is_against_start =
+            !matches!(edit.alignment, TextAlignment::Center | TextAlignment::End)
+                && !edit.was_centered;
+        let row = edit.text.row_area(index);
+        row.filter(|_| is_against_start && index == self.changed.start)
+            .map_or(edit.area.start, |row| row.start)
     }
 
     /// Removes the text of `rows` until it is placed again.
@@ -167,86 +178,98 @@ impl<'a> ParagraphReflow<'a> {
         }
     }
 
-    /// Moves `characters` across the rows by `distance`.
-    fn move_characters(&mut self, characters: Range<usize>, distance: f32) {
-        let characters = self.edit.text.characters.get(characters);
-        let characters = characters.unwrap_or_default().iter();
-        for glyph in characters.filter_map(|found| found.glyph) {
-            self.keep(&glyph, Point::new(0.0, distance));
+    /// Moves the row with this `index`, whose text stays on it, so that its baseline is at
+    /// `baseline`.
+    fn move_row(&mut self, index: usize, baseline: f32) {
+        let edit = self.edit;
+        let Some(row) = edit.text.rows.get(index) else {
+            return;
+        };
+        let distance = baseline - row.baseline;
+        if distance != 0.0 || edit.restyles_row(index) {
+            self.move_characters(edit.text.visual_order(index), distance);
         }
     }
 
-    /// Places the part `line` of `flow` in the row with this `index`.
-    fn place_line(
-        &mut self,
-        flow: &ParagraphFlow<'_>,
-        line: &LineSpan,
-        index: usize,
-        context: &RewriteContext<'_>,
-    ) -> WriteResult<()> {
-        let mut visible = flow.row_parts(line, context)?;
-        let last = visible.iter().rposition(|part| !part.is_space);
-        let mut hanging = visible.split_off(last.map_or(0, |last| last.saturating_add(1)));
-        if !line.is_last {
-            // Spaces are only added between words.
-            hanging.retain(|part| !matches!(part.content, FlowContent::New(_)));
-        }
-        let width: f32 = visible.iter().map(|part| part.width).sum();
-        let RowArea { left, right } = self.edit.area;
-        let start = self.row_start(index);
-        let mut x = match self.edit.alignment {
-            TextAlignment::Center => f32::midpoint(left, right) - width / 2.0,
-            TextAlignment::End => right - width,
-            _ => start,
-        };
-        let free = right - start - width;
-        if self.edit.alignment == TextAlignment::Justify && !line.is_last && free > 0.0 {
-            let mut spaces: Vec<_> = visible.iter_mut().filter(|part| part.is_space).collect();
-            let count: f32 = spaces.iter().map(|_| 1.0).sum();
-            for space in &mut spaces {
-                space.width += free / count;
+    /// Moves the list marker along with the first row, which gets the baseline `baseline`.
+    fn move_marker(&mut self, baseline: f32) {
+        let text = &self.edit.text;
+        let before = text.rows.first().map_or(baseline, |row| row.baseline);
+        self.move_characters(0..text.text_start, baseline - before);
+    }
+
+    /// Moves the characters with these `indices`, which come from left to right, across the rows by
+    /// `distance`.
+    fn move_characters(&mut self, indices: impl IntoIterator<Item = usize>, distance: f32) {
+        let edit = self.edit;
+        for index in indices {
+            let found = edit.text.characters.get(index);
+            if let Some(glyph) = found.and_then(|found| found.glyph) {
+                let look = edit.look_at(index, &glyph, self.content);
+                let start = Point::new(glyph.start.x, glyph.start.y + distance);
+                self.keep(&glyph, look, start);
             }
         }
+    }
 
-        let baseline = self.baseline(index);
-        for RowPart { content, width, .. } in visible.into_iter().chain(hanging) {
+    /// Places `row`, which `line` became, as the one with this `index` on `baseline`.
+    fn place_row(&mut self, mut row: FlowRow<'_>, line: &LineSpan, index: usize, baseline: f32) {
+        let RowArea { start: left, end } = self.edit.area;
+        let width = row.visible_width();
+        let first = self.row_start(index);
+        let start = match self.edit.alignment {
+            TextAlignment::Center => f32::midpoint(left, end) - width / 2.0,
+            TextAlignment::End => end - width,
+            _ => first,
+        };
+        let free = end - first - width;
+        let is_justified = self.edit.alignment == TextAlignment::Justify && !line.is_last;
+        if is_justified && free > 0.0 && free.is_finite() {
+            row.widen_spaces(free);
+        }
+
+        let mut x = if self.edit.text.is_right_to_left {
+            let hanging: f32 = row.hanging.iter().map(|part| part.width).sum();
+            -(start + row.visible_width() + hanging)
+        } else {
+            start
+        };
+        for RowPart { content, width, .. } in row.from_left() {
             match content {
-                FlowContent::Kept { glyph, shift } => {
-                    let distance = Point::new(x - glyph.start.x, baseline + shift - glyph.start.y);
-                    self.keep(&glyph, distance);
+                FlowContent::Kept { glyph, look, shift } => {
+                    self.keep(&glyph, look, Point::new(x, baseline + shift));
                 }
                 FlowContent::New(NewPart { run, text }) => {
                     let start = Point::new(x, baseline + run.shift);
+                    let start = self.to_page.map_point(start);
                     let parts = self.layouts.entry(run.model.position.object).or_default();
                     parts.push(PlacedText {
                         content: PlacedContent::New(text),
-                        start: self.to_page.map_point(start),
+                        start,
+                        scale: run.look.scale,
+                        color: run.look.color.cloned(),
                     });
                 }
                 FlowContent::Gap => {}
             }
             x += width;
         }
-        Ok(())
     }
 
-    /// Shows `glyph` at a `distance` from where it is, in the frame of the paragraph.
-    fn keep(&mut self, glyph: &PlacedGlyph, distance: Point) {
+    /// Shows `glyph` with the changes of `look` so that it starts at `start` in the frame of the
+    /// paragraph.
+    fn keep(&mut self, glyph: &PlacedGlyph, look: Look<'_>, start: Point) {
         let GlyphPosition {
             object,
             glyph: index,
         } = glyph.position;
         let end = index.saturating_add(1);
-        let start = Point::new(glyph.start.x + distance.x, glyph.start.y + distance.y);
-        let distance = self.to_page.map_point(distance);
+        let origin = self.to_page.map_point(glyph.start);
+        let start = self.to_page.map_point(start);
         let parts = self.layouts.entry(object).or_default();
-        if let Some(PlacedText {
-            content: PlacedContent::Kept { glyphs, distance: before },
-            ..
-        }) = parts.last_mut()
-            && (before.x - distance.x).hypot(before.y - distance.y) <= ROUNDING
-            // Several characters can share a glyph.
-            && (glyphs.end == index || glyphs.end == end)
+        if let Some(before) = parts.last_mut()
+            && before.is_continued_by(glyph, look, origin, start)
+            && let PlacedContent::Kept { glyphs, .. } = &mut before.content
         {
             glyphs.end = end;
             return;
@@ -254,9 +277,11 @@ impl<'a> ParagraphReflow<'a> {
         parts.push(PlacedText {
             content: PlacedContent::Kept {
                 glyphs: index..end,
-                distance,
+                origin,
             },
-            start: self.to_page.map_point(start),
+            start,
+            scale: look.scale,
+            color: look.color.cloned(),
         });
     }
 
@@ -271,9 +296,10 @@ impl<'a> ParagraphReflow<'a> {
             let mut has_new = false;
             for part in &parts {
                 match &part.content {
-                    PlacedContent::Kept { glyphs, distance } => {
+                    PlacedContent::Kept { glyphs, origin } => {
                         kept = kept.saturating_add(glyphs.len());
-                        is_moved |= distance.x.hypot(distance.y) > ROUNDING;
+                        let distance = (part.start.x - origin.x).hypot(part.start.y - origin.y);
+                        is_moved |= distance > ROUNDING || !part.keeps_look();
                     }
                     PlacedContent::New(_) => has_new = true,
                 }
@@ -293,18 +319,60 @@ impl<'a> ParagraphReflow<'a> {
     }
 }
 
-impl ParagraphEdit {
-    /// The rows from the first to the last changed one.
-    fn changed_rows(&self) -> Option<Range<usize>> {
-        let first = self.changes.first()?.characters.start;
-        let last = &self.changes.last()?.characters;
-        let last = last.end.saturating_sub(1).max(last.start);
-        // The space between two rows belongs to the first one, unless text is inserted there.
-        let row_of = |character: usize| {
-            let rows = &self.text.rows;
-            let after = rows.partition_point(|row| row.characters.start <= character);
-            after.saturating_sub(1)
+impl PlacedText {
+    /// Whether `glyph`, which was at `origin` in page space and is shown at `start` with the changes
+    /// of `look`, follows its last glyph as before.
+    fn is_continued_by(
+        &self,
+        glyph: &PlacedGlyph,
+        look: Look<'_>,
+        origin: Point,
+        start: Point,
+    ) -> bool {
+        let PlacedContent::Kept {
+            glyphs,
+            origin: first,
+        } = &self.content
+        else {
+            return false;
         };
-        Some(row_of(first)..row_of(last).saturating_add(1))
+        let index = glyph.position.glyph;
+        // Several characters can share a glyph.
+        if glyphs.end != index && glyphs.end != index.saturating_add(1) {
+            return false;
+        }
+        if self.scale != look.scale || self.color.as_ref() != look.color {
+            return false;
+        }
+        let place = self.place(*first, origin);
+        (place.x - start.x).hypot(place.y - start.y) <= ROUNDING
+    }
+}
+
+impl ParagraphFlow<'_> {
+    /// The lines of the text of `edit` with what is on each now.
+    fn unchanged_lines(&self, edit: &ParagraphEdit) -> Vec<LineSpan> {
+        let rows = self.row_starts.iter().enumerate();
+        rows.map(|(index, row)| {
+            let next = self.row_starts.get(index.saturating_add(1));
+            let start = if index == 0 { 0 } else { row.position };
+            let end = next.map_or(self.text.len(), |next| next.position);
+            let is_divided = edit
+                .text
+                .rows
+                .get(row.row)
+                .is_some_and(|row| row.is_hyphenated);
+            let hyphen = if is_divided {
+                SOFT_HYPHEN.len_utf8()
+            } else {
+                0
+            };
+            LineSpan {
+                range: start..end.saturating_sub(hyphen),
+                is_hyphenated: is_divided,
+                is_last: next.is_none(),
+            }
+        })
+        .collect()
     }
 }

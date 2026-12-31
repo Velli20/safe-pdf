@@ -2611,6 +2611,7 @@ dependencies = [
  "criterion",
  "num-traits",
  "pdf-annotation-core",
+ "pdf-cmap",
  "pdf-color-space",
  "pdf-content-stream",
  "pdf-content-stream-operators",
@@ -2635,6 +2636,7 @@ dependencies = [
  "pdf-xref",
  "thiserror 2.0.12",
  "unicode-bidi",
+ "unicode-bidi-mirroring",
  "unicode-linebreak",
  "unicode-script",
 ]

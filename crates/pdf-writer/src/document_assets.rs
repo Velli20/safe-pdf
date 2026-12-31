@@ -1,7 +1,7 @@
 //! State shared by everything that draws into a document.
 
 use pdf_font::FontSource;
-use pdf_font_embedding::{EmbeddedFont, FontSet, ShapedText};
+use pdf_font_embedding::{Direction, EmbeddedFont, FontSet, ShapedText};
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_reader::object_variant::ObjectVariant;
@@ -71,6 +71,20 @@ impl DocumentAssets {
         text: &str,
     ) -> WriteResult<ShapedText> {
         Ok(self.fonts.shape(font, size, text)?)
+    }
+
+    /// Shapes `text`, all of which runs in `direction`.
+    ///
+    /// # Errors
+    /// Fails when `font` is not one of this document or the text is too long.
+    pub(crate) fn shape_directed(
+        &self,
+        font: ObjectRef<EmbeddedFont>,
+        size: f32,
+        text: &str,
+        direction: Direction,
+    ) -> WriteResult<ShapedText> {
+        Ok(self.fonts.shape_run(font, size, text, Some(direction))?)
     }
 
     /// The size of `image` in pixels, or `None` when it is not an image of this document.
