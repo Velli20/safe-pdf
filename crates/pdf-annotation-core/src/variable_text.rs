@@ -1,7 +1,7 @@
 //! The live value of a text-entry widget, which the host paints on the page canvas in
 //! the widget's `/DA` font in place of the value its source appearance shows.
 use crate::{
-    fields::{ComboValue, Field, FieldKind, TextMode},
+    fields::{Field, FieldKind, TextMode},
     models::Annotation,
     pdf_data::BorderStyle,
     style::Alignment,
@@ -68,15 +68,7 @@ impl Annotation {
                 TextMode::SingleLine => (text.value.clone(), false),
             },
             FieldKind::ComboBox(combo) if combo.editable => {
-                let value = match &combo.value {
-                    ComboValue::Text(text) => text.clone(),
-                    ComboValue::Option(_) => combo
-                        .selected_option()
-                        .map(|option| option.label.clone())
-                        .unwrap_or_default(),
-                    ComboValue::Empty => String::new(),
-                };
-                (value, false)
+                (combo.display_text().to_owned(), false)
             }
             _ => return None,
         };
@@ -117,15 +109,12 @@ impl Annotation {
         }
     }
 
-    /// The cells of this widget, bound to `field`, when it is a comb field: a single-line
-    /// text field with the comb flag and a positive `/MaxLen`, which is its cell count.
+    /// The cells of this widget, bound to `field`, when that is a comb text field.
     pub(crate) fn comb_cells(&self, field: &Field) -> Option<u32> {
-        let FieldKind::Text(text) = &field.definition.content else {
+        let FieldKind::Text(_) = &field.definition.content else {
             return None;
         };
-        (text.mode == TextMode::SingleLine && self.source_widget()?.is_comb())
-            .then_some(text.max_length?)
-            .filter(|cells| *cells > 0)
+        self.source_widget()?.comb_cells()
     }
 
     /// Whether `field`, this widget's bound text field or combo box, still holds the source

@@ -2,7 +2,7 @@ use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
 use pdf_tokenizer::{Token, TokenKind};
 use thiserror::Error;
 
-use crate::{header::HeaderError, literal_string::LiteralStringObjectError, name::NameObjectError};
+use crate::{literal_string::LiteralStringObjectError, name::NameObjectError};
 
 #[derive(Error, Debug, PartialEq)]
 pub enum ParserError {
@@ -20,8 +20,6 @@ pub enum ParserError {
     NameObjectError(#[from] NameObjectError),
     #[error("Literal string object error: {0}")]
     LiteralStringObjectError(#[from] LiteralStringObjectError),
-    #[error("Header parsing error: {0}")]
-    HeaderError(#[from] HeaderError),
     #[error("Error while reading a keyword. Expected '{0}' got '{1}'")]
     InvalidKeyword(String, String),
     #[error(

@@ -192,8 +192,6 @@ pub mod stream;
 pub mod text_encoding;
 /// PDF text string decoding into Unicode.
 pub mod text_string;
-/// PDF version model and parsing operations.
-pub mod version;
 
 pub use dictionary::Dictionary;
 pub use stream::StreamObject;

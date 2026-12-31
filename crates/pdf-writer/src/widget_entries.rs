@@ -1,8 +1,6 @@
 //! What widget annotations say about the fields they display.
 
-use pdf_annotation_core::{
-    encode_styles::AnnotationColor, pdf_data::AnnotationAction, style::ResolvedStyle,
-};
+use pdf_annotation_core::{pdf_data::AnnotationAction, style::ResolvedStyle};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfEntries,
@@ -82,8 +80,8 @@ struct AppearanceCharacteristics<'a> {
 impl ToPdfObject for AppearanceCharacteristics<'_> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.optional(b"BC", self.style.border_color.map(AnnotationColor))?;
-        dictionary.optional(b"BG", self.style.background.map(AnnotationColor))?;
+        dictionary.optional(b"BC", self.style.border_color)?;
+        dictionary.optional(b"BG", self.style.background)?;
         dictionary.optional(b"CA", self.caption.map(TextString))?;
         Ok(dictionary.finish())
     }

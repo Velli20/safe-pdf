@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::fields::{FieldId, OptionId};
 
+/// The appearance state of a checkbox or radio button that is off.
+pub const OFF_STATE: &[u8] = b"Off";
+
 /// Binding to shared state; a radio widget additionally names its option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

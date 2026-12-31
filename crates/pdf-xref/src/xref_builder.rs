@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 
 use bytes::Bytes;
-use pdf_parser::parser::PdfParser;
+use pdf_parser::{header::HEADER_PREFIX, parser::PdfParser};
 
 use crate::{
     cross_reference_table::{CrossReferenceEntryType, CrossReferenceTable},
@@ -36,8 +36,6 @@ use crate::{
     xref_recovery::XrefRecovery,
     xref_table_parser::STARTXREF_KEYWORD,
 };
-
-const HEADER_PREFIX: &[u8] = b"%PDF-";
 
 /// A numeric `startxref` declaration and the document it belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

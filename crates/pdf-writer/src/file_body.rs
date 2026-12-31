@@ -16,7 +16,7 @@ use crate::{
     object_stream_writer::ObjectStreamWriter,
     revision_trailer::RevisionTrailer,
     save_options::{FileLayout, SaveOptions},
-    signature_placeholder::SignaturePlaceholder,
+    signature_placeholder::{SignatureObject, SignaturePlaceholder},
 };
 
 /// Serializes the objects of one revision and keeps track of where each one is.
@@ -53,7 +53,7 @@ impl<'a> FileBody<'a> {
             .map(|settings| DocumentEncryptor::new(settings, entropy))
             .transpose()?;
         Ok(Self {
-            output: FileOutput::with_header(options.version),
+            output: FileOutput::with_header(options.version)?,
             cross_references: XrefWriter::for_complete_file(),
             numbers,
             encryptor,
@@ -159,7 +159,11 @@ impl<'a> FileBody<'a> {
         };
         let byte_offset = self.output.position()?;
         self.cross_references.record(id, byte_offset);
-        self.output.write_signature(id, dictionary, reserved_len)
+        self.output.write_signature(&SignatureObject {
+            id,
+            dictionary,
+            reserved_len,
+        })
     }
 
     /// Writes the encryption dictionary, which is not encrypted itself, and returns its

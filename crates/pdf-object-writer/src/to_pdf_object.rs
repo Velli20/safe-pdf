@@ -1,6 +1,6 @@
 //! Conversion of values into PDF objects.
 
-use pdf_graphics::{BlendMode, QuarterTurn, rect::Rect, transform::Transform};
+use pdf_graphics::{BlendMode, QuarterTurn, color::Color, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     stream::StreamObject, string_kind::StringKind, text_string,
@@ -141,6 +141,17 @@ impl ToPdfObject for Rect {
             bottom,
         } = self.normalized();
         [left, top, right, bottom].as_slice().to_pdf_object(objects)
+    }
+}
+
+/// The red, green and blue components as an array, which is empty for a fully transparent
+/// color, as for annotation colors. Other opacities are not part of it.
+impl ToPdfObject for Color {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        if *self == self.with_alpha(0.0) {
+            return Ok(ObjectVariant::Array(Vec::new().into()));
+        }
+        [self.r, self.g, self.b].as_slice().to_pdf_object(objects)
     }
 }
 

@@ -4,11 +4,9 @@ use std::collections::BTreeSet;
 
 use pdf_annotation_core::{
     fields::{ChoiceOption, FieldKind, OptionId},
-    widgets::WidgetBinding,
+    widgets::{OFF_STATE, WidgetBinding},
 };
 use pdf_object_reader::pdf_name::PdfName;
-
-use crate::appearance_frame::OFF_STATE;
 
 /// The state in which a checkbox without options is on.
 const CHECKED_STATE: &[u8] = b"Yes";

@@ -32,10 +32,21 @@ impl<'a> ObjectSerializer<'a> {
         id: ObjectId,
         object: &ObjectVariant,
     ) -> ObjectWriteResult<()> {
-        writeln!(self.output, "{} {} obj", id.number, id.generation)?;
+        self.begin_indirect_object(id)?;
         self.write_object(object)?;
-        self.output.extend_from_slice(b"\nendobj\n");
+        self.end_indirect_object();
         Ok(())
+    }
+
+    /// Starts the indirect object `id`, whose value follows.
+    pub fn begin_indirect_object(&mut self, id: ObjectId) -> ObjectWriteResult<()> {
+        writeln!(self.output, "{} {} obj", id.number, id.generation)?;
+        Ok(())
+    }
+
+    /// Ends an indirect object.
+    pub fn end_indirect_object(&mut self) {
+        self.output.extend_from_slice(b"\nendobj\n");
     }
 
     /// Writes a direct object, separated from the preceding token where syntax needs it.
@@ -91,6 +102,16 @@ impl<'a> ObjectSerializer<'a> {
         self.output.push(b']');
     }
 
+    /// Starts a dictionary, whose entries follow.
+    pub fn begin_dictionary(&mut self) {
+        self.output.extend_from_slice(b"<<");
+    }
+
+    /// Ends a dictionary.
+    pub fn end_dictionary(&mut self) {
+        self.output.extend_from_slice(b">>");
+    }
+
     /// Writes a keyword.
     pub fn write_token(&mut self, token: &[u8]) {
         self.separate();
@@ -132,9 +153,9 @@ impl<'a> ObjectSerializer<'a> {
     /// # Errors
     /// Fails when one of its values cannot be written.
     pub fn write_dictionary(&mut self, dictionary: &Dictionary) -> ObjectWriteResult<()> {
-        self.output.extend_from_slice(b"<<");
+        self.begin_dictionary();
         self.write_entries(dictionary.iter())?;
-        self.output.extend_from_slice(b">>");
+        self.end_dictionary();
         Ok(())
     }
 
@@ -226,9 +247,10 @@ impl<'a> ObjectSerializer<'a> {
                 _ => true,
             })
             .chain([(b"Length".as_slice(), &length)]);
-        self.output.extend_from_slice(b"<<");
+        self.begin_dictionary();
         self.write_entries(entries)?;
-        self.output.extend_from_slice(b">>\nstream\n");
+        self.end_dictionary();
+        self.output.extend_from_slice(b"\nstream\n");
         self.output.extend_from_slice(stream.raw_data());
         self.output.extend_from_slice(b"\nendstream");
         Ok(())

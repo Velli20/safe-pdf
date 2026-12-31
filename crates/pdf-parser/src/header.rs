@@ -1,156 +1,69 @@
-use pdf_object_reader::version::Version;
-use thiserror::Error;
+//! The header of a file, which states the version of PDF it is written in.
 
-use crate::{error::ParserError, parser::PdfParser};
+/// What the header line starts with, before the version.
+pub const HEADER_PREFIX: &[u8] = b"%PDF-";
 
-#[derive(Debug, PartialEq, Error)]
-pub enum HeaderError {
-    #[error("Invalid PDF header prefix: expected '%PDF-', found '{0}'")]
-    InvalidPrefix(String),
-    #[error("Invalid version format in PDF header: expected 'major.minor', found '{0}'")]
-    InvalidVersionFormat(String),
-    #[error("Failed to parse major version number '{0}': {1}")]
-    InvalidMajorVersion(String, #[source] std::num::ParseIntError),
-    #[error("Failed to parse minor version number '{0}': {1}")]
-    InvalidMinorVersion(String, #[source] std::num::ParseIntError),
+/// How far into a file its header may start.
+const HEADER_SEARCH_LIMIT: usize = 1024;
+
+/// The version the header of a file declares, which may be one that does not exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeaderVersion {
+    /// The number before the period.
+    pub major: u8,
+    /// The number after it.
+    pub minor: u8,
 }
 
-impl PdfParser<'_> {
-    /// Parses the PDF file header from the current position in the input stream.
+impl HeaderVersion {
+    /// Finds the header in the opening bytes of `file` and reads its version.
     ///
-    /// The header is written as a comment line, so it is read as raw bytes rather than
-    /// tokens.
-    ///
-    /// # Returns
-    ///
-    /// A `Version` object containing the parsed major and minor version numbers,
-    /// or a `ParserError` if the header is malformed.
-    pub fn parse_header(&mut self) -> Result<Version, ParserError> {
-        const PDF_HEADER: &[u8] = b"%PDF-";
-
-        // Read up to the EOL, but don't consume EOL yet.
-        let line_bytes = self.lexer.read_while(|b| b != b'\n' && b != b'\r');
-        let version_bytes = line_bytes.strip_prefix(PDF_HEADER).ok_or_else(|| {
-            HeaderError::InvalidPrefix(String::from_utf8_lossy(line_bytes).into_owned())
-        })?;
-        let version_str = String::from_utf8_lossy(version_bytes);
-
-        // Split the version number into major and minor parts.
-        let vs: &str = version_str.as_ref();
-        let (major_str, minor_str) = vs
-            .split_once('.')
-            .ok_or_else(|| HeaderError::InvalidVersionFormat(vs.to_string()))?;
-
-        let major = major_str
-            .parse::<u8>()
-            .map_err(|e| HeaderError::InvalidMajorVersion(major_str.to_string(), e))?;
-
-        let minor = minor_str
-            .parse::<u8>()
-            .map_err(|e| HeaderError::InvalidMinorVersion(minor_str.to_string(), e))?;
-
-        self.lexer.read_line_end();
-
-        Ok(Version::new(major, minor))
-    }
-
-    /// Searches the opening bytes of the file for a `%PDF-` header and parses it when found.
-    ///
-    /// ISO 32000 permits the PDF header to appear somewhere within the first 1024 bytes.
-    /// This helper restores the parser position before returning so callers can probe for a
-    /// header without affecting later random-access parsing.
-    pub fn parse_header_in_opening_bytes(&mut self) -> Result<Option<Version>, ParserError> {
-        const HEADER_SEARCH_LIMIT: usize = 1024;
-        const PDF_HEADER_PREFIX: &[u8] = b"%PDF-";
-
-        let mark = self.position();
-        let input = self.input();
-        let search_len = input.len().min(HEADER_SEARCH_LIMIT);
-        let opening_bytes = input.get(..search_len).unwrap_or(&[]);
-        let header_position = opening_bytes
-            .windows(PDF_HEADER_PREFIX.len())
-            .position(|window| window == PDF_HEADER_PREFIX);
-
-        let version = match header_position {
-            Some(position) => {
-                self.lexer.seek(position);
-                match self.parse_header() {
-                    Ok(version) => Some(version),
-                    Err(ParserError::HeaderError(_)) => None,
-                    Err(err) => {
-                        self.lexer.seek(mark);
-                        return Err(err);
-                    }
-                }
-            }
-            None => None,
-        };
-
-        self.lexer.seek(mark);
-        Ok(version)
+    /// The header is a comment line, so it is read as raw bytes rather than tokens. `None` when
+    /// there is no header or its line holds anything but a version, which viewers tolerate.
+    #[must_use]
+    pub fn find(file: &[u8]) -> Option<Self> {
+        let opening = file.get(..HEADER_SEARCH_LIMIT).unwrap_or(file);
+        let start = opening
+            .windows(HEADER_PREFIX.len())
+            .position(|window| window == HEADER_PREFIX)?;
+        // The line may end beyond the opening bytes.
+        let line = file
+            .get(start..)?
+            .split(|byte| matches!(byte, b'\n' | b'\r'))
+            .next()?;
+        let version = str::from_utf8(line.strip_prefix(HEADER_PREFIX)?).ok()?;
+        let (major, minor) = version.split_once('.')?;
+        Some(Self {
+            major: major.parse().ok()?,
+            minor: minor.parse().ok()?,
+        })
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_header_valid() {
-        let input = b"%PDF-1.7\n";
-        let mut parser = PdfParser::from(input.as_slice());
-        let version = parser.parse_header();
-        let version = version.unwrap();
-        assert_eq!(version.major(), 1);
-        assert_eq!(version.minor(), 7);
+    fn reads_the_version() {
+        let version = HeaderVersion::find(b"%PDF-1.7\n");
+        assert_eq!(version, Some(HeaderVersion { major: 1, minor: 7 }));
     }
 
     #[test]
-    fn test_parse_header_invalid_format() {
-        let input = b"%PDF-1.x";
-        let mut parser = PdfParser::from(input.as_slice());
-        let result = parser.parse_header();
-        assert!(result.is_err());
+    fn skips_bytes_before_the_header() {
+        let version = HeaderVersion::find(b"garbage before header\n%PDF-1.4\n");
+        assert_eq!(version, Some(HeaderVersion { major: 1, minor: 4 }));
     }
 
     #[test]
-    fn test_parse_header_in_opening_bytes_valid() {
-        let input = b"%PDF-1.7\n";
-        let mut parser = PdfParser::from(input.as_slice());
-        let version = parser.parse_header_in_opening_bytes().unwrap();
-        let version = version.unwrap();
-        assert_eq!(version.major(), 1);
-        assert_eq!(version.minor(), 7);
-        assert_eq!(parser.position(), 0);
-    }
-
-    #[test]
-    fn test_parse_header_in_opening_bytes_with_leading_junk() {
-        let input = b"garbage before header\n%PDF-1.4\n";
-        let mut parser = PdfParser::from(input.as_slice());
-        let version = parser.parse_header_in_opening_bytes().unwrap();
-        let version = version.unwrap();
-        assert_eq!(version.major(), 1);
-        assert_eq!(version.minor(), 4);
-        assert_eq!(parser.position(), 0);
-    }
-
-    #[test]
-    fn test_parse_header_in_opening_bytes_missing_header() {
-        let input = b"%\xe2\xe3\xcf\xd3\n1 0 obj\n";
-        let mut parser = PdfParser::from(input.as_slice());
-        let version = parser.parse_header_in_opening_bytes().unwrap();
-        assert!(version.is_none());
-        assert_eq!(parser.position(), 0);
-    }
-
-    #[test]
-    fn test_parse_header_in_opening_bytes_malformed_header_returns_none() {
-        let input = b"%PDF-1.\n1 0 obj\n";
-        let mut parser = PdfParser::from(input.as_slice());
-        let version = parser.parse_header_in_opening_bytes().unwrap();
-        assert!(version.is_none());
-        assert_eq!(parser.position(), 0);
+    fn ignores_missing_and_malformed_headers() {
+        for file in [
+            b"%\xe2\xe3\xcf\xd3\n1 0 obj\n".as_slice(),
+            b"%PDF-1.x",
+            b"%PDF-1.\n1 0 obj\n",
+        ] {
+            assert_eq!(HeaderVersion::find(file), None);
+        }
     }
 }
