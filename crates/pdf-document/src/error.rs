@@ -1,6 +1,6 @@
 use pdf_encryption::DecryptionError;
 use pdf_object_reader::{ObjectReadError, object_error::ObjectError};
-use pdf_parser::{error::ParserError, header::HeaderError};
+use pdf_parser::error::ParserError;
 use pdf_resources::error::PdfPagesError;
 use pdf_utils::{ErrorTrace, TracedError};
 use pdf_xref::error::XrefError;
@@ -25,8 +25,6 @@ pub enum PdfReaderError {
     /// No usable cross-reference table could be built.
     #[error("{0}")]
     Xref(#[source] TracedError<XrefError>),
-    #[error("Error parsing PDF header: {0}")]
-    HeaderError(#[source] TracedError<HeaderError>),
     #[error("unsupported PDF version: {0}.{1}")]
     UnsupportedVersion(u8, u8),
     #[error("unsupported encryption version: {version}")]
@@ -48,7 +46,6 @@ impl PdfReaderError {
             Self::PdfPagesError(error) => Some(error.trace()),
             Self::ParserError(error) => Some(error.trace()),
             Self::Xref(error) => Some(error.trace()),
-            Self::HeaderError(error) => Some(error.trace()),
             _ => None,
         }
     }
@@ -120,12 +117,5 @@ impl From<XrefError> for PdfReaderError {
     #[track_caller]
     fn from(error: XrefError) -> Self {
         Self::Xref(TracedError::new(error))
-    }
-}
-
-impl From<HeaderError> for PdfReaderError {
-    #[track_caller]
-    fn from(error: HeaderError) -> Self {
-        Self::HeaderError(TracedError::new(error))
     }
 }

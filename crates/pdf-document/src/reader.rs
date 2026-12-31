@@ -11,7 +11,7 @@ use crate::object_loader::ObjectLoader;
 use crate::report::PdfReadReport;
 use pdf_object_collection::object_collection::ObjectCollection;
 use pdf_object_reader::ObjectReader;
-use pdf_parser::parser::PdfParser;
+use pdf_parser::header::HeaderVersion;
 use pdf_xref::{cross_reference_table::CrossReferenceTable, xref_builder::XrefBuilder};
 
 /// Reads PDF documents from byte buffers.
@@ -29,7 +29,7 @@ impl PdfReader {
         password: Option<&[u8]>,
     ) -> Result<PdfReadReport, PdfReaderError> {
         let input = input.into();
-        self.check_version(&mut PdfParser::from(input.as_ref()))?;
+        self.check_version(&input)?;
 
         let CrossReferenceTable { entries, trailer } = XrefBuilder::new(&input).build()?;
         let mut diagnostics = Vec::new();
@@ -64,12 +64,11 @@ impl PdfReader {
     }
 
     /// Rejects documents whose optional header declares an unsupported major version.
-    fn check_version(&self, parser: &mut PdfParser) -> Result<(), PdfReaderError> {
-        match parser.parse_header_in_opening_bytes()? {
-            Some(version) if version.major() > 2 => Err(PdfReaderError::UnsupportedVersion(
-                version.major(),
-                version.minor(),
-            )),
+    fn check_version(&self, input: &[u8]) -> Result<(), PdfReaderError> {
+        match HeaderVersion::find(input) {
+            Some(HeaderVersion { major, minor }) if major > 2 => {
+                Err(PdfReaderError::UnsupportedVersion(major, minor))
+            }
             _ => Ok(()),
         }
     }
