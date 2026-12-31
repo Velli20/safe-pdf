@@ -12,6 +12,7 @@ pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-color-space = { path = "../pdf-color-space" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
+pdf-filter = { path = "../pdf-filter" }
 pdf-font = { path = "../pdf-font" }
 pdf-font-embedding = { path = "../pdf-font-embedding" }
 pdf-graphics = { path = "../pdf-graphics" }

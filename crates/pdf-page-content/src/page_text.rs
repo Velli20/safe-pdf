@@ -43,11 +43,11 @@ impl PageText {
     /// out, as are forms nested deeper or more often than real documents do.
     #[must_use]
     pub fn read(page: &PdfPage, content: Option<&ContentStream>, fonts: &FontSystem) -> Self {
-        let (Some(content), Some((visible, _))) = (content, page.page_bounds(None)) else {
+        let (Some(content), Some(visible)) = (content, page.page_bounds(None)) else {
             return Self::default();
         };
         let resources = page.resources.clone().unwrap_or_default();
-        let place = ContentPlace::within(visible);
+        let place = ContentPlace::within(*visible.bounds());
         TextReader::new(fonts, None).read_all(content, &resources, &place)
     }
 

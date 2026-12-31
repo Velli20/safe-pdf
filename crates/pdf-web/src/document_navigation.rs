@@ -65,11 +65,11 @@ impl DestinationMapper<'_> {
         let ResolvedDestination { page, view } = destination;
         let number = self.order.numbers().get(page);
         let page = *number.ok_or(WebError::InvalidInput("no such page"))?;
-        let bounds = self.renderer.page(page)?.page_bounds(None);
+        let displayed = self.renderer.page(page)?.page_bounds(None);
         Ok(WebDestination {
             page,
             view,
-            point: bounds.and_then(|(bounds, _)| view.point(&bounds)),
+            point: displayed.and_then(|displayed| view.point(displayed.bounds())),
         })
     }
 

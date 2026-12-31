@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pdf_annotation_core::{PageAnnotations, SourceAnnotation};
 use pdf_graphics::{
-    QuarterTurn,
+    DisplayedBox,
     rect::Rect,
     size::Size,
     viewport::{PageViewport, ViewportError},
@@ -40,54 +40,35 @@ impl PdfPage {
 
     /// Returns the page's displayed width and height in PDF points.
     ///
-    /// Uses the bounds resolved by [`Self::page_bounds`] and swaps the axes for a
-    /// sideways `/Rotate` so hosts size their containers with the same geometry
-    /// rendering uses.
+    /// This is the size of the box resolved by [`Self::page_bounds`], so hosts size their
+    /// containers with the same geometry rendering uses.
     pub fn page_size(&self) -> Option<Size> {
-        let (bounds, rotation) = self.page_bounds(None)?;
-        Some(bounds.size().quarter_turned(rotation))
+        self.page_bounds(None).map(|displayed| displayed.size())
     }
 
     /// Fits `bounds_override`, or the page box, into `device_size` with the page `/Rotate`.
     ///
-    /// Rejects invalid device dimensions before resolving bounds, then invalid bounds.
+    /// Rejects invalid bounds and device dimensions.
     pub fn viewport(
         &self,
         bounds_override: Option<&Rect>,
         device_size: Size,
     ) -> Result<PageViewport, ViewportError> {
-        if !device_size.validate() {
-            return Err(ViewportError::Dimensions);
-        }
-        let (bounds, rotation) = self
-            .page_bounds(bounds_override)
-            .ok_or(ViewportError::Bounds)?;
-        PageViewport::new(bounds, rotation, device_size)
+        self.page_bounds(bounds_override)
+            .ok_or(ViewportError::Bounds)?
+            .viewport(device_size)
     }
 
     /// Resolves the page box and `/Rotate` shared by rendering and layout.
     ///
-    /// The box is chosen in priority order: `bounds_override`, then the page box
-    /// resolved by [`PageGeometry::visible_box`], and finally US Letter.
-    ///
-    /// # Parameters
-    ///
-    /// - `bounds_override`: Bounds in PDF page coordinates that take precedence over
-    ///   the page's own boxes, such as a caller-selected clip region.
-    ///
-    /// # Returns
-    ///
-    /// The selected bounds and the page rotation, upright without a `/Rotate`. Returns `None` if `bounds_override`
-    /// does not have finite edges and positive dimensions.
-    pub fn page_bounds(&self, bounds_override: Option<&Rect>) -> Option<(Rect, QuarterTurn)> {
-        let bounds = bounds_override
-            .copied()
-            .or_else(|| self.geometry.visible_box())
-            .unwrap_or(PageGeometry::LETTER);
-        if !bounds.is_valid() {
-            return None;
+    /// `bounds_override`, in PDF page coordinates, takes precedence over the box resolved by
+    /// [`PageGeometry::displayed_box`], such as for a caller-selected clip region. Returns
+    /// `None` if it does not have finite edges and positive dimensions.
+    pub fn page_bounds(&self, bounds_override: Option<&Rect>) -> Option<DisplayedBox> {
+        match bounds_override {
+            Some(bounds) => DisplayedBox::new(*bounds, self.geometry.rotation.unwrap_or_default()),
+            None => self.geometry.displayed_box(),
         }
-        Some((bounds, self.geometry.rotation.unwrap_or_default()))
     }
 }
 
@@ -120,6 +101,7 @@ impl FromPdfObject for PdfPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pdf_graphics::QuarterTurn;
 
     #[test]
     fn page_size_resolves_malformed_boxes() {
@@ -137,7 +119,7 @@ mod tests {
         assert_eq!(inverted.page_size(), letter);
         assert_eq!(
             inverted.page_bounds(None),
-            Some((Rect::new(612.0, 792.0), QuarterTurn::None))
+            DisplayedBox::new(Rect::new(612.0, 792.0), QuarterTurn::None)
         );
 
         let empty = page(Some([0.0; 4]), Some([0.0; 4]));

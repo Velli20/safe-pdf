@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{QuarterTurn, Size, rect::Rect, transform::Transform};
+use pdf_graphics::{DisplayedBox, QuarterTurn, Size, rect::Rect, transform::Transform};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
@@ -17,7 +17,6 @@ use crate::{
     content_builder::ContentBuilder,
     content_canvas::ContentCanvas,
     content_sections::ContentSections,
-    displayed_box::DisplayedBox,
     document_assets::DocumentAssets,
     drawing_order::{DrawingOrder, ObjectArranger},
     error::{WriteError, WriteResult},
@@ -220,14 +219,11 @@ impl<'a> PageContentEditor<'a> {
         bounds: &Rect,
         draw: impl FnOnce(Size, &mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        let bounds = bounds.normalized();
-        if !bounds.is_valid() {
-            return Err(WriteError::InvalidPlacement);
-        }
-        let DisplayedBox { size, matrix } = DisplayedBox::new(&bounds, self.rotation);
+        let displayed = DisplayedBox::new(bounds.normalized(), self.rotation)
+            .ok_or(WriteError::InvalidPlacement)?;
         self.draw(|canvas| {
-            canvas.transform(&matrix);
-            draw(size, canvas)
+            canvas.transform(&displayed.matrix());
+            draw(displayed.size(), canvas)
         })
     }
 

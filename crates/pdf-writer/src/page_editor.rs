@@ -456,7 +456,7 @@ impl PageEditor<'_> {
             media_box: self.document.reader().lenient(geometry, b"MediaBox"),
             ..PageGeometry::default()
         };
-        geometry.usable_media_box().unwrap_or(PageGeometry::LETTER)
+        geometry.media_bounds()
     }
 
     /// Reads the entries of the page at `index` so that they mean the same below any node.

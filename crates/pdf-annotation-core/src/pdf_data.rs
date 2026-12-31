@@ -403,95 +403,173 @@ pub struct WidgetAdditionalActions {
     pub blur: Option<AnnotationAction>,
 }
 
+/// The entries of a go-to action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct GoToAction {
+    /// The destination.
+    pub destination: AnnotationDestination,
+}
+
+/// The entries of a remote go-to action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct GoToRemoteAction {
+    /// The file specification.
+    pub file_specification: FileSpecification,
+    /// The destination.
+    pub destination: Option<AnnotationDestination>,
+    /// Whether to open in a new window.
+    pub new_window: Option<bool>,
+}
+
+/// The entries of a URI action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct UriAction {
+    /// The URI bytes.
+    pub uri: Arc<[u8]>,
+    /// Whether to treat the URI as a map request.
+    pub is_map: Option<bool>,
+}
+
+/// The entries of a launch action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct LaunchAction {
+    /// The file specification.
+    pub file_specification: Option<FileSpecification>,
+}
+
+/// The entries of a named action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct NamedAction {
+    /// The action name.
+    pub name: Arc<[u8]>,
+}
+
+/// The entries of a submit-form action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct SubmitFormAction {
+    /// The file specification.
+    pub file_specification: Option<FileSpecification>,
+    /// The field names.
+    pub fields: Option<Vec<Arc<[u8]>>>,
+    /// The submit flags.
+    pub flags: Option<i32>,
+}
+
+/// The entries of a reset-form action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct ResetFormAction {
+    /// The field names.
+    pub fields: Option<Vec<Arc<[u8]>>>,
+    /// The reset flags.
+    pub flags: Option<i32>,
+}
+
+/// The entries of an import-data action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct ImportDataAction {
+    /// The file specification.
+    pub file_specification: FileSpecification,
+}
+
+/// The entries of a JavaScript action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct JavaScriptAction {
+    /// The script bytes.
+    pub script: Arc<[u8]>,
+}
+
+/// The entries of a SetOCGState action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct SetOcgStateAction {
+    /// The `/State` operations and their group targets, in source order.
+    pub state: OcgState,
+    /// Whether to preserve radio-button relationships between groups.
+    /// Omission means `true` when the action is executed.
+    pub preserve_rb: Option<bool>,
+}
+
+/// The entries of a rendition action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct RenditionAction {
+    /// The operation code.
+    pub operation: Option<i32>,
+}
+
+/// The entries of a transition action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct TransitionAction {
+    /// The duration.
+    pub duration: Option<f64>,
+}
+
+/// The entries of a hide action.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct HideAction {
+    /// The annotations and fields the action applies to.
+    pub targets: Vec<HideTarget>,
+    /// Whether the targets are hidden; `false` shows them.
+    pub hide: bool,
+}
+
 /// Owned AnnotationAction data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub enum AnnotationAction {
     /// A go-to action.
-    GoTo {
-        /// The destination.
-        destination: AnnotationDestination,
-    },
+    GoTo(GoToAction),
     /// A remote go-to action.
-    GoToRemote {
-        /// The file specification.
-        file_specification: FileSpecification,
-        /// The destination.
-        destination: Option<AnnotationDestination>,
-        /// Whether to open in a new window.
-        new_window: Option<bool>,
-    },
+    GoToRemote(GoToRemoteAction),
     /// A URI action.
-    Uri {
-        /// The URI bytes.
-        uri: Arc<[u8]>,
-        /// Whether to treat the URI as a map request.
-        is_map: Option<bool>,
-    },
+    Uri(UriAction),
     /// A launch action.
-    Launch {
-        /// The file specification.
-        file_specification: Option<FileSpecification>,
-    },
+    Launch(LaunchAction),
     /// A named action.
-    Named {
-        /// The action name.
-        name: Arc<[u8]>,
-    },
+    Named(NamedAction),
     /// A submit-form action.
-    SubmitForm {
-        /// The file specification.
-        file_specification: Option<FileSpecification>,
-        /// The field names.
-        fields: Option<Vec<Arc<[u8]>>>,
-        /// The submit flags.
-        flags: Option<i32>,
-    },
+    SubmitForm(SubmitFormAction),
     /// A reset-form action.
-    ResetForm {
-        /// The field names.
-        fields: Option<Vec<Arc<[u8]>>>,
-        /// The reset flags.
-        flags: Option<i32>,
-    },
+    ResetForm(ResetFormAction),
     /// An import-data action.
-    ImportData {
-        /// The file specification.
-        file_specification: FileSpecification,
-    },
+    ImportData(ImportDataAction),
     /// A JavaScript action.
-    JavaScript {
-        /// The script bytes.
-        script: Arc<[u8]>,
-    },
+    JavaScript(JavaScriptAction),
     /// A SetOCGState action.
-    SetOCGState {
-        /// The `/State` operations and their group targets, in source order.
-        state: OcgState,
-        /// Whether to preserve radio-button relationships between groups.
-        /// Omission means `true` when the action is executed.
-        preserve_rb: Option<bool>,
-    },
+    SetOCGState(SetOcgStateAction),
     /// A rendition action.
-    Rendition {
-        /// The operation code.
-        operation: Option<i32>,
-    },
+    Rendition(RenditionAction),
     /// A transition action.
-    Trans {
-        /// The duration.
-        duration: Option<f64>,
-    },
+    Trans(TransitionAction),
     /// A GoTo3DView action; the view dictionary is not retained.
     GoTo3DView,
     /// A hide action that hides or shows annotations and the widgets of fields.
-    Hide {
-        /// The annotations and fields the action applies to.
-        targets: Vec<HideTarget>,
-        /// Whether the targets are hidden; `false` shows them.
-        hide: bool,
-    },
+    Hide(HideAction),
     /// An action followed by its `/Next` successors, flattened into execution order,
     /// with each action dictionary appearing once.
     Sequence(Vec<AnnotationAction>),
@@ -508,7 +586,7 @@ impl AnnotationAction {
     /// other schemes and actions yield `None`.
     pub fn href(&self) -> Option<String> {
         let uri = match self {
-            Self::Uri { uri, .. } => uri,
+            Self::Uri(action) => &action.uri,
             Self::Sequence(actions) => return actions.first().and_then(Self::href),
             _ => return None,
         };

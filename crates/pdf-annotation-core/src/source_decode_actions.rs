@@ -1,8 +1,12 @@
 //! Action, destination, and file-specification decoding; nothing is executed.
+use crate::action_type::ActionType;
 use crate::error::SourceDecodeError;
 use crate::pdf_data::{
     AnnotationAction, AnnotationDestination, DestinationTarget, ExplicitDestination,
-    FileSpecification, FileSpecificationDictionary, HideTarget, WidgetAdditionalActions,
+    FileSpecification, FileSpecificationDictionary, GoToAction, GoToRemoteAction, HideAction,
+    HideTarget, ImportDataAction, JavaScriptAction, LaunchAction, NamedAction, RenditionAction,
+    ResetFormAction, SetOcgStateAction, SubmitFormAction, TransitionAction, UriAction,
+    WidgetAdditionalActions,
 };
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{
@@ -32,64 +36,156 @@ impl FromPdfObject for AnnotationAction {
 struct ActionStep(AnnotationAction);
 
 impl FromPdfObject for ActionStep {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let mut action = context.dictionary()?;
-        let action_type = action.required::<PdfName>(b"S")?;
-        Ok(Self(match action_type.as_ref() {
-            b"GoTo" => AnnotationAction::GoTo {
-                destination: action.required(b"D")?,
-            },
-            b"GoToR" => AnnotationAction::GoToRemote {
-                file_specification: action.required(b"F")?,
-                destination: action.optional(b"D")?,
-                // Advisory viewer hint, so a malformed value (e.g. the name `/false`) is
-                // treated as absent rather than rejecting the annotation.
-                new_window: action.lenient(b"NewWindow"),
-            },
-            b"URI" => AnnotationAction::Uri {
-                uri: action.required(b"URI")?,
-                is_map: action.optional(b"IsMap")?,
-            },
-            b"Launch" => AnnotationAction::Launch {
-                file_specification: action.optional(b"F")?,
-            },
-            b"Named" => AnnotationAction::Named {
-                name: action.required(b"N")?,
-            },
-            b"SubmitForm" => AnnotationAction::SubmitForm {
-                file_specification: action.optional(b"F")?,
-                fields: action.optional(b"Fields")?,
-                flags: action.optional(b"Flags")?,
-            },
-            b"ResetForm" => AnnotationAction::ResetForm {
-                fields: action.optional(b"Fields")?,
-                flags: action.optional(b"Flags")?,
-            },
-            b"ImportData" => AnnotationAction::ImportData {
-                file_specification: action.required(b"F")?,
-            },
-            b"JavaScript" => AnnotationAction::JavaScript {
-                script: action.required(b"JS")?,
-            },
-            b"SetOCGState" => AnnotationAction::SetOCGState {
-                state: action.required(b"State")?,
-                preserve_rb: action.optional(b"PreserveRB")?,
-            },
-            b"Rendition" => AnnotationAction::Rendition {
-                operation: action.optional(b"OP")?,
-            },
-            b"Trans" => AnnotationAction::Trans {
-                duration: action.optional(b"D")?,
-            },
-            b"GoTo3DView" => AnnotationAction::GoTo3DView,
-            b"Hide" => AnnotationAction::Hide {
-                targets: action.optional_list(b"T")?,
-                hide: action.optional(b"H")?.unwrap_or(true),
-            },
-            other => AnnotationAction::Unknown {
-                action_type: Vec::from(other),
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        let action_type = context.entries()?.required::<ActionType>(b"S")?;
+        Ok(Self(match action_type {
+            ActionType::GoTo => AnnotationAction::GoTo(context.decode()?),
+            ActionType::GoToRemote => AnnotationAction::GoToRemote(context.decode()?),
+            ActionType::Uri => AnnotationAction::Uri(context.decode()?),
+            ActionType::Launch => AnnotationAction::Launch(context.decode()?),
+            ActionType::Named => AnnotationAction::Named(context.decode()?),
+            ActionType::SubmitForm => AnnotationAction::SubmitForm(context.decode()?),
+            ActionType::ResetForm => AnnotationAction::ResetForm(context.decode()?),
+            ActionType::ImportData => AnnotationAction::ImportData(context.decode()?),
+            ActionType::JavaScript => AnnotationAction::JavaScript(context.decode()?),
+            ActionType::SetOCGState => AnnotationAction::SetOCGState(context.decode()?),
+            ActionType::Rendition => AnnotationAction::Rendition(context.decode()?),
+            ActionType::Trans => AnnotationAction::Trans(context.decode()?),
+            ActionType::GoTo3DView => AnnotationAction::GoTo3DView,
+            ActionType::Hide => AnnotationAction::Hide(context.decode()?),
+            ActionType::Unknown(name) => AnnotationAction::Unknown {
+                action_type: name.to_vec(),
             },
         }))
+    }
+}
+
+impl FromPdfObject for GoToAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            destination: action.required(b"D")?,
+        })
+    }
+}
+
+impl FromPdfObject for GoToRemoteAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            file_specification: action.required(b"F")?,
+            destination: action.optional(b"D")?,
+            // Advisory viewer hint, so a malformed value (e.g. the name `/false`) is
+            // treated as absent rather than rejecting the annotation.
+            new_window: action.lenient(b"NewWindow"),
+        })
+    }
+}
+
+impl FromPdfObject for UriAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            uri: action.required(b"URI")?,
+            is_map: action.optional(b"IsMap")?,
+        })
+    }
+}
+
+impl FromPdfObject for LaunchAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            file_specification: action.optional(b"F")?,
+        })
+    }
+}
+
+impl FromPdfObject for NamedAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            name: action.required(b"N")?,
+        })
+    }
+}
+
+impl FromPdfObject for SubmitFormAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            file_specification: action.optional(b"F")?,
+            fields: action.optional(b"Fields")?,
+            flags: action.optional(b"Flags")?,
+        })
+    }
+}
+
+impl FromPdfObject for ResetFormAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            fields: action.optional(b"Fields")?,
+            flags: action.optional(b"Flags")?,
+        })
+    }
+}
+
+impl FromPdfObject for ImportDataAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            file_specification: action.required(b"F")?,
+        })
+    }
+}
+
+impl FromPdfObject for JavaScriptAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            script: action.required(b"JS")?,
+        })
+    }
+}
+
+impl FromPdfObject for SetOcgStateAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            state: action.required(b"State")?,
+            preserve_rb: action.optional(b"PreserveRB")?,
+        })
+    }
+}
+
+impl FromPdfObject for RenditionAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            operation: action.optional(b"OP")?,
+        })
+    }
+}
+
+impl FromPdfObject for TransitionAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            duration: action.optional(b"D")?,
+        })
+    }
+}
+
+impl FromPdfObject for HideAction {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut action = context.dictionary()?;
+        Ok(Self {
+            targets: action.optional_list(b"T")?,
+            hide: action.optional(b"H")?.unwrap_or(true),
+        })
     }
 }
 

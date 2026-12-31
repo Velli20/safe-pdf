@@ -91,6 +91,7 @@ impl<'a, 'report> ContentRules<'a, 'report> {
             }
             if conformance.is_archival() {
                 self.check_colors(operator);
+                self.check_inline_image(operator);
             }
             if conformance.is_pdf_a2() {
                 self.check_limits(operator);
@@ -148,10 +149,21 @@ impl<'a, 'report> ContentRules<'a, 'report> {
                 }
                 PdfOperatorVariant::SetCMYKFill { .. }
                 | PdfOperatorVariant::SetCMYKStroke { .. } => Some(DeviceColor::Cmyk),
+                PdfOperatorVariant::InlineImage(image) => image.device_color(),
                 _ => None,
             };
         if let Some(color) = color {
             self.output.check_device_color(color, self.report);
+        }
+    }
+
+    /// Checks how an inline image is drawn.
+    fn check_inline_image(&mut self, operator: &PdfOperatorVariant) {
+        if let PdfOperatorVariant::InlineImage(image) = operator {
+            self.report.require(
+                !image.is_interpolated(),
+                ConformanceViolation::InterpolatedImage,
+            );
         }
     }
 

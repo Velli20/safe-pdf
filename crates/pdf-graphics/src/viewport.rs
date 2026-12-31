@@ -1,7 +1,7 @@
 //! Validated page geometry and logical-device to bitmap mappings.
 
 use crate::{
-    QuarterTurn,
+    DisplayedBox, QuarterTurn,
     geometry::Bounds,
     invertible_transform::InvertibleTransform,
     point::Point,
@@ -51,12 +51,20 @@ impl PageViewport {
         rotation: QuarterTurn,
         device_size: Size,
     ) -> Result<Self, ViewportError> {
+        DisplayedBox::new(bounds, rotation)
+            .ok_or(ViewportError::Bounds)?
+            .viewport(device_size)
+    }
+
+    /// Fits `displayed` into `device_size` independently along each axis.
+    pub(crate) fn fitting(
+        displayed: &DisplayedBox,
+        device_size: Size,
+    ) -> Result<Self, ViewportError> {
         if !device_size.validate() {
             return Err(ViewportError::Dimensions);
         }
-        if !bounds.is_valid() {
-            return Err(ViewportError::Bounds);
-        }
+        let (bounds, rotation) = (*displayed.bounds(), displayed.rotation());
         let unrotated = device_size.quarter_turned(rotation);
         // PDF y grows upward, device y downward: the page's top edge lands at the bottom.
         let flipped_device = Rect {

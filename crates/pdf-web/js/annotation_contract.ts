@@ -34,92 +34,7 @@ export type Alignment = "left" | "center" | "right";
 /**
  * Owned AnnotationAction data retained from the source PDF.
  */
-export type AnnotationAction = { "GoTo": {
-/**
- * The destination.
- */
-destination: AnnotationDestination, } } | { "GoToRemote": {
-/**
- * The file specification.
- */
-file_specification: FileSpecification,
-/**
- * The destination.
- */
-destination: AnnotationDestination | null,
-/**
- * Whether to open in a new window.
- */
-new_window: boolean | null, } } | { "Uri": {
-/**
- * The URI bytes.
- */
-uri: Array<number>,
-/**
- * Whether to treat the URI as a map request.
- */
-is_map: boolean | null, } } | { "Launch": {
-/**
- * The file specification.
- */
-file_specification: FileSpecification | null, } } | { "Named": {
-/**
- * The action name.
- */
-name: Array<number>, } } | { "SubmitForm": {
-/**
- * The file specification.
- */
-file_specification: FileSpecification | null,
-/**
- * The field names.
- */
-fields: Array<Array<number>> | null,
-/**
- * The submit flags.
- */
-flags: number | null, } } | { "ResetForm": {
-/**
- * The field names.
- */
-fields: Array<Array<number>> | null,
-/**
- * The reset flags.
- */
-flags: number | null, } } | { "ImportData": {
-/**
- * The file specification.
- */
-file_specification: FileSpecification, } } | { "JavaScript": {
-/**
- * The script bytes.
- */
-script: Array<number>, } } | { "SetOCGState": {
-/**
- * The `/State` operations and their group targets, in source order.
- */
-state: OcgState,
-/**
- * Whether to preserve radio-button relationships between groups.
- * Omission means `true` when the action is executed.
- */
-preserve_rb: boolean | null, } } | { "Rendition": {
-/**
- * The operation code.
- */
-operation: number | null, } } | { "Trans": {
-/**
- * The duration.
- */
-duration: number | null, } } | "GoTo3DView" | { "Hide": {
-/**
- * The annotations and fields the action applies to.
- */
-targets: Array<HideTarget>,
-/**
- * Whether the targets are hidden; `false` shows them.
- */
-hide: boolean, } } | { "Sequence": Array<AnnotationAction> } | { "Unknown": {
+export type AnnotationAction = { "GoTo": GoToAction } | { "GoToRemote": GoToRemoteAction } | { "Uri": UriAction } | { "Launch": LaunchAction } | { "Named": NamedAction } | { "SubmitForm": SubmitFormAction } | { "ResetForm": ResetFormAction } | { "ImportData": ImportDataAction } | { "JavaScript": JavaScriptAction } | { "SetOCGState": SetOcgStateAction } | { "Rendition": RenditionAction } | { "Trans": TransitionAction } | "GoTo3DView" | { "Hide": HideAction } | { "Sequence": Array<AnnotationAction> } | { "Unknown": {
 /**
  * The action subtype name.
  */
@@ -752,6 +667,45 @@ callout: Polyline | null,
 border_effect: BorderEffect | null, };
 
 /**
+ * The entries of a go-to action.
+ */
+export type GoToAction = {
+/**
+ * The destination.
+ */
+destination: AnnotationDestination, };
+
+/**
+ * The entries of a remote go-to action.
+ */
+export type GoToRemoteAction = {
+/**
+ * The file specification.
+ */
+file_specification: FileSpecification,
+/**
+ * The destination.
+ */
+destination: AnnotationDestination | null,
+/**
+ * Whether to open in a new window.
+ */
+new_window: boolean | null, };
+
+/**
+ * The entries of a hide action.
+ */
+export type HideAction = {
+/**
+ * The annotations and fields the action applies to.
+ */
+targets: Array<HideTarget>,
+/**
+ * Whether the targets are hidden; `false` shows them.
+ */
+hide: boolean, };
+
+/**
  * One `/T` entry of a hide action.
  */
 export type HideTarget = { "FieldName": Array<number> } | { "Object": {
@@ -759,6 +713,15 @@ export type HideTarget = { "FieldName": Array<number> } | { "Object": {
  * The object number.
  */
 number: number, } } | "Unresolved";
+
+/**
+ * The entries of an import-data action.
+ */
+export type ImportDataAction = {
+/**
+ * The file specification.
+ */
+file_specification: FileSpecification, };
 
 /**
  * Owned InkAnnotation data retained from the source PDF.
@@ -785,6 +748,24 @@ export type InkList = {
  * The parsed stroke lists.
  */
 strokes: Array<Polyline>, };
+
+/**
+ * The entries of a JavaScript action.
+ */
+export type JavaScriptAction = {
+/**
+ * The script bytes.
+ */
+script: Array<number>, };
+
+/**
+ * The entries of a launch action.
+ */
+export type LaunchAction = {
+/**
+ * The file specification.
+ */
+file_specification: FileSpecification | null, };
 
 /**
  * Owned LineAnnotation data retained from the source PDF.
@@ -884,6 +865,15 @@ selection: ListSelection, };
  * Listbox cardinality encoded together with its current selection.
  */
 export type ListSelection = { "mode": "single", "selected": OptionId | null } | { "mode": "multiple", "selected": Array<OptionId> };
+
+/**
+ * The entries of a named action.
+ */
+export type NamedAction = {
+/**
+ * The action name.
+ */
+name: Array<number>, };
 
 /**
  * Native PDF annotation subtype data.
@@ -1273,6 +1263,28 @@ right: number,
 bottom: number, };
 
 /**
+ * The entries of a rendition action.
+ */
+export type RenditionAction = {
+/**
+ * The operation code.
+ */
+operation: number | null, };
+
+/**
+ * The entries of a reset-form action.
+ */
+export type ResetFormAction = {
+/**
+ * The field names.
+ */
+fields: Array<Array<number>> | null,
+/**
+ * The reset flags.
+ */
+flags: number | null, };
+
+/**
  * Native style in page units, retaining floating-point color precision.
  */
 export type ResolvedStyle = {
@@ -1318,6 +1330,20 @@ alignment: Alignment, };
  * Monotonically increasing document edit revision; overflow must be rejected.
  */
 export type Revision = number;
+
+/**
+ * The entries of a SetOCGState action.
+ */
+export type SetOcgStateAction = {
+/**
+ * The `/State` operations and their group targets, in source order.
+ */
+state: OcgState,
+/**
+ * Whether to preserve radio-button relationships between groups.
+ * Omission means `true` when the action is executed.
+ */
+preserve_rb: boolean | null, };
 
 /**
  * One primitive in annotation-local top-left units.
@@ -1474,6 +1500,23 @@ export type StampAnnotation = {
 name: Array<number> | null, };
 
 /**
+ * The entries of a submit-form action.
+ */
+export type SubmitFormAction = {
+/**
+ * The file specification.
+ */
+file_specification: FileSpecification | null,
+/**
+ * The field names.
+ */
+fields: Array<Array<number>> | null,
+/**
+ * The submit flags.
+ */
+flags: number | null, };
+
+/**
  * Owned TextAnnotation data retained from the source PDF.
  */
 export type TextAnnotation = {
@@ -1535,6 +1578,15 @@ export type TextMode = "single_line" | "multiline" | "password";
 export type Transform = { sx: number, kx: number, ky: number, sy: number, tx: number, ty: number, };
 
 /**
+ * The entries of a transition action.
+ */
+export type TransitionAction = {
+/**
+ * The duration.
+ */
+duration: number | null, };
+
+/**
  * A field whose value can be retained but has no supported Core value editor.
  */
 export type UnsupportedField = {
@@ -1546,6 +1598,19 @@ field_type: Array<number>,
  * Current retained value, distinct from an absent value.
  */
 value: WidgetFieldValue | null, };
+
+/**
+ * The entries of a URI action.
+ */
+export type UriAction = {
+/**
+ * The URI bytes.
+ */
+uri: Array<number>,
+/**
+ * Whether to treat the URI as a map request.
+ */
+is_map: boolean | null, };
 
 /**
  * An `/OCMD` `/VE` visibility expression combining group states with boolean operators.

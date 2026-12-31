@@ -1,7 +1,7 @@
 //! Checks of the objects of a document.
 
-use pdf_color_space::device_color::DeviceColor;
 use pdf_content_stream::ContentStream;
+use pdf_filter::filter::Filters;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
@@ -23,6 +23,8 @@ pub(crate) const STRING_LIMIT: usize = 32767;
 const NAME_LIMIT: usize = 127;
 /// The highest object number PDF/A-2 allows.
 const OBJECT_NUMBER_LIMIT: u32 = 8_388_607;
+/// The boxes of a page whose size PDF/A-2 limits.
+const SIZE_LIMITED_BOXES: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"TrimBox", b"BleedBox"];
 /// The least width and height of a page in PDF/A-2.
 const LEAST_PAGE_SIZE: f32 = 3.0;
 /// The greatest width and height of a page in PDF/A-2.
@@ -101,19 +103,25 @@ impl ObjectRules<'_> {
             .require(is_within, ConformanceViolation::LimitExceeded);
     }
 
+    /// Checks the sizes of the boxes of `page` as they are written, not as a viewer repairs them.
+    fn check_box_sizes(&mut self, page: &Dictionary) {
+        for key in SIZE_LIMITED_BOXES {
+            let bounds: Option<Rect> = self.reader.lenient(page, key);
+            let is_within = bounds.is_none_or(|bounds| {
+                let size = bounds.normalized().size();
+                [size.width, size.height]
+                    .iter()
+                    .all(|length| (LEAST_PAGE_SIZE..=GREATEST_PAGE_SIZE).contains(length))
+            });
+            self.report
+                .require(is_within, ConformanceViolation::LimitExceeded);
+        }
+    }
+
     /// Checks the page `page`.
     fn check_page(&mut self, page: &Dictionary) {
         if self.report.conformance().is_pdf_a2() {
-            for key in [b"MediaBox".as_slice(), b"CropBox", b"TrimBox", b"BleedBox"] {
-                let bounds: Option<Rect> = self.reader.lenient(page, key);
-                let is_within = bounds.is_none_or(|bounds| {
-                    [bounds.width(), bounds.height()]
-                        .iter()
-                        .all(|size| (LEAST_PAGE_SIZE..=GREATEST_PAGE_SIZE).contains(size))
-                });
-                self.report
-                    .require(is_within, ConformanceViolation::LimitExceeded);
-            }
+            self.check_box_sizes(page);
         }
         let content: Option<ContentStream> = self.reader.lenient(page, b"Contents");
         if let Some(content) = content {
@@ -171,18 +179,8 @@ impl ObjectRules<'_> {
     /// Checks what only PDF/A restricts in a dictionary of the type `kind`.
     fn check_archival(&mut self, dictionary: &Dictionary, kind: &[u8]) {
         for key in [b"ColorSpace".as_slice(), b"CS"] {
-            match dictionary.get(key) {
-                Some(ObjectVariant::String(name)) => {
-                    if let Some(color) = DeviceColor::from_name(name.as_bytes()) {
-                        self.output.check_device_color(color, &mut self.report);
-                    }
-                }
-                Some(ObjectVariant::Dictionary(named)) => {
-                    self.output
-                        .check_named(named, self.reader, &mut self.report);
-                }
-                _ => {}
-            }
+            self.output
+                .check_entry(dictionary, key, self.reader, &mut self.report);
         }
         self.report.require(
             dictionary.get(b"EF").is_none(),
@@ -196,12 +194,13 @@ impl ObjectRules<'_> {
 
     /// Checks how an image is encoded and drawn.
     fn check_image(&mut self, dictionary: &Dictionary) {
+        let is_interpolated: Option<bool> = self.reader.lenient(dictionary, b"Interpolate");
         self.report.require(
-            dictionary.get(b"Interpolate") != Some(&ObjectVariant::Boolean(true)),
+            is_interpolated != Some(true),
             ConformanceViolation::InterpolatedImage,
         );
-        let filter: Option<PdfName> = self.reader.lenient(dictionary, b"Filter");
-        let is_jpeg_2000 = filter.is_some_and(|filter| filter.as_bytes() == b"JPXDecode");
+        let filters: Option<Filters> = self.reader.lenient(dictionary, Filters::KEY);
+        let is_jpeg_2000 = filters.is_some_and(|filters| filters.has_jpx_filter());
         self.report
             .require(!is_jpeg_2000, ConformanceViolation::UnverifiedImage);
     }

@@ -403,8 +403,8 @@ impl WebDocument {
         let viewport = page.and_then(|p| self.viewports.get(&p));
         let bounds = page
             .and_then(|p| self.renderer.page(p).ok())
-            .and_then(|p| p.geometry.crop_box.or(p.geometry.media_box))
-            .map(|r| r.normalized());
+            .and_then(|p| p.page_bounds(None))
+            .map(|displayed| *displayed.bounds());
         let receipt = self
             .edits
             .edit_annotation(&mut self.overlay, event, viewport, bounds)

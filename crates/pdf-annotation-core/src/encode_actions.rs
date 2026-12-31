@@ -6,9 +6,12 @@ use pdf_object_writer::{
 };
 
 use crate::{
+    action_type::ActionType,
     encode_error::AnnotationEncodeError,
     pdf_data::{
-        AnnotationAction, FileSpecification, FileSpecificationDictionary, HideTarget,
+        AnnotationAction, FileSpecification, FileSpecificationDictionary, GoToAction,
+        GoToRemoteAction, HideAction, HideTarget, ImportDataAction, JavaScriptAction, LaunchAction,
+        NamedAction, ResetFormAction, SetOcgStateAction, SubmitFormAction, UriAction,
         WidgetAdditionalActions,
     },
 };
@@ -26,102 +29,156 @@ impl AnnotationAction {
     /// others to follow it.
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
         match self {
-            Self::GoTo { destination } => {
-                dictionary.name(b"S", b"GoTo");
-                dictionary.entry(b"D", destination)
-            }
-            Self::GoToRemote {
-                file_specification,
-                destination,
-                new_window,
-            } => {
-                dictionary.name(b"S", b"GoToR");
-                dictionary.entry(b"F", file_specification)?;
-                dictionary.optional(b"D", destination.as_ref())?;
-                dictionary.optional(b"NewWindow", *new_window)
-            }
-            Self::Uri { uri, is_map } => {
-                dictionary.name(b"S", b"URI");
-                dictionary.entry(b"URI", &ByteString(uri))?;
-                dictionary.optional(b"IsMap", *is_map)
-            }
-            Self::Launch { file_specification } => {
-                dictionary.name(b"S", b"Launch");
-                dictionary.optional(b"F", file_specification.as_ref())
-            }
-            Self::Named { name } => {
-                dictionary.name(b"S", b"Named");
-                dictionary.name(b"N", name);
-                Ok(())
-            }
-            Self::SubmitForm {
-                file_specification,
-                fields,
-                flags,
-            } => {
-                dictionary.name(b"S", b"SubmitForm");
-                dictionary.optional(b"F", file_specification.as_ref())?;
-                dictionary.optional(b"Fields", fields.as_deref().map(FieldNames))?;
-                dictionary.optional(b"Flags", flags.map(i64::from))
-            }
-            Self::ResetForm { fields, flags } => {
-                dictionary.name(b"S", b"ResetForm");
-                dictionary.optional(b"Fields", fields.as_deref().map(FieldNames))?;
-                dictionary.optional(b"Flags", flags.map(i64::from))
-            }
-            Self::ImportData { file_specification } => {
-                dictionary.name(b"S", b"ImportData");
-                dictionary.entry(b"F", file_specification)
-            }
-            Self::JavaScript { script } => {
-                dictionary.name(b"S", b"JavaScript");
-                dictionary.entry(b"JS", &ByteString(script))
-            }
-            Self::SetOCGState { state, preserve_rb } => {
-                dictionary.name(b"S", b"SetOCGState");
-                dictionary.entry(b"State", state)?;
-                dictionary.optional(b"PreserveRB", *preserve_rb)
-            }
-            Self::Hide { targets, hide } => {
-                dictionary.name(b"S", b"Hide");
-                dictionary.entry(b"T", targets.as_slice())?;
-                dictionary.entry(b"H", hide)
-            }
-            Self::Rendition { .. } => {
+            Self::GoTo(action) => action.describe(dictionary),
+            Self::GoToRemote(action) => action.describe(dictionary),
+            Self::Uri(action) => action.describe(dictionary),
+            Self::Launch(action) => action.describe(dictionary),
+            Self::Named(action) => action.describe(dictionary),
+            Self::SubmitForm(action) => action.describe(dictionary),
+            Self::ResetForm(action) => action.describe(dictionary),
+            Self::ImportData(action) => action.describe(dictionary),
+            Self::JavaScript(action) => action.describe(dictionary),
+            Self::SetOCGState(action) => action.describe(dictionary),
+            Self::Hide(action) => action.describe(dictionary),
+            Self::Sequence(actions) => ActionSequence(actions).describe(dictionary),
+            Self::Rendition(_) => {
                 Err(AnnotationEncodeError::IncompleteAction("a rendition action").into())
             }
-            Self::Trans { .. } => {
+            Self::Trans(_) => {
                 Err(AnnotationEncodeError::IncompleteAction("a transition action").into())
             }
             Self::GoTo3DView => {
                 Err(AnnotationEncodeError::IncompleteAction("a 3D view action").into())
             }
-            Self::Sequence(actions) => {
-                if actions
-                    .iter()
-                    .any(|action| matches!(action, Self::Sequence(_)))
-                {
-                    return Err(AnnotationEncodeError::IncompleteAction(
-                        "a nested sequence of actions",
-                    )
-                    .into());
-                }
-                let Some((first, following)) = actions.split_first() else {
-                    return Err(AnnotationEncodeError::IncompleteAction(
-                        "an empty sequence of actions",
-                    )
-                    .into());
-                };
-                first.describe(dictionary)?;
-                if following.is_empty() {
-                    return Ok(());
-                }
-                dictionary.entry(b"Next", following)
-            }
             Self::Unknown { .. } => {
                 Err(AnnotationEncodeError::IncompleteAction("an action of unknown type").into())
             }
         }
+    }
+}
+
+/// Actions that run one after another.
+struct ActionSequence<'a>(&'a [AnnotationAction]);
+
+impl ActionSequence<'_> {
+    /// Adds the entries of the first action, with the others to follow it.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        if self
+            .0
+            .iter()
+            .any(|action| matches!(action, AnnotationAction::Sequence(_)))
+        {
+            return Err(
+                AnnotationEncodeError::IncompleteAction("a nested sequence of actions").into(),
+            );
+        }
+        let Some((first, following)) = self.0.split_first() else {
+            return Err(
+                AnnotationEncodeError::IncompleteAction("an empty sequence of actions").into(),
+            );
+        };
+        first.describe(dictionary)?;
+        if following.is_empty() {
+            return Ok(());
+        }
+        dictionary.entry(b"Next", following)
+    }
+}
+
+impl GoToAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::GoTo.name());
+        dictionary.entry(b"D", &self.destination)
+    }
+}
+
+impl GoToRemoteAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::GoToRemote.name());
+        dictionary.entry(b"F", &self.file_specification)?;
+        dictionary.optional(b"D", self.destination.as_ref())?;
+        dictionary.optional(b"NewWindow", self.new_window)
+    }
+}
+
+impl UriAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::Uri.name());
+        dictionary.entry(b"URI", &ByteString(&self.uri))?;
+        dictionary.optional(b"IsMap", self.is_map)
+    }
+}
+
+impl LaunchAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::Launch.name());
+        dictionary.optional(b"F", self.file_specification.as_ref())
+    }
+}
+
+impl NamedAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::Named.name());
+        dictionary.name(b"N", &self.name);
+        Ok(())
+    }
+}
+
+impl SubmitFormAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::SubmitForm.name());
+        dictionary.optional(b"F", self.file_specification.as_ref())?;
+        dictionary.optional(b"Fields", self.fields.as_deref().map(FieldNames))?;
+        dictionary.optional(b"Flags", self.flags.map(i64::from))
+    }
+}
+
+impl ResetFormAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::ResetForm.name());
+        dictionary.optional(b"Fields", self.fields.as_deref().map(FieldNames))?;
+        dictionary.optional(b"Flags", self.flags.map(i64::from))
+    }
+}
+
+impl ImportDataAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::ImportData.name());
+        dictionary.entry(b"F", &self.file_specification)
+    }
+}
+
+impl JavaScriptAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::JavaScript.name());
+        dictionary.entry(b"JS", &ByteString(&self.script))
+    }
+}
+
+impl SetOcgStateAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::SetOCGState.name());
+        dictionary.entry(b"State", &self.state)?;
+        dictionary.optional(b"PreserveRB", self.preserve_rb)
+    }
+}
+
+impl HideAction {
+    /// Adds the entries of the action.
+    fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
+        dictionary.name(b"S", ActionType::Hide.name());
+        dictionary.entry(b"T", self.targets.as_slice())?;
+        dictionary.entry(b"H", &self.hide)
     }
 }
 

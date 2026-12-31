@@ -2532,6 +2532,7 @@ dependencies = [
  "pdf-color-space",
  "pdf-content-stream",
  "pdf-content-stream-operators",
+ "pdf-filter",
  "pdf-font",
  "pdf-font-embedding",
  "pdf-graphics",

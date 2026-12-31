@@ -91,8 +91,8 @@ fn main() -> Result<(), AppError> {
 
 fn initial_window_size(doc: &PdfDocument) -> (u32, u32) {
     doc.get_page(0)
-        .and_then(|p| p.geometry.media_box.as_ref())
-        .map(|mb| fit_initial_window_size(mb.width(), mb.height()))
+        .and_then(|page| page.page_size())
+        .map(|size| fit_initial_window_size(size.width, size.height))
         .unwrap_or(DEFAULT_INITIAL_WINDOW_SIZE)
 }
 

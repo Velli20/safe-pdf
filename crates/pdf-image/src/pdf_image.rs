@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use bytes::Bytes;
-use pdf_color_space::color_space::ColorSpace;
+use pdf_color_space::{color_space::ColorSpace, device_color::DeviceColor};
 use pdf_filter::{
     filter::{Filter, Filters},
     image_payload::{EncodedPayload, ImagePayload},
@@ -147,6 +147,28 @@ impl InlineImage {
         }
     }
 
+    /// Returns the device color space its samples are given in, directly or through a palette.
+    ///
+    /// There is none for a stencil mask, nor for an image that names a color space resource.
+    pub fn device_color(&self) -> Option<DeviceColor> {
+        match self {
+            Self::Ready(image) => image
+                .metadata
+                .color_space
+                .as_ref()
+                .and_then(ColorSpace::underlying_device_color),
+            Self::ResourceColorSpace { .. } => None,
+        }
+    }
+
+    /// Returns whether it is smoothed when it is enlarged (`/Interpolate true`).
+    pub fn is_interpolated(&self) -> bool {
+        match self {
+            Self::Ready(image) => image.metadata.interpolate,
+            Self::ResourceColorSpace { entries, .. } => entries.interpolate,
+        }
+    }
+
     /// The name of the color space resource it is drawn with, if it names one.
     pub fn resource_color_space_mut(&mut self) -> Option<&mut PdfName> {
         match self {
@@ -183,10 +205,7 @@ impl From<Dictionary> for InlineImageHeader {
         let color_space = match dictionary.get(b"ColorSpace") {
             Some(ObjectVariant::String(name))
                 if name.kind() == pdf_object_reader::string_kind::StringKind::Name
-                    && !matches!(
-                        name.as_bytes(),
-                        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK"
-                    ) =>
+                    && DeviceColor::from_name(name.as_bytes()).is_none() =>
             {
                 Some(PdfName::from(name.as_bytes()))
             }
@@ -246,10 +265,10 @@ impl FromPdfObject for InlineDataEnd {
         let components = match context.lenient(b"ImageMask").unwrap_or(false) {
             true => Some(1),
             false => match context.lenient::<Arc<[u8]>>(b"ColorSpace").as_deref() {
-                Some(b"DeviceGray" | b"Indexed") => Some(1),
-                Some(b"DeviceRGB") => Some(3),
-                Some(b"DeviceCMYK") => Some(4),
-                _ => None,
+                Some(b"Indexed") => Some(1),
+                name => name
+                    .and_then(DeviceColor::from_name)
+                    .map(|color| usize::from(color.component_count())),
             },
         };
         let length = (|| {
@@ -310,13 +329,14 @@ fn normalize_inline_color_space(value: ObjectVariant) -> ObjectVariant {
         ObjectVariant::String(name)
             if name.kind() == pdf_object_reader::string_kind::StringKind::Name =>
         {
-            match name.as_bytes() {
-                b"G" => ObjectVariant::name_from_bytes(b"DeviceGray"),
-                b"RGB" => ObjectVariant::name_from_bytes(b"DeviceRGB"),
-                b"CMYK" => ObjectVariant::name_from_bytes(b"DeviceCMYK"),
-                b"I" => ObjectVariant::name_from_bytes(b"Indexed"),
-                _ => ObjectVariant::String(name),
-            }
+            let full_name = match name.as_bytes() {
+                b"G" => DeviceColor::Gray.name(),
+                b"RGB" => DeviceColor::Rgb.name(),
+                b"CMYK" => DeviceColor::Cmyk.name(),
+                b"I" => b"Indexed",
+                _ => return ObjectVariant::String(name),
+            };
+            ObjectVariant::name_from_bytes(full_name)
         }
         ObjectVariant::Array(values) => ObjectVariant::Array(
             values

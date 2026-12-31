@@ -52,6 +52,8 @@ mod source_note_appearance;
 mod source_properties;
 mod source_style;
 
+/// The types of actions and the names files give them.
+pub mod action_type;
 /// Triggers that run annotation actions.
 pub mod actions;
 mod annotation_display;

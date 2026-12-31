@@ -1,5 +1,6 @@
 //! Checks of the actions a document starts.
 
+use pdf_annotation_core::action_type::ActionType;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, dictionary::Dictionary,
     pdf_name::PdfName,
@@ -47,21 +48,13 @@ impl ActionRules<'_, '_> {
     /// Checks `action` alone.
     fn check_action(&mut self, action: &StartedAction) {
         let conformance = self.report.conformance();
-        let kind = action.kind.as_deref().unwrap_or_default();
         if conformance.is_archival() {
-            let is_allowed = match kind {
-                b"GoTo" | b"GoToR" | b"URI" | b"SubmitForm" => true,
-                b"Named" => matches!(
-                    action.name.as_deref(),
-                    Some(b"NextPage" | b"PrevPage" | b"FirstPage" | b"LastPage")
-                ),
-                b"JavaScript" => conformance == Conformance::PdfA4,
-                _ => false,
-            };
-            self.report
-                .require(is_allowed, ConformanceViolation::ForbiddenAction);
+            self.report.require(
+                action.is_archival(conformance),
+                ConformanceViolation::ForbiddenAction,
+            );
         }
-        if conformance == Conformance::PdfUa2 && kind == b"GoTo" {
+        if conformance == Conformance::PdfUa2 && action.kind == Some(ActionType::GoTo) {
             self.report.add(ConformanceViolation::PageDestination);
         }
     }
@@ -80,9 +73,29 @@ impl FromPdfObject for ActionChain {
 /// action is checked even if they are malformed.
 struct StartedAction {
     /// The type of the action.
-    kind: Option<PdfName>,
+    kind: Option<ActionType>,
     /// What a named action does.
     name: Option<PdfName>,
+}
+
+impl StartedAction {
+    /// Whether the archival standard `conformance` allows the action.
+    fn is_archival(&self, conformance: Conformance) -> bool {
+        match self.kind {
+            Some(
+                ActionType::GoTo
+                | ActionType::GoToRemote
+                | ActionType::Uri
+                | ActionType::SubmitForm,
+            ) => true,
+            Some(ActionType::Named) => matches!(
+                self.name.as_deref(),
+                Some(b"NextPage" | b"PrevPage" | b"FirstPage" | b"LastPage")
+            ),
+            Some(ActionType::JavaScript) => conformance == Conformance::PdfA4,
+            _ => false,
+        }
+    }
 }
 
 impl FromPdfObject for StartedAction {

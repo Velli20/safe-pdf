@@ -32,6 +32,15 @@ impl DeviceColor {
         }
     }
 
+    /// The number of components of a color.
+    pub const fn component_count(self) -> u8 {
+        match self {
+            Self::Gray => 1,
+            Self::Rgb => 3,
+            Self::Cmyk => 4,
+        }
+    }
+
     /// The name of the color space.
     pub const fn name(self) -> &'static [u8] {
         match self {

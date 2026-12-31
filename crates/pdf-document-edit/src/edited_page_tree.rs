@@ -5,6 +5,7 @@ use std::{
     iter,
 };
 
+use pdf_document::page_geometry::PageGeometry;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -20,9 +21,6 @@ use crate::{
 /// Identifies an intermediate node of an [`EditedPageTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeIndex(pub(crate) usize);
-
-/// The entries besides `/Resources` that a page takes from the nodes above it.
-const INHERITED_GEOMETRY: [&[u8]; 3] = [b"MediaBox", b"CropBox", b"Rotate"];
 
 /// The root is loaded first.
 const ROOT: NodeIndex = NodeIndex(0);
@@ -177,7 +175,7 @@ impl EditedPageTree {
     /// Adds the boxes and rotation that a page below `node` inherits to its `entries`.
     pub fn inherit_geometry(&self, node: NodeIndex, entries: &mut Dictionary) {
         for ancestor in self.ancestry(node) {
-            entries.fill_absent(ancestor, &INHERITED_GEOMETRY);
+            entries.fill_absent(ancestor, &PageGeometry::KEYS);
         }
     }
 

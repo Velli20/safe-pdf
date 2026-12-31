@@ -4,7 +4,10 @@ use pdf_annotation_core::{
     kind::AnnotationKind,
     metadata::{AnnotationFlags, AnnotationMetadata},
     models::{AnnotationContent, NewAnnotation, PageIndex},
-    pdf_data::{AnnotationAction, AnnotationDestination, ExplicitDestination, LinkInteraction},
+    pdf_data::{
+        AnnotationAction, AnnotationDestination, ExplicitDestination, GoToAction, LinkInteraction,
+        UriAction,
+    },
     style::ResolvedStyle,
 };
 use pdf_graphics::{geometry::Bounds, point::Point, quad::Quad, transform::Transform};
@@ -32,10 +35,10 @@ impl TextLink {
     /// A link to a web page or another resource. `uri` has to be percent-encoded.
     #[must_use]
     pub fn to_uri(uri: &str) -> Self {
-        Self::new(AnnotationAction::Uri {
+        Self::new(AnnotationAction::Uri(UriAction {
             uri: uri.as_bytes().into(),
             is_map: None,
-        })
+        }))
     }
 
     /// A link to a named place in the document, such as a
@@ -43,11 +46,11 @@ impl TextLink {
     /// the link does nothing if it never is.
     #[must_use]
     pub fn to_destination(name: &str) -> Self {
-        Self::new(AnnotationAction::GoTo {
+        Self::new(AnnotationAction::GoTo(GoToAction {
             destination: AnnotationDestination::Named {
                 name: name.as_bytes().into(),
             },
-        })
+        }))
     }
 
     /// A link that runs `action`, described by its text.
