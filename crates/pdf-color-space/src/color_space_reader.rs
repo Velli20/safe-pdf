@@ -2,9 +2,13 @@ use std::sync::Arc;
 
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
+    pdf_name::PdfName,
 };
 
-use crate::{color_space::ColorSpace, error::ColorSpaceError};
+use crate::{
+    color_space::ColorSpace, color_space_family::ColorSpaceFamily, device_color::DeviceColor,
+    error::ColorSpaceError,
+};
 
 /// Reads a color space given as a name (e.g., `/DeviceRGB`) or as an array
 /// (e.g., `[/Indexed /DeviceRGB 255 <lookup data>]`).
@@ -17,22 +21,8 @@ impl FromPdfObject for ColorSpace {
     ) -> ReadResult<Self> {
         let object = context.object();
         let ObjectVariant::Array(array) = object else {
-            let name = context.decode::<Arc<[u8]>>()?;
-            if let Some(space) = Self::from_reserved_name(&name) {
-                return Ok(space);
-            }
-            return match &*name {
-                // Default color spaces substitute for the device spaces when a resource-level
-                // override is not available. Without access to the resource dictionary here,
-                // fall back to the corresponding device space.
-                b"DefaultGray" => Ok(Self::DeviceGray),
-                b"DefaultRGB" => Ok(Self::DeviceRGB),
-                b"DefaultCMYK" => Ok(Self::DeviceCMYK),
-                unknown => Err(ColorSpaceError::InvalidColorSpace {
-                    description: format!("unsupported color space name: /{unknown:?}"),
-                }
-                .into()),
-            };
+            let name = context.decode::<PdfName>()?;
+            return Ok(Self::from_name(name.as_bytes())?);
         };
         let Some(first) = array.first() else {
             return Err(ColorSpaceError::InvalidColorSpace {
@@ -44,43 +34,85 @@ impl FromPdfObject for ColorSpace {
         if array.len() == 1 {
             return context.read(first);
         }
-
-        let family = context.read::<Arc<[u8]>>(first)?;
-        match &*family {
-            b"Indexed" => context.decode().map(Arc::new).map(Self::Indexed),
-            b"Separation" => context.decode().map(Arc::new).map(Self::Separation),
-            b"DeviceN" => context.decode().map(Arc::new).map(Self::DeviceN),
-            // The second element is the underlying color space used with uncolored
-            // tiling patterns.
-            b"Pattern" => Ok(Self::Pattern(Some(Arc::new(context.array()?.at(1)?)))),
-            family @ (b"ICCBased" | b"Lab" | b"CalGray" | b"CalRGB") => {
-                let mut array = context.array()?;
-                let found = array.array().len();
-                if found != 2 {
-                    return Err(ColorSpaceError::InvalidColorSpace {
-                        description: format!(
-                            "/{} requires 2 elements, found {found}",
-                            String::from_utf8_lossy(family)
-                        ),
-                    }
-                    .into());
-                }
-                match family {
-                    b"ICCBased" => array.at(1).map(Arc::new).map(Self::ICCBased),
-                    b"Lab" => array.at(1).map(Arc::new).map(Self::Lab),
-                    b"CalGray" => array.at(1).map(Arc::new).map(Self::CalGray),
-                    _ => array.at(1).map(Arc::new).map(Self::CalRGB),
-                }
-            }
-            unknown => Err(ColorSpaceError::InvalidColorSpace {
+        match context.read(first)? {
+            ColorSpaceFamily::Device(color) => Err(ColorSpaceError::InvalidColorSpace {
                 description: format!(
                     "unsupported color space type: /{} (array with {} elements)",
-                    String::from_utf8_lossy(unknown),
+                    String::from_utf8_lossy(color.name()),
                     array.len()
                 ),
             }
             .into()),
+            ColorSpaceFamily::Indexed => context.decode().map(Arc::new).map(Self::Indexed),
+            ColorSpaceFamily::Separation => context.decode().map(Arc::new).map(Self::Separation),
+            ColorSpaceFamily::DeviceN => context.decode().map(Arc::new).map(Self::DeviceN),
+            // The second element is the underlying color space used with uncolored
+            // tiling patterns.
+            ColorSpaceFamily::Pattern => Ok(Self::Pattern(Some(Arc::new(context.array()?.at(1)?)))),
+            ColorSpaceFamily::IccBased => {
+                let SoleParameter(profile) = context.decode()?;
+                Ok(Self::ICCBased(Arc::new(profile)))
+            }
+            ColorSpaceFamily::Lab => {
+                let SoleParameter(lab) = context.decode()?;
+                Ok(Self::Lab(Arc::new(lab)))
+            }
+            ColorSpaceFamily::CalGray => {
+                let SoleParameter(gray) = context.decode()?;
+                Ok(Self::CalGray(Arc::new(gray)))
+            }
+            ColorSpaceFamily::CalRgb => {
+                let SoleParameter(rgb) = context.decode()?;
+                Ok(Self::CalRGB(Arc::new(rgb)))
+            }
         }
+    }
+}
+
+impl ColorSpace {
+    /// The color space `name` stands for on its own.
+    ///
+    /// # Errors
+    /// Fails when it is not the name of a color space without parameters.
+    fn from_name(name: &[u8]) -> Result<Self, ColorSpaceError> {
+        if let Some(space) = Self::from_reserved_name(name) {
+            return Ok(space);
+        }
+        // Default color spaces substitute for the device spaces when a resource-level
+        // override is not available. Without access to the resource dictionary here,
+        // fall back to the corresponding device space.
+        match name {
+            b"DefaultGray" => Ok(DeviceColor::Gray.into()),
+            b"DefaultRGB" => Ok(DeviceColor::Rgb.into()),
+            b"DefaultCMYK" => Ok(DeviceColor::Cmyk.into()),
+            unknown => Err(ColorSpaceError::InvalidColorSpace {
+                description: format!(
+                    "unsupported color space name: /{}",
+                    String::from_utf8_lossy(unknown)
+                ),
+            }),
+        }
+    }
+}
+
+/// The parameter of a color space whose array holds nothing else, as in `[/Lab parameters]`.
+struct SoleParameter<T>(T);
+
+impl<T: FromPdfObject> FromPdfObject for SoleParameter<T> {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut array = context.array()?;
+        let found = array.array().len();
+        if found != 2 {
+            let family = array.at::<PdfName>(0)?;
+            return Err(ColorSpaceError::InvalidColorSpace {
+                description: format!(
+                    "/{} requires 2 elements, found {found}",
+                    String::from_utf8_lossy(family.as_bytes())
+                ),
+            }
+            .into());
+        }
+        array.at(1).map(Self)
     }
 }
 
