@@ -122,6 +122,13 @@ impl ColorSpace {
         }
     }
 
+    /// Returns the device color space that colors in this one are given or approximated in: this
+    /// space, or the one [underlying](Self::underlying) it.
+    #[must_use]
+    pub fn underlying_device_color(&self) -> Option<DeviceColor> {
+        self.underlying().unwrap_or(self).device_color()
+    }
+
     /// Returns the device space that draws this space's samples unchanged, if there is one.
     ///
     /// A device space is its own equivalent. An ICCBased space draws through its

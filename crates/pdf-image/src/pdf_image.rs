@@ -147,6 +147,28 @@ impl InlineImage {
         }
     }
 
+    /// Returns the device color space its samples are given in, directly or through a palette.
+    ///
+    /// There is none for a stencil mask, nor for an image that names a color space resource.
+    pub fn device_color(&self) -> Option<DeviceColor> {
+        match self {
+            Self::Ready(image) => image
+                .metadata
+                .color_space
+                .as_ref()
+                .and_then(ColorSpace::underlying_device_color),
+            Self::ResourceColorSpace { .. } => None,
+        }
+    }
+
+    /// Returns whether it is smoothed when it is enlarged (`/Interpolate true`).
+    pub fn is_interpolated(&self) -> bool {
+        match self {
+            Self::Ready(image) => image.metadata.interpolate,
+            Self::ResourceColorSpace { entries, .. } => entries.interpolate,
+        }
+    }
+
     /// The name of the color space resource it is drawn with, if it names one.
     pub fn resource_color_space_mut(&mut self) -> Option<&mut PdfName> {
         match self {

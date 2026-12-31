@@ -1,7 +1,7 @@
 //! Checks of the objects of a document.
 
-use pdf_color_space::device_color::DeviceColor;
 use pdf_content_stream::ContentStream;
+use pdf_filter::filter::Filters;
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
@@ -179,18 +179,8 @@ impl ObjectRules<'_> {
     /// Checks what only PDF/A restricts in a dictionary of the type `kind`.
     fn check_archival(&mut self, dictionary: &Dictionary, kind: &[u8]) {
         for key in [b"ColorSpace".as_slice(), b"CS"] {
-            match dictionary.get(key) {
-                Some(ObjectVariant::String(name)) => {
-                    if let Some(color) = DeviceColor::from_name(name.as_bytes()) {
-                        self.output.check_device_color(color, &mut self.report);
-                    }
-                }
-                Some(ObjectVariant::Dictionary(named)) => {
-                    self.output
-                        .check_named(named, self.reader, &mut self.report);
-                }
-                _ => {}
-            }
+            self.output
+                .check_entry(dictionary, key, self.reader, &mut self.report);
         }
         self.report.require(
             dictionary.get(b"EF").is_none(),
@@ -204,12 +194,13 @@ impl ObjectRules<'_> {
 
     /// Checks how an image is encoded and drawn.
     fn check_image(&mut self, dictionary: &Dictionary) {
+        let is_interpolated: Option<bool> = self.reader.lenient(dictionary, b"Interpolate");
         self.report.require(
-            dictionary.get(b"Interpolate") != Some(&ObjectVariant::Boolean(true)),
+            is_interpolated != Some(true),
             ConformanceViolation::InterpolatedImage,
         );
-        let filter: Option<PdfName> = self.reader.lenient(dictionary, b"Filter");
-        let is_jpeg_2000 = filter.is_some_and(|filter| filter.as_bytes() == b"JPXDecode");
+        let filters: Option<Filters> = self.reader.lenient(dictionary, Filters::KEY);
+        let is_jpeg_2000 = filters.is_some_and(|filters| filters.has_jpx_filter());
         self.report
             .require(!is_jpeg_2000, ConformanceViolation::UnverifiedImage);
     }

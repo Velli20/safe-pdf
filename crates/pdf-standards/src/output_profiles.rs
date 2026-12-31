@@ -7,8 +7,8 @@ use pdf_color_space::{
     icc_profile::{IccColorSpace, IccHeader},
 };
 use pdf_object_reader::{
-    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_array::PdfArray,
+    FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ReadResult, dictionary::Dictionary,
+    object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray, pdf_name::PdfName,
 };
 use pdf_object_writer::ObjectStore;
 
@@ -77,6 +77,29 @@ impl OutputProfiles {
         );
     }
 
+    /// Checks the color space, or the named color spaces, in the entry `key` of `dictionary`.
+    pub(crate) fn check_entry(
+        &self,
+        dictionary: &Dictionary,
+        key: &[u8],
+        reader: &ObjectReader<&ObjectStore>,
+        report: &mut ObjectReport<'_>,
+    ) {
+        match reader.lenient(dictionary, key) {
+            Some(ColorSpaceEntry::Device(color)) => self.check_device_color(color, report),
+            Some(ColorSpaceEntry::Named(named)) => {
+                for (name, _) in named.iter() {
+                    let space = reader.lenient(&named, name);
+                    if let Some(ColorSpaceEntry::Device(color)) = space {
+                        self.check_device_color(color, report);
+                    }
+                }
+                self.check_named_profiles(&named, reader, report);
+            }
+            Some(ColorSpaceEntry::Other) | None => {}
+        }
+    }
+
     /// Checks `value` if it is an array that defines a color space.
     ///
     /// A color space within it is only checked if it is a device color space. Arrays are
@@ -100,8 +123,7 @@ impl OutputProfiles {
                 ConformanceViolation::UnsuitableProfile,
             );
         }
-        let color = space.underlying().unwrap_or(&space).device_color();
-        if let Some(color) = color {
+        if let Some(color) = space.underlying_device_color() {
             self.check_device_color(color, report);
         }
     }
@@ -118,8 +140,9 @@ impl OutputProfiles {
         reader.read::<ColorSpaceFamily>(name).is_ok()
     }
 
-    /// Checks the color spaces that content names, which are listed in `named`.
-    pub(crate) fn check_named(
+    /// Checks that the color spaces listed in `named` do not repeat the profile of a CMYK output
+    /// intent, which PDF/A-4 forbids.
+    fn check_named_profiles(
         &self,
         named: &Dictionary,
         reader: &ObjectReader<&ObjectStore>,
@@ -138,5 +161,28 @@ impl OutputProfiles {
                 );
             }
         }
+    }
+}
+
+/// What an entry for color spaces holds.
+enum ColorSpaceEntry {
+    /// The name of a device color space.
+    Device(DeviceColor),
+    /// The color spaces that content names.
+    Named(Dictionary),
+    /// Something else, such as an array. Arrays are checked on their own.
+    Other,
+}
+
+impl FromPdfObject for ColorSpaceEntry {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        Ok(match context.object() {
+            ObjectVariant::Dictionary(_) => Self::Named(context.decode()?),
+            ObjectVariant::String(_) => {
+                let name = context.decode::<PdfName>()?;
+                DeviceColor::from_name(name.as_bytes()).map_or(Self::Other, Self::Device)
+            }
+            _ => Self::Other,
+        })
     }
 }
