@@ -22,6 +22,8 @@ use pdf_text_engine::TextError;
 use pdf_xref::error::XrefWriteError;
 use thiserror::Error;
 
+use crate::redaction_report::RedactionProblem;
+
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
 
@@ -72,6 +74,10 @@ pub enum WriteError {
     /// The document breaks a standard it was to be saved as; nothing was written.
     #[error("the document breaks {} conformance requirements", .0.len())]
     Conformance(Vec<ConformanceIssue>),
+    /// Something that was to be removed for good could not be, or may still be in the file; nothing
+    /// was written.
+    #[error("the document cannot be redacted: {}", listed(.0))]
+    Redaction(Vec<RedactionProblem>),
     /// An existing document was to be saved as a standard, which its original content may break.
     #[error("conformance of an existing document cannot be verified")]
     UnverifiableConformance,
@@ -198,6 +204,12 @@ pub enum WriteError {
     /// it, so an incremental update has none to follow. The document can still be rewritten.
     #[error("the source file is damaged and cannot be updated incrementally")]
     NoCrossReferenceSection,
+}
+
+/// The descriptions of `problems`, one after another.
+fn listed(problems: &[RedactionProblem]) -> String {
+    let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    problems.join("; ")
 }
 
 impl From<StructureError> for WriteError {

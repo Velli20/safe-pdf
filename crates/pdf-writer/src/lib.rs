@@ -324,6 +324,32 @@ mod path_paint;
 mod pattern;
 mod pdf_date;
 mod placed_text;
+mod redaction;
+mod redaction_annotations;
+mod redaction_area_check;
+mod redaction_bytes;
+mod redaction_check;
+mod redaction_content;
+mod redaction_findings;
+mod redaction_image_areas;
+mod redaction_images;
+mod redaction_layout;
+mod redaction_markup;
+mod redaction_names;
+mod redaction_paint;
+mod redaction_paths;
+mod redaction_patterns;
+mod redaction_removals;
+mod redaction_report;
+mod redaction_request;
+mod redaction_sequences;
+mod redaction_spacing;
+mod redaction_strings;
+mod redaction_tags;
+mod redaction_tree;
+mod redaction_uses;
+mod redaction_walk;
+mod redactor;
 mod replacement_fonts;
 mod replacement_report;
 mod resource_builder;
@@ -375,6 +401,12 @@ pub use page_content_editor::PageContentEditor;
 pub use paragraph_edit::ParagraphReplacement;
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
+// Redaction.
+pub use redaction::{
+    AttachedFiles, Redaction, RedactionArea, RepeatedText, SharedContent, UnreadableText,
+};
+pub use redaction_report::{RedactionProblem, RedactionReport};
+
 // Resources.
 pub use graphics_state::{GraphicsState, SoftMask};
 pub use pattern::{Gradient, GradientStop, TilingPattern};
@@ -415,7 +447,7 @@ pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signe
 
 // Saving.
 pub use output_intent::OutputIntent;
-pub use pdf_encryption::{EncryptionSettings, EntropySource};
+pub use pdf_encryption::{EncryptionSettings, EntropySource, Permissions};
 pub use pdf_object_writer::PdfVersion;
 pub use pdf_standards::{Conformance, ConformanceIssue, ConformanceViolation};
 pub use save_options::{FileLayout, SaveOptions};
