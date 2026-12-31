@@ -1,6 +1,9 @@
-//! The space a signature is written into after the rest of the file is complete.
+//! Signature dictionaries, with the space a signature is written into after the rest of the file is complete.
 
 use std::{io::Write, ops::Range};
+
+use pdf_object_reader::{dictionary::Dictionary, object_id::ObjectId};
+use pdf_object_writer::ObjectSerializer;
 
 use crate::{
     error::{WriteError, WriteResult},
@@ -9,16 +12,82 @@ use crate::{
 
 /// The bytes a `/ByteRange` array takes, whatever its offsets are: brackets, a zero and three
 /// numbers of up to 20 digits, with spaces between them.
-pub(crate) const BYTE_RANGE_LEN: usize = 66;
+const BYTE_RANGE_LEN: usize = 66;
+
+/// A signature dictionary to write before the signature is known.
+pub(crate) struct SignatureObject<'a> {
+    /// The object it is written as.
+    pub(crate) id: ObjectId,
+    /// The entries other than `/ByteRange` and `/Contents`.
+    pub(crate) dictionary: &'a Dictionary,
+    /// The most bytes the signature may take.
+    pub(crate) reserved_len: usize,
+}
+
+impl SignatureObject<'_> {
+    /// Appends the object to `output`, with spaces for `/ByteRange` and zeros for `/Contents`,
+    /// and returns where in `output` they are.
+    ///
+    /// # Errors
+    /// Fails for a value PDF cannot represent.
+    pub(crate) fn write(&self, output: &mut Vec<u8>) -> WriteResult<SignaturePlaceholder> {
+        let digits_len = self
+            .reserved_len
+            .checked_mul(2)
+            .ok_or(WriteError::FileTooLarge)?;
+        let mut serializer = ObjectSerializer::new(output);
+        serializer.begin_indirect_object(self.id)?;
+        serializer.begin_dictionary();
+        serializer.write_entries(self.dictionary.iter())?;
+        serializer.write_name(b"ByteRange")?;
+        let byte_range = Padding {
+            byte: b' ',
+            len: BYTE_RANGE_LEN,
+        }
+        .append_to(output)?;
+        ObjectSerializer::new(output).write_name(b"Contents")?;
+        output.push(b'<');
+        let digits = Padding {
+            byte: b'0',
+            len: digits_len,
+        }
+        .append_to(output)?;
+        output.push(b'>');
+        let mut serializer = ObjectSerializer::new(output);
+        serializer.end_dictionary();
+        serializer.end_indirect_object();
+        Ok(SignaturePlaceholder { byte_range, digits })
+    }
+}
+
+/// Bytes that keep a place until its content is known.
+struct Padding {
+    /// The byte to repeat.
+    byte: u8,
+    /// How often.
+    len: usize,
+}
+
+impl Padding {
+    /// Appends the bytes to `output` and returns where they are.
+    fn append_to(&self, output: &mut Vec<u8>) -> WriteResult<Range<usize>> {
+        let start = output.len();
+        let end = start
+            .checked_add(self.len)
+            .ok_or(WriteError::FileTooLarge)?;
+        output.resize(end, self.byte);
+        Ok(start..end)
+    }
+}
 
 /// Where an assembled file has room for its signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignaturePlaceholder {
     /// The `/ByteRange` array, with the spaces that pad it.
-    pub(crate) byte_range: Range<usize>,
+    byte_range: Range<usize>,
     /// The digits of the hexadecimal `/Contents` string. They and the angle brackets around
     /// them are the only part of the file that is not signed.
-    pub(crate) digits: Range<usize>,
+    digits: Range<usize>,
 }
 
 impl SignaturePlaceholder {

@@ -1,14 +1,16 @@
 //! The bytes of a file revision.
 
-use std::{io::Write, ops::Range};
+use std::io::Write;
 
-use pdf_object_reader::{dictionary::Dictionary, object_id::ObjectId};
-use pdf_object_writer::{ObjectSerializer, PdfVersion};
+use pdf_object_writer::PdfVersion;
 
 use crate::{
     error::{WriteError, WriteResult},
-    signature_placeholder::{BYTE_RANGE_LEN, SignaturePlaceholder},
+    signature_placeholder::{SignatureObject, SignaturePlaceholder},
 };
+
+/// The comment after the version, which marks the file as binary for programs that transfer it.
+const BINARY_COMMENT: &[u8] = b"%\xE2\xE3\xCF\xD3\n";
 
 /// The bytes of one revision, from its header or separator to its end-of-file marker.
 pub(crate) struct FileOutput {
@@ -19,17 +21,15 @@ pub(crate) struct FileOutput {
 }
 
 impl FileOutput {
-    /// Starts a file of `version`. The comment after the version marks the file as binary for
-    /// programs that transfer it.
-    pub(crate) fn with_header(version: PdfVersion) -> Self {
-        let header = match version {
-            PdfVersion::V1_7 => b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n",
-            PdfVersion::V2_0 => b"%PDF-2.0\n%\xE2\xE3\xCF\xD3\n",
-        };
-        Self {
-            bytes: header.to_vec(),
+    /// Starts a file of `version`.
+    pub(crate) fn with_header(version: PdfVersion) -> WriteResult<Self> {
+        let mut bytes = Vec::new();
+        writeln!(bytes, "%PDF-{version}")?;
+        bytes.extend_from_slice(BINARY_COMMENT);
+        Ok(Self {
+            bytes,
             preceding_len: 0,
-        }
+        })
     }
 
     /// Starts a revision appended to the file `previous`, on a line of its own.
@@ -56,40 +56,17 @@ impl FileOutput {
             .ok_or(WriteError::FileTooLarge)
     }
 
-    /// Writes the signature dictionary `dictionary` as an indirect object, and adds
-    /// `/ByteRange` and a `/Contents` of `reserved_len` zero bytes. Returns where in the
-    /// file they are.
+    /// Writes `signature` and returns where in the file its space is.
     ///
     /// # Errors
     /// Fails for a value PDF cannot represent.
     pub(crate) fn write_signature(
         &mut self,
-        id: ObjectId,
-        dictionary: &Dictionary,
-        reserved_len: usize,
+        signature: &SignatureObject<'_>,
     ) -> WriteResult<SignaturePlaceholder> {
-        writeln!(self.bytes, "{} {} obj", id.number, id.generation)?;
-        self.bytes.extend_from_slice(b"<<");
-        let mut serializer = ObjectSerializer::new(&mut self.bytes);
-        serializer.write_entries(dictionary.iter())?;
-        serializer.write_name(b"ByteRange")?;
-        let byte_range = self.fill(b' ', BYTE_RANGE_LEN)?;
-        ObjectSerializer::new(&mut self.bytes).write_name(b"Contents")?;
-        self.bytes.push(b'<');
-        let digits_len = reserved_len
-            .checked_mul(2)
-            .ok_or(WriteError::FileTooLarge)?;
-        let digits = self.fill(b'0', digits_len)?;
-        self.bytes.extend_from_slice(b">>>\nendobj\n");
-        SignaturePlaceholder { byte_range, digits }.moved_by(self.preceding_len)
-    }
-
-    /// Writes `len` times `byte` and returns where in this revision.
-    fn fill(&mut self, byte: u8, len: usize) -> WriteResult<Range<usize>> {
-        let start = self.bytes.len();
-        let end = start.checked_add(len).ok_or(WriteError::FileTooLarge)?;
-        self.bytes.resize(end, byte);
-        Ok(start..end)
+        signature
+            .write(&mut self.bytes)?
+            .moved_by(self.preceding_len)
     }
 
     /// Ends the revision, whose cross-reference section is at `section_offset`, and returns
