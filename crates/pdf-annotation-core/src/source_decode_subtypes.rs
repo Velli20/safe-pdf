@@ -1,15 +1,17 @@
-//! Subtype-specific payload decoding for the `/Subtype` vocabulary Core retains.
+//! Subtype-specific payload decoding for the `/Subtype` vocabulary Core retains, and the
+//! encoding of the values in those payloads.
 use crate::error::{DecodeResult, SourceDecodeError};
-use crate::models::{Point, Quad};
+use crate::models::Point;
 use crate::pdf_data::{
-    CaretAnnotation, CaretSymbolStyle, FreeTextAnnotation, FreeTextDecoration, InkAnnotation,
-    InkList, LineAnnotation, LineEndingStyle, LinkAnnotation, LinkHighlightMode, LinkInteraction,
-    NativeAnnotation, PathGeometry, PolyPathAnnotation, PopupAnnotation, SquareCircleAnnotation,
-    StampAnnotation, TextAnnotation, TextMarkupAnnotation,
+    CaretAnnotation, CaretSymbolStyle, EdgeInsets, FreeTextAnnotation, FreeTextDecoration,
+    InkAnnotation, InkList, LineAnnotation, LineEndingStyle, LinkAnnotation, LinkHighlightMode,
+    LinkInteraction, NativeAnnotation, PathGeometry, PolyPathAnnotation, PopupAnnotation,
+    SquareCircleAnnotation, StampAnnotation, TextAnnotation, TextMarkupAnnotation,
 };
-use pdf_graphics::polyline::Polyline;
+use pdf_graphics::{polyline::Polyline, rect::Rect};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
-use pdf_object_reader::{object_id::ObjectId, pdf_name::PdfName};
+use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName};
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 
 /// Dispatches on `/Subtype`; unrecognized names retain their bytes unparsed.
 impl FromPdfObject for NativeAnnotation {
@@ -60,10 +62,7 @@ impl FromPdfObject for LinkInteraction {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         let mut dictionary = context.dictionary()?;
         Ok(Self {
-            quads: dictionary
-                .optional(b"QuadPoints")?
-                .map(quad_points)
-                .transpose()?,
+            quads: dictionary.optional(b"QuadPoints")?,
             highlight_mode: dictionary.optional(b"H")?,
             destination: dictionary.optional(b"Dest")?,
             action: dictionary.optional(b"A")?,
@@ -121,8 +120,11 @@ impl FromPdfObject for PathGeometry {
         let mut dictionary = context.dictionary()?;
         let subtype = dictionary.required::<PdfName>(b"Subtype")?;
         let points = match subtype.as_bytes() {
-            b"Line" => point_list(b"L", dictionary.required::<[f32; 4]>(b"L")?.to_vec())?,
-            _ => point_list(b"Vertices", dictionary.required(b"Vertices")?)?,
+            b"Line" => {
+                let [x1, y1, x2, y2] = dictionary.required(b"L")?;
+                vec![Point { x: x1, y: y1 }, Point { x: x2, y: y2 }]
+            }
+            _ => dictionary.required(b"Vertices")?,
         };
         Ok(Self {
             vertices: Polyline::new(points, subtype.as_bytes() == b"Polygon"),
@@ -179,7 +181,7 @@ impl FromPdfObject for PolyPathAnnotation {
 impl FromPdfObject for TextMarkupAnnotation {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         Ok(Self {
-            quad_points: quad_points(context.dictionary()?.required(b"QuadPoints")?)?,
+            quad_points: context.dictionary()?.required(b"QuadPoints")?,
         })
     }
 }
@@ -218,17 +220,12 @@ impl FromPdfObject for InkAnnotation {
 /// Reads `/InkList`, an array of flat `[x1 y1 x2 y2 ...]` stroke arrays.
 impl FromPdfObject for InkList {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let strokes: Vec<Vec<f32>> = context.array()?.read_all()?;
+        let strokes: Vec<Vec<Point>> = context.array()?.read_all()?;
         Ok(Self {
             strokes: strokes
                 .into_iter()
-                .map(|stroke| {
-                    Ok(Polyline {
-                        points: point_list(b"InkList", stroke)?,
-                        closed: false,
-                    })
-                })
-                .collect::<DecodeResult<_>>()?,
+                .map(|points| Polyline::new(points, false))
+                .collect(),
         })
     }
 }
@@ -244,6 +241,32 @@ impl FromPdfObject for PopupAnnotation {
     }
 }
 
+/// Reads the `/RD` distances: left, top, right and bottom.
+impl FromPdfObject for EdgeInsets {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = context.decode()?;
+        Ok(Self {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    }
+}
+
+impl ToPdfObject for EdgeInsets {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        [self.left, self.top, self.right, self.bottom]
+            .as_slice()
+            .to_pdf_object(objects)
+    }
+}
+
 /// Reads a `/Sy` caret symbol name, preserving unknown names.
 impl FromPdfObject for CaretSymbolStyle {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
@@ -253,6 +276,16 @@ impl FromPdfObject for CaretSymbolStyle {
             b"None" => Self::None,
             other => Self::Unknown(Vec::from(other)),
         })
+    }
+}
+
+impl ToPdfObject for CaretSymbolStyle {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        Ok(ObjectVariant::name_from_bytes(match self {
+            Self::P => b"P",
+            Self::None => b"None",
+            Self::Unknown(name) => name,
+        }))
     }
 }
 
@@ -268,6 +301,19 @@ impl FromPdfObject for LinkHighlightMode {
             b"T" => Self::Toggle,
             other => Self::Unknown(Vec::from(other)),
         })
+    }
+}
+
+impl ToPdfObject for LinkHighlightMode {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        Ok(ObjectVariant::name_from_bytes(match self {
+            Self::Invert => b"I",
+            Self::Outline => b"O",
+            Self::Push => b"P",
+            Self::None => b"N",
+            Self::Toggle => b"T",
+            Self::Unknown(name) => name,
+        }))
     }
 }
 
@@ -289,25 +335,24 @@ impl FromPdfObject for LineEndingStyle {
     }
 }
 
-/// Pairs a flat `[x1 y1 x2 y2 ...]` coordinate list into points.
-fn point_list(key: &'static [u8], values: Vec<f32>) -> DecodeResult<Vec<Point>> {
-    if !values.len().is_multiple_of(2) {
-        return Err(SourceDecodeError::InvalidEntry {
-            entry: key,
-            reason: format!("expected an even number of values, found {}", values.len()),
-        });
+impl ToPdfObject for LineEndingStyle {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        Ok(ObjectVariant::name_from_bytes(match self {
+            Self::Butt => b"Butt",
+            Self::Circle => b"Circle",
+            Self::Diamond => b"Diamond",
+            Self::OpenArrow => b"OpenArrow",
+            Self::ClosedArrow => b"ClosedArrow",
+            Self::None => b"None",
+            Self::Square => b"Square",
+            Self::Slash => b"Slash",
+            Self::Unknown(name) => name,
+        }))
     }
-    Ok(values
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[x, y]| Point { x, y })
-        .collect())
 }
 
 /// Parses a free-text callout's required two or three vertices.
-fn callout_line(values: Vec<f32>) -> DecodeResult<Polyline> {
-    let points = point_list(b"CL", values)?;
+fn callout_line(points: Vec<Point>) -> DecodeResult<Polyline> {
     if !matches!(points.len(), 2 | 3) {
         return Err(SourceDecodeError::InvalidEntry {
             entry: b"CL",
@@ -318,29 +363,4 @@ fn callout_line(values: Vec<f32>) -> DecodeResult<Polyline> {
         points,
         closed: false,
     })
-}
-
-/// Groups a flat `/QuadPoints` list into quadrilaterals of eight coordinates each.
-fn quad_points(values: Vec<f32>) -> DecodeResult<Vec<Quad>> {
-    if !values.len().is_multiple_of(8) {
-        return Err(SourceDecodeError::InvalidEntry {
-            entry: b"QuadPoints",
-            reason: format!("expected a multiple of 8 numbers, found {}", values.len()),
-        });
-    }
-    Ok(values
-        .as_chunks::<8>()
-        .0
-        .iter()
-        // Convert the PDF's top-left, top-right, bottom-left, bottom-right
-        // points into perimeter order.
-        .map(|&[x1, y1, x2, y2, x3, y3, x4, y4]| Quad {
-            corners: [
-                Point { x: x1, y: y1 },
-                Point { x: x2, y: y2 },
-                Point { x: x4, y: y4 },
-                Point { x: x3, y: y3 },
-            ],
-        })
-        .collect())
 }

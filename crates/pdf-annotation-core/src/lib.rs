@@ -73,8 +73,6 @@ pub mod encode_error;
 mod encode_field_value;
 /// The style of an annotation as entries of its dictionary.
 pub mod encode_style_entries;
-/// Borders and geometry as annotation dictionaries hold them.
-pub mod encode_styles;
 /// Backend-neutral annotation entries projected into one host viewport.
 pub mod entry;
 mod field_validation;

@@ -263,9 +263,9 @@ caption: string, };
  */
 export type CaretAnnotation = {
 /**
- * The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
+ * The `/RD` insets from `/Rect`.
  */
-difference_rect: Rect | null,
+difference_rect: EdgeInsets | null,
 /**
  * The caret style.
  */
@@ -467,6 +467,27 @@ generation: number, } } | { "PageIndex": {
 index: number, } };
 
 /**
+ * The distances between the edges of two rectangles, such as `/Rect` and the box drawn in it.
+ */
+export type EdgeInsets = {
+/**
+ * Distance between the left edges.
+ */
+left: number,
+/**
+ * Distance between the top edges.
+ */
+top: number,
+/**
+ * Distance between the right edges.
+ */
+right: number,
+/**
+ * Distance between the bottom edges.
+ */
+bottom: number, };
+
+/**
  * A committed edit result; failures produce an error instead of an event.
  */
 export type Event = {
@@ -640,9 +661,9 @@ decoration: FreeTextDecoration,
  */
 default_style: Array<number> | null,
 /**
- * The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
+ * The `/RD` insets from `/Rect`.
  */
-difference_rect: Rect | null,
+difference_rect: EdgeInsets | null,
 /**
  * The intent.
  */
@@ -1486,9 +1507,9 @@ interior_color: Color | null,
  */
 border_effect: BorderEffect | null,
 /**
- * The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
+ * The `/RD` insets from `/Rect`.
  */
-difference_rect: Rect | null, };
+difference_rect: EdgeInsets | null, };
 
 /**
  * Owned StampAnnotation data retained from the source PDF.

@@ -1,6 +1,9 @@
 //! Conversion of values into PDF objects.
 
-use pdf_graphics::{BlendMode, QuarterTurn, color::Color, rect::Rect, transform::Transform};
+use pdf_graphics::{
+    BlendMode, DashPattern, QuarterTurn, color::Color, point::Point, quad::Quad, rect::Rect,
+    transform::Transform,
+};
 use pdf_object_reader::{
     object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
     stream::StreamObject, string_kind::StringKind, text_string,
@@ -129,6 +132,37 @@ impl<T: ToPdfObject> ToPdfObject for [T] {
             .map(|value| value.to_pdf_object(objects))
             .collect::<ObjectWriteResult<_>>()
             .map(ObjectVariant::Array)
+    }
+}
+
+/// The points as one array of alternating coordinates.
+impl ToPdfObject for [Point] {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let coordinates: Vec<_> = self.iter().flat_map(|point| [point.x, point.y]).collect();
+        coordinates.as_slice().to_pdf_object(objects)
+    }
+}
+
+/// The quadrilaterals as one array of coordinates, as `/QuadPoints` gives them.
+impl ToPdfObject for [Quad] {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let points: Vec<_> = self
+            .iter()
+            .flat_map(|quad| {
+                // Viewers expect the bottom corners from left to right, like the top ones,
+                // instead of the order along the perimeter.
+                let [top_left, top_right, bottom_right, bottom_left] = quad.corners;
+                [top_left, top_right, bottom_left, bottom_right]
+            })
+            .collect();
+        points.as_slice().to_pdf_object(objects)
+    }
+}
+
+/// The dash array alone, such as a border style's `/D`, which has no place for the phase.
+impl ToPdfObject for DashPattern {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        self.intervals.as_slice().to_pdf_object(objects)
     }
 }
 

@@ -20,7 +20,9 @@ use crate::pdf_string::PdfString;
 use crate::reader::ObjectAccess;
 use crate::text_string;
 use crate::{dictionary::Dictionary, stream::StreamObject};
-use pdf_graphics::{color::Color, interval::Interval, rect::Rect, transform::Transform};
+use pdf_graphics::{
+    color::Color, interval::Interval, point::Point, quad::Quad, rect::Rect, transform::Transform,
+};
 
 /// Decodes a resolved PDF value using one object-bound context.
 ///
@@ -169,6 +171,46 @@ impl<T: FromPdfObject> FromPdfObject for LazyHandle<T> {
 impl<T: FromPdfObject> FromPdfObject for Vec<T> {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         context.array()?.read_all()
+    }
+}
+
+/// Pairs a flat array `[x1 y1 x2 y2 ...]` of coordinates into points.
+impl FromPdfObject for Vec<Point> {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let values: Vec<f32> = context.array()?.read_all()?;
+        let (points, []) = values.as_chunks::<2>() else {
+            return Err(ObjectReadError::Decode {
+                target: "points",
+                source: format!("expected an even number of values, found {}", values.len()).into(),
+            });
+        };
+        Ok(points.iter().map(|&[x, y]| Point { x, y }).collect())
+    }
+}
+
+/// Groups a flat array, such as `/QuadPoints`, into quadrilaterals of eight coordinates each.
+impl FromPdfObject for Vec<Quad> {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let values: Vec<f32> = context.array()?.read_all()?;
+        let (quads, []) = values.as_chunks::<8>() else {
+            return Err(ObjectReadError::Decode {
+                target: "quadrilaterals",
+                source: format!("expected a multiple of 8 numbers, found {}", values.len()).into(),
+            });
+        };
+        Ok(quads
+            .iter()
+            // Convert the PDF's top-left, top-right, bottom-left, bottom-right
+            // points into perimeter order.
+            .map(|&[x1, y1, x2, y2, x3, y3, x4, y4]| Quad {
+                corners: [
+                    Point { x: x1, y: y1 },
+                    Point { x: x2, y: y2 },
+                    Point { x: x4, y: y4 },
+                    Point { x: x3, y: y3 },
+                ],
+            })
+            .collect())
     }
 }
 

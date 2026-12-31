@@ -5,6 +5,8 @@
 //! (`/Contents`, `/Border`, the `/AP` down appearance and appearance states that are not
 //! streams) are read leniently instead. Referenced resources are retained as leaves,
 //! never fetched.
+//!
+//! Borders are also encoded here, beside their decoders.
 use crate::metadata::AnnotationFlags;
 use crate::pdf_data::{
     AnnotationBorder, AppearanceCharacteristics, AppearanceDictionary, AppearanceState,
@@ -17,6 +19,7 @@ use pdf_object_reader::{
     FromPdfObject, LazyHandle, ObjectAccess, ObjectContext, ObjectReadError, ReadResult,
     object_kind::ObjectKind, object_variant::ObjectVariant,
 };
+use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
 use pdf_resources::form::FormXObject;
 
 impl FromPdfObject for SourceAnnotation {
@@ -153,6 +156,20 @@ impl FromPdfObject for AnnotationBorder {
     }
 }
 
+impl ToPdfObject for AnnotationBorder {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut array = vec![
+            self.horizontal_radius.to_pdf_object(objects)?,
+            self.vertical_radius.to_pdf_object(objects)?,
+            self.width.to_pdf_object(objects)?,
+        ];
+        if let Some(dash_pattern) = &self.dash_pattern {
+            array.push(dash_pattern.to_pdf_object(objects)?);
+        }
+        Ok(ObjectVariant::Array(array.into()))
+    }
+}
+
 /// Reads a `/BS` border style dictionary. A malformed or empty `/D` is treated as absent,
 /// so a dashed border keeps the default dash.
 impl FromPdfObject for BorderStyle {
@@ -166,6 +183,16 @@ impl FromPdfObject for BorderStyle {
     }
 }
 
+impl ToPdfObject for BorderStyle {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.optional(b"W", self.width)?;
+        dictionary.optional(b"S", self.style.as_ref())?;
+        dictionary.optional(b"D", self.dash_pattern.as_ref())?;
+        Ok(dictionary.finish())
+    }
+}
+
 /// Reads a `/BE` border effect dictionary.
 impl FromPdfObject for BorderEffect {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
@@ -174,6 +201,15 @@ impl FromPdfObject for BorderEffect {
             style: dictionary.optional(b"S")?,
             intensity: dictionary.optional(b"I")?,
         })
+    }
+}
+
+impl ToPdfObject for BorderEffect {
+    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        let mut dictionary = DictionaryEncoder::new(objects);
+        dictionary.optional(b"S", self.style.as_ref())?;
+        dictionary.optional(b"I", self.intensity.as_ref())?;
+        Ok(dictionary.finish())
     }
 }
 
@@ -192,6 +228,19 @@ impl FromPdfObject for BorderStyleName {
     }
 }
 
+impl ToPdfObject for BorderStyleName {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        Ok(ObjectVariant::name_from_bytes(match self {
+            Self::Solid => b"S",
+            Self::Dashed => b"D",
+            Self::Beveled => b"B",
+            Self::Inset => b"I",
+            Self::Underline => b"U",
+            Self::Unknown(name) => name,
+        }))
+    }
+}
+
 /// Reads a `/BE` `/S` border effect name, preserving unknown names.
 impl FromPdfObject for BorderEffectStyle {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
@@ -201,6 +250,16 @@ impl FromPdfObject for BorderEffectStyle {
             b"C" => Self::Cloudy,
             other => Self::Unknown(Vec::from(other)),
         })
+    }
+}
+
+impl ToPdfObject for BorderEffectStyle {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        Ok(ObjectVariant::name_from_bytes(match self {
+            Self::None => b"S",
+            Self::Cloudy => b"C",
+            Self::Unknown(name) => name,
+        }))
     }
 }
 

@@ -1,8 +1,9 @@
-//! The style a retained source record presents, resolved when it is adopted.
+//! The style a retained source record presents, resolved when it is adopted, and the borders
+//! that present a style again.
 use crate::error::SourceAdoptionError;
 use crate::pdf_data::{
-    AnnotationBorder, BorderStyle, DefaultAppearance, NativeAnnotation, SourceAnnotation,
-    WidgetAnnotation,
+    AnnotationBorder, BorderStyle, BorderStyleName, DefaultAppearance, NativeAnnotation,
+    SourceAnnotation, WidgetAnnotation,
 };
 use crate::source_default_appearance::FontSizeRequest;
 use crate::style::{Alignment, ResolvedStyle};
@@ -45,6 +46,35 @@ impl From<&AnnotationBorder> for SourceBorder {
         Self {
             width: border.width.max(0.0),
             dash: border.dash_pattern.clone(),
+        }
+    }
+}
+
+impl From<&ResolvedStyle> for BorderStyle {
+    /// The border of a style as a `/BS` dictionary holds it.
+    fn from(style: &ResolvedStyle) -> Self {
+        let dash_pattern = style.border_dash();
+        let name = if dash_pattern.is_some() {
+            BorderStyleName::Dashed
+        } else {
+            BorderStyleName::Solid
+        };
+        Self {
+            width: Some(style.border_width),
+            style: Some(name),
+            dash_pattern,
+        }
+    }
+}
+
+impl From<&ResolvedStyle> for AnnotationBorder {
+    /// The border of a style, with square corners, as a `/Border` array holds it.
+    fn from(style: &ResolvedStyle) -> Self {
+        Self {
+            horizontal_radius: 0.0,
+            vertical_radius: 0.0,
+            width: style.border_width,
+            dash_pattern: style.border_dash(),
         }
     }
 }
@@ -134,6 +164,15 @@ impl NativeAnnotation {
 }
 
 impl ResolvedStyle {
+    /// The dash lengths of the border as they are; `None` when it is solid.
+    fn border_dash(&self) -> Option<DashPattern> {
+        let intervals = self.dash.clone().filter(|dash| !dash.is_empty())?;
+        Some(DashPattern {
+            intervals,
+            phase: 0.0,
+        })
+    }
+
     /// The style `annotation` presents, resolved from its retained source entries.
     ///
     /// `/DA` colors the text, else `/C`; a highlight without either is yellow. The

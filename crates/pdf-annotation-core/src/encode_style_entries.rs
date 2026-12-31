@@ -4,8 +4,8 @@ use pdf_graphics::AlphaConstant;
 use pdf_object_writer::{DictionaryEncoder, ObjectWriteResult, ToPdfEntries};
 
 use crate::{
-    encode_styles::{BorderArray, BorderStyleDictionary},
     kind::AnnotationKind,
+    pdf_data::{AnnotationBorder, BorderStyle},
     style::ResolvedStyle,
 };
 
@@ -36,26 +36,26 @@ impl ToPdfEntries for StyleEntries<'_> {
             | AnnotationKind::PolyLine(_) => {
                 dictionary.entry(b"C", &style.color)?;
                 dictionary.optional(b"IC", style.background)?;
-                dictionary.entry(b"BS", &BorderStyleDictionary(style))
+                dictionary.entry(b"BS", &BorderStyle::from(*style))
             }
             AnnotationKind::Ink(_) => {
                 dictionary.entry(b"C", &style.color)?;
-                dictionary.entry(b"BS", &BorderStyleDictionary(style))
+                dictionary.entry(b"BS", &BorderStyle::from(*style))
             }
             // The text color is part of the default appearance.
             AnnotationKind::FreeText(_) => {
                 dictionary.optional(b"C", style.background)?;
-                dictionary.entry(b"Border", &BorderArray(style))
+                dictionary.entry(b"Border", &AnnotationBorder::from(*style))
             }
-            AnnotationKind::Widget(_) => dictionary.entry(b"BS", &BorderStyleDictionary(style)),
+            AnnotationKind::Widget(_) => dictionary.entry(b"BS", &BorderStyle::from(*style)),
             AnnotationKind::Link(_) => {
                 let color = style.border_color.unwrap_or(style.color);
                 dictionary.entry(b"C", &color)?;
-                dictionary.entry(b"Border", &BorderArray(style))
+                dictionary.entry(b"Border", &AnnotationBorder::from(*style))
             }
             _ => {
                 dictionary.entry(b"C", &style.color)?;
-                dictionary.entry(b"Border", &BorderArray(style))
+                dictionary.entry(b"Border", &AnnotationBorder::from(*style))
             }
         }
     }

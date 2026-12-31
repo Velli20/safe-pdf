@@ -608,13 +608,28 @@ pub struct InkList {
     pub strokes: Vec<Polyline>,
 }
 
+/// The distances between the edges of two rectangles, such as `/Rect` and the box drawn in it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct EdgeInsets {
+    /// Distance between the left edges.
+    pub left: f32,
+    /// Distance between the top edges.
+    pub top: f32,
+    /// Distance between the right edges.
+    pub right: f32,
+    /// Distance between the bottom edges.
+    pub bottom: f32,
+}
+
 /// Owned CaretAnnotation data retained from the source PDF.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
 pub struct CaretAnnotation {
-    /// The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
-    pub difference_rect: Option<Rect>,
+    /// The `/RD` insets from `/Rect`.
+    pub difference_rect: Option<EdgeInsets>,
     /// The caret style.
     pub style: Option<CaretSymbolStyle>,
 }
@@ -662,8 +677,8 @@ pub struct FreeTextAnnotation {
     pub decoration: FreeTextDecoration,
     /// The default style string.
     pub default_style: Option<Arc<[u8]>>,
-    /// The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
-    pub difference_rect: Option<Rect>,
+    /// The `/RD` insets from `/Rect`.
+    pub difference_rect: Option<EdgeInsets>,
     /// The intent.
     pub intent: Option<Arc<[u8]>>,
 }
@@ -787,8 +802,8 @@ pub struct SquareCircleAnnotation {
     pub interior_color: Option<Color>,
     /// The border effect.
     pub border_effect: Option<BorderEffect>,
-    /// The `/RD` difference rectangle: left, top, right, and bottom insets from `/Rect`.
-    pub difference_rect: Option<Rect>,
+    /// The `/RD` insets from `/Rect`.
+    pub difference_rect: Option<EdgeInsets>,
 }
 
 /// Owned StampAnnotation data retained from the source PDF.

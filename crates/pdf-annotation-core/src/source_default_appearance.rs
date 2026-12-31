@@ -1,12 +1,15 @@
 //! Variable-text state decoded from source records: the `/DA` default appearance string
-//! and the `/Q` quadding.
+//! and the `/Q` quadding, which is also encoded here.
 use crate::pdf_data::DefaultAppearance;
 use crate::style::Alignment;
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_font::{GenericFontFamily, Standard14Font};
 use pdf_graphics::color::Color;
-use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
+use pdf_object_reader::{
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
+};
+use pdf_object_writer::{ObjectStore, ObjectWriteResult, ToPdfObject};
 use std::sync::Arc;
 
 /// The font size a `/DA` `Tf` requests.
@@ -103,5 +106,15 @@ impl FromPdfObject for Alignment {
             2 => Self::Right,
             _ => Self::Left,
         })
+    }
+}
+
+impl ToPdfObject for Alignment {
+    fn to_pdf_object(&self, _objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
+        Ok(ObjectVariant::Integer(match self {
+            Self::Left => 0,
+            Self::Center => 1,
+            Self::Right => 2,
+        }))
     }
 }

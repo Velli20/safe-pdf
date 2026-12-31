@@ -1,9 +1,9 @@
 //! Encoding of the entries that belong to one kind of annotation.
 
+use pdf_graphics::polyline::Polyline;
 use pdf_object_writer::{ByteString, DictionaryEncoder, ObjectWriteResult, ToPdfEntries};
 
 use crate::{
-    encode_styles::{EdgeInsets, PointList, QuadPoints},
     kind::AnnotationKind,
     pdf_data::{
         CaretAnnotation, FreeTextDecoration, LinkInteraction, PathGeometry, TextAnnotation,
@@ -20,20 +20,20 @@ impl ToPdfEntries for AnnotationKind {
             Self::Highlight(quads)
             | Self::Underline(quads)
             | Self::Squiggly(quads)
-            | Self::StrikeOut(quads) => dictionary.entry(b"QuadPoints", &QuadPoints(quads)),
+            | Self::StrikeOut(quads) => dictionary.entry(b"QuadPoints", quads.as_slice()),
             Self::TextNote(note) => note.describe(dictionary),
             Self::Ink(strokes) => {
-                let strokes: Vec<_> = strokes.iter().map(|path| PointList(&path.points)).collect();
+                let strokes: Vec<_> = strokes.iter().map(Polyline::points).collect();
                 dictionary.entry(b"InkList", strokes.as_slice())
             }
             Self::FreeText(decoration) => decoration.describe(dictionary),
             Self::Link(link) => link.describe(dictionary),
             Self::Line(path) => {
-                dictionary.entry(b"L", &PointList(&path.vertices.points))?;
+                dictionary.entry(b"L", path.vertices.points.as_slice())?;
                 path.describe(dictionary)
             }
             Self::Polygon(path) | Self::PolyLine(path) => {
-                dictionary.entry(b"Vertices", &PointList(&path.vertices.points))?;
+                dictionary.entry(b"Vertices", path.vertices.points.as_slice())?;
                 path.describe(dictionary)
             }
             Self::Stamp(name) => {
@@ -61,7 +61,7 @@ impl ToPdfEntries for TextAnnotation {
 /// The destination is left out when there is an action, since only one of them may be given.
 impl ToPdfEntries for LinkInteraction {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        dictionary.optional(b"QuadPoints", self.quads.as_deref().map(QuadPoints))?;
+        dictionary.optional(b"QuadPoints", self.quads.as_deref())?;
         dictionary.optional(b"H", self.highlight_mode.as_ref())?;
         match &self.action {
             Some(action) => dictionary.entry(b"A", action),
@@ -85,7 +85,7 @@ impl ToPdfEntries for FreeTextDecoration {
         dictionary.optional(b"RC", self.rich_contents.as_deref().map(ByteString))?;
         if let Some(callout) = &self.callout {
             dictionary.name(b"IT", b"FreeTextCallout");
-            dictionary.entry(b"CL", &PointList(&callout.points))?;
+            dictionary.entry(b"CL", callout.points.as_slice())?;
         }
         dictionary.optional(b"BE", self.border_effect.as_ref())
     }
@@ -93,7 +93,7 @@ impl ToPdfEntries for FreeTextDecoration {
 
 impl ToPdfEntries for CaretAnnotation {
     fn describe(&self, dictionary: &mut DictionaryEncoder<'_>) -> ObjectWriteResult<()> {
-        dictionary.optional(b"RD", self.difference_rect.map(EdgeInsets))?;
+        dictionary.optional(b"RD", self.difference_rect)?;
         dictionary.optional(b"Sy", self.style.as_ref())
     }
 }
