@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{DashPattern, LineCap, LineJoin};
+use crate::{DashPattern, LineCap, LineJoin, dash_pattern::DashPatternError};
 
 /// The line parameters of the graphics state. Its default is the state PDF content starts
 /// with.
@@ -31,5 +31,31 @@ impl Default for LineStyle {
             miter_limit: 10.0,
             dash: None,
         }
+    }
+}
+
+impl LineStyle {
+    /// A solid line of `width` with round ends and corners.
+    #[must_use]
+    pub fn round(width: f32) -> Self {
+        Self {
+            width,
+            cap: LineCap::Round,
+            join: LineJoin::Round,
+            ..Self::default()
+        }
+    }
+
+    /// A line of `width` with dashes and gaps as long as `intervals`, which is solid without
+    /// any.
+    ///
+    /// # Errors
+    /// Fails when the intervals are not a valid dash pattern.
+    pub fn dashed(width: f32, intervals: Vec<f32>) -> Result<Self, DashPatternError> {
+        Ok(Self {
+            width,
+            dash: DashPattern::new(intervals, 0.0)?.map(Arc::new),
+            ..Self::default()
+        })
     }
 }

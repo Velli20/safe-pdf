@@ -271,6 +271,18 @@ pub enum FieldIssueKind {
 }
 
 impl FieldKind {
+    /// Whether the checkbox or radio button of `option` is on; `option` is `None` for a
+    /// checkbox without options. Other fields turn nothing on.
+    #[must_use]
+    pub fn selects(&self, option: Option<OptionId>) -> bool {
+        match self {
+            Self::Checkbox(checkbox) => checkbox.checked,
+            Self::CheckboxGroup(group) => option.is_some() && group.selected == option,
+            Self::Radio(radio) => option.is_some() && radio.selected == option,
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         // Required values are submission issues, not errors while editing drafts.
         match self {

@@ -1,9 +1,7 @@
 //! Backgrounds and borders of generated appearances.
 
-use std::sync::Arc;
-
 use pdf_annotation_core::style::ResolvedStyle;
-use pdf_graphics::{DashPattern, LineStyle, PathFillType, pdf_path::PdfPath, rect::Rect};
+use pdf_graphics::{LineStyle, PathFillType, pdf_path::PdfPath, rect::Rect};
 
 use crate::{
     content_canvas::ContentCanvas,
@@ -90,11 +88,7 @@ impl AppearanceBox<'_> {
             return Ok(PathPaint { fill, stroke: None });
         };
         let intervals = self.style.dash.clone().unwrap_or_default();
-        let line = LineStyle {
-            width: self.border_width(),
-            dash: DashPattern::new(intervals, 0.0)?.map(Arc::new),
-            ..LineStyle::default()
-        };
+        let line = LineStyle::dashed(self.border_width(), intervals)?;
         let stroke = Some(PathStroke {
             color: color.into(),
             line,

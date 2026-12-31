@@ -67,13 +67,6 @@ impl ButtonStates {
         }
     }
 
-    /// Whether `option` is selected.
-    pub(crate) fn is_selected(&self, option: Option<OptionId>) -> bool {
-        self.states
-            .iter()
-            .any(|state| state.option == option && state.selected)
-    }
-
     /// The state in which the widget bound by `binding` is on; `None` when the field has no
     /// states.
     pub(crate) fn of(&self, binding: WidgetBinding) -> Option<&ButtonState> {

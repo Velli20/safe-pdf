@@ -2,8 +2,7 @@
 //! appearance's `/Tx` marked content, which show the value the document was saved with,
 //! are replaced by operators showing the live value in the widget's `/DA` font.
 use crate::{PdfRenderer, PdfRendererError};
-use num_traits::ToPrimitive;
-use pdf_annotation_core::{PaintedAppearance, VariableText};
+use pdf_annotation_core::{PaintedAppearance, VariableText, comb_cells::CombCells};
 use pdf_canvas::{canvas_backend::CanvasBackend, pdf_canvas::PdfCanvas};
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant as Op};
@@ -78,8 +77,8 @@ impl PdfRenderer {
         let comb_cell = form
             .attributes
             .bbox
-            .and_then(|bbox| text.comb_cell_width(bbox.normalized().width()))
-            .map(|cell| cell / text.font_size * 1000.0);
+            .and_then(|bbox| text.comb_cells(&bbox.normalized()))
+            .map(|cells| cells.cell_width() / text.font_size * 1000.0);
         Ok(self
             .font_system
             .host_font_program(selection.spec(), &family, comb_cell)?)
@@ -229,8 +228,8 @@ impl<'a> ValueLayout<'a> {
     /// The runs of the value: one per line, or one per character of a comb field. `None`
     /// when the font has no code for a character of the value.
     fn runs(&self) -> Option<Vec<PlacedRun>> {
-        if let Some(cells) = self.text.comb {
-            return self.comb_runs(cells);
+        if let Some(cells) = self.text.comb_cells(&self.bbox) {
+            return self.comb_runs(&cells);
         }
         let lines = self.lines()?;
         let baselines = self.baselines(lines.len());
@@ -248,25 +247,18 @@ impl<'a> ValueLayout<'a> {
         )
     }
 
-    /// One run per character of a comb field's value, each centred in its own of `cells`
-    /// equal cells across the plate as viewers space comb text: the characters fill the
-    /// first cells, the last cells, or the cells nearest the middle under the value's
-    /// alignment. Characters beyond the last cell are left out.
-    fn comb_runs(&self, cells: u32) -> Option<Vec<PlacedRun>> {
-        let characters = self.text.value.chars().take(usize::try_from(cells).ok()?);
-        let count = u32::try_from(characters.clone().count()).ok()?;
-        let free = cells.checked_sub(count)?;
-        let start = self.text.alignment.leading_cells(free);
-        let cell = self.text.comb_cell_width(self.bbox.width())?;
+    /// One run per character of a comb field's value, each centred in its own of `cells`.
+    /// `None` when the font has no code for a character of the value.
+    fn comb_runs(&self, cells: &CombCells) -> Option<Vec<PlacedRun>> {
         let baseline = self.baselines(1).next()?;
         let mut buffer = [0; 4];
-        (start..)
-            .zip(characters)
-            .map(|(index, character)| {
-                let glyph = self.line(character.encode_utf8(&mut buffer))?;
-                let center = self.plate.left + cell * (index.to_f32()? + 0.5);
+        cells
+            .place(&self.text.value)
+            .map(|cell| {
+                let glyph = self.line(cell.character.encode_utf8(&mut buffer))?;
+                let free = cell.bounds.width() - glyph.width;
                 Some(PlacedRun {
-                    x: center - glyph.width / 2.0,
+                    x: cell.bounds.left + free / 2.0,
                     codes: glyph.codes,
                     baseline,
                 })

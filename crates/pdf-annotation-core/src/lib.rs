@@ -62,6 +62,8 @@ pub mod annotation_edit;
 mod annotation_source;
 /// Source appearances hosts paint on the page canvas.
 pub mod appearance_paint;
+/// The cells of comb fields.
+pub mod comb_cells;
 mod copied_page;
 mod document_lookup;
 mod document_validation;

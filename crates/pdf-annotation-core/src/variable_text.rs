@@ -1,13 +1,13 @@
 //! The live value of a text-entry widget, which the host paints on the page canvas in
 //! the widget's `/DA` font in place of the value its source appearance shows.
 use crate::{
+    comb_cells::CombCells,
     fields::{Field, FieldKind, TextMode},
     models::Annotation,
     pdf_data::BorderStyle,
     style::Alignment,
 };
-use num_traits::ToPrimitive;
-use pdf_graphics::color::Color;
+use pdf_graphics::{color::Color, rect::Rect};
 use std::sync::Arc;
 
 /// A text-entry widget's live value and the `/DA` text state it is drawn with.
@@ -43,13 +43,15 @@ impl VariableText {
         }
     }
 
-    /// The width of each cell of a comb field whose appearance box is `width` wide: the
-    /// box less the text inset on each side, divided evenly between the cells. `None` for
-    /// other fields.
+    /// The cells of a comb field whose appearance box is `bounds`: they divide the box less
+    /// the text inset on each side. `None` for other fields.
     #[must_use]
-    pub fn comb_cell_width(&self, width: f32) -> Option<f32> {
-        let cells = self.comb?.to_f32()?;
-        Some((width - self.inset * 2.0) / cells)
+    pub fn comb_cells(&self, bounds: &Rect) -> Option<CombCells> {
+        Some(CombCells {
+            count: self.comb?,
+            area: bounds.inset(self.inset),
+            alignment: self.alignment,
+        })
     }
 }
 

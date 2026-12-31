@@ -99,8 +99,6 @@ impl Annotation {
         let AnnotationKind::Widget(binding) = &self.content.payload else {
             return None;
         };
-        let option = binding.option();
-        let selects = |selected: Option<OptionId>| option.is_some() && selected == option;
         Some(match &field.definition.content {
             FieldKind::Button(_) | FieldKind::Unsupported(_) => PaintedState::Source,
             // The source appearance stays current while the value is still the source `/V`,
@@ -117,9 +115,9 @@ impl Annotation {
             {
                 PaintedState::Source
             }
-            FieldKind::Checkbox(checkbox) => PaintedState::Checked(checkbox.checked),
-            FieldKind::CheckboxGroup(group) => PaintedState::Checked(selects(group.selected)),
-            FieldKind::Radio(radio) => PaintedState::Checked(selects(radio.selected)),
+            content @ (FieldKind::Checkbox(_)
+            | FieldKind::CheckboxGroup(_)
+            | FieldKind::Radio(_)) => PaintedState::Checked(content.selects(binding.option())),
             _ => return None,
         })
     }
