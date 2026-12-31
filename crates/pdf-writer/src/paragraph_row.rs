@@ -80,7 +80,7 @@ impl<'a> FlowRow<'a> {
     }
 
     /// All parts, from left to right.
-    pub(crate) fn from_left(self) -> impl Iterator<Item = RowPart<'a>> {
+    pub(crate) fn into_visual_order(self) -> impl Iterator<Item = RowPart<'a>> {
         let visible = self.visible.into_iter();
         // Spaces at the end are on the side that the paragraph is read towards.
         let base = self.base;

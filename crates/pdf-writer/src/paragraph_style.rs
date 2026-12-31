@@ -11,6 +11,7 @@ use pdf_page_content::ParagraphText;
 use crate::{
     color::ColorSpec,
     error::{WriteError, WriteResult},
+    joined_script::ContextualForm,
     paragraph_edit::ParagraphReplacement,
 };
 
@@ -131,7 +132,6 @@ pub(crate) trait RedrawnCharacters {
 
 impl RedrawnCharacters for Range<usize> {
     fn with_joined_letters(self, paragraph: &ParagraphText) -> Self {
-        use crate::joined_script::ContextualForm;
         let joins = |index: usize| {
             let found = paragraph.characters.get(index);
             found.is_some_and(|found| found.character.joins_neighbors())

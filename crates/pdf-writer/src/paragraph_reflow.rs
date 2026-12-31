@@ -234,7 +234,7 @@ impl<'a> ParagraphReflow<'a> {
         } else {
             start
         };
-        for RowPart { content, width, .. } in row.from_left() {
+        for RowPart { content, width, .. } in row.into_visual_order() {
             match content {
                 FlowContent::Kept { glyph, look, shift } => {
                     self.keep(&glyph, look, Point::new(x, baseline + shift));

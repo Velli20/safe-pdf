@@ -41,6 +41,7 @@ use crate::{
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
+    paragraph_style::CharacterStyle,
     replacement_report::ReplacementReport,
     save_options::SaveOptions,
     signature::SignatureRequest,
@@ -400,6 +401,27 @@ impl DocumentEditor {
             let found = page.content().find_in_paragraphs(query).into_iter();
             let spans: Vec<_> = found.map(|found| found.span).collect();
             Ok(page.replace_text_reflowed(&spans, replacement, fallback))
+        })
+    }
+
+    /// Changes the look of what `query` finds in the paragraphs of the page at `index`, and breaks
+    /// the lines of those paragraphs again where it takes more or less space. Text is also found
+    /// where it continues on the next line. What cannot be changed stays as it is and is returned
+    /// with the reason.
+    ///
+    /// # Errors
+    /// Fails as [`Self::edit_page_content`] does.
+    pub fn restyle_text_reflowed(
+        &mut self,
+        index: usize,
+        query: &TextQuery,
+        style: &CharacterStyle,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<ReplacementReport> {
+        self.edit_page_content(index, |page| {
+            let found = page.content().find_in_paragraphs(query).into_iter();
+            let spans: Vec<_> = found.map(|found| found.span).collect();
+            Ok(page.restyle_text_reflowed(&spans, style, fallback))
         })
     }
 
