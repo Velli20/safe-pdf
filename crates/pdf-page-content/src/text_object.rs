@@ -95,6 +95,13 @@ pub struct TextGlyph {
 }
 
 impl TextGlyph {
+    /// Whether it stands for anything but spaces.
+    #[must_use]
+    pub fn is_visible(&self) -> bool {
+        let characters = self.unicode.as_slice();
+        characters.is_empty() || !characters.iter().all(|found| found.is_whitespace())
+    }
+
     /// Where the glyph ends, relative to the start of the text.
     #[must_use]
     pub fn end(&self) -> Point {

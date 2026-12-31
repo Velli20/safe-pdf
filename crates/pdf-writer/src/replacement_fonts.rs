@@ -156,7 +156,7 @@ impl ReplacementFonts<'_> {
         candidates.push(Candidate::Standard);
         let runs = FontRun::divide(text, |cluster, previous| {
             // Spaces do not divide words of the same font.
-            let previous = previous.filter(|_| cluster == " ");
+            let previous = previous.filter(|_| cluster.chars().all(char::is_whitespace));
             for font in previous.into_iter().chain(&candidates).copied() {
                 let has_cluster = match font {
                     Candidate::Own => self.can_show(self.own, cluster)?,
@@ -221,7 +221,7 @@ impl ReplacementFonts<'_> {
                 })
             }
             ReplacementFont::Embedded(font) => {
-                let shaped = assets.shape(*font, self.parameters.font_size, text)?;
+                let shaped = self.shape(*font, text, assets)?;
                 if !shaped.is_complete() {
                     return Err(undrawable());
                 }
@@ -248,8 +248,18 @@ impl ReplacementFonts<'_> {
         text: &str,
         assets: &DocumentAssets,
     ) -> WriteResult<bool> {
-        let shaped = assets.shape(font, self.parameters.font_size, text)?;
-        Ok(shaped.is_complete())
+        Ok(self.shape(font, text, assets)?.is_complete())
+    }
+
+    /// Shapes `text` with the embedded font `font`, with ordinary spaces for all others.
+    fn shape(
+        &self,
+        font: ObjectRef<EmbeddedFont>,
+        text: &str,
+        assets: &DocumentAssets,
+    ) -> WriteResult<ShapedText> {
+        let text = text.replace(char::is_whitespace, " ");
+        assets.shape(font, self.parameters.font_size, &text)
     }
 
     /// Loads the standard font that looks most like that of the existing text.
@@ -275,11 +285,12 @@ impl ReplacementFonts<'_> {
         Ok(advance.x)
     }
 
-    /// The strings that show `text` in `font`, or `None` when it lacks a character. Spaces it
-    /// has no glyph for become gaps, as many documents show them.
+    /// The strings that show `text` in `font`, or `None` when it lacks a character. All spaces are
+    /// shown as ordinary ones, or as gaps if it has no glyph for them, as in many documents.
     fn items(&self, font: &PdfFontHandle, text: &str) -> WriteResult<Option<Vec<PdfTextItem>>> {
+        let text = text.replace(char::is_whitespace, " ");
         let string = |codes: Vec<u8>| PdfTextItem::Text(codes.into());
-        if let Some(codes) = self.fonts.encode_drawable(font, text)? {
+        if let Some(codes) = self.fonts.encode_drawable(font, &text)? {
             return Ok(Some(vec![string(codes)]));
         }
         let mut items = Vec::new();

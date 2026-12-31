@@ -41,7 +41,7 @@ pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_text::PageText;
-pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph};
+pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph, RowExtent};
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};
 pub use text_match::TextMatch;
 pub use text_object::{TextFont, TextGlyph, TextObject};

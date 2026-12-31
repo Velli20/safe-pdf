@@ -7,9 +7,14 @@ use unicode_script::{Script, UnicodeScript};
 
 use crate::{
     page_content::PageContent,
+    page_object::PageObjectId,
     text_line::{GlyphPosition, TextSpan},
     text_paragraph::TextParagraph,
 };
+
+/// How far a glyph can start before the one it follows, in fractions of the font size. Text that
+/// is drawn twice starts again.
+const DEEPEST_RETURN: f32 = 0.05;
 
 /// The text of a [`TextParagraph`] as one run of characters.
 ///
@@ -72,6 +77,15 @@ pub struct ParagraphRow {
     pub is_hyphenated: bool,
 }
 
+/// Where the visible text of a row starts and ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowExtent {
+    /// The start.
+    pub start: f32,
+    /// The end, with the spacing after the last glyph.
+    pub end: f32,
+}
+
 impl ParagraphText {
     /// The text of the characters.
     #[must_use]
@@ -80,6 +94,80 @@ impl ParagraphText {
             .iter()
             .map(|found| found.character)
             .collect()
+    }
+
+    /// The text of the characters `range`; `None` when the paragraph does not have them.
+    #[must_use]
+    pub fn text_in(&self, range: Range<usize>) -> Option<String> {
+        let characters = self.characters.get(range)?;
+        Some(characters.iter().map(|found| found.character).collect())
+    }
+
+    /// The objects that show it, some more than once.
+    pub fn objects(&self) -> impl Iterator<Item = PageObjectId> {
+        let glyphs = self.characters.iter().filter_map(|found| found.glyph);
+        glyphs.map(|glyph| glyph.position.object)
+    }
+
+    /// The characters `range` with those that share a glyph with them, as in a ligature. An empty
+    /// range within a glyph becomes all of its characters.
+    #[must_use]
+    pub fn whole_glyphs(&self, range: &Range<usize>) -> Range<usize> {
+        let glyph_at = |index: usize| Some(self.characters.get(index)?.glyph?.position);
+        GlyphPosition::extend(range, glyph_at)
+    }
+
+    /// The glyph that new text in place of the characters `range` should look like: the first of
+    /// them, or else one next to them.
+    #[must_use]
+    pub fn model_for(&self, range: &Range<usize>) -> Option<PlacedGlyph> {
+        let glyph = |found: &ParagraphCharacter| found.glyph;
+        let replaced = self.characters.get(range.clone())?;
+        let before = self.characters.get(..range.start)?;
+        let next = self.characters.get(range.end..)?.iter().find_map(glyph);
+        // Text at the start of a row belongs to that row, not to the one before.
+        let mut rows = self.rows.iter();
+        let starts_row = range.start == self.text_start
+            || rows.any(|row| !row.characters.is_empty() && row.characters.start == range.start);
+        replaced
+            .iter()
+            .find_map(glyph)
+            .or_else(|| next.filter(|_| starts_row))
+            .or_else(|| before.iter().rev().find_map(glyph))
+            .or(next)
+    }
+
+    /// The characters of the row with this `index` that are not part of the list marker.
+    #[must_use]
+    pub fn row_text(&self, index: usize) -> Option<Range<usize>> {
+        let ParagraphRow { characters, .. } = self.rows.get(index)?;
+        Some(characters.start.max(self.text_start)..characters.end)
+    }
+
+    /// Where those characters are; `None` when none of them is visible.
+    #[must_use]
+    pub fn row_extent(&self, index: usize) -> Option<RowExtent> {
+        let characters = self.characters.get(self.row_text(index)?)?.iter();
+        let mut visible = characters.filter_map(ParagraphCharacter::visible_glyph);
+        let first = visible.next()?;
+        Some(RowExtent {
+            start: first.start.x,
+            end: visible.next_back().unwrap_or(first).end.x,
+        })
+    }
+
+    /// Whether glyphs of a row are drawn over others of it, as to look bold.
+    #[must_use]
+    pub fn is_drawn_twice(&self) -> bool {
+        self.rows.iter().any(|row| {
+            let characters = self.characters.get(row.characters.clone());
+            let characters = characters.unwrap_or_default().iter();
+            let visible: Vec<_> = characters
+                .filter(|found| found.visible_glyph().is_some())
+                .collect();
+            let mut neighbors = visible.array_windows();
+            neighbors.any(|[found, next]| found.is_repeated_by(next, DEEPEST_RETURN * row.size))
+        })
     }
 
     /// The characters that `span` stands for; `None` when some are not in the paragraph.
@@ -150,6 +238,26 @@ impl ParagraphText {
         if !is_joined {
             self.add_space();
         }
+    }
+}
+
+impl ParagraphCharacter {
+    /// The glyph that shows it, unless it is a space.
+    fn visible_glyph(&self) -> Option<PlacedGlyph> {
+        self.glyph.filter(|_| !self.character.is_whitespace())
+    }
+
+    /// Whether `next`, which is drawn after this, is where the text was already, by more than
+    /// `tolerance`.
+    fn is_repeated_by(&self, next: &Self, tolerance: f32) -> bool {
+        let (Some(glyph), Some(next_glyph)) = (&self.glyph, &next.glyph) else {
+            return false;
+        };
+        if glyph.position == next_glyph.position {
+            return false;
+        }
+        let distance = next_glyph.start.x - glyph.start.x;
+        distance < -tolerance || (self.character == next.character && distance < tolerance)
     }
 }
 

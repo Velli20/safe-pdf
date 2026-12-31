@@ -32,10 +32,7 @@ impl PageObject {
 impl TextObject {
     /// The glyphs that are not spaces.
     fn visible_glyphs(&self) -> impl Iterator<Item = &TextGlyph> {
-        self.glyphs.iter().filter(|glyph| {
-            let characters = glyph.unicode.as_slice();
-            characters.is_empty() || !characters.iter().all(|found| found.is_whitespace())
-        })
+        self.glyphs.iter().filter(|glyph| glyph.is_visible())
     }
 
     /// The cell of the glyph with this `index` in the frame that `to_frame` maps to, without the

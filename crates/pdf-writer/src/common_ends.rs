@@ -5,19 +5,19 @@ use std::ops::Range;
 /// The characters that old and new text have in common.
 pub(crate) struct CommonEnds {
     /// The number of them at the start.
-    pub(crate) prefix: usize,
+    prefix: usize,
     /// The number of them at the end, apart from those at the start.
-    pub(crate) suffix: usize,
+    suffix: usize,
 }
 
 impl CommonEnds {
     /// Compares `old` with `new`.
-    pub(crate) fn new(old: &[char], new: &str) -> Self {
-        let is_same = |(old, new): &(&char, char)| *old == new;
-        let prefix = old.iter().zip(new.chars()).take_while(is_same).count();
-        let shortest = old.len().min(new.chars().count());
+    pub(crate) fn new(old: &str, new: &str) -> Self {
+        let is_same = |(old, new): &(char, char)| old == new;
+        let prefix = old.chars().zip(new.chars()).take_while(is_same).count();
+        let shortest = old.chars().count().min(new.chars().count());
         let suffix = old
-            .iter()
+            .chars()
             .rev()
             .zip(new.chars().rev())
             .take(shortest.saturating_sub(prefix))
