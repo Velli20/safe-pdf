@@ -155,12 +155,12 @@ impl EditedAnnotation<'_> {
         assets: &mut DocumentAssets,
     ) -> WriteResult<()> {
         let appearance = AnnotationAppearance::new(&self.after.content, self.font)?;
-        let streams = appearance.draw(assets)?;
-        let streams = streams
-            .map(|streams| streams.to_pdf_object(&mut assets.objects))
-            .transpose()?;
-        changes.put(b"AP", streams);
-        changes.put(b"AS", None);
+        if let Some(drawn) = appearance.draw(assets)? {
+            changes.merge(drawn.changes(&mut assets.objects)?);
+        } else {
+            changes.put(b"AP", None);
+            changes.put(b"AS", None);
+        }
         // The new appearance fills the rectangle as these entries state, whatever the
         // insets were before.
         for key in [b"Rect".as_slice(), b"RD"] {

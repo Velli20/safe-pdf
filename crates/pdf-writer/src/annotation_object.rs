@@ -17,7 +17,7 @@ use pdf_object_writer::{
 
 use crate::{
     annotation_appearance::AnnotationAppearance,
-    appearance_frame::AppearanceStreams,
+    appearance_frame::DrawnAppearance,
     document_assets::DocumentAssets,
     error::WriteResult,
     field_object::FieldObject,
@@ -40,7 +40,7 @@ pub struct AnnotationObject {
     /// content's bounds.
     rect: Rect,
     /// The appearance viewers draw.
-    pub(crate) appearance: Option<AppearanceStreams>,
+    pub(crate) appearance: Option<DrawnAppearance>,
     /// The field a widget displays.
     pub(crate) field: Option<DisplayedField>,
     /// The annotation a popup belongs to.
@@ -171,8 +171,7 @@ impl ToPdfEntries for AnnotationObject {
         }
         dictionary.optional(b"Parent", self.parent)?;
         if let Some(appearance) = &self.appearance {
-            dictionary.entry(b"AP", appearance)?;
-            dictionary.optional(b"AS", appearance.state())?;
+            appearance.describe(dictionary)?;
         }
         dictionary.optional(b"Popup", self.popup)
     }

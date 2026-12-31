@@ -118,21 +118,17 @@ impl SourceAnnotation {
     /// supply a button annotation. Returns `MissingButtonOnState` when no state can
     /// be resolved. This method borrows source bytes and does not panic.
     pub fn button_on_state(&self) -> Result<&[u8], SourceAdoptionError> {
-        let states = match self.appearance.as_ref().and_then(|ap| ap.normal.as_ref()) {
-            Some(AppearanceStreams::States(states)) => states.as_slice(),
-            _ => &[],
-        };
-        if let Some(state) = self.appearance_state.as_deref().filter(|state| {
-            *state != OFF_STATE && states.iter().any(|candidate| *candidate.name == **state)
-        }) {
-            return Ok(state);
-        }
-        if let Some(name) = states
-            .iter()
-            .map(|candidate| candidate.name.as_bytes())
-            .find(|name| *name != OFF_STATE)
-        {
-            return Ok(name);
+        if let Some(normal) = self.normal_streams() {
+            let current = self.appearance_state.as_deref();
+            let names = normal.states().iter().map(|state| state.name.as_bytes());
+            let on_state = current
+                .filter(|state| normal.has_state(state))
+                .into_iter()
+                .chain(names)
+                .find(|name| *name != OFF_STATE);
+            if let Some(name) = on_state {
+                return Ok(name);
+            }
         }
         if matches!(&self.kind, NativeAnnotation::Widget(widget) if widget.is_checkbox()) {
             return Ok(b"Yes");

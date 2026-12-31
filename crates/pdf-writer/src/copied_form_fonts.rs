@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use pdf_annotation_core::pdf_data::AppearanceStreams;
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_document_edit::{
@@ -9,8 +10,9 @@ use pdf_document_edit::{
 };
 use pdf_filter::filter::DecodedStream;
 use pdf_object_reader::{
-    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
+    LazyHandle, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
+    object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject,
+    string_kind::StringKind,
 };
 
 use crate::{content_builder::ContentBuilder, edited_document::EditedDocument, error::WriteResult};
@@ -124,20 +126,13 @@ impl<'a> CopiedFormFonts<'a> {
     /// The appearance streams of the widget with the `entries`, in all its states.
     fn appearance_streams(&self, entries: &Dictionary) -> Vec<ObjectId> {
         let appearances: Dictionary = self.reader.lenient(entries, b"AP").unwrap_or_default();
-        let mut streams = Vec::new();
+        let mut ids = Vec::new();
         for key in APPEARANCES {
-            // This is either one stream or a dictionary of those for each state.
-            let states: Option<Dictionary> = self.reader.lenient(&appearances, key);
-            let values = match &states {
-                Some(states) => states.iter().map(|(_, value)| value).collect(),
-                None => Vec::from_iter(appearances.get(key)),
-            };
-            streams.extend(values.into_iter().filter_map(|value| match value {
-                ObjectVariant::Reference(id) => Some(*id),
-                _ => None,
-            }));
+            let appearance: Option<AppearanceStreams> = self.reader.lenient(&appearances, key);
+            let streams = appearance.iter().flat_map(AppearanceStreams::streams);
+            ids.extend(streams.filter_map(LazyHandle::object_id));
         }
-        streams
+        ids
     }
 
     /// The appearance stream `id` with the fonts it takes from the form added to its resources;

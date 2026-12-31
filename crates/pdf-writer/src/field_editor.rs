@@ -187,23 +187,23 @@ impl<'a> FieldEditor<'a> {
         binding: WidgetBinding,
         annotations: &mut AnnotationStore<'_>,
     ) -> WriteResult<EntryChanges> {
-        let mut changes = EntryChanges::default();
+        let unchanged = EntryChanges::default();
         let kind = &field.after.field.definition.content;
         match kind {
             // Viewers fit the existing appearance of a button into its new rectangle.
             FieldKind::Checkbox(_) | FieldKind::CheckboxGroup(_) | FieldKind::Radio(_) => {
                 if !field.has_new_value() {
-                    return Ok(changes);
+                    return Ok(unchanged);
                 }
-                if let Some(state) = field.state_change(before) {
+                if let Some(state) = field.state_change(before, binding) {
                     return Ok(state);
                 }
             }
             FieldKind::Text(_) | FieldKind::ListBox(_) | FieldKind::ComboBox(_) => {}
-            _ => return Ok(changes),
+            _ => return Ok(unchanged),
         }
         if !annotations.list(after)?.has_page {
-            return Ok(changes);
+            return Ok(unchanged);
         }
         let layout = match before.source().map(|source| &source.kind) {
             Some(NativeAnnotation::Widget(widget)) => WidgetLayout::from(&**widget),
@@ -218,14 +218,8 @@ impl<'a> FieldEditor<'a> {
             font: self.font,
         };
         let assets = &mut annotations.document.assets;
-        let streams = appearance.draw(assets)?;
-        let state = streams
-            .state()
-            .map(|state| state.to_pdf_object(&mut assets.objects))
-            .transpose()?;
-        changes.put(b"AS", state);
-        changes.put(b"AP", Some(streams.to_pdf_object(&mut assets.objects)?));
-        Ok(changes)
+        let drawn = appearance.draw(assets)?;
+        Ok(drawn.changes(&mut assets.objects)?)
     }
 
     /// Removes the deleted fields.

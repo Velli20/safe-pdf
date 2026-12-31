@@ -9,18 +9,15 @@
 //! Borders are also encoded here, beside their decoders.
 use crate::metadata::AnnotationFlags;
 use crate::pdf_data::{
-    AnnotationBorder, AppearanceCharacteristics, AppearanceDictionary, AppearanceState,
-    AppearanceStreams, BorderEffect, BorderEffectStyle, BorderStyle, BorderStyleName,
-    PageAnnotations, SourceAnnotation,
+    AnnotationBorder, AppearanceCharacteristics, BorderEffect, BorderEffectStyle, BorderStyle,
+    BorderStyleName, PageAnnotations, SourceAnnotation,
 };
 use pdf_graphics::DashPattern;
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{
-    FromPdfObject, LazyHandle, ObjectAccess, ObjectContext, ObjectReadError, ReadResult,
-    object_kind::ObjectKind, object_variant::ObjectVariant,
+    FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_variant::ObjectVariant,
 };
 use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
-use pdf_resources::form::FormXObject;
 
 impl FromPdfObject for SourceAnnotation {
     fn from_pdf_object(
@@ -67,60 +64,6 @@ impl FromPdfObject for PageAnnotations {
 impl FromPdfObject for AnnotationFlags {
     fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
         Ok(Self::from_bits_retain(context.decode()?))
-    }
-}
-
-/// Reads an `/AP` appearance dictionary.
-impl FromPdfObject for AppearanceDictionary {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let mut appearance = context.dictionary()?;
-        Ok(Self {
-            normal: appearance.optional(b"N")?,
-            // A malformed down appearance only loses the pressed look.
-            down: appearance.lenient(b"D"),
-        })
-    }
-}
-
-/// Reads an `/AP` entry: one stream, or a dictionary of state streams.
-///
-/// A state that is null or not a stream (e.g. a name) has no appearance and is skipped.
-impl FromPdfObject for AppearanceStreams {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        let ObjectVariant::Dictionary(_) = context.object() else {
-            let AppearanceForm(form) = context.decode()?;
-            return Ok(Self::Stream(form));
-        };
-        let mut states = context.dictionary()?;
-        Ok(Self::States(
-            states
-                .keys()
-                .filter_map(|name| {
-                    let AppearanceForm(stream) = states.lenient(name)?;
-                    Some(AppearanceState {
-                        name: PdfName::from_bytes(name),
-                        stream,
-                    })
-                })
-                .collect(),
-        ))
-    }
-}
-
-/// An appearance stream, kept as its form XObject to decode when it is drawn.
-///
-/// Only a stream is an appearance; any other object is a type mismatch.
-struct AppearanceForm(LazyHandle<FormXObject>);
-
-impl FromPdfObject for AppearanceForm {
-    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
-        match context.object().kind() {
-            ObjectKind::Stream => context.lazy().map(Self),
-            actual => Err(ObjectReadError::TypeMismatch {
-                expected: ObjectKind::Stream,
-                actual,
-            }),
-        }
     }
 }
 

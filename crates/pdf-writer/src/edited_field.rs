@@ -4,8 +4,7 @@ use pdf_annotation_core::{
     fields::{Field, FieldKind, OptionId, TextMode},
     kind::AnnotationKind,
     models::Annotation,
-    pdf_data::AppearanceStreams,
-    widgets::OFF_STATE,
+    widgets::WidgetBinding,
 };
 use pdf_document_edit::{
     entry_changes::EntryChanges, field_ancestry::FieldAncestry, stored_field::StoredField,
@@ -145,26 +144,19 @@ impl EditedField {
     }
 
     /// The change that shows the state of the field in `widget`, an existing checkbox or
-    /// radio button; `None` when the widget has no appearance for the state.
-    pub(crate) fn state_change(&self, widget: &Annotation) -> Option<EntryChanges> {
-        let OnState { option, name } = OnState::of(widget)?;
-        let states = match &widget.source()?.appearance.as_ref()?.normal {
-            Some(AppearanceStreams::States(states)) => states,
-            _ => return None,
-        };
-        if !states.iter().any(|state| state.name == name) {
+    /// radio button bound by `binding`; `None` when the widget has no appearance for the state.
+    pub(crate) fn state_change(
+        &self,
+        widget: &Annotation,
+        binding: WidgetBinding,
+    ) -> Option<EntryChanges> {
+        let state = self.after.states.of(binding)?;
+        if !widget.source()?.normal_streams()?.has_state(&state.name) {
             return None;
         }
-        let state = if self.after.field.definition.content.selects(option) {
-            name
-        } else {
-            PdfName::from_bytes(OFF_STATE)
-        };
+        let current = ObjectVariant::name_from_bytes(state.current().as_bytes());
         let mut changes = EntryChanges::default();
-        changes.put(
-            b"AS",
-            Some(ObjectVariant::name_from_bytes(state.as_bytes())),
-        );
+        changes.put(b"AS", Some(current));
         Some(changes)
     }
 

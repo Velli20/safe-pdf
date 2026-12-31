@@ -7,7 +7,7 @@ use crate::{
     kind::AnnotationKind as Kind,
     layer_error::AnnotationLayerResult,
     models::{Annotation, AnnotationId},
-    pdf_data::{AppearanceStreams, SourceAnnotation},
+    pdf_data::SourceAnnotation,
     variable_text::VariableText,
     widget_control::PaintedState,
     widgets::OFF_STATE,
@@ -187,7 +187,7 @@ impl SourceAnnotation {
     /// The normal appearance selected by the source `/AS`, or the generated note icon for
     /// a note without one, drawn at `rect`.
     fn normal_appearance(&self, rect: Rect) -> Option<PaintedAppearance> {
-        let stream = match self.appearance.as_ref().and_then(|ap| ap.normal.as_ref()) {
+        let stream = match self.normal_streams() {
             Some(normal) => normal.stream(self.appearance_state.as_deref())?.clone(),
             None => self.note_icon_appearance()?,
         };
@@ -222,23 +222,6 @@ impl SourceAnnotation {
     }
 }
 
-impl AppearanceStreams {
-    /// The stream drawn for `state`: the single stream whatever the state, or the
-    /// stream named `state`.
-    pub(crate) fn stream(&self, state: Option<&[u8]>) -> Option<&LazyHandle<FormXObject>> {
-        match self {
-            Self::Stream(stream) => Some(stream),
-            Self::States(states) => {
-                let state = state?;
-                states
-                    .iter()
-                    .find(|candidate| *candidate.name == *state)
-                    .map(|candidate| &candidate.stream)
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -265,7 +248,7 @@ mod tests {
 
     /// The source's single `/N` appearance.
     fn normal_appearance(source: &SourceAnnotation) -> Option<&LazyHandle<FormXObject>> {
-        source.appearance.as_ref()?.normal.as_ref()?.stream(None)
+        source.normal_streams()?.stream(None)
     }
 
     /// An `/N` appearance drawing nothing.

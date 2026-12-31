@@ -22,6 +22,17 @@ pub(crate) struct ButtonState {
     pub(crate) selected: bool,
 }
 
+impl ButtonState {
+    /// The name of the state the button is in.
+    pub(crate) fn current(&self) -> PdfName {
+        if self.selected {
+            self.name.clone()
+        } else {
+            PdfName::from_bytes(OFF_STATE)
+        }
+    }
+}
+
 /// The states of a field displayed by checkboxes or radio buttons.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ButtonStates {
@@ -76,14 +87,10 @@ impl ButtonStates {
 
     /// The name of the field's current state; `None` when it has no states.
     pub(crate) fn current(&self) -> Option<PdfName> {
-        if self.states.is_empty() {
-            return None;
-        }
         let selected = self.states.iter().find(|state| state.selected);
-        Some(selected.map_or_else(
-            || PdfName::from_bytes(OFF_STATE),
-            |state| state.name.clone(),
-        ))
+        selected
+            .or_else(|| self.states.first())
+            .map(ButtonState::current)
     }
 }
 

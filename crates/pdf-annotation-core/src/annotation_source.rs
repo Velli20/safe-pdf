@@ -19,10 +19,7 @@ impl Annotation {
         if source.draws_note_icon() {
             return true;
         }
-        source
-            .appearance
-            .as_ref()
-            .is_some_and(|appearance| appearance.normal.is_some())
+        source.normal_streams().is_some()
     }
 
     /// Optional-content membership that can hide this annotation.
