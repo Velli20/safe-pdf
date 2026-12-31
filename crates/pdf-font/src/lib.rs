@@ -10,6 +10,7 @@ pub mod fallback;
 pub mod flags;
 pub mod font;
 pub mod font_registry;
+mod font_style;
 pub mod glyph_name_to_unicode;
 pub mod glyph_widths_map;
 pub mod host_font_program;
@@ -43,6 +44,7 @@ pub use font::{
     FontProgramFormat, FontSource, GlyphGeometry, GlyphId, GlyphName, LineMetrics,
 };
 pub use font_registry::FontRegistry;
+pub use font_style::{FontStyle, FontWeight};
 pub use pdf::{
     CharProcedures, CidFontKind, CidFontSpec, CidSystemInfo, CidToGidMap, CidToUnicode, GlyphWidth,
     PDF_GLYPH_SPACE_UNITS_PER_EM, PdfCode, PdfFontDescriptor, PdfMetrics, SimpleEncoding,

@@ -278,7 +278,8 @@ impl FontProgram {
     }
 
     /// Shapes `text`, which runs in one direction, at `size`. Its script decides the direction
-    /// when there is no `direction`. The glyphs are in visual order.
+    /// when there is no `direction`. The glyphs are in visual order. For text from top to bottom,
+    /// they get their vertical forms, and the advances are the distances down.
     pub(crate) fn shape(
         &self,
         size: f32,
@@ -317,7 +318,7 @@ impl FontProgram {
                 ShapedGlyph {
                     glyph: GlyphId(glyph.glyph_id),
                     cluster: start..starts.get(next).copied().unwrap_or(text.len()),
-                    advance: user_space(position.x_advance),
+                    advance: user_space(position.x_advance.saturating_sub(position.y_advance)),
                     offset: Point::new(
                         user_space(position.x_offset),
                         user_space(position.y_offset),
