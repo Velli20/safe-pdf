@@ -31,16 +31,10 @@ impl PlacedColumn {
     pub(crate) fn into_text_column(self) -> Option<TextColumn> {
         let bounds = self.rows.bounds()?;
         let mut paragraphs = Vec::new();
-        for mut rows in self.evenly_spaced() {
-            // They are read in one direction, since a single row can hold only digits or a
-            // foreign name.
-            let counts = rows.iter().map(|row| row.right_to_left);
-            let is_right_to_left = counts.fold(0, i32::saturating_add) > 0;
-            if is_right_to_left {
-                rows = rows.into_iter().map(PlacedRow::mirrored).collect();
-            }
-            let block = RowBlock(&rows).paragraphs().into_iter();
-            paragraphs.extend(block.filter_map(|rows| rows.describe(is_right_to_left)));
+        for rows in self.evenly_spaced() {
+            let rows = DirectedBlock::new(rows);
+            let block = RowBlock(&rows.rows).paragraphs().into_iter();
+            paragraphs.extend(block.filter_map(|block| block.describe(rows.is_right_to_left)));
         }
         Some(TextColumn { bounds, paragraphs })
     }
@@ -81,6 +75,38 @@ impl PlacedColumn {
             }
         }
         blocks
+    }
+}
+
+/// Rows placed in the direction their text is read in.
+struct DirectedBlock {
+    /// The rows.
+    rows: Vec<PlacedRow>,
+    /// Whether that is from right to left.
+    is_right_to_left: bool,
+}
+
+impl DirectedBlock {
+    /// Finds the direction of `rows`. They have the same, since a single row can hold only digits
+    /// or a foreign name.
+    fn new(mut rows: Vec<PlacedRow>) -> Self {
+        let counts = rows.iter().map(|row| row.right_to_left);
+        let is_right_to_left = counts.fold(0, i32::saturating_add) > 0;
+        if is_right_to_left {
+            rows = rows.into_iter().map(PlacedRow::mirrored).collect();
+        }
+        Self {
+            rows,
+            is_right_to_left,
+        }
+    }
+}
+
+impl TextParagraph {
+    /// Describes `rows`, whose lines come from left to right, as one paragraph.
+    pub(crate) fn of_rows(rows: Vec<PlacedRow>) -> Option<Self> {
+        let rows = DirectedBlock::new(rows);
+        RowBlock(&rows.rows).describe(rows.is_right_to_left)
     }
 }
 

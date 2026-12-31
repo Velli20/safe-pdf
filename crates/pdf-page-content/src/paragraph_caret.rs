@@ -28,8 +28,9 @@ pub struct Caret {
     pub end: Point,
 }
 
-/// Text that is read from right to left has its characters in the order of the paragraph, so a
-/// caret before a character is on the side where the frame starts, not where reading does.
+/// A caret before a character that is read from right to left is on its right side. Where the
+/// direction changes, a place in the text has two sides: the caret is at the character after it, or
+/// at the end of a row at the last one.
 impl ParagraphText {
     /// The line that shows a caret at `position`; `None` when the row does not have that place.
     ///
@@ -37,7 +38,7 @@ impl ParagraphText {
     #[must_use]
     pub fn caret(&self, position: CaretPosition) -> Option<Caret> {
         let row = self.rows.get(position.row)?;
-        let x = self.caret_offset(row, position.character)?;
+        let x = self.caret_offset(position)?;
         let [start, _, _, end] = self
             .frame
             .quad(row.area(RowExtent { start: x, end: x }))
@@ -61,7 +62,10 @@ impl ParagraphText {
         })?;
         let Range { start, end } = row.characters;
         let distance = |character: &usize| {
-            let x = self.caret_offset(row, *character);
+            let x = self.caret_offset(CaretPosition {
+                row: index,
+                character: *character,
+            });
             x.map_or(f32::INFINITY, |x| (x - point.x).abs())
         };
         let character = (start..=end)
@@ -73,63 +77,85 @@ impl ParagraphText {
         })
     }
 
-    /// The areas of the characters `range` in page space, one for each row that has some of them.
+    /// The areas of the characters `range` in page space, for each row that has some of them. There
+    /// are several in a row where text of the other direction is between them.
     #[must_use]
     pub fn selected_areas(&self, range: Range<usize>) -> Vec<Quad> {
-        let rows = self.rows.iter();
-        rows.filter_map(|row| {
-            let start = range.start.max(row.characters.start);
-            let end = range.end.min(row.characters.end);
-            let extents = (start..end).filter_map(|index| self.character_extent(row, index));
-            let extent = extents.reduce(|all, extent| RowExtent {
-                start: all.start.min(extent.start),
-                end: all.end.max(extent.end),
-            })?;
-            Some(self.frame.quad(row.area(extent)))
+        let rows = self.rows.iter().enumerate();
+        let areas = rows.flat_map(|(index, row)| {
+            let order = self.visual_order(index);
+            let is_selected = |character: &usize| range.contains(character);
+            let parts = order.chunk_by(|a, b| is_selected(a) == is_selected(b));
+            let selected = parts.filter(|part| part.first().is_some_and(is_selected));
+            let extents = selected.filter_map(|part| {
+                let extents = part
+                    .iter()
+                    .filter_map(|it| self.character_extent(index, *it));
+                extents.reduce(|all, extent| RowExtent {
+                    start: all.start.min(extent.start),
+                    end: all.end.max(extent.end),
+                })
+            });
+            let extents: Vec<_> = extents.collect();
+            extents.into_iter().map(|extent| row.area(extent))
+        });
+        areas.map(|area| self.frame.quad(area)).collect()
+    }
+
+    /// How far along its row the caret at `position` is.
+    fn caret_offset(&self, position: CaretPosition) -> Option<f32> {
+        let CaretPosition { row, character } = position;
+        let is_at_end = character == self.rows.get(row)?.characters.end;
+        let beside = if is_at_end {
+            character.checked_sub(1)?
+        } else {
+            character
+        };
+        let extent = self.character_extent(row, beside)?;
+        // Text ends on the side it is read towards.
+        let is_on_right = self.characters.get(beside)?.is_right_to_left() != is_at_end;
+        Some(if is_on_right {
+            extent.end
+        } else {
+            extent.start
         })
-        .collect()
     }
 
-    /// How far along `row` the caret before the character with this `index` is, or the one at the
-    /// end of the row.
-    fn caret_offset(&self, row: &ParagraphRow, index: usize) -> Option<f32> {
-        if index == row.characters.end {
-            let last = index.checked_sub(1)?;
-            return Some(self.character_extent(row, last)?.end);
-        }
-        Some(self.character_extent(row, index)?.start)
-    }
-
-    /// Where the character of `row` with this `index` starts and ends.
-    fn character_extent(&self, row: &ParagraphRow, index: usize) -> Option<RowExtent> {
-        if !row.characters.contains(&index) {
+    /// Where the character with this `index` starts and ends in the row with the index `row`.
+    fn character_extent(&self, row: usize, index: usize) -> Option<RowExtent> {
+        if !self.rows.get(row)?.characters.contains(&index) {
             return None;
         }
         let next = index.checked_add(1)?;
-        let Some(glyph) = self.characters.get(index)?.glyph else {
-            return self.gap_extent(row, index..next);
+        let found = self.characters.get(index)?;
+        let Some(glyph) = found.glyph else {
+            return self.gap_extent(row, index);
         };
         // Those that the same glyph shows.
         let shown = self.whole_glyphs(&(index..next));
         let count = f32::from(u16::try_from(shown.len()).ok()?);
-        let edge = |index: usize| {
-            let before = u16::try_from(index.checked_sub(shown.start)?).ok()?;
-            Some(glyph.start.lerp(glyph.end, f32::from(before) / count).x)
+        let before = if found.is_right_to_left() {
+            shown.end.checked_sub(next)?
+        } else {
+            index.checked_sub(shown.start)?
         };
+        let before = f32::from(u16::try_from(before).ok()?);
+        let edge = |before: f32| glyph.start.lerp(glyph.end, before / count).x;
         Some(RowExtent {
-            start: edge(index)?,
-            end: edge(next)?,
+            start: edge(before),
+            end: edge(before + 1.0),
         })
     }
 
-    /// Where the space `gap` of `row`, which no glyph shows, starts and ends.
-    fn gap_extent(&self, row: &ParagraphRow, gap: Range<usize>) -> Option<RowExtent> {
-        let before = self.characters.get(row.characters.start..gap.start)?;
-        let after = self.characters.get(gap.end..row.characters.end)?;
-        let before = before.iter().rev().find_map(|found| found.glyph);
-        let after = after.iter().find_map(|found| found.glyph);
-        let start = before.map(|glyph| glyph.end.x);
-        let end = after.map(|glyph| glyph.start.x);
+    /// Where the space with this `index`, which no glyph shows, starts and ends in the row with the
+    /// index `row`.
+    fn gap_extent(&self, row: usize, index: usize) -> Option<RowExtent> {
+        let order = self.visual_order(row);
+        let place = order.iter().position(|character| *character == index)?;
+        let (before, after) = order.split_at_checked(place)?;
+        let glyph = |character: &usize| self.characters.get(*character)?.glyph;
+        let start = before.iter().rev().find_map(glyph).map(|glyph| glyph.end.x);
+        let end = after.iter().find_map(glyph).map(|glyph| glyph.start.x);
         Some(RowExtent {
             start: start.or(end)?,
             end: end.or(start)?,

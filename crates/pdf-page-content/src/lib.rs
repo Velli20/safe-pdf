@@ -7,7 +7,8 @@
 //!
 //! [`PageContent::text_columns`] finds the paragraphs that the lines form, and
 //! [`PageContent::paragraph_text`] reads one of them as a single run of text, with the places of
-//! carets and selections in it.
+//! carets and selections in it. [`PageContent::corrected_columns`] joins and divides them where they
+//! were found wrongly.
 //!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
 //!
@@ -31,8 +32,10 @@ mod page_object;
 mod page_text;
 mod paragraph_builder;
 mod paragraph_caret;
+mod paragraph_correction;
 mod paragraph_search;
 mod paragraph_text;
+mod reading_order;
 mod text_line;
 mod text_match;
 mod text_object;
@@ -46,6 +49,7 @@ pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_text::PageText;
 pub use paragraph_caret::{Caret, CaretPosition};
+pub use paragraph_correction::ParagraphCorrection;
 pub use paragraph_search::{ParagraphId, ParagraphMatch, ParagraphSpan};
 pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph, RowExtent};
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};

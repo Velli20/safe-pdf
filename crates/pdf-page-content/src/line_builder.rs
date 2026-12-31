@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// The narrowest gap that separates words, in fractions of the font size.
-const WORD_GAP: f32 = 0.18;
+pub(crate) const WORD_GAP: f32 = 0.18;
 /// The widest gap within a line. Wider ones separate columns.
 const WIDEST_GAP: f32 = 2.0;
 /// How far text can start before the end of the text it continues, as kerning does.
