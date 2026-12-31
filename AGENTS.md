@@ -84,6 +84,7 @@ Supporting crates:
 - `pdf-document-edit`: Changes to the object trees of an existing document (pages, form fields, bookmarks, named destinations) and copies of its objects, for `pdf-writer`; it knows nothing of fonts, content or files, and its types keep `/Parent` and `/Kids` in step
 - `pdf-structure`: Model of the logical structure of tagged PDF (`StructureTree`, `StructureRole`), which `pdf-writer` fills and writes and `pdf-standards` checks; it knows pages and annotations only by their objects
 - `pdf-standards`: Checks of finished objects against PDF/A and PDF/UA (`ConformanceSubject`), for `pdf-writer`; it only reads, and `pdf-writer` writes what a standard requires
+- `pdf-signature`: Validation of signatures (what they cover, CMS containers, certificates against those the caller trusts, changes since) and containers for new ones around signatures the host makes; used by `pdf-writer` and `pdf-web`. It never sees private keys or the network
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
