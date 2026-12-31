@@ -23,6 +23,8 @@ pub(crate) const STRING_LIMIT: usize = 32767;
 const NAME_LIMIT: usize = 127;
 /// The highest object number PDF/A-2 allows.
 const OBJECT_NUMBER_LIMIT: u32 = 8_388_607;
+/// The boxes of a page whose size PDF/A-2 limits.
+const SIZE_LIMITED_BOXES: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"TrimBox", b"BleedBox"];
 /// The least width and height of a page in PDF/A-2.
 const LEAST_PAGE_SIZE: f32 = 3.0;
 /// The greatest width and height of a page in PDF/A-2.
@@ -101,19 +103,25 @@ impl ObjectRules<'_> {
             .require(is_within, ConformanceViolation::LimitExceeded);
     }
 
+    /// Checks the sizes of the boxes of `page` as they are written, not as a viewer repairs them.
+    fn check_box_sizes(&mut self, page: &Dictionary) {
+        for key in SIZE_LIMITED_BOXES {
+            let bounds: Option<Rect> = self.reader.lenient(page, key);
+            let is_within = bounds.is_none_or(|bounds| {
+                let size = bounds.normalized().size();
+                [size.width, size.height]
+                    .iter()
+                    .all(|length| (LEAST_PAGE_SIZE..=GREATEST_PAGE_SIZE).contains(length))
+            });
+            self.report
+                .require(is_within, ConformanceViolation::LimitExceeded);
+        }
+    }
+
     /// Checks the page `page`.
     fn check_page(&mut self, page: &Dictionary) {
         if self.report.conformance().is_pdf_a2() {
-            for key in [b"MediaBox".as_slice(), b"CropBox", b"TrimBox", b"BleedBox"] {
-                let bounds: Option<Rect> = self.reader.lenient(page, key);
-                let is_within = bounds.is_none_or(|bounds| {
-                    [bounds.width(), bounds.height()]
-                        .iter()
-                        .all(|size| (LEAST_PAGE_SIZE..=GREATEST_PAGE_SIZE).contains(size))
-                });
-                self.report
-                    .require(is_within, ConformanceViolation::LimitExceeded);
-            }
+            self.check_box_sizes(page);
         }
         let content: Option<ContentStream> = self.reader.lenient(page, b"Contents");
         if let Some(content) = content {

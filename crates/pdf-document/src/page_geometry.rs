@@ -1,6 +1,6 @@
 //! The bounds and rotation of a page.
 
-use pdf_graphics::{QuarterTurn, rect::Rect, size::Size};
+use pdf_graphics::{DisplayedBox, QuarterTurn, rect::Rect, size::Size};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use pdf_object_writer::{DictionaryEncoder, ObjectWriteResult, ToPdfEntries};
 
@@ -18,6 +18,9 @@ pub struct PageGeometry {
 }
 
 impl PageGeometry {
+    /// The entries that hold the attributes, for copying them as they are written.
+    pub const KEYS: [&[u8]; 3] = [b"MediaBox", b"CropBox", b"Rotate"];
+
     /// US Letter bounds in points, used when a page has no usable box.
     pub const LETTER: Rect = Rect::new(Size::LETTER.width, Size::LETTER.height);
 
@@ -39,6 +42,11 @@ impl PageGeometry {
             .filter(|media_box| media_box.is_valid())
     }
 
+    /// Returns the usable MediaBox, or the bounds of US Letter when there is none.
+    pub fn media_bounds(&self) -> Rect {
+        self.usable_media_box().unwrap_or(Self::LETTER)
+    }
+
     /// Resolves the visible box with normalized edges.
     ///
     /// An empty MediaBox is ignored, a missing or empty one bounds the CropBox as US
@@ -49,6 +57,15 @@ impl PageGeometry {
         self.crop_box
             .and_then(|crop_box| crop_box.intersection(&media_box.unwrap_or(Self::LETTER)))
             .or(media_box)
+    }
+
+    /// Resolves the box a page is displayed with: the visible box, or US Letter when there is
+    /// none, turned by the rotation.
+    pub fn displayed_box(&self) -> Option<DisplayedBox> {
+        DisplayedBox::new(
+            self.visible_box().unwrap_or(Self::LETTER),
+            self.rotation.unwrap_or_default(),
+        )
     }
 }
 

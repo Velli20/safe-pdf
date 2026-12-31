@@ -1,9 +1,8 @@
 //! The part of a page that content is arranged in.
 
-use pdf_graphics::{Size, rect::Rect, transform::Transform};
+use pdf_graphics::{DisplayedBox, Size, rect::Rect, transform::Transform};
 
 use crate::{
-    displayed_box::DisplayedBox,
     error::{WriteError, WriteResult},
     page::PageSetup,
 };
@@ -33,21 +32,22 @@ impl ContentArea {
     /// Fails when they leave nothing.
     pub(crate) fn new(setup: &PageSetup, margins: &Rect) -> WriteResult<Self> {
         let no_space = WriteError::ContentTooLarge("the margins leave no space");
-        let Some(page) = setup.geometry().visible_box() else {
+        let page = setup.geometry().visible_box();
+        let Some(displayed) = page.and_then(|page| DisplayedBox::new(page, setup.rotation)) else {
             return Err(no_space);
         };
-        let displayed = DisplayedBox::new(&page, setup.rotation);
+        let displayed_size = displayed.size();
         let size = Size {
-            width: displayed.size.width - margins.left - margins.right,
-            height: displayed.size.height - margins.top - margins.bottom,
+            width: displayed_size.width - margins.left - margins.right,
+            height: displayed_size.height - margins.top - margins.bottom,
         };
         if size.width > 0.0 && size.height > 0.0 {
             return Ok(Self {
                 size,
                 left: margins.left,
-                top: displayed.size.height - margins.top,
+                top: displayed_size.height - margins.top,
                 margins: *margins,
-                matrix: displayed.matrix,
+                matrix: displayed.matrix(),
             });
         }
         Err(no_space)
