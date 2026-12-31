@@ -19,6 +19,7 @@ skia = ["dep:pdf-graphics-skia", "dep:skia-safe"]
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-canvas = { path = "../pdf-canvas", default-features = false }
+pdf-compare = { path = "../pdf-compare" }
 pdf-document = { path = "../pdf-document" }
 pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics" }
