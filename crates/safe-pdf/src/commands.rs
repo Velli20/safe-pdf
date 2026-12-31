@@ -137,8 +137,8 @@ impl Invocation {
                 BookmarkTarget::Destination(place) => {
                     write!(out, " (page {})", place.page.saturating_add(1))?;
                 }
-                BookmarkTarget::Action(AnnotationAction::Uri { uri, .. }) => {
-                    write!(out, " ({})", uri.escape_ascii())?;
+                BookmarkTarget::Action(AnnotationAction::Uri(action)) => {
+                    write!(out, " ({})", action.uri.escape_ascii())?;
                 }
                 BookmarkTarget::Action(_) | BookmarkTarget::Missing => {}
             }

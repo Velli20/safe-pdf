@@ -154,7 +154,7 @@ impl LinkInteraction {
         self.action.clone().or_else(|| {
             self.destination
                 .clone()
-                .map(|destination| AnnotationAction::GoTo { destination })
+                .map(|destination| AnnotationAction::GoTo(GoToAction { destination }))
         })
     }
 }

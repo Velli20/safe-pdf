@@ -328,11 +328,11 @@ impl AnnotationOverlay {
         let mut host_actions = Vec::new();
         for step in action.steps() {
             match step {
-                AnnotationAction::Hide { targets, hide } => {
-                    self.collect_hide_targets(targets, *hide, &mut visibility);
+                AnnotationAction::Hide(action) => {
+                    self.collect_hide_targets(&action.targets, action.hide, &mut visibility);
                 }
-                AnnotationAction::SetOCGState { state, .. } => {
-                    let changed = self.apply_optional_content(state);
+                AnnotationAction::SetOCGState(action) => {
+                    let changed = self.apply_optional_content(&action.state);
                     for page in &changed {
                         self.pages.remove(page);
                     }
