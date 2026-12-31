@@ -15,6 +15,7 @@ use crate::{
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
     paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
+    paragraph_change::WebParagraphCorrections,
     text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
     text_replacement::{ReplacedText, WebParagraphMatch, WebParagraphSpan, WebReplacementReport},
     text_search::{WebTextMatch, WebTextQuery},
@@ -516,29 +517,43 @@ impl WebDocument {
     /// Returns the paragraphs found on a mounted page as a JSON array of `WebParagraph` values,
     /// placed in device coordinates. They are valid until the page changes. `target` is as in
     /// `content_items`.
-    pub fn paragraphs(&self, page_index: u32, target: Option<String>) -> Result<String, JsValue> {
+    ///
+    /// Where paragraphs are found wrongly, `corrections` joins and divides them: a JSON array of
+    /// `WebParagraphCorrection` values, which are made in order. `paragraph_text` and the
+    /// `change_paragraph` command then need the same ones.
+    pub fn paragraphs(
+        &self,
+        page_index: u32,
+        target: Option<String>,
+        corrections: Option<String>,
+    ) -> Result<String, JsValue> {
+        let corrections = WebParagraphCorrections::from_json(corrections.as_deref());
+        let corrections = corrections.map_err(error)?;
         let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let page_to_device = self.viewport(page_index)?.page().page_to_device();
         let content = self.content(page_index, &target)?;
-        let paragraphs = WebParagraph::list(&content, page_to_device);
-        serde_json::to_string(&paragraphs).map_err(error)
+        let paragraphs = WebParagraph::list(&content, &corrections, page_to_device);
+        serde_json::to_string(&paragraphs.map_err(error)?).map_err(error)
     }
 
     /// Reads one of the `paragraphs` of a mounted page, given by its `column` and `index`, for
-    /// placing carets and selections in it. `target` is as in `content_items`. The
-    /// `replace_in_paragraph` command changes its text.
+    /// placing carets and selections in it. `target` and `corrections` are as in `paragraphs`. The
+    /// `replace_in_paragraph` command changes its text, and `change_paragraph` also its look.
     pub fn paragraph_text(
         &self,
         page_index: u32,
         column: usize,
         index: usize,
         target: Option<String>,
+        corrections: Option<String>,
     ) -> Result<WebParagraphText, JsValue> {
+        let corrections = WebParagraphCorrections::from_json(corrections.as_deref());
+        let corrections = corrections.map_err(error)?;
         let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let page_to_device = self.viewport(page_index)?.page().page_to_device();
         let content = self.content(page_index, &target)?;
         let id = WebParagraphId { column, index };
-        WebParagraphText::read(&content, id, page_to_device).map_err(error)
+        WebParagraphText::read(&content, &corrections, id, page_to_device).map_err(error)
     }
 
     /// Changes the content of a mounted page, or adds to it, as the JSON `WebContentCommand` says.

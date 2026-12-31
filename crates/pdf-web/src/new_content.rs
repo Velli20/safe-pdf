@@ -210,22 +210,31 @@ impl NewTextFonts {
         }))
     }
 
+    /// The program of `font`, or `None` when it is a bundled one that is left out.
+    ///
+    /// # Errors
+    /// Fails when the host did not add `font` or it cannot be prepared.
+    pub(crate) fn program(&self, font: WebFont) -> WebResult<Option<FontSource>> {
+        match font {
+            WebFont::Bundled {
+                family,
+                bold,
+                italic,
+            } => self.bundled(family.font(bold, italic)),
+            WebFont::Added(number) => {
+                let added = self.added.get(number);
+                let added = added.ok_or(WebError::InvalidInput("font number"))?;
+                Ok(Some(added.clone()))
+            }
+        }
+    }
+
     /// The program of `font`, followed by those for characters of `text` it lacks.
     ///
     /// # Errors
     /// Fails when the host did not add `font` or it cannot be prepared.
     pub(crate) fn choose(&self, font: WebFont, text: &str) -> WebResult<Vec<FontSource>> {
-        let chosen = match font {
-            WebFont::Bundled {
-                family,
-                bold,
-                italic,
-            } => self.bundled(family.font(bold, italic))?,
-            WebFont::Added(number) => {
-                let added = self.added.get(number);
-                Some(added.ok_or(WebError::InvalidInput("font number"))?.clone())
-            }
-        };
+        let chosen = self.program(font)?;
         let fallback = self.bundled(Standard14Font::Helvetica)?;
         let others = self.beyond_standard(text)?;
         Ok(chosen.into_iter().chain(fallback).chain(others).collect())

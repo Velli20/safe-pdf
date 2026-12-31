@@ -8,7 +8,13 @@ use pdf_writer::ParagraphReplacement;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
-use crate::error::{WebError, WebResult};
+use crate::{
+    error::{WebError, WebResult},
+    paragraph_change::WebParagraphCorrections,
+};
+
+/// The error for a paragraph that is not there.
+const NO_PARAGRAPH: WebError = WebError::InvalidInput("the page has no such paragraph");
 
 /// Which paragraph of a page or form one is. It is only valid until the page changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,15 +48,22 @@ pub struct WebParagraph {
     /// How its rows fill the width: `start`, `center`, `end` or `justify`; `None` when they do not
     /// tell.
     pub alignment: Option<&'static str>,
-    /// Whether most of the text is read from right to left. Such text cannot be changed as a
-    /// paragraph.
+    /// Whether most of the text is read from right to left.
     pub is_right_to_left: bool,
 }
 
 impl WebParagraph {
     /// The paragraphs of `content`, which `page_to_device` places in device coordinates.
-    pub(crate) fn list(content: &PageContent, page_to_device: &Transform) -> Vec<Self> {
-        let columns = content.text_columns().into_iter().enumerate();
+    ///
+    /// # Errors
+    /// Fails when one of `corrections` is not possible.
+    pub(crate) fn list(
+        content: &PageContent,
+        corrections: &WebParagraphCorrections,
+        page_to_device: &Transform,
+    ) -> WebResult<Vec<Self>> {
+        let columns = corrections.columns(content).ok_or(NO_PARAGRAPH)?;
+        let columns = columns.into_iter().enumerate();
         let paragraphs = columns.flat_map(|(column, found)| {
             let paragraphs = found.paragraphs.into_iter().enumerate();
             paragraphs.map(move |(index, paragraph)| FoundParagraph {
@@ -58,9 +71,8 @@ impl WebParagraph {
                 paragraph,
             })
         });
-        paragraphs
-            .filter_map(|found| found.describe(content, page_to_device))
-            .collect()
+        let described = paragraphs.filter_map(|found| found.describe(content, page_to_device));
+        Ok(described.collect())
     }
 }
 
@@ -139,19 +151,20 @@ impl WebParagraphText {
     /// Reads the paragraph `id` of `content`, which `page_to_device` places in device coordinates.
     ///
     /// # Errors
-    /// Fails when there is no such paragraph, or `page_to_device` cannot be inverted.
+    /// Fails when there is no such paragraph after `corrections`, or `page_to_device` cannot be inverted.
     pub(crate) fn read(
         content: &PageContent,
+        corrections: &WebParagraphCorrections,
         id: WebParagraphId,
         page_to_device: &Transform,
     ) -> WebResult<Self> {
-        let columns = content.text_columns();
+        let columns = corrections.columns(content).ok_or(NO_PARAGRAPH)?;
         let paragraph = columns
             .get(id.column)
             .and_then(|column| column.paragraphs.get(id.index));
         let text = paragraph.and_then(|paragraph| content.paragraph_text(paragraph));
         Ok(Self {
-            text: text.ok_or(WebError::InvalidInput("the page has no such paragraph"))?,
+            text: text.ok_or(NO_PARAGRAPH)?,
             page_to_device: *page_to_device,
             device_to_page: page_to_device.try_inverse()?,
         })

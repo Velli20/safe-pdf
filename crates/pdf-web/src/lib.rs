@@ -34,6 +34,8 @@ pub mod page_order;
 pub mod page_renderer;
 /// Paragraphs of text, and the places of carets in them.
 pub mod paragraph;
+/// Requests to change the look of paragraphs, and to correct how they were found.
+pub mod paragraph_change;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
 /// Text in paragraphs that is found and replaced.
@@ -61,6 +63,10 @@ pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
+pub use paragraph_change::{
+    WebAlignment, WebCharacterStyle, WebFontWeight, WebParagraphChange, WebParagraphCorrection,
+    WebParagraphCorrections, WebStyledCharacters,
+};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_replacement::{
     WebParagraphMatch, WebParagraphSpan, WebRefusedReplacement, WebReplacementReport,
