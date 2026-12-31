@@ -178,6 +178,18 @@ impl ComboBoxField {
         };
         self.options.iter().find(|option| option.id == *id)
     }
+
+    /// The text the box shows: the custom text or the label of the selected option; empty
+    /// without either.
+    #[must_use]
+    pub fn display_text(&self) -> &str {
+        match &self.value {
+            ComboValue::Text(text) => text,
+            ComboValue::Option(_) | ComboValue::Empty => self
+                .selected_option()
+                .map_or("", |option| option.label.as_str()),
+        }
+    }
 }
 
 /// Typed field configuration and value; field kinds cannot change through edits.

@@ -3,6 +3,7 @@ use crate::error::SourceAdoptionError;
 use crate::fields::TextMode;
 use crate::pdf_data::*;
 use crate::style::Alignment;
+use crate::widgets::OFF_STATE;
 use num_traits::ToPrimitive;
 use pdf_graphics::{DashPattern, color::Color, rect::Rect};
 
@@ -122,14 +123,14 @@ impl SourceAnnotation {
             _ => &[],
         };
         if let Some(state) = self.appearance_state.as_deref().filter(|state| {
-            *state != b"Off" && states.iter().any(|candidate| *candidate.name == **state)
+            *state != OFF_STATE && states.iter().any(|candidate| *candidate.name == **state)
         }) {
             return Ok(state);
         }
         if let Some(name) = states
             .iter()
             .map(|candidate| candidate.name.as_bytes())
-            .find(|name| *name != b"Off")
+            .find(|name| *name != OFF_STATE)
         {
             return Ok(name);
         }
@@ -202,6 +203,15 @@ impl WidgetAnnotation {
     /// Whether the comb flag is set.
     pub fn is_comb(&self) -> bool {
         self.has_flag(WidgetFieldFlags::COMB)
+    }
+
+    /// The number of cells of a comb text field: the positive `/MaxLen` of a single-line one
+    /// with the comb flag. `None` for other text fields.
+    pub fn comb_cells(&self) -> Option<u32> {
+        if !self.is_comb() || self.text_mode() != TextMode::SingleLine {
+            return None;
+        }
+        self.max_length.filter(|cells| *cells > 0)
     }
 
     /// Whether the radio flag is set.

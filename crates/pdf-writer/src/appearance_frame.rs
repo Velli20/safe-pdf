@@ -1,5 +1,6 @@
 //! Appearance streams and the area they fill.
 
+use pdf_annotation_core::widgets::OFF_STATE;
 use pdf_graphics::{AlphaConstant, rect::Rect, transform::Transform};
 use pdf_object_reader::{object_variant::ObjectVariant, pdf_name::PdfName};
 use pdf_object_writer::{
@@ -11,9 +12,6 @@ use crate::{
     content_canvas::ContentCanvas, document_assets::DocumentAssets, error::WriteResult,
     graphics_state::GraphicsState,
 };
-
-/// The state every checkbox and radio button has besides the one that is its own.
-pub(crate) const OFF_STATE: &[u8] = b"Off";
 
 /// The normal appearance of an annotation.
 #[derive(Debug, Clone)]

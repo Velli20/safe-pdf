@@ -2,9 +2,10 @@
 
 use num_traits::ToPrimitive;
 use pdf_annotation_core::{
-    fields::{ComboValue, FieldKind, ListBoxField, TextField, TextMode},
+    fields::{FieldKind, ListBoxField, TextField, TextMode},
     pdf_data::WidgetAnnotation,
     style::{Alignment, ResolvedStyle},
+    widgets::OFF_STATE,
 };
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{
@@ -16,7 +17,7 @@ use pdf_object_writer::ObjectRef;
 
 use crate::{
     appearance_box::AppearanceBox,
-    appearance_frame::{AppearanceFrame, AppearanceStreams, OFF_STATE},
+    appearance_frame::{AppearanceFrame, AppearanceStreams},
     appearance_text::{AppearanceText, TextPlacement},
     button_states::ButtonState,
     color::ColorSpec,
@@ -51,10 +52,9 @@ pub(crate) struct WidgetLayout {
 
 impl From<&WidgetAnnotation> for WidgetLayout {
     fn from(widget: &WidgetAnnotation) -> Self {
-        let is_comb = widget.is_comb() && widget.text_mode() == TextMode::SingleLine;
         Self {
             rotation: QuarterTurn::from_degrees(widget.rotation()).unwrap_or_default(),
-            cells: widget.max_length.filter(|cells| is_comb && *cells > 0),
+            cells: widget.comb_cells(),
         }
     }
 }
@@ -194,15 +194,9 @@ impl WidgetAppearance<'_> {
     fn draw_value(&self, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
         match self.kind {
             FieldKind::Text(field) => self.draw_text_field(field, canvas),
-            FieldKind::ComboBox(combo) => {
-                let text = match &combo.value {
-                    ComboValue::Text(text) => text.as_str(),
-                    ComboValue::Option(_) | ComboValue::Empty => combo
-                        .selected_option()
-                        .map_or("", |option| option.label.as_str()),
-                };
-                self.line(text, self.style.alignment).draw(canvas)
-            }
+            FieldKind::ComboBox(combo) => self
+                .line(combo.display_text(), self.style.alignment)
+                .draw(canvas),
             FieldKind::Button(button) => self.line(&button.caption, Alignment::Center).draw(canvas),
             FieldKind::ListBox(list) => self.draw_list(list, canvas),
             _ => Ok(()),

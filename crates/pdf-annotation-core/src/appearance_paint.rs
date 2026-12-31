@@ -10,14 +10,12 @@ use crate::{
     pdf_data::{AppearanceStreams, SourceAnnotation},
     variable_text::VariableText,
     widget_control::PaintedState,
+    widgets::OFF_STATE,
 };
 use pdf_graphics::rect::Rect;
 use pdf_object_reader::LazyHandle;
 use pdf_optional_content::OptionalContentState;
 use pdf_resources::form::FormXObject;
-
-/// The `/Off` appearance state of an unselected button.
-const OFF_STATE: &[u8] = b"Off";
 
 /// Host presentation state that selects which appearance a widget paints. It never
 /// advances the document revision.
