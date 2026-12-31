@@ -10,7 +10,7 @@ use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses, ImageXObject, ObjectRef,
-    PageContentEditor, PageCopyReport, SaveOptions, WriteError, WriteResult,
+    PageContentEditor, PageCopyReport, ReplacementReport, SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -62,7 +62,8 @@ impl Editor {
     }
 
     /// Finds `query` on the page at `index`, as edited so far. Positions are in the coordinates of
-    /// the unrotated page. Text that continues on another line is not found.
+    /// the unrotated page. Text that continues on another line is not found;
+    /// [`PageContent::find_in_paragraphs`] finds that too.
     pub fn find_text(&mut self, index: usize, query: &TextQuery) -> Result<Vec<TextMatch>, Error> {
         Ok(self.editor.page_text(index)?.find(query))
     }
@@ -127,33 +128,34 @@ impl Editor {
             .paste_objects(index, form, uses, copied, matrix)?)
     }
 
-    /// Replaces `text` by `replacement` wherever it occurs within a line on the page at `index`,
-    /// and returns how often it does. `fallback` draws what the font of the text cannot.
+    /// Replaces what `query` finds within lines of the page at `index` by `replacement`, and
+    /// returns how often it does. `fallback` draws what the font of the text cannot.
     pub fn replace_text(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> Result<usize, Error> {
         let replaced = self
             .editor
-            .replace_text(index, text, replacement, fallback)?;
+            .replace_text(index, query, replacement, fallback)?;
         Ok(replaced)
     }
 
-    /// Replaces `text` as [`Self::replace_text`] does, and breaks the lines of the paragraphs it is
-    /// in again. Other paragraphs stay where they are.
+    /// Replaces what `query` finds in the paragraphs of the page at `index`, also where it continues
+    /// on the next line, and breaks the lines of those paragraphs again. Other paragraphs stay where
+    /// they are. What cannot be replaced is returned with the reason.
     pub fn replace_text_reflowed(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
-    ) -> Result<usize, Error> {
+    ) -> Result<ReplacementReport, Error> {
         let replaced = self
             .editor
-            .replace_text_reflowed(index, text, replacement, fallback)?;
+            .replace_text_reflowed(index, query, replacement, fallback)?;
         Ok(replaced)
     }
 

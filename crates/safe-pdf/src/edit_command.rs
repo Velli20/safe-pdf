@@ -5,9 +5,10 @@ use std::{io::Write, path::PathBuf};
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
 use pdf_writer::{
-    DrawingOrder, FormUses, ImageFit, ObjectStyle, PageCopyReport, RenamedField, WriteError,
+    DrawingOrder, FormUses, ImageFit, ObjectStyle, PageCopyReport, RefusedReplacement,
+    RenamedField, WriteError,
 };
-use safe_pdf::{Editor, SaveMode};
+use safe_pdf::{Editor, SaveMode, TextQuery};
 
 use crate::{
     cli_error::{CliError, open_document, read_file, write_file},
@@ -29,13 +30,14 @@ pub(crate) struct EditCommand {
 pub(crate) enum PageEdit {
     /// Replaces text wherever it occurs.
     ReplaceText {
-        /// The text to find.
-        old: String,
+        /// What to find.
+        query: TextQuery,
         /// The new text.
         new: String,
         /// The font file for characters the page has no font for.
         font: Option<PathBuf>,
-        /// Whether the lines of the paragraphs around it are broken again.
+        /// Whether text is also found across lines, and the lines of the paragraphs around it are
+        /// broken again.
         is_reflowed: bool,
     },
     /// Changes one object.
@@ -160,7 +162,7 @@ impl EditCommand {
     ) -> Result<(), CliError> {
         match &self.edit {
             PageEdit::ReplaceText {
-                old,
+                query,
                 new,
                 font,
                 is_reflowed,
@@ -171,16 +173,29 @@ impl EditCommand {
                 };
                 let pages = page.map_or(0..page_count, |page| page..page.saturating_add(1));
                 let mut replaced = 0_usize;
+                let mut refused = 0_usize;
                 for page in pages {
-                    let found = if *is_reflowed {
-                        editor.replace_text_reflowed(page, old, new, font)?
-                    } else {
-                        editor.replace_text(page, old, new, font)?
-                    };
-                    replaced = replaced.saturating_add(found);
+                    if !*is_reflowed {
+                        let found = editor.replace_text(page, query, new, font)?;
+                        replaced = replaced.saturating_add(found);
+                        continue;
+                    }
+                    let report = editor.replace_text_reflowed(page, query, new, font)?;
+                    replaced = replaced.saturating_add(report.replaced);
+                    for RefusedReplacement { spans, reason } in report.refused {
+                        refused = refused.saturating_add(spans.len());
+                        let page = page.saturating_add(1);
+                        let count = spans.len();
+                        writeln!(out, "note: {count} not replaced on page {page}: {reason}")?;
+                    }
                 }
                 if replaced == 0 {
-                    return Err(CliError::TextNotFound(old.clone()));
+                    let text = query.text.clone();
+                    return Err(if refused == 0 {
+                        CliError::TextNotFound(text)
+                    } else {
+                        CliError::TextNotReplaced(text)
+                    });
                 }
                 writeln!(out, "replaced {replaced} occurrences")?;
             }

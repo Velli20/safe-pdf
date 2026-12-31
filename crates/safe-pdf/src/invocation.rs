@@ -26,9 +26,10 @@ usage:
   safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
+                   [--across-lines]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
-                         [--reflow]
+                         [--ignore-case] [--whole-words] [--reflow]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
                          [--rotate D]
@@ -59,6 +60,8 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 `outline` lists the bookmarks with the pages they lead to.
 
 `find` lists where the text occurs within a line, between the text around it.
+With --across-lines, it also finds text of a paragraph that continues on the next
+line, but not text in forms.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
 those are set. Distances are in points.
@@ -72,7 +75,8 @@ of the image, so 0,0,1,0.5 shows its lower half; the rest is hidden, not removed
 New images are JPEG, JPEG 2000 or PNG files and keep their proportions unless
 --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
---font, or else a standard font.
+--font, or else a standard font. With --reflow, `replace-text` also replaces text
+that continues on the next line, and breaks the lines of the paragraph again.
 
 `copy-object` draws a copy on page M, where the object is on page N. With --from,
 the object and page N are those of <other.pdf>.
@@ -99,7 +103,8 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 6] = [
+const SWITCHES: [&str; 7] = [
+    "--across-lines",
     "--all-uses",
     "--ignore-case",
     "--incremental",
@@ -113,11 +118,19 @@ pub(crate) enum Command {
     Help,
     Info,
     Text,
-    Render { output: PathBuf, scale: f32 },
+    Render {
+        output: PathBuf,
+        scale: f32,
+    },
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
-    Find(TextQuery),
+    Find {
+        /// What to find.
+        query: TextQuery,
+        /// Whether it can continue on the next line.
+        crosses_lines: bool,
+    },
     Edit(EditCommand),
 }
 
@@ -253,6 +266,19 @@ impl Arguments {
         }
     }
 
+    /// Takes the text to find, and how it is compared.
+    fn query(&mut self) -> Result<TextQuery, CliError> {
+        let text = self.positional("text to find")?;
+        if text.is_empty() {
+            return Err(CliError::Usage("the text to find is empty".into()));
+        }
+        Ok(TextQuery {
+            text,
+            matches_case: !self.switch("--ignore-case"),
+            whole_words: self.switch("--whole-words"),
+        })
+    }
+
     /// Takes the arguments of the command `name`.
     fn command(&mut self, name: &str) -> Result<Command, CliError> {
         Ok(match name {
@@ -261,17 +287,10 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
-            "find" => {
-                let text = self.positional("text to find")?;
-                if text.is_empty() {
-                    return Err(CliError::Usage("the text to find is empty".into()));
-                }
-                Command::Find(TextQuery {
-                    text,
-                    matches_case: !self.switch("--ignore-case"),
-                    whole_words: self.switch("--whole-words"),
-                })
-            }
+            "find" => Command::Find {
+                query: self.query()?,
+                crosses_lines: self.switch("--across-lines"),
+            },
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
                 scale: self.option("--scale")?.unwrap_or(2.0),
@@ -294,7 +313,7 @@ impl Arguments {
         let change = match kind {
             EditKind::ReplaceText => {
                 return Ok(PageEdit::ReplaceText {
-                    old: self.positional("text to replace")?,
+                    query: self.query()?,
                     new: self.positional("new text")?,
                     font: self.option("--font")?,
                     is_reflowed: self.switch("--reflow"),

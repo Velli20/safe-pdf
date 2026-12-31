@@ -36,6 +36,8 @@ pub mod page_renderer;
 pub mod paragraph;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
+/// Text in paragraphs that is found and replaced.
+pub mod text_replacement;
 /// Requests to search pages, and what was found.
 pub mod text_search;
 /// CSS layout around shared page and canvas viewports.
@@ -60,6 +62,9 @@ pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
+pub use text_replacement::{
+    WebParagraphMatch, WebParagraphSpan, WebRefusedReplacement, WebReplacementReport,
+};
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;
 pub use web_document::WebDocument;

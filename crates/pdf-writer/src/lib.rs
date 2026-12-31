@@ -51,7 +51,9 @@
 //! [`PageContentEditor::replace_text`] does not lay text out again: what the same operator shows
 //! after replaced text moves along, and everything else stays.
 //! [`PageContentEditor::replace_in_paragraph`] breaks the lines of the paragraph again, but moves
-//! nothing else, so a paragraph with more lines can cover what is below it. Lines and areas drawn
+//! nothing else, so a paragraph with more lines can cover what is below it.
+//! [`PageContentEditor::replace_text_reflowed`] does the same for many places at once, and tells
+//! which of them could not be replaced. Lines and areas drawn
 //! around text, such as underlines and links, do not follow it.
 //!
 //! Text that runs from right to left or top to bottom can be moved, deleted and restyled, but not
@@ -148,12 +150,12 @@
 //! use pdf_document::document::PdfDocument;
 //! use pdf_encryption::EntropySource;
 //! use pdf_graphics::transform::Transform;
-//! use pdf_page_content::PageObjectKind;
+//! use pdf_page_content::{PageObjectKind, TextQuery};
 //! use pdf_writer::{ColorSpec, DocumentEditor, ObjectStyle, SaveOptions, WriteResult};
 //!
 //! fn correct(document: PdfDocument, entropy: &mut dyn EntropySource) -> WriteResult<Vec<u8>> {
 //!     let mut editor = DocumentEditor::new(document);
-//!     editor.replace_text(0, "Draft", "Final", None)?;
+//!     editor.replace_text(0, &TextQuery::exact("Draft"), "Final", None)?;
 //!     editor.edit_page_content(0, |page| {
 //!         for object in &page.content().objects {
 //!             match object.kind {
@@ -323,6 +325,7 @@ mod pattern;
 mod pdf_date;
 mod placed_text;
 mod replacement_fonts;
+mod replacement_report;
 mod resource_builder;
 mod revision_trailer;
 mod role_map;
@@ -370,6 +373,7 @@ pub use new_text::NewText;
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 pub use paragraph_edit::ParagraphReplacement;
+pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
 // Resources.
 pub use graphics_state::{GraphicsState, SoftMask};

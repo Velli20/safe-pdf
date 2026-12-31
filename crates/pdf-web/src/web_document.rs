@@ -16,6 +16,7 @@ use crate::{
     page_renderer::WebPageRenderer,
     paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
     text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
+    text_replacement::{ReplacedText, WebParagraphMatch, WebParagraphSpan, WebReplacementReport},
     text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
 };
@@ -267,7 +268,8 @@ impl WebDocument {
     /// be mounted. To search the document, call it for each number in `page_order`, which lets the
     /// host show progress or stop in between.
     ///
-    /// Text that continues on another line is not found, nor is that of annotations and fields.
+    /// Text that continues on another line is not found, but `find_in_paragraphs` finds it. That of
+    /// annotations and fields is not found either.
     /// The positions are valid until the page changes.
     pub fn find_text(&self, page: u32, query: &str) -> Result<String, JsValue> {
         let query = WebTextQuery::from_json(query).map_err(error)?;
@@ -278,6 +280,54 @@ impl WebDocument {
             .map_err(error)?;
         let found: Vec<WebTextMatch> = found.into_iter().map(WebTextMatch::from).collect();
         serde_json::to_string(&found).map_err(error)
+    }
+
+    /// Searches the paragraphs of a page, as edited so far, for a JSON `WebTextQuery`, also for text
+    /// that continues on the next line. Returns a JSON array of `WebParagraphMatch` values, which
+    /// `replace_text` takes. The page does not have to be mounted.
+    ///
+    /// Text in forms is not found, unless `target` leads to the form, as in `content_items`. The
+    /// matches are valid until the page changes.
+    pub fn find_in_paragraphs(
+        &self,
+        page: u32,
+        query: &str,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let query = WebTextQuery::from_json(query).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        self.page(page)?;
+        let content = self.content(page, &target)?;
+        let found = content.find_in_paragraphs(&query.into()).into_iter();
+        let found: Vec<_> = found.map(WebParagraphMatch::from).collect();
+        serde_json::to_string(&found).map_err(error)
+    }
+
+    /// Replaces the text of `matches`, a JSON array of those that `find_in_paragraphs` returned for
+    /// the page and `target`, or of `WebParagraphSpan` values, by `text`. The lines of their
+    /// paragraphs are broken again. Lines that are added are drawn over what is below. The page does
+    /// not have to be mounted.
+    ///
+    /// Returns a `WebReplacementReport` as JSON, with the pages that the host renders again. Matches
+    /// that cannot be replaced stay as they are and are in it with the reason. When this fails, it
+    /// has no effect.
+    ///
+    /// To replace matches on several pages in one step to undo, call it for each page between
+    /// `begin_change_group` and `end_change_group`.
+    pub fn replace_text(
+        &mut self,
+        page: u32,
+        matches: &str,
+        text: String,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let spans: Vec<WebParagraphSpan> = serde_json::from_str(matches).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let spans = spans.into_iter().map(Into::into).collect();
+        let replaced = self.edits.replace_text(page, &target, spans, text);
+        let ReplacedText { edited, report } = replaced.map_err(error)?;
+        let pages = self.show_all(edited)?;
+        serde_json::to_string(&WebReplacementReport::new(report, pages)).map_err(error)
     }
 
     /// Adds the font at `face_index`, or else the first, of the TrueType or OpenType file or

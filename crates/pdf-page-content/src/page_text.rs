@@ -23,8 +23,6 @@ use crate::{
 const DEEPEST_FORM: usize = 40;
 /// How many forms of a page are read. Nested ones can repeat each other without limit.
 const MOST_FORMS: usize = 4096;
-/// How many characters a match tells of the text on each side of it.
-const CONTEXT_LENGTH: usize = 40;
 
 /// The text of a page, including that in its form XObjects.
 ///
@@ -109,7 +107,7 @@ impl TextPart {
     fn find(&self, needle: &Needle) -> Vec<TextMatch> {
         let mut matches = Vec::new();
         for line in &self.lines {
-            let found = needle.occurrences(line);
+            let found = needle.occurrences(&line.characters);
             matches.extend(
                 found
                     .into_iter()
@@ -126,14 +124,9 @@ impl TextPart {
         if !areas.iter().any(|area| area.is_visible) {
             return None;
         }
-        let before = range.start.saturating_sub(CONTEXT_LENGTH)..range.start;
-        let after_end = range.end.saturating_add(CONTEXT_LENGTH);
-        let after = range.end..after_end.min(line.characters.len());
-        Some(TextMatch {
-            text: line.text_in(range)?,
-            before: line.text_in(before)?,
-            after: line.text_in(after)?,
-            quads: areas.into_iter().map(|area| area.quad).collect(),
+        let quads = areas.into_iter().map(|area| area.quad).collect();
+        TextMatch::new(range, line.characters.len(), quads, |range| {
+            line.text_in(range)
         })
     }
 

@@ -25,6 +25,7 @@ safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
 
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final version" --reflow  # break lines again
+safe-pdf find          file.pdf "draft version" --ignore-case --across-lines
 safe-pdf objects       file.pdf --page 1                         # what can be edited
 safe-pdf paragraphs    file.pdf --page 1                         # detected paragraphs
 safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5 --rotate 15
@@ -59,11 +60,12 @@ std::fs::write("page.png", raster.png()?)?;
 ```
 
 Pages can be edited and saved. Text is replaced in place, without laying the page out again.
-`replace_text_reflowed` breaks the lines of the paragraph again, but does not move other paragraphs:
+`replace_text_reflowed` also finds text that continues on the next line and breaks the lines of the
+paragraph again, but does not move other paragraphs:
 
 ```rust
 let mut editor = document.edit();
-editor.replace_text(0, "Draft", "Final", None)?;
+editor.replace_text(0, &TextQuery::exact("Draft"), "Final", None)?;
 let mode = editor.default_save_mode();
 editor.save(mode, std::fs::File::create("edited.pdf")?)?;
 ```

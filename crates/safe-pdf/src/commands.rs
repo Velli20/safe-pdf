@@ -3,8 +3,10 @@
 use std::{fmt, io::Write, ops::Range, path::Path};
 
 use pdf_graphics::rect::Rect;
-use pdf_page_content::{PageContent, PageObjectKind, TextLine, TextParagraph};
-use safe_pdf::{BookmarkTarget, Document, Page, TextQuery, annotation::pdf_data::AnnotationAction};
+use pdf_page_content::{PageContent, PageObjectKind, ParagraphMatch, TextLine, TextParagraph};
+use safe_pdf::{
+    BookmarkTarget, Document, Page, TextMatch, TextQuery, annotation::pdf_data::AnnotationAction,
+};
 
 use crate::{
     cli_error::{CliError, open_document, write_file},
@@ -60,7 +62,11 @@ impl Invocation {
             Command::Objects(form) => self.objects(document, form, out),
             Command::Paragraphs(form) => self.paragraphs(document, form, out),
             Command::Outline => Self::outline(&document, out),
-            Command::Find(query) => self.find(&document, query, out),
+            Command::Find {
+                query,
+                crosses_lines: false,
+            } => self.find(&document, query, out),
+            Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {
                     self.check_page(&document)?;
@@ -111,11 +117,37 @@ impl Invocation {
             let page = page?;
             let number = page.index().saturating_add(1);
             for found in page.find(query)? {
-                let line = format!("{}[{}]{}", found.before, found.text, found.after);
-                let line = line.replace(char::is_control, " ");
-                writeln!(out, "page {number}: {line}")?;
+                Self::text_match(&found, number, out)?;
             }
         }
+        Ok(())
+    }
+
+    /// Lists where `query` occurs in the paragraphs of the selected pages, as [`Self::find`] does.
+    fn find_in_paragraphs(
+        &self,
+        document: Document,
+        query: &TextQuery,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
+        let pages = self.content_pages(&document, &FormPath::default())?;
+        let mut editor = document.edit();
+        for index in pages {
+            let number = index.saturating_add(1);
+            for ParagraphMatch { found, .. } in
+                editor.page_content(index)?.find_in_paragraphs(query)
+            {
+                Self::text_match(&found, number, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Prints `found`, which is on the page with this `number`, with the text around it.
+    fn text_match(found: &TextMatch, number: usize, out: &mut impl Write) -> Result<(), CliError> {
+        let line = format!("{}[{}]{}", found.before, found.text, found.after);
+        let line = line.replace(char::is_control, " ");
+        writeln!(out, "page {number}: {line}")?;
         Ok(())
     }
 

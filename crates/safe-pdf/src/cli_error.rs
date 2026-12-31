@@ -29,6 +29,8 @@ pub(crate) enum CliError {
     },
     #[error("{0:?} was not found, so nothing was written")]
     TextNotFound(String),
+    #[error("{0:?} could not be replaced anywhere, so nothing was written")]
+    TextNotReplaced(String),
     #[error(
         "pages cannot be extracted from an encrypted file or with --incremental, since the other pages would stay in the file"
     )]

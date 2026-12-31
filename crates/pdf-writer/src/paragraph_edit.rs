@@ -6,7 +6,8 @@ use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::TextAlignment;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
-    PageContent, PageObjectId, ParagraphText, PlacedGlyph, RowExtent, TextColumn, TextParagraph,
+    PageContent, PageObjectId, ParagraphId, ParagraphText, PlacedGlyph, RowExtent, TextColumn,
+    TextParagraph,
 };
 use unicode_bidi::BidiInfo;
 
@@ -113,12 +114,26 @@ impl<'a> EditableParagraph<'a> {
         })
     }
 
+    /// Reads the paragraph `id` of `columns`, which are those of `content`.
+    ///
+    /// # Errors
+    /// Fails when there is none, or it cannot be laid out again.
+    pub(crate) fn find(
+        content: &PageContent,
+        columns: &'a [TextColumn],
+        id: ParagraphId,
+    ) -> WriteResult<Self> {
+        let column = columns.get(id.column).ok_or(WriteError::UnknownText)?;
+        let paragraph = column.paragraphs.get(id.index);
+        Self::read(content, column, paragraph.ok_or(WriteError::UnknownText)?)
+    }
+
     /// Prepares to make `replacements`; `None` when they change nothing.
     ///
     /// # Errors
     /// Fails when there is no such text, it cannot be laid out again, or replacements overlap.
     pub(crate) fn replace(
-        self,
+        &self,
         replacements: &[ParagraphReplacement],
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> WriteResult<Option<ParagraphEdit>> {
@@ -146,7 +161,7 @@ impl<'a> EditableParagraph<'a> {
             area: self.area().ok_or(WriteError::UnknownText)?,
             changes,
             fallback,
-            text: self.text,
+            text: self.text.clone(),
         }))
     }
 

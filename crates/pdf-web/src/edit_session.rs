@@ -17,11 +17,12 @@ use pdf_document::{
 use pdf_font::{FontSource, Standard14Font};
 use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::{PageContent, PageObjectId};
+use pdf_page_content::{PageContent, PageObjectId, ParagraphSpan};
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, WriteError, WriteResult,
+    ImageFit, ImageXObject, ObjectRef, PageCopyReport, ReplacementReport, SaveOptions, WriteError,
+    WriteResult,
 };
 
 use crate::{
@@ -36,6 +37,7 @@ use crate::{
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
+    text_replacement::ReplacedText,
     viewport::WebViewport,
 };
 
@@ -68,6 +70,12 @@ enum DocumentEdit {
         page_to_device: Transform,
         /// The fonts of new text.
         fonts: Vec<FontSource>,
+    },
+    /// Parts of paragraphs get the new text `text`.
+    ReplaceText {
+        content: EditedContent,
+        spans: Vec<ParagraphSpan>,
+        text: String,
     },
     /// An image is drawn instead of the one with the identity `object`.
     Image {
@@ -224,6 +232,39 @@ impl EditSession {
         self.change_content(edit)
     }
 
+    /// Replaces the characters of each of `spans` in the content `target` on `page` by `text`, and
+    /// breaks the lines of the paragraphs they are in again. Those that cannot be replaced stay as
+    /// they are. When none changes, this is no step to undo.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page or form, or it cannot be
+    /// read or written.
+    pub fn replace_text(
+        &mut self,
+        page: u32,
+        target: &WebContentTarget,
+        spans: Vec<ParagraphSpan>,
+        text: String,
+    ) -> WebResult<ReplacedText> {
+        let edit = DocumentEdit::ReplaceText {
+            content: self.locate(page, target)?,
+            spans,
+            text,
+        };
+        let (order, edited) = (&self.order, &self.edited);
+        let replaced = self.history.apply(edit, |applied| {
+            let report = match applied.outcome {
+                EditOutcome::Replaced { report, .. } => report,
+                _ => ReplacementReport::default(),
+            };
+            let edited = EditedPages::read(applied.editor, applied.pages, order, edited)?;
+            WebResult::Ok(ReplacedText { edited, report })
+        })?;
+        let changed = replaced.edited.content.iter();
+        self.edited.extend(changed.map(|page| page.number));
+        Ok(replaced)
+    }
+
     /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` in the content
     /// `target` on `page`.
     ///
@@ -324,8 +365,8 @@ impl EditSession {
     /// Makes `edit`, which changes what pages draw but not their order, and reads those pages.
     fn change_content(&mut self, edit: DocumentEdit) -> WebResult<EditedPages> {
         let (order, edited) = (&self.order, &self.edited);
-        let pages = self.history.apply(edit, |editor, changed| {
-            EditedPages::read(editor, changed, order, edited)
+        let pages = self.history.apply(edit, |applied| {
+            EditedPages::read(applied.editor, applied.pages, order, edited)
         })?;
         self.edited
             .extend(pages.content.iter().map(|page| page.number));
@@ -349,8 +390,8 @@ impl EditSession {
         }
         let edit = DocumentEdit::Arrangement(arrangement);
         let (order, edited) = (&self.order, &self.edited);
-        let pages = self.history.apply(edit, |editor, changed| {
-            EditedPages::read(editor, changed, order, edited)
+        let pages = self.history.apply(edit, |applied| {
+            EditedPages::read(applied.editor, applied.pages, order, edited)
         })?;
         self.edited.extend(command.redrawn_pages());
         self.follow(&pages, overlay);
@@ -449,7 +490,7 @@ impl EditSession {
                 }
                 let report = match outcome {
                     EditOutcome::Copied(report) => report,
-                    EditOutcome::Changed | EditOutcome::Unchanged => PageCopyReport::default(),
+                    _ => PageCopyReport::default(),
                 };
                 let copies = CopiedPages::new(numbers.collect(), report);
                 Ok(AddedPages { edited, copies })
@@ -716,6 +757,13 @@ enum EditOutcome {
     Unchanged,
     /// The document changed.
     Changed,
+    /// Text was to be replaced.
+    Replaced {
+        /// What was replaced, and what was not.
+        report: ReplacementReport,
+        /// Whether that changed anything.
+        has_changes: bool,
+    },
     /// Pages were copied, with what is not the same on the copies.
     Copied(PageCopyReport),
 }
@@ -738,6 +786,18 @@ impl DocumentChange for DocumentEdit {
                 if !has_changes {
                     return Ok(EditOutcome::Unchanged);
                 }
+            }
+            Self::ReplaceText {
+                content,
+                spans,
+                text,
+            } => {
+                return content.edit(editor, |page| {
+                    Ok(EditOutcome::Replaced {
+                        report: page.replace_text_reflowed(spans, text, None),
+                        has_changes: page.has_changes(),
+                    })
+                });
             }
             Self::Image {
                 content,
@@ -782,12 +842,17 @@ impl DocumentChange for DocumentEdit {
     }
 
     fn has_effect(outcome: &Self::Outcome) -> bool {
-        !matches!(outcome, EditOutcome::Unchanged)
+        match outcome {
+            EditOutcome::Unchanged => false,
+            EditOutcome::Replaced { has_changes, .. } => *has_changes,
+            EditOutcome::Changed | EditOutcome::Copied(_) => true,
+        }
     }
 
     fn changed_pages(&self) -> ChangedPages {
         match self {
             Self::Content { content, .. }
+            | Self::ReplaceText { content, .. }
             | Self::Image { content, .. }
             | Self::NewImage { content, .. }
             | Self::Paste { content, .. } => content.changed_pages(),

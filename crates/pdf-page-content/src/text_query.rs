@@ -2,10 +2,7 @@
 
 use std::ops::Range;
 
-use crate::{
-    ligature::Ligature,
-    text_line::{LineCharacter, TextLine},
-};
+use crate::ligature::Ligature;
 
 /// Text to search for.
 ///
@@ -53,7 +50,24 @@ impl TextQuery {
     }
 }
 
-/// A query that is ready to be compared with lines.
+/// A character of text that is searched.
+pub(crate) trait SearchedCharacter {
+    /// The character.
+    fn character(&self) -> char;
+
+    /// Whether it is a hyphen that divides a word between two rows. The word is found with and
+    /// without it.
+    fn divides_word(&self) -> bool {
+        false
+    }
+
+    /// Whether it can be part of a word.
+    fn is_in_word(&self) -> bool {
+        self.character().is_alphanumeric() || self.character() == '_'
+    }
+}
+
+/// A query that is ready to be compared with text.
 pub(crate) struct Needle {
     /// The characters, without repeated spaces.
     characters: Vec<char>,
@@ -64,15 +78,15 @@ pub(crate) struct Needle {
 }
 
 impl Needle {
-    /// Where it occurs in `line`, without overlaps.
-    pub(crate) fn occurrences(&self, line: &TextLine) -> Vec<Range<usize>> {
+    /// Where it occurs in `text`, without overlaps.
+    pub(crate) fn occurrences(&self, text: &[impl SearchedCharacter]) -> Vec<Range<usize>> {
         let mut found = Vec::new();
         let mut start = 0_usize;
-        while let Some(rest) = line.characters.get(start..).filter(|rest| !rest.is_empty()) {
+        while let Some(rest) = text.get(start..).filter(|rest| !rest.is_empty()) {
             let matched = self
                 .matched_length(rest)
                 .map(|length| start..start.saturating_add(length))
-                .filter(|range| !self.whole_words || line.is_separate(range));
+                .filter(|range| !self.whole_words || Self::is_separate(text, range));
             start = match matched {
                 Some(range) => {
                     let end = range.end;
@@ -86,16 +100,26 @@ impl Needle {
     }
 
     /// The number of characters at the start of `text` that it matches.
-    fn matched_length(&self, text: &[LineCharacter]) -> Option<usize> {
+    fn matched_length(&self, text: &[impl SearchedCharacter]) -> Option<usize> {
         let mut rest = text;
         for expected in &self.characters {
+            // Matches do not start with a hyphen that they do not contain.
+            if let Some((hyphen, after)) = rest.split_first()
+                && hyphen.divides_word()
+                && (rest.len() < text.len() || is_hyphen(*expected))
+            {
+                rest = after;
+                if is_hyphen(*expected) {
+                    continue;
+                }
+            }
             let length = if expected.is_whitespace() {
                 rest.iter()
-                    .take_while(|found| found.character.is_whitespace())
+                    .take_while(|found| found.character().is_whitespace())
                     .count()
             } else {
                 rest.first()
-                    .is_some_and(|found| self.is_same(found.character, *expected))
+                    .is_some_and(|found| self.is_same(found.character(), *expected))
                     .into()
             };
             if length == 0 {
@@ -107,6 +131,16 @@ impl Needle {
         (length > 0).then_some(length)
     }
 
+    /// Whether no part of a word adjoins the characters `range` of `text`.
+    fn is_separate(text: &[impl SearchedCharacter], range: &Range<usize>) -> bool {
+        let before = text.get(..range.start).unwrap_or_default();
+        let after = text.get(range.end..).unwrap_or_default();
+        let before = before.iter().rev().find(|next| !next.divides_word());
+        let after = after.iter().find(|next| !next.divides_word());
+        let mut neighbors = before.into_iter().chain(after);
+        neighbors.all(|next| !next.is_in_word())
+    }
+
     /// Whether two characters are the same to the query.
     fn is_same(&self, found: char, expected: char) -> bool {
         if found == expected {
@@ -114,4 +148,9 @@ impl Needle {
         }
         !self.matches_case && found.to_lowercase().eq(expected.to_lowercase())
     }
+}
+
+/// Whether `character` can divide a word at the end of a row.
+pub(crate) fn is_hyphen(character: char) -> bool {
+    matches!(character, '-' | '\u{AD}' | '\u{2010}')
 }

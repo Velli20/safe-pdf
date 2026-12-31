@@ -6,10 +6,12 @@ use pdf_graphics::{LineFrame, point::Point, rect::Rect};
 use unicode_script::{Script, UnicodeScript};
 
 use crate::{
+    ligature::Ligature,
     page_content::PageContent,
     page_object::PageObjectId,
     text_line::{GlyphPosition, TextSpan},
     text_paragraph::TextParagraph,
+    text_query::{SearchedCharacter, is_hyphen},
 };
 
 /// How far a glyph can start before the one it follows, in fractions of the font size. Text that
@@ -24,8 +26,8 @@ const DEEPEST_RETURN: f32 = 0.05;
 pub struct ParagraphText {
     /// The coordinate system of the positions.
     pub frame: LineFrame,
-    /// The characters of all rows. Rows are joined by a space, unless one ends with a space or a
-    /// hyphen or the script has no spaces between words.
+    /// The characters of all rows, with the letters that ligatures stand for. Rows are joined by a
+    /// space, unless one ends with a space or a hyphen or the script has no spaces between words.
     pub characters: Vec<ParagraphCharacter>,
     /// The rows, from the first to the last.
     pub rows: Vec<ParagraphRow>,
@@ -40,6 +42,8 @@ pub struct ParagraphCharacter {
     pub character: char,
     /// The glyph that shows it; `None` for a space that is only a gap or joins two rows.
     pub glyph: Option<PlacedGlyph>,
+    /// Whether it is a hyphen that seems to divide a word at the end of a row.
+    divides_word: bool,
     /// Where it is among the lines of the page; `None` for a space between two of them.
     source: Option<LinePlace>,
 }
@@ -175,23 +179,19 @@ impl ParagraphText {
     }
 
     /// The characters that `span` stands for; `None` when some are not in the paragraph.
-    #[must_use]
-    pub fn characters_of(&self, span: &TextSpan) -> Option<Range<usize>> {
-        let index_of = |character| {
-            let place = Some(LinePlace {
-                line: span.line,
-                character,
-            });
-            let mut characters = self.characters.iter();
-            characters.position(|found| found.source == place)
+    fn characters_of(&self, span: &TextSpan) -> Option<Range<usize>> {
+        let is_at = |found: &ParagraphCharacter, character| {
+            let line = span.line;
+            found.source == Some(LinePlace { line, character })
         };
-        let after = |character: usize| Some(index_of(character.checked_sub(1)?)?.saturating_add(1));
         let Range { start, end } = span.characters;
-        if start == end {
-            let place = index_of(start).or_else(|| after(end))?;
-            return Some(place..place);
-        }
-        Some(index_of(start)?..after(end)?)
+        let last = end.checked_sub(1)?;
+        let mut characters = self.characters.iter();
+        let first = characters.position(|found| is_at(found, start))?;
+        // A ligature became several characters.
+        let mut characters = self.characters.iter();
+        let last = characters.rposition(|found| is_at(found, last))?;
+        Some(first..last.saturating_add(1))
     }
 
     /// Appends the characters of the line with this `index` among those of `content`.
@@ -203,14 +203,18 @@ impl ParagraphText {
             let glyph = found
                 .glyph
                 .and_then(|position| PlacedGlyph::new(content, position, &self.frame));
-            self.characters.push(ParagraphCharacter {
-                character: found.character,
-                glyph,
-                source: Some(LinePlace {
-                    line: index,
-                    character,
-                }),
+            let source = Some(LinePlace {
+                line: index,
+                character,
             });
+            let letters = Ligature(found.character).letters();
+            self.characters
+                .extend(letters.map(|character| ParagraphCharacter {
+                    character,
+                    glyph,
+                    divides_word: false,
+                    source,
+                }));
         }
     }
 
@@ -221,6 +225,7 @@ impl ParagraphText {
             self.characters.push(ParagraphCharacter {
                 character: ' ',
                 glyph: None,
+                divides_word: false,
                 source: None,
             });
         }
@@ -236,12 +241,25 @@ impl ParagraphText {
         if let Some(row) = self.rows.last_mut() {
             row.is_hyphenated = is_hyphenated;
         }
+        if let Some(last) = self.characters.last_mut() {
+            last.divides_word = is_hyphenated;
+        }
         let is_joined = last.is_some_and(is_hyphen)
             || (last.is_some_and(is_written_without_spaces)
                 && next.is_some_and(is_written_without_spaces));
         if !is_joined {
             self.add_space();
         }
+    }
+}
+
+impl SearchedCharacter for ParagraphCharacter {
+    fn character(&self) -> char {
+        self.character
+    }
+
+    fn divides_word(&self) -> bool {
+        self.divides_word
     }
 }
 
@@ -335,11 +353,6 @@ impl PlacedGlyph {
         let to_frame = frame.transform().post_concatenated(&object.text_to_page()?);
         object.text()?.cell_in(&to_frame, self.position.glyph)
     }
-}
-
-/// Whether `character` can divide a word at the end of a row.
-fn is_hyphen(character: char) -> bool {
-    matches!(character, '-' | '\u{AD}' | '\u{2010}')
 }
 
 /// Whether `character` is of a script that has no spaces between words.

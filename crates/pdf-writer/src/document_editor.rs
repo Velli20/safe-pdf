@@ -41,6 +41,7 @@ use crate::{
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
+    replacement_report::ReplacementReport,
     save_options::SaveOptions,
     signature::SignatureRequest,
     signature_editor::SignatureEditor,
@@ -356,8 +357,8 @@ impl DocumentEditor {
         Ok(())
     }
 
-    /// Replaces `text` by `replacement` wherever it occurs on the page at `index`, and returns
-    /// how often it does. It is only found within lines. `fallback` draws what the font of the
+    /// Replaces what `query` finds on the page at `index` by `replacement`, and returns how often
+    /// it does. Text is only found within lines. `fallback` draws what the font of the
     /// text cannot, as [`PageContentEditor::replace_text`] describes.
     ///
     /// # Errors
@@ -365,12 +366,12 @@ impl DocumentEditor {
     pub fn replace_text(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> WriteResult<usize> {
         self.edit_page_content(index, |page| {
-            let found = page.content().find(&TextQuery::exact(text));
+            let found = page.content().find(query);
             for span in &found {
                 page.replace_text(span, replacement, fallback)?;
             }
@@ -378,22 +379,27 @@ impl DocumentEditor {
         })
     }
 
-    /// Replaces `text` by `replacement` as [`Self::replace_text`] does, and breaks the lines of the
-    /// paragraphs it is in again, as [`PageContentEditor::replace_in_paragraph`] describes.
+    /// Replaces what `query` finds in the paragraphs of the page at `index` by `replacement`, and
+    /// breaks the lines of those paragraphs again. Text is also found where it continues on the
+    /// next line. What cannot be replaced stays as it is and is returned with the reason.
+    ///
+    /// To replace only some of the matches, or those in a form XObject, pass those that
+    /// [`PageContent::find_in_paragraphs`] finds to
+    /// [`PageContentEditor::replace_text_reflowed`].
     ///
     /// # Errors
-    /// Fails as [`Self::edit_page_content`] and [`PageContentEditor::replace_in_paragraph`] do.
+    /// Fails as [`Self::edit_page_content`] does.
     pub fn replace_text_reflowed(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
-    ) -> WriteResult<usize> {
+    ) -> WriteResult<ReplacementReport> {
         self.edit_page_content(index, |page| {
-            let found = page.content().find(&TextQuery::exact(text));
-            page.replace_text_reflowed(&found, replacement, fallback)?;
-            Ok(found.len())
+            let found = page.content().find_in_paragraphs(query).into_iter();
+            let spans: Vec<_> = found.map(|found| found.span).collect();
+            Ok(page.replace_text_reflowed(&spans, replacement, fallback))
         })
     }
 

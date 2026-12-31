@@ -13,7 +13,8 @@
 //!
 //! A form XObject is one object of the content that paints it. [`PageContent::read_form`] lists
 //! what the form itself paints. [`PageText`] searches the text of a page together with that of
-//! its forms.
+//! its forms, line by line. [`PageContent::find_in_paragraphs`] also finds text that continues on
+//! the next line, for replacing it.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
@@ -30,6 +31,7 @@ mod page_object;
 mod page_text;
 mod paragraph_builder;
 mod paragraph_caret;
+mod paragraph_search;
 mod paragraph_text;
 mod text_line;
 mod text_match;
@@ -44,6 +46,7 @@ pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_text::PageText;
 pub use paragraph_caret::{Caret, CaretPosition};
+pub use paragraph_search::{ParagraphId, ParagraphMatch, ParagraphSpan};
 pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph, RowExtent};
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};
 pub use text_match::TextMatch;

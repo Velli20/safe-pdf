@@ -143,21 +143,26 @@ impl<C: DocumentChange> EditHistory<C> {
         self.grouping = Grouping::Separate;
     }
 
-    /// Makes `change` in the place of undone ones, and returns what `read` does. A change without
-    /// an effect is not a step, and undone ones can still be made again.
+    /// Makes `change` in the place of undone ones, and returns what `read` does with the document
+    /// after it. A change without an effect is not a step, and undone ones can still be made again.
     ///
     /// # Errors
     /// Fails without changing anything when `change` or `read` does.
     pub fn apply<T, E: From<WriteError>>(
         &mut self,
         change: C,
-        read: impl FnOnce(&mut DocumentEditor, &ChangedPages) -> Result<T, E>,
+        read: impl FnOnce(AppliedChange<'_, C::Outcome>) -> Result<T, E>,
     ) -> Result<T, E> {
         let pages = change.changed_pages();
         let mut editor = self.editor.clone();
         let outcome = change.apply(&mut editor)?;
-        let result = read(&mut editor, &pages)?;
-        if !C::has_effect(&outcome) {
+        let has_effect = C::has_effect(&outcome);
+        let result = read(AppliedChange {
+            editor: &mut editor,
+            pages: &pages,
+            outcome,
+        })?;
+        if !has_effect {
             return Ok(result);
         }
 
