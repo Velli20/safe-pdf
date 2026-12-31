@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pdf_graphics::{LineFrame, point::Point};
+use pdf_graphics::{LineFrame, point::Point, rect::Rect};
 use unicode_script::{Script, UnicodeScript};
 
 use crate::{
@@ -71,6 +71,10 @@ pub struct ParagraphRow {
     pub characters: Range<usize>,
     /// How far across the rows the baseline is.
     pub baseline: f32,
+    /// How far across the rows the ascender side of its text is.
+    pub top: f32,
+    /// How far across the rows the descender side is.
+    pub bottom: f32,
     /// The font size of most of the text, in points on the page.
     pub size: f32,
     /// Whether it ends with a hyphen that seems to divide a word.
@@ -289,10 +293,15 @@ impl PageContent {
                 .iter()
                 .filter_map(|line| self.lines.get(*line)?.longest_text(self))
                 .max_by_key(|object| object.text().map_or(0, |text| text.glyphs.len()))?;
+            let shown = text.characters.get(start..)?.iter();
+            let cells = shown.filter_map(|found| found.glyph?.cell(self, &text.frame));
+            let area = cells.reduce(|all, cell| all.union(&cell))?;
             let origin = longest.text_to_page()?.map_point(Point::default());
             text.rows.push(ParagraphRow {
                 characters: start..text.characters.len(),
                 baseline: text.frame.transform().map_point(origin).y,
+                top: area.top,
+                bottom: area.bottom,
                 size: longest.font_size()?,
                 is_hyphenated: false,
             });
@@ -318,6 +327,13 @@ impl PlacedGlyph {
             start: to_frame.map_point(glyph.offset),
             end: to_frame.map_point(glyph.end()),
         })
+    }
+
+    /// Its cell in `frame`, as one of the glyphs of `content`.
+    fn cell(&self, content: &PageContent, frame: &LineFrame) -> Option<Rect> {
+        let object = content.object(self.position.object)?;
+        let to_frame = frame.transform().post_concatenated(&object.text_to_page()?);
+        object.text()?.cell_in(&to_frame, self.position.glyph)
     }
 }
 
