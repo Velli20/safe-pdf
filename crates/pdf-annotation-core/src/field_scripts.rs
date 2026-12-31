@@ -10,7 +10,8 @@ use crate::{
     pdf_data::{FieldActions, FieldScript},
     script_call::{ScriptCall, ScriptValue},
 };
-use pdf_object_reader::text_string;
+use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult, text_string};
+use std::sync::Arc;
 
 /// The scripts that make viewers format a field.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,5 +246,22 @@ impl FieldBehavior {
             },
             is_validated_by_script: known.is_validated_by_script,
         }
+    }
+}
+
+/// The text of a script, which a string or a stream holds.
+pub struct ScriptText(
+    /// The bytes of the text string.
+    pub Arc<[u8]>,
+);
+
+impl FromPdfObject for ScriptText {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        if let Ok(stream) = context.reborrow().stream() {
+            return Ok(Self(stream.stream().raw_data().into()));
+        }
+        Ok(Self(context.decode()?))
     }
 }

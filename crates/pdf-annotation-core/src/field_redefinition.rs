@@ -5,6 +5,7 @@ use std::{collections::BTreeSet, mem};
 use crate::{
     error::{CoreError, FieldValidationError},
     field_behavior::{FieldCalculation, FieldFunction},
+    field_calculator::FieldCalculator,
     fields::{ChoiceOption, ComboValue, Field, FieldId, FieldKind, NewField},
     kind::AnnotationKind,
     models::DocumentData,
@@ -102,12 +103,13 @@ impl DocumentData {
         else {
             return Ok(());
         };
-        if let Some(unknown) = self.unknown_name(function) {
+        let calculator = FieldCalculator::new(&self.fields);
+        if let Some(unknown) = calculator.unknown_name(function) {
             return Err(FieldValidationError::UnknownCalculatedField(
                 unknown.clone(),
             ));
         }
-        if !self.calculation_order().contains(&id) {
+        if !calculator.order().contains(&id) {
             return Err(FieldValidationError::CircularCalculation);
         }
         Ok(())
@@ -145,6 +147,13 @@ impl NewField {
         if self.behavior.format != before.behavior.format || self.content != before.content {
             let value = self.content.value_text().unwrap_or_default();
             self.behavior.format.check_value(value)?;
+        }
+        let is_fixed = matches!(
+            self.content,
+            FieldKind::Button(_) | FieldKind::Unsupported(_)
+        );
+        if is_fixed && self.content != before.content {
+            return Err(FieldValidationError::ContentFixed);
         }
         // The names of options that were not read from a document are not in use yet.
         if self.metadata.source.is_none() {

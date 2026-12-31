@@ -85,6 +85,9 @@ pub enum FieldValidationError {
     /// The export value of an existing option names the appearances of its widgets.
     #[error("option {0:?} of a button cannot be changed, only added or removed")]
     ButtonOptionFixed(OptionId),
+    /// The caption of a button and the content of an unsupported field stay as they are.
+    #[error("the content of fields of this kind cannot be changed")]
+    ContentFixed,
     /// New options of buttons are named by their export values.
     #[error("the export value {0:?} of a new button option is not a unique plain ASCII word")]
     InvalidButtonValue(String),

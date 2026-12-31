@@ -1,12 +1,14 @@
 //! The values of fields that are calculated from others.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Bound,
+};
 
 use crate::{
     field_behavior::FieldFunction,
     field_validation::FieldValue,
     fields::{ComboValue, Field, FieldId, FieldKind},
-    models::DocumentData,
 };
 
 /// The new value of a calculated field.
@@ -17,71 +19,90 @@ pub(crate) struct CalculatedValue {
     pub(crate) content: FieldKind,
 }
 
-/// Finds the fields that functions name.
-struct FieldNames<'a> {
+/// Calculates the values of fields by the functions they have.
+pub struct FieldCalculator<'a> {
+    /// The fields, in the order of their identities.
+    fields: BTreeMap<FieldId, &'a Field>,
     /// The fields with each full name.
-    fields: BTreeMap<&'a str, Vec<&'a Field>>,
+    names: BTreeMap<&'a str, Vec<&'a Field>>,
 }
 
-impl<'a> FieldNames<'a> {
-    /// The names of `fields`.
-    fn new(fields: &'a [Field]) -> Self {
+impl<'a> FieldCalculator<'a> {
+    /// Prepares to calculate with `fields`, all those of a document.
+    pub fn new(fields: impl IntoIterator<Item = &'a Field>) -> Self {
+        let fields: BTreeMap<_, _> = fields.into_iter().map(|field| (field.id, field)).collect();
         let mut names: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for field in fields {
+        for field in fields.values() {
             let name = field.definition.name.as_str();
-            names.entry(name).or_default().push(field);
+            names.entry(name).or_default().push(*field);
         }
-        Self { fields: names }
+        Self { fields, names }
+    }
+
+    /// The fields that the name `listed` stands for: those with the name and those in the group
+    /// with it.
+    fn named<'this>(
+        &'this self,
+        listed: &'this str,
+    ) -> impl Iterator<Item = &'a Field> + use<'this, 'a> {
+        let following = self
+            .names
+            .range::<str, _>((Bound::Included(listed), Bound::Unbounded));
+        following
+            .take_while(move |(name, _)| name.starts_with(listed))
+            .filter(move |(name, _)| FieldFunction::covers(listed, name))
+            .flat_map(|(_, fields)| fields.iter().copied())
     }
 
     /// The fields whose values `function` uses, in its order.
-    fn used_by(&self, function: &FieldFunction) -> Vec<&'a Field> {
-        let mut used = Vec::new();
-        for listed in &function.fields {
-            let following = self.fields.range(listed.as_str()..);
-            let named = following
-                .take_while(|(name, _)| name.starts_with(listed.as_str()))
-                .filter(|(name, _)| FieldFunction::covers(listed, name));
-            used.extend(named.flat_map(|(_, fields)| fields));
-        }
-        used
+    fn used_by<'this>(
+        &'this self,
+        function: &'this FieldFunction,
+    ) -> impl Iterator<Item = &'a Field> + use<'this, 'a> {
+        function.fields.iter().flat_map(|listed| self.named(listed))
     }
-}
 
-impl DocumentData {
+    /// The first name that `function` lists of which there is neither a field nor a group.
+    pub(crate) fn unknown_name<'function>(
+        &self,
+        function: &'function FieldFunction,
+    ) -> Option<&'function String> {
+        let mut listed = function.fields.iter();
+        listed.find(|listed| self.named(listed).next().is_none())
+    }
+
     /// The fields calculated by functions, each after the calculated ones it uses, and otherwise
-    /// in their own order. Those that depend on themselves are left out.
-    pub fn calculation_order(&self) -> Vec<FieldId> {
-        let names = FieldNames::new(&self.fields);
+    /// in the order of their identities. Those that depend on themselves are left out.
+    #[must_use]
+    pub fn order(&self) -> Vec<FieldId> {
         let mut waiting: BTreeMap<FieldId, BTreeSet<FieldId>> = BTreeMap::new();
-        for field in &self.fields {
-            if let Some(function) = field.definition.behavior.calculation.function() {
-                let used = names.used_by(function).into_iter();
-                let calculated = used.filter(|used| {
-                    let calculation = &used.definition.behavior.calculation;
-                    calculation.function().is_some()
-                });
-                waiting.insert(field.id, calculated.map(|used| used.id).collect());
-            }
-        }
         let mut dependents: BTreeMap<FieldId, Vec<FieldId>> = BTreeMap::new();
-        for (id, used) in &waiting {
-            for used in used {
-                dependents.entry(*used).or_default().push(*id);
+        for field in self.fields.values() {
+            let Some(function) = field.definition.behavior.calculation.function() else {
+                continue;
+            };
+            let calculated = self.used_by(function).filter(|used| {
+                let calculation = &used.definition.behavior.calculation;
+                calculation.function().is_some()
+            });
+            let used: BTreeSet<_> = calculated.map(|used| used.id).collect();
+            for used in &used {
+                dependents.entry(*used).or_default().push(field.id);
             }
+            waiting.insert(field.id, used);
         }
-        let is_ready = |used: &BTreeSet<_>| used.is_empty();
-        let ready = waiting.iter().filter(|(_, used)| is_ready(used));
+        let ready = waiting.iter().filter(|(_, used)| used.is_empty());
         let mut ready: BTreeSet<_> = ready.map(|(id, _)| *id).collect();
         let mut order = Vec::new();
         while let Some(id) = ready.pop_first() {
             order.push(id);
             for dependent in dependents.remove(&id).unwrap_or_default() {
-                if let Some(used) = waiting.get_mut(&dependent) {
-                    used.remove(&id);
-                    if is_ready(used) {
-                        ready.insert(dependent);
-                    }
+                let Some(used) = waiting.get_mut(&dependent) else {
+                    continue;
+                };
+                used.remove(&id);
+                if used.is_empty() {
+                    ready.insert(dependent);
                 }
             }
         }
@@ -90,27 +111,22 @@ impl DocumentData {
 
     /// The calculated fields whose values are not what their functions result in now.
     pub(crate) fn outdated_values(&self) -> Vec<CalculatedValue> {
-        let names = FieldNames::new(&self.fields);
         let mut values: BTreeMap<FieldId, FieldKind> = BTreeMap::new();
-        for id in self.calculation_order() {
-            let Some(field) = self.field(id) else {
+        for id in self.order() {
+            let Some(definition) = self.fields.get(&id).map(|field| &field.definition) else {
                 continue;
             };
-            let Some(function) = field.definition.behavior.calculation.function() else {
+            let Some(function) = definition.behavior.calculation.function() else {
                 continue;
             };
-            let used: Vec<_> = names
-                .used_by(function)
-                .into_iter()
-                .map(|used| {
-                    let content = values.get(&used.id).unwrap_or(&used.definition.content);
-                    let text = content.value_text().unwrap_or_default();
-                    used.definition.behavior.format.number(text).unwrap_or(0.0)
-                })
-                .collect();
-            let content = &field.definition.content;
-            let calculated = content.with_number(function.kind.apply(&used));
-            if let Some(calculated) = calculated.filter(|calculated| calculated != content) {
+            let used = self.used_by(function).map(|used| {
+                let content = values.get(&used.id).unwrap_or(&used.definition.content);
+                let text = content.value_text().unwrap_or_default();
+                used.definition.behavior.format.number(text).unwrap_or(0.0)
+            });
+            let used: Vec<_> = used.collect();
+            let calculated = definition.content.with_number(function.kind.apply(&used));
+            if let Some(calculated) = calculated.filter(|new| *new != definition.content) {
                 values.insert(id, calculated);
             }
         }
@@ -118,14 +134,6 @@ impl DocumentData {
         values
             .map(|(field, content)| CalculatedValue { field, content })
             .collect()
-    }
-
-    /// The names that `function` lists of which there is neither a field nor a group.
-    pub(crate) fn unknown_name<'a>(&self, function: &'a FieldFunction) -> Option<&'a String> {
-        function.fields.iter().find(|listed| {
-            let mut fields = self.fields.iter();
-            !fields.any(|field| FieldFunction::covers(listed, &field.definition.name))
-        })
     }
 }
 

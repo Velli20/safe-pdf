@@ -6,7 +6,7 @@ use crate::annotation_edit::AnnotationEdit;
 use crate::commands::{AnnotationCommand, Operation};
 use crate::error::{CoreError, ValidationError};
 use crate::events::{Change, Event};
-use crate::field_calculator::CalculatedValue;
+use crate::field_calculator::{CalculatedValue, FieldCalculator};
 use crate::field_validation::FieldValue;
 use crate::fields::{Field, FieldId, FieldIssue, FieldIssueKind, FieldKind, NewField};
 use crate::kind::AnnotationKind;
@@ -656,7 +656,9 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
     /// Updates the values of calculated fields, keeping those that change in `edit`.
     fn calculate(&mut self, edit: &mut AnnotationEdit) -> Change {
         let mut fields = Vec::new();
-        for CalculatedValue { field, content } in self.data.outdated_values() {
+        for CalculatedValue { field, content } in
+            FieldCalculator::new(&self.data.fields).outdated_values()
+        {
             edit.keep_field(field, &self.data);
             if let Some(calculated) = self.data.field_mut(field) {
                 calculated.definition.content = content;

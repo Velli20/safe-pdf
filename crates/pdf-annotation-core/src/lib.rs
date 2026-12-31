@@ -80,7 +80,8 @@ pub mod encode_style_entries;
 pub mod entry;
 /// How form fields format and calculate their values.
 pub mod field_behavior;
-mod field_calculator;
+/// The values of fields that are calculated from others.
+pub mod field_calculator;
 /// Dates and times as form fields show them.
 pub mod field_date;
 /// Numbers as form fields show them.

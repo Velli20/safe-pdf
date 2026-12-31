@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use crate::error::SourceDecodeError;
+use crate::field_scripts::ScriptText;
 use crate::pdf_data::{
     DefaultAppearance, FieldActions, FieldScript, WidgetAnnotation, WidgetChoiceOption,
     WidgetFieldFlags, WidgetFieldValue,
@@ -146,20 +147,6 @@ impl FromPdfObject for FieldScript {
         }
         let script: Option<ScriptText> = action.lenient(b"JS");
         Ok(script.map_or(Self::Other, |script| Self::Script(script.0)))
-    }
-}
-
-/// The text of a script, which a string or a stream holds.
-struct ScriptText(Arc<[u8]>);
-
-impl FromPdfObject for ScriptText {
-    fn from_pdf_object(
-        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
-    ) -> ReadResult<Self> {
-        if let Ok(stream) = context.reborrow().stream() {
-            return Ok(Self(stream.stream().raw_data().into()));
-        }
-        Ok(Self(context.decode()?))
     }
 }
 
