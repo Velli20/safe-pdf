@@ -3,7 +3,10 @@
 use pdf_font::GlyphId;
 use pdf_font_embedding::FontSet;
 
-use crate::conformance::{Conformance, ConformanceReport, ConformanceViolation};
+use crate::{
+    conformance::{Conformance, ConformanceViolation},
+    report::ConformanceReport,
+};
 
 /// The glyph fonts show for characters they do not have.
 const MISSING_GLYPH: GlyphId = GlyphId(0);
@@ -37,8 +40,11 @@ impl FontRules<'_> {
 }
 
 impl Conformance {
-    /// Whether a glyph can stand for `character`. Private characters mean nothing to a
-    /// screen reader.
+    /// Whether a glyph can stand for `character`.
+    ///
+    /// The standards name U+0000, U+FEFF and U+FFFE as values that are not text. Characters
+    /// that show nothing, such as a soft hyphen, are text nevertheless. Private characters
+    /// mean nothing to a screen reader.
     fn allows_text(self, character: char) -> bool {
         match character {
             '\0' | '\u{FEFF}' | '\u{FFFE}' => false,

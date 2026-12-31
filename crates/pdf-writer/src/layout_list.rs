@@ -2,7 +2,9 @@
 
 use std::iter;
 
-use crate::{layout_flow::Block, layout_style::TextStyle, structure_role::ListNumbering};
+use pdf_structure::ListNumbering;
+
+use crate::{layout_flow::Block, layout_style::TextStyle};
 
 /// The greatest number written in Roman numerals.
 const GREATEST_ROMAN: u32 = 3999;
@@ -85,26 +87,24 @@ impl List {
         let numbers = iter::successors(Some(self.start), |number| Some(number.saturating_add(1)));
         self.items.iter().zip(numbers).map(|(item, number)| {
             let label = item.label.clone();
-            label.or_else(|| self.numbering.label(number))
+            label.or_else(|| self.numbered_label(number))
         })
     }
-}
 
-impl ListNumbering {
-    /// The label of the item with the number `number`.
-    fn label(self, number: u32) -> Option<String> {
-        let numeral = match self {
-            Self::None => return None,
-            Self::Disc => return Some("•".to_owned()),
-            Self::Circle => return Some("◦".to_owned()),
-            Self::Square => return Some("▪".to_owned()),
-            Self::Decimal => None,
-            Self::UpperRoman => number.to_roman(),
-            Self::LowerRoman => number.to_roman().map(|roman| roman.to_ascii_lowercase()),
-            Self::UpperAlpha => number
+    /// The label the numbering gives the item with the number `number`.
+    fn numbered_label(&self, number: u32) -> Option<String> {
+        let numeral = match self.numbering {
+            ListNumbering::None => return None,
+            ListNumbering::Disc => return Some("•".to_owned()),
+            ListNumbering::Circle => return Some("◦".to_owned()),
+            ListNumbering::Square => return Some("▪".to_owned()),
+            ListNumbering::Decimal => None,
+            ListNumbering::UpperRoman => number.to_roman(),
+            ListNumbering::LowerRoman => number.to_roman().map(|roman| roman.to_ascii_lowercase()),
+            ListNumbering::UpperAlpha => number
                 .to_letters()
                 .map(|letters| letters.to_ascii_uppercase()),
-            Self::LowerAlpha => number.to_letters(),
+            ListNumbering::LowerAlpha => number.to_letters(),
         };
         // Also for numbers the others cannot express.
         let numeral = numeral.unwrap_or_else(|| number.to_string());

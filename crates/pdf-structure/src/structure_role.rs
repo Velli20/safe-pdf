@@ -3,11 +3,9 @@
 use std::borrow::Cow;
 
 use pdf_object_reader::pdf_name::PdfName;
+use pdf_object_writer::PdfVersion;
 
-use crate::{
-    error::{WriteError, WriteResult},
-    save_options::PdfVersion,
-};
+use crate::error::{StructureError, StructureResult};
 
 /// The deepest heading PDF 1.7 has a type for.
 const DEEPEST_1_7_HEADING: u8 = 6;
@@ -103,7 +101,8 @@ pub enum HeaderScope {
 
 impl ListNumbering {
     /// The name PDF gives the numbering.
-    pub(crate) fn pdf_name(self) -> &'static [u8] {
+    #[must_use]
+    pub fn pdf_name(self) -> &'static [u8] {
         match self {
             Self::None => b"None",
             Self::Disc => b"Disc",
@@ -120,7 +119,8 @@ impl ListNumbering {
 
 impl HeaderScope {
     /// The name PDF gives the scope.
-    pub(crate) fn pdf_name(self) -> &'static [u8] {
+    #[must_use]
+    pub fn pdf_name(self) -> &'static [u8] {
         match self {
             Self::Row => b"Row",
             Self::Column => b"Column",
@@ -134,12 +134,12 @@ impl StructureRole {
     ///
     /// # Errors
     /// Fails for a heading of level 0.
-    pub(crate) fn name(&self, version: PdfVersion) -> WriteResult<Cow<'_, [u8]>> {
+    pub fn name(&self, version: PdfVersion) -> StructureResult<Cow<'_, [u8]>> {
         let name: &[u8] = match self {
             Self::Document => b"Document",
             Self::Section => b"Sect",
             Self::Title => b"Title",
-            Self::Heading(0) => return Err(WriteError::InvalidHeadingLevel),
+            Self::Heading(0) => return Err(StructureError::InvalidHeadingLevel),
             Self::Heading(level) => return Ok(format!("H{level}").into_bytes().into()),
             Self::Paragraph => b"P",
             Self::Span => b"Span",
@@ -167,7 +167,8 @@ impl StructureRole {
     }
 
     /// The type this one has to be mapped to, since PDF 1.7 does not define it.
-    pub(crate) fn mapped_to(&self) -> Option<&StructureRole> {
+    #[must_use]
+    pub fn mapped_to(&self) -> Option<&StructureRole> {
         match self {
             Self::Custom { standard, .. } => Some(standard),
             Self::Title => Some(&Self::Paragraph),
@@ -177,10 +178,39 @@ impl StructureRole {
     }
 
     /// The type itself, or the standard one a type of the document's own is mapped to.
-    pub(crate) fn standard(&self) -> &StructureRole {
+    #[must_use]
+    pub fn standard(&self) -> &StructureRole {
         match self {
             Self::Custom { standard, .. } => standard.standard(),
             _ => self,
         }
+    }
+
+    /// Whether an element of this standard type can contain one of the standard type `child`.
+    #[must_use]
+    pub fn allows_child(&self, child: &Self) -> bool {
+        match self {
+            Self::List(_) => matches!(child, Self::List(_) | Self::ListItem | Self::Caption),
+            Self::ListItem => matches!(child, Self::ListLabel | Self::ListBody),
+            Self::Table => matches!(child, Self::TableRow | Self::Caption),
+            Self::TableRow => matches!(child, Self::TableHeader(_) | Self::TableData),
+            _ => !matches!(
+                child,
+                Self::ListItem
+                    | Self::ListBody
+                    | Self::TableRow
+                    | Self::TableHeader(_)
+                    | Self::TableData
+            ),
+        }
+    }
+
+    /// Whether an element of this standard type can contain anything but elements.
+    #[must_use]
+    pub fn allows_content(&self) -> bool {
+        !matches!(
+            self,
+            Self::List(_) | Self::ListItem | Self::Table | Self::TableRow
+        )
     }
 }

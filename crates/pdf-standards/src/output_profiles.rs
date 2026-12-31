@@ -1,6 +1,8 @@
 //! Checks of colors and the output conditions they are meant for.
 
 use pdf_color_space::{
+    color_space::ColorSpace,
+    color_space_family::ColorSpaceFamily,
     device_color::DeviceColor,
     icc_profile::{IccColorSpace, IccHeader},
 };
@@ -10,7 +12,10 @@ use pdf_object_reader::{
 };
 use pdf_object_writer::ObjectStore;
 
-use crate::conformance::{Conformance, ConformanceReport, ConformanceViolation, ObjectReport};
+use crate::{
+    conformance::{Conformance, ConformanceViolation},
+    report::{ConformanceReport, ObjectReport},
+};
 
 /// The profiles of a document's output intents.
 #[derive(Default)]
@@ -72,36 +77,45 @@ impl OutputProfiles {
         );
     }
 
-    /// Checks the color space `space`.
+    /// Checks `value` if it is an array that defines a color space.
+    ///
+    /// A color space within it is only checked if it is a device color space. Arrays are
+    /// checked on their own.
     pub(crate) fn check_color_space(
         &self,
-        space: &PdfArray,
+        value: &ObjectVariant,
         reader: &ObjectReader<&ObjectStore>,
         report: &mut ObjectReport<'_>,
     ) {
-        let Some(ObjectVariant::String(family)) = space.first() else {
+        if !Self::is_color_space(value, reader) {
+            return;
+        }
+        let Ok(space) = reader.read::<ColorSpace>(value) else {
+            report.add(ConformanceViolation::MalformedColorSpace);
             return;
         };
-        match family.as_bytes() {
-            b"Separation" => {
-                if let Some(ObjectVariant::String(alternate)) = space.get(2)
-                    && let Some(color) = DeviceColor::from_name(alternate.as_bytes())
-                {
-                    self.check_device_color(color, report);
-                }
-            }
-            b"ICCBased" => {
-                let Some(ObjectVariant::Reference(profile)) = space.get(1) else {
-                    return;
-                };
-                report.require(
-                    IccHeader::read_object(reader.source(), *profile)
-                        .is_some_and(|header| header.is_input()),
-                    ConformanceViolation::UnsuitableProfile,
-                );
-            }
-            _ => {}
+        if let ColorSpace::ICCBased(icc) = &space {
+            report.require(
+                icc.header().is_some_and(|header| header.is_input()),
+                ConformanceViolation::UnsuitableProfile,
+            );
         }
+        let color = space.underlying().unwrap_or(&space).device_color();
+        if let Some(color) = color {
+            self.check_device_color(color, report);
+        }
+    }
+
+    /// Whether `value` is an array that starts with the name of a color space family.
+    fn is_color_space(value: &ObjectVariant, reader: &ObjectReader<&ObjectStore>) -> bool {
+        let ObjectVariant::Array(array) = value else {
+            return false;
+        };
+        // Most arrays start with a number or reference, which need not be read.
+        let Some(name @ ObjectVariant::String(_)) = array.first() else {
+            return false;
+        };
+        reader.read::<ColorSpaceFamily>(name).is_ok()
     }
 
     /// Checks the color spaces that content names, which are listed in `named`.

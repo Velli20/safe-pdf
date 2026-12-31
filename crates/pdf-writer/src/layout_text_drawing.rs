@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pdf_graphics::{point::Point, quad::Quad};
+use pdf_structure::{StructureElement, StructureElementId, StructureRole};
 
 use crate::{
     error::WriteResult,
@@ -10,8 +11,6 @@ use crate::{
     layout_line::{Line, LineRun},
     layout_link::PlacedLink,
     layout_paragraph::Paragraph,
-    structure_role::StructureRole,
-    structure_tree::{StructureElement, StructureElementId},
 };
 
 /// Draws lines of a paragraph below each other.

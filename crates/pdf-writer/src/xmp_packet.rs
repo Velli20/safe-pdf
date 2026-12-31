@@ -2,8 +2,9 @@
 
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{DictionaryEncoder, ObjectStore, ObjectWriteResult, ToPdfObject};
+use pdf_standards::Conformance;
 
-use crate::{conformance::Conformance, metadata::DocumentMetadata, text_list::TextList};
+use crate::{metadata::DocumentMetadata, text_list::TextList};
 
 /// The metadata stream of a document.
 #[derive(Debug, Clone)]

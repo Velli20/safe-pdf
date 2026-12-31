@@ -9,11 +9,11 @@ use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
 use pdf_optional_content::LayerProperties;
+use pdf_structure::StructureTree;
 
 use crate::{
     attachment::Attachment, interactive_form::InteractiveFormBuilder, outline::Outline,
-    output_intent::OutputIntent, page_tree::PageTree, structure_tree::StructureTree,
-    xmp_packet::XmpPacket,
+    output_intent::OutputIntent, page_tree::PageTree, xmp_packet::XmpPacket,
 };
 
 /// The document catalog, assembled when the document is saved.

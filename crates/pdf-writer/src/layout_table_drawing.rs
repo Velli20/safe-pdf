@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use pdf_graphics::{pdf_path::PdfPath, point::Point};
+use pdf_structure::{HeaderScope, StructureElement, StructureRole};
 
 use crate::{
     content_canvas::ContentCanvas,
@@ -10,8 +11,6 @@ use crate::{
     layout_drawing::{ContentDrawing, PageCanvas, Tagging},
     layout_table_measure::{MeasuredRows, MeasuredTable},
     path_paint::PathPaint,
-    structure_role::{HeaderScope, StructureRole},
-    structure_tree::StructureElement,
 };
 
 /// Draws the rows of a table that are on one page.

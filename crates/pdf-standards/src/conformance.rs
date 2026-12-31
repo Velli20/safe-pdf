@@ -1,9 +1,9 @@
 //! Archival and accessibility standards.
 
+use pdf_annotation_core::metadata::AnnotationFlags;
 use pdf_object_reader::object_id::ObjectId;
+use pdf_object_writer::PdfVersion;
 use thiserror::Error;
-
-use crate::save_options::PdfVersion;
 
 /// A standard a document can be saved as.
 ///
@@ -31,13 +31,29 @@ impl Conformance {
     }
 
     /// Whether the standard is about accessibility.
-    pub(crate) fn is_accessible(self) -> bool {
+    #[must_use]
+    pub fn is_accessible(self) -> bool {
         matches!(self, Self::PdfUa1 | Self::PdfUa2)
     }
 
     /// Whether the standard is part 2 of PDF/A.
-    pub(crate) fn is_pdf_a2(self) -> bool {
+    #[must_use]
+    pub fn is_pdf_a2(self) -> bool {
         matches!(self, Self::PdfA2b | Self::PdfA2u)
+    }
+
+    /// The flags that keep an annotation from being shown and that the standard forbids.
+    pub(crate) fn concealing_flags(self) -> AnnotationFlags {
+        match self {
+            Self::PdfA2b | Self::PdfA2u | Self::PdfA4 => {
+                AnnotationFlags::INVISIBLE
+                    | AnnotationFlags::HIDDEN
+                    | AnnotationFlags::NO_VIEW
+                    | AnnotationFlags::TOGGLE_NO_VIEW
+            }
+            Self::PdfUa1 => AnnotationFlags::empty(),
+            Self::PdfUa2 => AnnotationFlags::INVISIBLE | AnnotationFlags::NO_VIEW,
+        }
     }
 
     /// The version of PDF the standard is based on.
@@ -80,6 +96,9 @@ pub enum ConformanceViolation {
     /// that of a color and that of the output intent.
     #[error("the ICC profile is not allowed")]
     UnsuitableProfile,
+    /// An array that defines a color space is malformed, so the space cannot be checked.
+    #[error("a color space is malformed")]
+    MalformedColorSpace,
     /// The document has no title.
     #[error("a title is required")]
     MissingTitle,
@@ -119,6 +138,9 @@ pub enum ConformanceViolation {
     /// Text contains a character its font has no glyph for.
     #[error("the font has no glyph for a character")]
     MissingGlyph,
+    /// An entry of an annotation is missing or malformed, so the annotation cannot be checked.
+    #[error("an annotation is malformed")]
+    MalformedAnnotation,
     /// An annotation has no appearance.
     #[error("annotations need an appearance")]
     MissingAppearance,
@@ -154,76 +176,4 @@ pub enum ConformanceViolation {
     /// A number, name, string, page or nesting is larger than allowed.
     #[error("a size limit is exceeded")]
     LimitExceeded,
-}
-
-/// The ways a document breaks one standard.
-pub(crate) struct ConformanceReport {
-    /// The standard.
-    pub(crate) conformance: Conformance,
-    /// What was found so far.
-    pub(crate) issues: Vec<ConformanceIssue>,
-}
-
-impl ConformanceReport {
-    /// Creates a report without issues.
-    pub(crate) fn new(conformance: Conformance) -> Self {
-        Self {
-            conformance,
-            issues: Vec::new(),
-        }
-    }
-
-    /// Adds what `object` breaks.
-    pub(crate) fn of(&mut self, object: ObjectId) -> ObjectReport<'_> {
-        ObjectReport {
-            report: self,
-            object,
-        }
-    }
-
-    /// Adds `violation` by the document as a whole unless `is_met`.
-    pub(crate) fn require(&mut self, is_met: bool, violation: ConformanceViolation) {
-        if !is_met {
-            self.add(violation, None);
-        }
-    }
-
-    /// Adds `violation` by `object`, or by the document as a whole, once.
-    fn add(&mut self, violation: ConformanceViolation, object: Option<ObjectId>) {
-        let issue = ConformanceIssue {
-            conformance: self.conformance,
-            violation,
-            object,
-        };
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
-        }
-    }
-}
-
-/// The ways one object breaks a standard.
-pub(crate) struct ObjectReport<'a> {
-    /// What the whole document breaks.
-    report: &'a mut ConformanceReport,
-    /// The object at fault.
-    pub(crate) object: ObjectId,
-}
-
-impl ObjectReport<'_> {
-    /// The standard.
-    pub(crate) fn conformance(&self) -> Conformance {
-        self.report.conformance
-    }
-
-    /// Adds `violation`.
-    pub(crate) fn add(&mut self, violation: ConformanceViolation) {
-        self.report.add(violation, Some(self.object));
-    }
-
-    /// Adds `violation` unless `is_met`.
-    pub(crate) fn require(&mut self, is_met: bool, violation: ConformanceViolation) {
-        if !is_met {
-            self.add(violation);
-        }
-    }
 }

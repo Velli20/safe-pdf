@@ -3,19 +3,9 @@
 use pdf_encryption::EncryptionSettings;
 use pdf_filter::encode::CompressionLevel;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_writer::PdfVersion;
+use pdf_standards::Conformance;
 use pdf_xref::trailer::Trailer;
-
-use crate::conformance::Conformance;
-
-/// The PDF version a file declares.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PdfVersion {
-    /// PDF 1.7 (ISO 32000-1).
-    V1_7,
-    /// PDF 2.0 (ISO 32000-2).
-    #[default]
-    V2_0,
-}
 
 /// How objects and cross-references are laid out in the file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

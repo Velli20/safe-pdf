@@ -1,0 +1,21 @@
+[package]
+name = "pdf-standards"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pdf-annotation-core = { path = "../pdf-annotation-core" }
+pdf-color-space = { path = "../pdf-color-space" }
+pdf-content-stream = { path = "../pdf-content-stream" }
+pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
+pdf-font = { path = "../pdf-font" }
+pdf-font-embedding = { path = "../pdf-font-embedding" }
+pdf-graphics = { path = "../pdf-graphics" }
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
+pdf-structure = { path = "../pdf-structure" }
+thiserror = "2.0.12"

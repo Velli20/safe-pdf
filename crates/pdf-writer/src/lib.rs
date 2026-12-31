@@ -27,6 +27,8 @@
 //! - Values become objects through [`ToPdfObject`] and are collected in the [`ObjectStore`] of
 //!   `pdf-object-writer`, where [`ObjectRef`] is a typed reference to one. Types of other crates
 //!   are encoded by the crate that owns them.
+//! - Tagged content is collected in the [`StructureTree`] of `pdf-structure`. `pdf-standards`
+//!   checks the finished objects before they are written.
 //! - [`DocumentBuilder`] and [`DocumentEditor`] share [`DocumentAssets`] and everything below
 //!   it. They differ in the `FileRevision` they write.
 //! - Randomness and signing come from the host, through
@@ -222,15 +224,6 @@ mod attachment;
 mod button_states;
 mod catalog;
 mod color;
-mod conformance;
-mod conformance_actions;
-mod conformance_annotations;
-mod conformance_check;
-mod conformance_color;
-mod conformance_content;
-mod conformance_fonts;
-mod conformance_objects;
-mod conformance_structure;
 mod content_builder;
 mod content_canvas;
 mod content_edit;
@@ -327,9 +320,7 @@ mod signature_field;
 mod signature_placeholder;
 mod state_trail;
 mod structure_pruner;
-mod structure_role;
 mod structure_root;
-mod structure_tree;
 mod structure_writer;
 mod text_list;
 mod text_operators;
@@ -395,15 +386,18 @@ pub use attachment::{Attachment, AttachmentRelationship};
 pub use outline::{Outline, OutlineItem};
 
 // Logical structure.
-pub use structure_role::{HeaderScope, ListNumbering, StructureRole};
-pub use structure_tree::{CellSpan, StructureElement, StructureElementId, StructureTree};
+pub use pdf_structure::{
+    CellSpan, HeaderScope, ListNumbering, StructureElement, StructureElementId, StructureRole,
+    StructureTree,
+};
 
 // Annotations and signatures.
 pub use annotation_object::AnnotationObject;
 pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signer};
 
 // Saving.
-pub use conformance::{Conformance, ConformanceIssue, ConformanceViolation};
 pub use output_intent::OutputIntent;
 pub use pdf_encryption::{EncryptionSettings, EntropySource};
-pub use save_options::{FileLayout, PdfVersion, SaveOptions};
+pub use pdf_object_writer::PdfVersion;
+pub use pdf_standards::{Conformance, ConformanceIssue, ConformanceViolation};
+pub use save_options::{FileLayout, SaveOptions};

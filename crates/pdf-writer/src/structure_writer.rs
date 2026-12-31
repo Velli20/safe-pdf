@@ -4,17 +4,16 @@ use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 use pdf_object_writer::{
-    ByteString, DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, TextString,
-    ToPdfObject,
+    ByteString, DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, PdfVersion,
+    TextString, ToPdfObject,
+};
+use pdf_structure::{
+    CellSpan, ListNumbering, StructureContent, StructureElement, StructureRole, StructureTree,
 };
 
 use crate::{
-    error::WriteResult,
-    page::Page,
-    save_options::PdfVersion,
-    structure_role::{ListNumbering, StructureRole},
+    error::{WriteError, WriteResult},
     structure_root::StructureRoot,
-    structure_tree::{CellSpan, StructureContent, StructureElement, StructureTree},
 };
 
 /// Writes structure elements below a root.
@@ -64,17 +63,18 @@ impl StructureWriter<'_> {
                 StructureRole::Note => Some(self.root.identify(ObjectRef::from_id(*object))),
                 _ => None,
             };
+            let content = ElementContent {
+                element,
+                objects: &elements,
+            };
             let element = ElementObject {
                 element,
                 version: self.root.version,
                 namespace,
                 parent,
                 identifier,
-                kids: ElementContent {
-                    element,
-                    objects: &elements,
-                }
-                .kids(),
+                page: content.page(),
+                kids: content.kids(),
             };
             objects.define(*object, &element)?;
         }
@@ -91,9 +91,15 @@ struct ElementContent<'a> {
 }
 
 impl ElementContent<'_> {
+    /// The page of the first content, which the element states for all of it.
+    fn page(&self) -> Option<ObjectId> {
+        let content = self.element.content();
+        content.iter().find_map(StructureContent::page)
+    }
+
     /// The content as the element's dictionary lists it.
     fn kids(&self) -> Vec<ObjectVariant> {
-        let own_page = self.element.page();
+        let own_page = self.page();
         self.element
             .content()
             .iter()
@@ -102,7 +108,7 @@ impl ElementContent<'_> {
                 if let Some(page) = content.page()
                     && own_page != Some(page)
                 {
-                    dictionary.insert(b"Pg", ObjectVariant::Reference(page.id()));
+                    dictionary.insert(b"Pg", ObjectVariant::Reference(page));
                 }
                 match content {
                     StructureContent::Element(child) => {
@@ -120,19 +126,12 @@ impl ElementContent<'_> {
                     }
                     StructureContent::Annotation { annotation, .. } => {
                         dictionary.insert(b"Type", ObjectVariant::name_from_bytes(b"OBJR"));
-                        dictionary.insert(b"Obj", ObjectVariant::Reference(annotation.id()));
+                        dictionary.insert(b"Obj", ObjectVariant::Reference(*annotation));
                     }
                 }
                 Some(ObjectVariant::Dictionary(dictionary))
             })
             .collect()
-    }
-}
-
-impl StructureElement {
-    /// The page of the element's first content, which the element states for all of it.
-    fn page(&self) -> Option<ObjectRef<Page>> {
-        self.content().iter().find_map(StructureContent::page)
     }
 }
 
@@ -148,6 +147,8 @@ struct ElementObject<'a> {
     parent: ObjectId,
     /// The identifier.
     identifier: Option<Vec<u8>>,
+    /// The page of its first content.
+    page: Option<ObjectId>,
     /// The content.
     kids: Vec<ObjectVariant>,
 }
@@ -157,10 +158,11 @@ impl ToPdfObject for ElementObject<'_> {
         let element = self.element;
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"StructElem");
-        dictionary.name(b"S", &element.role.name(self.version)?);
+        let role = element.role.name(self.version).map_err(WriteError::from)?;
+        dictionary.name(b"S", &role);
         dictionary.entry(b"P", &self.parent)?;
         dictionary.optional(b"NS", self.namespace)?;
-        dictionary.optional(b"Pg", element.page())?;
+        dictionary.optional(b"Pg", self.page)?;
         if !self.kids.is_empty() {
             dictionary.object(b"K", ObjectVariant::Array(self.kids.clone().into()));
         }
@@ -170,21 +172,21 @@ impl ToPdfObject for ElementObject<'_> {
         let actual_text = element.actual_text.as_deref();
         dictionary.optional(b"ActualText", actual_text.map(TextString))?;
         dictionary.optional(b"Lang", element.language.as_deref().map(TextString))?;
-        if let Some(attributes) = element.attributes()? {
+        if let Some(attributes) = self.attributes()? {
             dictionary.object(b"A", ObjectVariant::Dictionary(attributes));
         }
         Ok(dictionary.finish())
     }
 }
 
-impl StructureElement {
+impl ElementObject<'_> {
     /// The attributes that say more about the element than its type does.
     ///
     /// # Errors
     /// Fails when a cell covers more rows or columns than PDF has numbers for.
     fn attributes(&self) -> WriteResult<Option<Dictionary>> {
         let name = ObjectVariant::name_from_bytes;
-        let role = self.role.standard();
+        let role = self.element.role.standard();
         let mut attributes = Dictionary::default();
         match role {
             StructureRole::List(numbering) if *numbering != ListNumbering::None => {
@@ -199,7 +201,7 @@ impl StructureElement {
             role,
             StructureRole::TableHeader(_) | StructureRole::TableData
         ) {
-            let CellSpan { columns, rows } = self.cell_span;
+            let CellSpan { columns, rows } = self.element.cell_span;
             if columns != 1 {
                 attributes.insert(b"ColSpan", ObjectVariant::Integer(columns.try_into()?));
             }

@@ -1,0 +1,13 @@
+[package]
+name = "pdf-structure"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pdf-object-reader = { path = "../pdf-object-reader" }
+pdf-object-writer = { path = "../pdf-object-writer" }
+thiserror = "2.0.12"

@@ -3,6 +3,7 @@
 use pdf_graphics::{Size, point::Point, rect::Rect};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
+use pdf_structure::StructureElementId;
 
 use crate::{
     document_builder::DocumentBuilder,
@@ -19,7 +20,6 @@ use crate::{
     layout_table::Table,
     layout_target::FlowTarget,
     page::{Page, PageSetup},
-    structure_tree::StructureElementId,
 };
 
 /// An image placed between other blocks.

@@ -3,11 +3,10 @@
 use std::{io::Write, ops::Range};
 
 use pdf_object_reader::{dictionary::Dictionary, object_id::ObjectId};
-use pdf_object_writer::ObjectSerializer;
+use pdf_object_writer::{ObjectSerializer, PdfVersion};
 
 use crate::{
     error::{WriteError, WriteResult},
-    save_options::PdfVersion,
     signature_placeholder::{BYTE_RANGE_LEN, SignaturePlaceholder},
 };
 

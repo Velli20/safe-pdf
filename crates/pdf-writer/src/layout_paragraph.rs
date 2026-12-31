@@ -1,10 +1,11 @@
 //! Paragraphs.
 
+use pdf_structure::StructureRole;
+
 use crate::{
     layout_character::LayoutCharacter,
     layout_link::TextLink,
     layout_style::{ParagraphStyle, TextStyle},
-    structure_role::StructureRole,
 };
 
 /// Text in one style.

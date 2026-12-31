@@ -6,15 +6,15 @@ use pdf_object_reader::{
     object_kind::ObjectKind, object_variant::ObjectVariant, pdf_array::PdfArray,
 };
 use pdf_object_writer::{
-    ByteString, DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
+    ByteString, DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, PdfVersion,
+    ToPdfObject,
 };
+use pdf_structure::{StructureElement, StructureTree};
 
 use crate::{
     error::WriteResult,
     parent_tree::{ParentTree, StructureParents},
     role_map::RoleMap,
-    save_options::PdfVersion,
-    structure_tree::{StructureElement, StructureTree},
     structure_writer::StructureWriter,
 };
 

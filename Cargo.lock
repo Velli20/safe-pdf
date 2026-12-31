@@ -2525,6 +2525,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-standards"
+version = "0.1.0"
+dependencies = [
+ "pdf-annotation-core",
+ "pdf-color-space",
+ "pdf-content-stream",
+ "pdf-content-stream-operators",
+ "pdf-font",
+ "pdf-font-embedding",
+ "pdf-graphics",
+ "pdf-object-reader",
+ "pdf-object-writer",
+ "pdf-structure",
+ "thiserror 2.0.12",
+]
+
+[[package]]
+name = "pdf-structure"
+version = "0.1.0"
+dependencies = [
+ "pdf-object-reader",
+ "pdf-object-writer",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-text-engine"
 version = "0.1.0"
 dependencies = [
@@ -2602,6 +2628,8 @@ dependencies = [
  "pdf-page-content",
  "pdf-resources",
  "pdf-shading",
+ "pdf-standards",
+ "pdf-structure",
  "pdf-text-engine",
  "pdf-xref",
  "thiserror 2.0.12",
