@@ -32,6 +32,8 @@ pub mod page_command;
 pub mod page_order;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
+/// Paragraphs of text, and the places of carets in them.
+pub mod paragraph;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
 /// Requests to search pages, and what was found.
@@ -56,6 +58,7 @@ pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
+pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;
