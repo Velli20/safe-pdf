@@ -61,6 +61,39 @@ pub enum FieldValidationError {
     /// Closed combo fields cannot hold custom text values.
     #[error("custom text requires an editable combo")]
     CustomTextNotAllowed,
+    /// A date pattern, number of decimals or currency cannot be used.
+    #[error("invalid field format")]
+    InvalidFormat,
+    /// The value is not a number, date or time although the format requires one.
+    #[error("the value does not fit the format of the field")]
+    ValueNotInFormat,
+    /// Only text and combo box fields can be formatted and calculated.
+    #[error("fields of this kind cannot be formatted or calculated")]
+    BehaviorNotSupported,
+    /// A calculation requires fields to calculate with.
+    #[error("a calculation requires at least one field")]
+    NoCalculatedFields,
+    /// Scripts can only be kept or replaced by a known format or calculation, not added.
+    #[error("scripts cannot be added to a field")]
+    ScriptNotKept,
+    /// The name is empty or has an empty part.
+    #[error("the field name {0:?} is empty or has an empty part")]
+    InvalidName(String),
+    /// Another field has the name, or one of the names is a group of the other.
+    #[error("another field or group has the name {0:?}")]
+    NameTaken(String),
+    /// The export value of an existing option names the appearances of its widgets.
+    #[error("option {0:?} of a button cannot be changed, only added or removed")]
+    ButtonOptionFixed(OptionId),
+    /// New options of buttons are named by their export values.
+    #[error("the export value {0:?} of a new button option is not a unique plain ASCII word")]
+    InvalidButtonValue(String),
+    /// A calculation names a field that does not exist.
+    #[error("the calculation uses the unknown field {0:?}")]
+    UnknownCalculatedField(String),
+    /// A calculation depends on its own result.
+    #[error("the calculation depends on its own result")]
+    CircularCalculation,
 }
 
 /// Invalid untrusted data rejected before it can change live annotation state.

@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use crate::error::SourceDecodeError;
 use crate::pdf_data::{
-    DefaultAppearance, WidgetAnnotation, WidgetChoiceOption, WidgetFieldFlags, WidgetFieldValue,
+    DefaultAppearance, FieldActions, FieldScript, WidgetAnnotation, WidgetChoiceOption,
+    WidgetFieldFlags, WidgetFieldValue,
 };
 use crate::style::Alignment;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_id::ObjectId,
-    object_variant::ObjectVariant,
+    object_variant::ObjectVariant, pdf_name::PdfName,
 };
 
 impl FromPdfObject for WidgetAnnotation {
@@ -44,6 +45,7 @@ impl FromPdfObject for WidgetAnnotation {
             border_style: dictionary.optional(b"BS")?,
             action: dictionary.optional(b"A")?,
             additional_actions: dictionary.optional(b"AA")?,
+            field_actions: fields.actions,
         })
     }
 }
@@ -65,6 +67,8 @@ struct FieldProperties {
     options: Option<Vec<WidgetChoiceOption>>,
     selected_indices: Option<Vec<u32>>,
     top_index: Option<u32>,
+    /// The actions of the field itself, which those below a group do not inherit.
+    actions: Option<FieldActions>,
 }
 
 /// Reads the field entries of a widget or field node, inheriting each absent entry from
@@ -76,6 +80,12 @@ impl FromPdfObject for FieldProperties {
         let field_name = dictionary.optional::<Arc<[u8]>>(b"T")?;
         let mut partial_names = parent.partial_names;
         partial_names.extend(field_name.clone());
+        // A widget without a name of its own displays the field above.
+        let field_actions = parent.actions.filter(|_| field_name.is_none());
+        let actions = match (dictionary.lenient::<FieldActions>(b"AA"), field_actions) {
+            (Some(own), Some(field)) => Some(own.or(field)),
+            (own, field) => own.or(field),
+        };
 
         Ok(Self {
             field_type: dictionary.optional(b"FT")?.or(parent.field_type),
@@ -92,7 +102,64 @@ impl FromPdfObject for FieldProperties {
             options: dictionary.optional(b"Opt")?.or(parent.options),
             selected_indices: dictionary.optional(b"I")?.or(parent.selected_indices),
             top_index: dictionary.optional(b"TI")?.or(parent.top_index),
+            actions,
         })
+    }
+}
+
+impl FieldActions {
+    /// These actions, with those in `field` where there are none.
+    fn or(self, field: Self) -> Self {
+        Self {
+            keystroke: self.keystroke.or(field.keystroke),
+            format: self.format.or(field.format),
+            validate: self.validate.or(field.validate),
+            calculate: self.calculate.or(field.calculate),
+        }
+    }
+}
+
+/// Reads the actions of an `/AA` dictionary that apply to the value of a field.
+impl FromPdfObject for FieldActions {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let mut actions = context.dictionary()?;
+        Ok(Self {
+            keystroke: actions.optional(b"K")?,
+            format: actions.optional(b"F")?,
+            validate: actions.optional(b"V")?,
+            calculate: actions.optional(b"C")?,
+        })
+    }
+}
+
+/// Reads an action, whatever it is. Only a script that is followed by no other action is told
+/// apart.
+impl FromPdfObject for FieldScript {
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let Ok(mut action) = context.dictionary() else {
+            return Ok(Self::Other);
+        };
+        let kind: Option<PdfName> = action.lenient(b"S");
+        let is_script = kind.is_some_and(|kind| kind.as_bytes() == b"JavaScript");
+        if !is_script || action.contains(b"Next") {
+            return Ok(Self::Other);
+        }
+        let script: Option<ScriptText> = action.lenient(b"JS");
+        Ok(script.map_or(Self::Other, |script| Self::Script(script.0)))
+    }
+}
+
+/// The text of a script, which a string or a stream holds.
+struct ScriptText(Arc<[u8]>);
+
+impl FromPdfObject for ScriptText {
+    fn from_pdf_object(
+        mut context: ObjectContext<'_, impl ObjectAccess + ?Sized>,
+    ) -> ReadResult<Self> {
+        if let Ok(stream) = context.reborrow().stream() {
+            return Ok(Self(stream.stream().raw_data().into()));
+        }
+        Ok(Self(context.decode()?))
     }
 }
 

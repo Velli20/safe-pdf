@@ -74,6 +74,18 @@ pub enum Operation {
         /// Fixed configuration and initial value; incomplete required values are valid.
         field: NewField,
     },
+    /// Replace the definition of a field, such as its name, options, limits or format. Its kind
+    /// and source metadata stay. Calculations of other fields follow a new name.
+    /// The value has to fit the new definition.
+    ReplaceField {
+        /// Existing field, which can be read-only.
+        field: FieldId,
+        /// The whole new definition, with the value.
+        definition: NewField,
+    },
+    /// Give calculated fields the values that follow from the current ones of others, also
+    /// read-only ones. Values that scripts calculate stay.
+    Calculate,
     /// Remove a field only when no widget references it; never recycle its identity.
     DeleteField {
         /// Existing, unreferenced field to remove.

@@ -6,6 +6,7 @@ use crate::annotation_edit::AnnotationEdit;
 use crate::commands::{AnnotationCommand, Operation};
 use crate::error::{CoreError, ValidationError};
 use crate::events::{Change, Event};
+use crate::field_calculator::CalculatedValue;
 use crate::field_validation::FieldValue;
 use crate::fields::{Field, FieldId, FieldIssue, FieldIssueKind, FieldKind, NewField};
 use crate::kind::AnnotationKind;
@@ -233,7 +234,8 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
     /// not clamp coordinates; translation must leave every result finite.
     ///
     /// Field value commands additionally check kind, read-only status, selection
-    /// constraints, and text limits. Configuration is immutable after creation.
+    /// constraints, and text limits. They leave the configuration alone, which only
+    /// [`Operation::ReplaceField`] changes.
     /// Widget replacement changes bounds only, preserving its binding and style;
     /// deleting a widget preserves its field. Deleting a referenced field is rejected. Every accepted field value
     /// command emits all referencing widget IDs, even for equivalent values.
@@ -264,6 +266,10 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
             Operation::Delete { id } => self.delete_annotation(id)?,
             Operation::CreateField { field } => self.create_field(field)?,
             Operation::DeleteField { field } => self.delete_field(field)?,
+            Operation::ReplaceField { field, definition } => {
+                self.replace_field(field, definition, &mut edit)?
+            }
+            Operation::Calculate => self.calculate(&mut edit),
             Operation::SetHidden { hidden, shown } => self.set_hidden(hidden, shown)?,
             operation @ (Operation::SetText { field, .. }
             | Operation::SetCheckbox { field, .. }
@@ -627,6 +633,41 @@ impl<S: AnnotationStore> AnnotationEngine<S> {
             definition: field,
         });
         Ok(Change::FieldCreated(id))
+    }
+
+    /// Replaces the definition of the field `id`, keeping the fields this changes in `edit`.
+    fn replace_field(
+        &mut self,
+        id: FieldId,
+        definition: NewField,
+        edit: &mut AnnotationEdit,
+    ) -> Result<Change, CoreError<S::Error>> {
+        let fields = self.data.with_definition(id, definition)?;
+        for (before, after) in self.data.fields.iter().zip(&fields) {
+            if before != after {
+                edit.keep_field(before.id, &self.data);
+            }
+        }
+        self.data.fields = fields;
+        let widgets = self.bound_widgets(id).collect();
+        Ok(Change::FieldUpdated { field: id, widgets })
+    }
+
+    /// Updates the values of calculated fields, keeping those that change in `edit`.
+    fn calculate(&mut self, edit: &mut AnnotationEdit) -> Change {
+        let mut fields = Vec::new();
+        for CalculatedValue { field, content } in self.data.outdated_values() {
+            edit.keep_field(field, &self.data);
+            if let Some(calculated) = self.data.field_mut(field) {
+                calculated.definition.content = content;
+                fields.push(field);
+            }
+        }
+        let widgets = fields.iter().flat_map(|field| self.bound_widgets(*field));
+        Change::FieldsCalculated {
+            widgets: widgets.collect(),
+            fields,
+        }
     }
 
     /// Removes a field that no widget is bound to.
