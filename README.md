@@ -38,6 +38,7 @@ safe-pdf crop-image    file.pdf out.pdf --object 7 --box 0,0,1,0.5
 safe-pdf delete-object file.pdf out.pdf --object 12
 safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form XObject
 
+safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
 ```
@@ -61,7 +62,9 @@ std::fs::write("page.png", raster.png()?)?;
 
 Pages can be edited and saved. Text is replaced in place, without laying the page out again.
 `replace_text_reflowed` also finds text that continues on the next line and breaks the lines of the
-paragraph again, but does not move other paragraphs:
+paragraph again, but does not move other paragraphs. `restyle_text_reflowed` changes the font, size or
+color of text the same way, and `PageContentEditor::change_paragraph` also the alignment and line
+spacing of a paragraph:
 
 ```rust
 let mut editor = document.edit();

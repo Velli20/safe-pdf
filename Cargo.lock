@@ -3031,6 +3031,7 @@ dependencies = [
  "num-traits",
  "pdf-annotation-core",
  "pdf-canvas",
+ "pdf-content-stream-operators",
  "pdf-document",
  "pdf-font",
  "pdf-graphics",
