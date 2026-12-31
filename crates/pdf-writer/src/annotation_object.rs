@@ -99,6 +99,7 @@ impl AnnotationObject {
         let bounds = content.bounds()?;
         let appearance = WidgetAppearance {
             kind: &field.field.definition.content,
+            format: &field.field.definition.behavior.format,
             state: field.states.of(binding),
             style: &content.style,
             bounds,

@@ -78,6 +78,22 @@ impl ButtonStates {
         }
     }
 
+    /// The name `value` for the state of `option`, or one that starts with it when another
+    /// state has it.
+    pub(crate) fn free_name(&self, option: OptionId, value: &str) -> PdfName {
+        let others = self
+            .states
+            .iter()
+            .filter(|state| state.option != Some(option));
+        let mut name = PdfName::from_bytes(value);
+        let mut number = 2_u64;
+        while others.clone().any(|other| other.name == name) {
+            name = PdfName::from_bytes(format!("{value}_{number}"));
+            number = number.saturating_add(1);
+        }
+        name
+    }
+
     /// The state in which the widget bound by `binding` is on; `None` when the field has no
     /// states.
     pub(crate) fn of(&self, binding: WidgetBinding) -> Option<&ButtonState> {

@@ -96,6 +96,9 @@ pub enum WriteError {
     /// Two fields have the same name, or one is named like a group of others.
     #[error("the field name {0:?} conflicts with that of another field")]
     FieldNameTaken(String),
+    /// A field was to lose a value or limit that a group above it still states.
+    #[error("the field {0:?} would take a value or limit from its group")]
+    InheritedFieldEntry(String),
     /// A place was to be given a name that links to another place of the document use.
     #[error("another destination has the name {0:?}")]
     DestinationNameTaken(String),
@@ -215,6 +218,8 @@ impl From<DocumentEditError> for WriteError {
             DocumentEditError::ObjectWrite(error) => Self::Object(error),
             DocumentEditError::ObjectRead(error) => Self::ObjectRead(error),
             DocumentEditError::DestinationNameTaken(name) => Self::DestinationNameTaken(name),
+            DocumentEditError::FieldNameTaken(name) => Self::FieldNameTaken(name),
+            DocumentEditError::InheritedFieldEntry(name) => Self::InheritedFieldEntry(name),
             DocumentEditError::TooManyPages => Self::FileTooLarge,
         }
     }

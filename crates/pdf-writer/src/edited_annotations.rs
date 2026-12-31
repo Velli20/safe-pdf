@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use pdf_annotation_core::{
     SourceAnnotation,
-    fields::FieldId,
+    fields::{Field, FieldId, NewField},
     models::{Annotation, AnnotationId, DocumentData},
 };
 use pdf_object_reader::object_id::ObjectId;
@@ -78,8 +78,12 @@ impl<'a> EditedAnnotations<'a> {
             .filter(|field| field.id.0 < original.next_field_id);
         annotations.all(|annotation| self.has_original(annotation))
             && fields.all(|field| {
+                let object = |field: &Field| {
+                    let source = field.definition.metadata.source.as_ref();
+                    source.map(|widget| widget.field_id)
+                };
                 let source = self.before.field(field.id);
-                source.is_some_and(|source| source.definition.name == field.definition.name)
+                source.is_some_and(|source| object(source) == object(field))
             })
     }
 
@@ -115,11 +119,25 @@ impl<'a> EditedAnnotations<'a> {
         self.kept_objects.contains(&object.number)
     }
 
-    /// Whether the field `id` still exists and has another value than before.
-    pub(crate) fn has_new_value(&self, id: FieldId) -> bool {
+    /// Whether the field `id` still exists and is defined in another way or has another value
+    /// than before.
+    pub(crate) fn has_new_definition(&self, id: FieldId) -> bool {
+        self.has_change(id, |before, after| before != after)
+    }
+
+    /// Whether the field `id` still exists and shows something else than before.
+    pub(crate) fn shows_new_value(&self, id: FieldId) -> bool {
+        self.has_change(id, |before, after| {
+            before.content != after.content || before.behavior.format != after.behavior.format
+        })
+    }
+
+    /// Whether `is_change` finds a change in the field `id`, which none is when it was added or
+    /// deleted.
+    fn has_change(&self, id: FieldId, is_change: impl Fn(&NewField, &NewField) -> bool) -> bool {
         let (Some(before), Some(after)) = (self.before.field(id), self.after.field(id)) else {
             return false;
         };
-        before.definition.content != after.definition.content
+        is_change(&before.definition, &after.definition)
     }
 }

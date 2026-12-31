@@ -4,19 +4,26 @@ use pdf_annotation_core::{
     fields::{Field, FieldKind, OptionId, TextMode},
     kind::AnnotationKind,
     models::Annotation,
+    pdf_data::WidgetFieldFlags,
     widgets::WidgetBinding,
 };
 use pdf_document_edit::{
-    entry_changes::EntryChanges, field_ancestry::FieldAncestry, stored_field::StoredField,
+    edited_objects::EditedObjects,
+    entry_changes::EntryChanges,
+    field_ancestry::FieldAncestry,
+    stored_field::{NAME_SEPARATOR, StoredField},
 };
 use pdf_object_reader::{
-    object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName, pdf_string::PdfString,
-    string_kind::StringKind,
+    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_array::PdfArray, pdf_name::PdfName, pdf_string::PdfString, string_kind::StringKind,
 };
-use pdf_object_writer::{DictionaryEncoder, ObjectRef, ToPdfEntries};
+use pdf_object_writer::{DictionaryEncoder, ObjectRef, TextString, ToPdfEntries, ToPdfObject};
 
 use crate::{
-    annotation_object::AnnotationObject, edited_document::EditedDocument, error::WriteResult,
+    annotation_object::AnnotationObject,
+    edited_document::EditedDocument,
+    error::{WriteError, WriteResult},
+    field_action_entries::FieldActionEntries,
     field_object::FieldObject,
 };
 
@@ -44,6 +51,9 @@ const WIDGET_ENTRIES: [&[u8]; 16] = [
 /// The entries that hold the value of a field.
 const VALUE_ENTRIES: [&[u8]; 3] = [b"V", b"I", b"RV"];
 
+/// The keys of the additional actions that belong to a field rather than to its widget.
+const FIELD_ACTIONS: [&[u8]; 4] = [b"K", b"F", b"V", b"C"];
+
 /// A field, before and after it was edited.
 pub(crate) struct EditedField {
     /// The field as it was read.
@@ -64,11 +74,16 @@ impl EditedField {
         let reference = ObjectRef::from_id(object);
         let mut before = FieldObject::new(before.clone(), reference);
         let mut after = FieldObject::new(after.clone(), reference);
+        let mut displayed = Vec::new();
         for widget in widgets {
             if let Some(OnState { option, name }) = OnState::of(widget) {
                 before.states.rename(option, name.clone());
                 after.states.rename(option, name);
+                displayed.push(option);
             }
+        }
+        if !displayed.is_empty() {
+            after.name_added_states(&displayed);
         }
         Self { before, after }
     }
@@ -83,11 +98,11 @@ impl EditedField {
         self.before.field.definition.content != self.after.field.definition.content
     }
 
-    /// Writes the value.
-    ///
-    /// # Errors
-    /// Fails when the value cannot be written or the field cannot be read.
-    pub(crate) fn write_value(&self, document: &mut EditedDocument) -> WriteResult<()> {
+    /// The changes to the value and to what it is chosen from.
+    fn value_changes(&self, document: &mut EditedDocument) -> WriteResult<EntryChanges> {
+        if !self.has_new_value() {
+            return Ok(EntryChanges::default());
+        }
         let objects = &mut document.assets.objects;
         let mut before = DictionaryEncoder::new(objects);
         self.before.value_entries().describe(&mut before)?;
@@ -100,11 +115,142 @@ impl EditedField {
         changes.put(b"RV", None);
         if after.get(b"V").is_none() {
             // An empty value hides the one a group above may state for all its fields.
-            let hides = !self.is_password() && self.inherits_value(document)?;
+            let hides = !self.is_password() && self.inherits(b"V", document)?;
             let empty = hides.then(|| PdfString::from(b"", StringKind::Literal));
             changes.put(b"V", empty);
         }
+        if after.get(b"MaxLen").is_none()
+            && before.get(b"MaxLen").is_some()
+            && self.inherits(b"MaxLen", document)?
+        {
+            let name = self.after.field.definition.name.clone();
+            return Err(WriteError::InheritedFieldEntry(name));
+        }
+        Ok(changes)
+    }
+
+    /// Writes what is new in the definition, except for the name. What the model does not
+    /// represent stays.
+    ///
+    /// # Errors
+    /// Fails when the field cannot be read, a value cannot be written, or a group above states
+    /// a limit that the field is to lose.
+    pub(crate) fn write_definition(&self, document: &mut EditedDocument) -> WriteResult<()> {
+        let mut changes = self.value_changes(document)?;
+        let (before, after) = (&self.before.field.definition, &self.after.field.definition);
+        if let Some(flags) = self.changed_flags(document)? {
+            changes.put(b"Ff", Some(ObjectVariant::Integer(flags)));
+        }
+        if before.label != after.label {
+            let own_name = after.name.rsplit(NAME_SEPARATOR).next();
+            let is_name = after.label == after.name || own_name == Some(after.label.as_str());
+            let is_stated = !after.label.is_empty() && !is_name;
+            let label = is_stated.then_some(TextString(&after.label));
+            let label = label.map(|label| label.to_pdf_object(&mut document.assets.objects));
+            changes.put(b"TU", label.transpose()?);
+        }
+        let actions = FieldActionEntries {
+            behavior: &after.behavior,
+        };
+        let actions = actions.changes(&before.behavior, &mut document.assets.objects)?;
+        self.clear_widgets(&changes, &actions, document)?;
+        self.change_actions(self.object(), actions, document)?;
+        if changes.is_empty() {
+            return Ok(());
+        }
         document.edit_dictionary(self.object(), |field| changes.apply(field))
+    }
+
+    /// The flags with the changed ones among those the model represents; `None` when they stay
+    /// as they are.
+    fn changed_flags(&self, document: &EditedDocument) -> WriteResult<Option<i64>> {
+        let (before, after) = (self.before.flags(), self.after.flags());
+        let mut changed = before ^ after;
+        // Only a limited line of text can be spread over cells.
+        let is_spread = match &self.after.field.definition.content {
+            FieldKind::Text(text) => text.mode == TextMode::SingleLine && text.max_length.is_some(),
+            _ => true,
+        };
+        if !is_spread {
+            changed.insert(WidgetFieldFlags::COMB);
+        }
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        let reader = document.reader();
+        let field = StoredField::read(self.object(), &reader)?;
+        let own: Option<i64> = reader.lenient(&field.entries, b"Ff");
+        let inherited = || {
+            FieldAncestry::above(&field.entries, &reader)
+                .find_map(|group| reader.lenient(&group.entries, b"Ff"))
+        };
+        let stated = own.or_else(inherited).unwrap_or_default();
+        let (changed, after) = (i64::from(changed.bits()), i64::from(after.bits()));
+        let flags = (stated & !changed) | (after & changed);
+        Ok((flags != stated).then_some(flags))
+    }
+
+    /// Removes what `changes` and `actions` change from the widgets that are objects of their
+    /// own, which may repeat what the field states.
+    fn clear_widgets(
+        &self,
+        changes: &EntryChanges,
+        actions: &EntryChanges,
+        document: &mut EditedDocument,
+    ) -> WriteResult<()> {
+        let reader = document.reader();
+        let field = StoredField::read(self.object(), &reader)?;
+        let widgets: Vec<_> = field
+            .kids(&reader)?
+            .iter()
+            .filter_map(|kid| StoredField::from_member(kid, &reader).ok())
+            .filter(|kid| !kid.is_named())
+            .collect();
+        drop(reader);
+        for mut widget in widgets {
+            let Some(object) = widget.object else {
+                continue;
+            };
+            let mut is_changed = false;
+            for key in changes.keys() {
+                is_changed |= widget.entries.take(key).is_some();
+            }
+            if is_changed {
+                let entries = ObjectVariant::Dictionary(widget.entries);
+                document.assets.objects.replace(object, entries);
+            }
+            let mut removed = EntryChanges::default();
+            for key in actions.keys() {
+                removed.put(key, None);
+            }
+            self.change_actions(object, removed, document)?;
+        }
+        Ok(())
+    }
+
+    /// Makes `changes` in the additional actions of `object`, this field or one of its widgets.
+    fn change_actions(
+        &self,
+        object: ObjectId,
+        changes: EntryChanges,
+        document: &mut EditedDocument,
+    ) -> WriteResult<()> {
+        let reader = document.reader();
+        let entries: Dictionary = reader.read_indirect(object)?;
+        let before: Option<Dictionary> = reader.lenient(&entries, b"AA");
+        drop(reader);
+        let mut after = before.clone().unwrap_or_default();
+        changes.apply(&mut after);
+        if before.unwrap_or_default() == after {
+            return Ok(());
+        }
+        document.edit_dictionary(object, |entries| {
+            if after.is_empty() {
+                entries.take(b"AA");
+            } else {
+                entries.insert(b"AA", ObjectVariant::Dictionary(after));
+            }
+        })
     }
 
     /// Whether the field is for passwords, which are not written.
@@ -115,12 +261,12 @@ impl EditedField {
         )
     }
 
-    /// Whether a group above the field states a value.
-    fn inherits_value(&self, document: &EditedDocument) -> WriteResult<bool> {
+    /// Whether a group above the field states the entry `key`.
+    fn inherits(&self, key: &[u8], document: &EditedDocument) -> WriteResult<bool> {
         let reader = document.reader();
         let field = StoredField::read(self.object(), &reader)?;
         let mut groups = FieldAncestry::above(&field.entries, &reader);
-        Ok(groups.any(|group| group.entries.get(b"V").is_some()))
+        Ok(groups.any(|group| group.entries.get(key).is_some()))
     }
 
     /// Removes the value from the existing widget `widget`, which may repeat the one of the
@@ -168,11 +314,14 @@ impl EditedField {
     pub(crate) fn add_widget(
         &self,
         widget: ObjectRef<AnnotationObject>,
+        option: Option<OptionId>,
         document: &mut EditedDocument,
     ) -> WriteResult<Option<ObjectId>> {
         let reader = document.reader();
         let mut field = StoredField::read(self.object(), &reader)?;
         let mut kids: Vec<_> = field.kids(&reader)?.into_iter().collect();
+        let actions: Option<Dictionary> = reader.lenient(&field.entries, b"AA");
+        let exported = self.export_values(&field, &reader);
         drop(reader);
         let mut separated = None;
         if field.entries.get(b"Subtype").is_some() {
@@ -182,10 +331,25 @@ impl EditedField {
                     own_widget.entries.insert(key, value);
                 }
             }
-            // The actions may be for the field, for the widget or for both.
-            for key in [b"A".as_slice(), b"AA"] {
-                if let Some(value) = field.entries.get(key) {
-                    own_widget.entries.insert(key, value.clone());
+            // The action may be for the field, for the widget or for both.
+            if let Some(action) = field.entries.get(b"A") {
+                own_widget.entries.insert(b"A", action.clone());
+            }
+            if let Some(mut widget_actions) = actions {
+                let mut field_actions = Dictionary::default();
+                for key in FIELD_ACTIONS {
+                    if let Some(action) = widget_actions.take(key) {
+                        field_actions.insert(key, action);
+                    }
+                }
+                field.entries.take(b"AA");
+                if !field_actions.is_empty() {
+                    let actions = ObjectVariant::Dictionary(field_actions);
+                    field.entries.insert(b"AA", actions);
+                }
+                if !widget_actions.is_empty() {
+                    let actions = ObjectVariant::Dictionary(widget_actions);
+                    own_widget.entries.insert(b"AA", actions);
                 }
             }
             own_widget.set_parent(Some(self.object()));
@@ -197,6 +361,16 @@ impl EditedField {
             kids.push(ObjectVariant::Reference(id));
             separated = Some(id);
         }
+        if let Some(mut exported) = exported {
+            let mut options = self.after.button_options().iter();
+            let shown = options.find(|shown| Some(shown.id) == option);
+            let value = shown.map_or("", |shown| shown.export_value.as_str());
+            exported.resize(kids.len(), ObjectVariant::Null);
+            exported.push(TextString(value).to_pdf_object(&mut document.assets.objects)?);
+            field
+                .entries
+                .insert(b"Opt", ObjectVariant::Array(exported.into()));
+        }
         kids.push(ObjectVariant::Reference(widget.id()));
         field.set_kids(kids.into());
         document
@@ -204,6 +378,25 @@ impl EditedField {
             .objects
             .replace(self.object(), ObjectVariant::Dictionary(field.entries));
         Ok(separated)
+    }
+
+    /// The values of the checkboxes or radio buttons in the order of the widgets, if `field`,
+    /// which this is, or a group above lists them.
+    fn export_values(
+        &self,
+        field: &StoredField,
+        reader: &ObjectReader<EditedObjects<'_>>,
+    ) -> Option<Vec<ObjectVariant>> {
+        if self.after.button_options().is_empty() {
+            return None;
+        }
+        let own: Option<PdfArray> = reader.lenient(&field.entries, b"Opt");
+        let inherited = || {
+            FieldAncestry::above(&field.entries, reader)
+                .find_map(|group| reader.lenient(&group.entries, b"Opt"))
+        };
+        let values = own.or_else(inherited)?;
+        Some(values.into_iter().collect())
     }
 
     /// Removes the deleted widget `widget` from the field, which stays.
@@ -225,9 +418,20 @@ impl EditedField {
         let reader = document.reader();
         let mut field = StoredField::read(self.object(), &reader)?;
         let widget_reference = ObjectVariant::Reference(widget);
-        let kids = field.kids(&reader)?.into_iter();
-        field.set_kids(kids.filter(|kid| *kid != widget_reference).collect());
+        let mut kids: Vec<_> = field.kids(&reader)?.into_iter().collect();
+        let exported = self.export_values(&field, &reader);
         drop(reader);
+        if let Some(mut exported) = exported
+            && let Some(index) = kids.iter().position(|kid| *kid == widget_reference)
+            && index < exported.len()
+        {
+            exported.remove(index);
+            field
+                .entries
+                .insert(b"Opt", ObjectVariant::Array(exported.into()));
+        }
+        kids.retain(|kid| *kid != widget_reference);
+        field.set_kids(kids.into());
         document
             .assets
             .objects

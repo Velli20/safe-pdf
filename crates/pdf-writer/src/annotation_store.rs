@@ -1,13 +1,15 @@
 //! The objects that hold the annotations of an edited document.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use pdf_annotation_core::{
     fields::FieldId,
     models::{Annotation, AnnotationId},
 };
 use pdf_document_edit::{edited_page_tree::EditedPageTree, entry_changes::EntryChanges};
-use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
+use pdf_object_reader::{
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+};
 use pdf_object_writer::ObjectRef;
 
 use crate::{
@@ -18,6 +20,7 @@ use crate::{
     edited_document::EditedDocument,
     edited_field::EditedField,
     error::{WriteError, WriteResult},
+    structure_pruner::StructurePruner,
 };
 
 /// Finds the objects of existing annotations and fields, and collects new annotations.
@@ -37,6 +40,8 @@ pub(crate) struct AnnotationStore<'a> {
     located_fields: BTreeMap<FieldId, ObjectId>,
     /// The new annotations. A popup still changes the annotation it belongs to.
     created: BTreeMap<ObjectId, AnnotationObject>,
+    /// The numbers of the objects of removed annotations that structure elements refer to.
+    removed_tagged: BTreeSet<u32>,
 }
 
 impl<'a> AnnotationStore<'a> {
@@ -54,6 +59,7 @@ impl<'a> AnnotationStore<'a> {
             located: HashMap::new(),
             located_fields: BTreeMap::new(),
             created: BTreeMap::new(),
+            removed_tagged: BTreeSet::new(),
         }
     }
 
@@ -204,6 +210,53 @@ impl<'a> AnnotationStore<'a> {
                 self.located.insert(widget.id, separated);
             }
         }
+        match self.structure_key(separated)? {
+            Some(key) => self.document.move_tagged_annotation(key, field, separated),
+            None => Ok(()),
+        }
+    }
+
+    /// The key of the annotation `object` in the parent tree, if a structure element refers to
+    /// it.
+    fn structure_key(&self, object: ObjectId) -> WriteResult<Option<i64>> {
+        let reader = self.document.reader();
+        let entries: Dictionary = reader.read_indirect(object)?;
+        Ok(reader.lenient(&entries, b"StructParent"))
+    }
+
+    /// Notes that the annotation `object` is about to be removed, and with it what the
+    /// structure tree has about it.
+    ///
+    /// # Errors
+    /// Fails when it cannot be read.
+    pub(crate) fn note_removal(&mut self, object: ObjectId) -> WriteResult<()> {
+        if self.structure_key(object)?.is_some() {
+            self.removed_tagged.insert(object.number);
+        }
+        Ok(())
+    }
+
+    /// Puts the annotations `order` of the page numbered `page` in that order. Those that are
+    /// not on the page are passed over.
+    ///
+    /// # Errors
+    /// Fails when the document had no such page.
+    pub(crate) fn reorder(&mut self, page: usize, order: &[AnnotationId]) -> WriteResult<()> {
+        let mut objects = Vec::with_capacity(order.len());
+        let mut listed = None;
+        for id in order {
+            let Some(annotation) = self.edits.after.annotation(*id) else {
+                continue;
+            };
+            if AnnotationBaseline::page_index(annotation) != page {
+                continue;
+            }
+            objects.extend(self.locate(annotation)?);
+            listed = Some(annotation);
+        }
+        if let Some(annotation) = listed {
+            self.list(annotation)?.reorder(&objects);
+        }
         Ok(())
     }
 
@@ -254,6 +307,9 @@ impl<'a> AnnotationStore<'a> {
         for list in self.lists.into_values() {
             list.write(self.document)?;
         }
-        Ok(())
+        if self.removed_tagged.is_empty() {
+            return Ok(());
+        }
+        StructurePruner::new(self.document, &self.removed_tagged).prune()
     }
 }

@@ -55,6 +55,7 @@ impl AnnotationRemover<'_, '_> {
         if self.edits.keeps_object(object) {
             return Ok(());
         }
+        self.annotations.note_removal(object)?;
         if let Some(field) = field {
             return field.remove_widget(object, self.annotations.document);
         }
