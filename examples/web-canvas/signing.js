@@ -40,11 +40,17 @@ export async function signDocument(pdf, pem, fieldName) {
 
 /** Describes the signatures of `pdf` as it was opened, or returns nothing when it has none. */
 export function describeSignatures(pdf) {
-  const signatures = JSON.parse(pdf.signatures(undefined, Date.now()));
-  return signatures.map(({ field, integrity, signer, trust, change_status: changes }) => {
-    const name = signer?.common_name ?? 'an unknown signer';
-    return `${field} by ${name}: ${integrity.status}, ${trust.status}, ${changes}`.replaceAll('_', ' ');
-  }).join('; ');
+  const validation = JSON.parse(pdf.signatures(undefined, Date.now()));
+  const signer = signature => signature.signer?.common_name ?? 'an unknown signer';
+  const words = text => text.replaceAll('_', ' ');
+  const present = validation.signatures.map(signature => {
+    const { field, integrity, trust, change_status: changes } = signature;
+    return `${field} by ${signer(signature)}: ${integrity.status}, ${words(trust.status)}, ${words(changes)}`;
+  });
+  const removed = validation.removed.map(({ removal, signature }) =>
+    `REMOVED ${signature.field} by ${signer(signature)} (${words(removal)}), was ${signature.integrity.status}`);
+  const notes = validation.is_history_complete ? [] : ['there can be more removed signatures'];
+  return [...present, ...removed, ...notes].join('; ');
 }
 
 /** Saves `pdf`, keeping the signatures it has. Lists the fields of those that changes break. */

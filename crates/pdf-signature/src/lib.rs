@@ -12,6 +12,9 @@
 //! A valid signature needs a good answer to all of them, and what the answer means is up to the
 //! caller. An intact signature of an unknown signer is neither valid nor broken.
 //!
+//! A later change can also remove a signature. As long as that is still in the file, it is one of
+//! the [`SignatureValidation::removed`] signatures, apart from those the document has.
+//!
 //! [`PendingChanges`] tells which signatures changes that are not saved yet would break.
 //!
 //! [`SigningIdentity`] makes the container of a new signature. The host signs a few bytes with a
@@ -32,6 +35,12 @@
 //!   signature are not evaluated. Certificates have to be valid at the time the caller gives.
 //! - Certificate policies. A chain with name constraints is reported as
 //!   [`Trust::Undetermined`].
+//! - Whether a file without signatures ever had any. A file that was written anew, or cut off
+//!   before the update that added a signature, has no trace of it. The same goes for a signature
+//!   whose bytes were overwritten so that it cannot be recognized. Only comparing with another
+//!   copy of the file can tell.
+//! - More than 64 earlier revisions that a signature seems to have been added in, and more than
+//!   64 removed signatures. [`SignatureValidation::is_history_complete`] tells when that happens.
 //! - What a permitted change looks like. A new signature or annotation can cover the content of
 //!   a page.
 
@@ -52,7 +61,9 @@ mod signature_container;
 mod signature_dictionary;
 mod signature_field;
 mod signature_format;
+mod signature_history;
 mod signature_report;
+mod signature_validation;
 mod signature_validator;
 mod signed_bytes;
 mod signer_certificate;
@@ -69,6 +80,7 @@ pub use signature_report::{
     ChangeKind, ChangePermission, ChangeStatus, Integrity, IntegrityFailure, LaterChange,
     LaterChanges, RevocationStatus, SignatureReport, Trust, UntrustedReason, UnverifiableReason,
 };
+pub use signature_validation::{RemovedSignature, SignatureRemoval, SignatureValidation};
 pub use signature_validator::SignatureValidator;
 pub use signed_bytes::CoverageError;
 pub use signer_certificate::SignerCertificate;

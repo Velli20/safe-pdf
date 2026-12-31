@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pdf_signature::{
     CertificateList, ChangeKind, ChangePermission, ChangeStatus, Integrity, LaterChange,
-    LaterChanges, RevocationStatus, SignatureImpact, SignatureReport, SignatureValidator,
-    SignerCertificate, Trust,
+    LaterChanges, RemovedSignature, RevocationStatus, SignatureImpact, SignatureRemoval,
+    SignatureReport, SignatureValidation, SignatureValidator, SignerCertificate, Trust,
 };
 use serde::Serialize;
 
@@ -15,6 +15,41 @@ use crate::{
     edit_session::EditSession,
     error::{WebError, WebResult},
 };
+
+/// The signatures that the document has, and those that it had.
+#[derive(Debug, Clone, Serialize)]
+pub struct WebSignatureValidation {
+    /// The signatures of the document as it was opened.
+    pub signatures: Vec<WebSignature>,
+    /// The signatures that were removed by later changes and are still in the file. The document
+    /// is not signed by them any more.
+    pub removed: Vec<WebRemovedSignature>,
+    /// Whether `removed` has all of them. It does not when there are too many.
+    pub is_history_complete: bool,
+}
+
+/// A signature that the document had.
+#[derive(Debug, Clone, Serialize)]
+pub struct WebRemovedSignature {
+    /// How it was removed.
+    pub removal: WebSignatureRemoval,
+    /// What the signature was.
+    pub signature: WebSignature,
+}
+
+/// What became of a signature that was removed.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebSignatureRemoval {
+    /// The document has no form any more.
+    FormRemoved,
+    /// The form has no field with the name any more.
+    FieldRemoved,
+    /// The field holds no signature any more.
+    Cleared,
+    /// The field holds another signature.
+    Replaced,
+}
 
 /// A signature of the document. Whether it is intact, who signed, whether that is trusted and
 /// what was changed since are independent of each other.
@@ -182,6 +217,32 @@ pub struct WebSignatureImpact {
     pub changes: Vec<WebChange>,
 }
 
+impl From<SignatureValidation> for WebSignatureValidation {
+    fn from(validation: SignatureValidation) -> Self {
+        let signatures = validation.signatures.into_iter();
+        let removed = validation.removed.into_iter();
+        Self {
+            signatures: signatures.map(WebSignature::from).collect(),
+            removed: removed.map(WebRemovedSignature::from).collect(),
+            is_history_complete: validation.is_history_complete,
+        }
+    }
+}
+
+impl From<RemovedSignature> for WebRemovedSignature {
+    fn from(removed: RemovedSignature) -> Self {
+        Self {
+            removal: match removed.removal {
+                SignatureRemoval::FormRemoved => WebSignatureRemoval::FormRemoved,
+                SignatureRemoval::FieldRemoved => WebSignatureRemoval::FieldRemoved,
+                SignatureRemoval::Cleared => WebSignatureRemoval::Cleared,
+                SignatureRemoval::Replaced => WebSignatureRemoval::Replaced,
+            },
+            signature: removed.report.into(),
+        }
+    }
+}
+
 impl From<SignatureReport> for WebSignature {
     fn from(report: SignatureReport) -> Self {
         Self {
@@ -313,8 +374,8 @@ impl From<SignatureImpact> for WebSignatureImpact {
 }
 
 impl EditSession {
-    /// Validates the signatures of the document as it was opened, and returns a JSON array of
-    /// [`WebSignature`]. `trusted` are the certificates to trust, and `now` is the time in
+    /// Validates the signatures of the document as it was opened, and returns a
+    /// [`WebSignatureValidation`] in JSON. `trusted` are the certificates to trust, and `now` is the time in
     /// milliseconds since 1970.
     ///
     /// # Errors
@@ -328,9 +389,9 @@ impl EditSession {
             .ok()
             .and_then(|since_1970| UNIX_EPOCH.checked_add(since_1970))
             .ok_or(WebError::InvalidInput("the current time"))?;
-        let reports = SignatureValidator::new(trusted, now).validate(self.opened_document())?;
-        let signatures: Vec<_> = reports.into_iter().map(WebSignature::from).collect();
-        Ok(serde_json::to_string(&signatures)?)
+        let validation = SignatureValidator::new(trusted, now).validate(self.opened_document())?;
+        let validation = WebSignatureValidation::from(validation);
+        Ok(serde_json::to_string(&validation)?)
     }
 
     /// What saving the changes, with those of `overlay`, after the document as it was opened

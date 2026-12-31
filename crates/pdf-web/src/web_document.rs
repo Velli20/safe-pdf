@@ -692,8 +692,9 @@ impl WebDocument {
             .map_err(error)
     }
 
-    /// Validates the signatures of the document as it was opened, and returns them as a JSON
-    /// array of `WebSignature` values.
+    /// Validates the signatures of the document as it was opened, and returns a JSON
+    /// `WebSignatureValidation`. Signatures that later changes removed are listed separately, as
+    /// long as they are still in the file.
     ///
     /// Only the certificates `trusted`, in PEM or DER format, and those issued by them are
     /// trusted. `now` is the current time as `Date.now()` returns it.

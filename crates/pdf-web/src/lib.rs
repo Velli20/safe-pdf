@@ -61,7 +61,9 @@ pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
-pub use signature_report::{WebSignature, WebSignatureImpact};
+pub use signature_report::{
+    WebRemovedSignature, WebSignature, WebSignatureImpact, WebSignatureValidation,
+};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;

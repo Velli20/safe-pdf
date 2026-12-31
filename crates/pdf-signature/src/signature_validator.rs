@@ -17,10 +17,12 @@ use crate::{
     signature_container::SignatureContainer,
     signature_dictionary::SignatureDictionary,
     signature_field::SignatureField,
+    signature_history::SignatureHistory,
     signature_report::{
         ChangeKind, Integrity, LaterChange, LaterChanges, RevocationStatus, SignatureReport, Trust,
         UnverifiableReason,
     },
+    signature_validation::{RemovedSignature, SignatureValidation},
     signed_bytes::{CoverageError, SignedBytes},
     signer_certificate::SignerCertificate,
 };
@@ -48,12 +50,16 @@ impl SignatureValidator {
     }
 
     /// Validates the signatures of `document` as it was read, from the first to the last one.
-    /// Fields that are not signed are left out, and so are signatures that a later change
-    /// removed from the document altogether.
+    /// Fields that are not signed are left out.
+    ///
+    /// Signatures that later changes removed are listed separately. They are found only while
+    /// they are in the file: one that was written anew, or cut off before the update that added
+    /// a signature, looks as if it had never been signed. At most 64 earlier revisions are read
+    /// for this, and at most 64 signatures are listed.
     ///
     /// # Errors
     /// Fails when the file cannot be read.
-    pub fn validate(&self, document: &PdfDocument) -> Result<Vec<SignatureReport>, PdfReaderError> {
+    pub fn validate(&self, document: &PdfDocument) -> Result<SignatureValidation, PdfReaderError> {
         let file = document.origin();
         let newest = DocumentRevision::read(file, file.bytes().len())?;
         let fields = SignatureField::list(&DocumentState::from(&newest));
@@ -66,7 +72,25 @@ impl SignatureValidator {
             };
             validation.report(self)
         });
-        Ok(reports.collect())
+        let signatures = reports.collect();
+        let history = SignatureHistory::read(file, &newest, &fields);
+        let removed = history.removed.into_iter().map(|earlier| {
+            let validation = Validation {
+                file,
+                newest: &newest,
+                policy: earlier.policy,
+                field: &earlier.field,
+            };
+            RemovedSignature {
+                removal: earlier.removal,
+                report: validation.removal_report(self),
+            }
+        });
+        Ok(SignatureValidation {
+            signatures,
+            removed: removed.collect(),
+            is_history_complete: !history.is_cut_off,
+        })
     }
 }
 
@@ -134,6 +158,19 @@ impl Validation<'_> {
             reason: signature.and_then(|signature| signature.reason.clone()),
             location: signature.and_then(|signature| signature.location.clone()),
         }
+    }
+
+    /// Finds out everything about the signature, which the newest revision does not have.
+    fn removal_report(&self, validator: &SignatureValidator) -> SignatureReport {
+        let mut report = self.report(validator);
+        let field = Some(self.field.name.as_str());
+        report.changes.add(LaterChange {
+            kind: ChangeKind::Signature,
+            permission: self.policy.judge(ChangeKind::Signature, field),
+            field: field.map(str::to_owned),
+            object: Some(self.field.place.object),
+        });
+        report
     }
 
     /// Reads the document as `signature` signed it.

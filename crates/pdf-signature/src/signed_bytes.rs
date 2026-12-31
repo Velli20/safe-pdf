@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::signature_dictionary::SignatureDictionary;
 
 /// The end of a file, or of a revision of it.
-const END_MARKER: &[u8] = b"%%EOF";
+pub(crate) const END_MARKER: &[u8] = b"%%EOF";
 
 /// A signature does not cover a whole revision of the document other than itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
