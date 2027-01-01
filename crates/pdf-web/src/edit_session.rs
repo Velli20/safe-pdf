@@ -36,6 +36,7 @@ use crate::{
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
+    redaction::{RedactedDocument, WebRedaction},
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
     text_replacement::ReplacedText,
     viewport::WebViewport,
@@ -229,7 +230,7 @@ impl EditSession {
             command,
             page_to_device: *page_to_device,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Replaces the characters of each of `spans` in the content `target` on `page` by `text`, and
@@ -251,18 +252,14 @@ impl EditSession {
             spans,
             text,
         };
-        let (order, edited) = (&self.order, &self.edited);
-        let replaced = self.history.apply(edit, |applied| {
-            let report = match applied.outcome {
-                EditOutcome::Replaced { report, .. } => report,
-                _ => ReplacementReport::default(),
-            };
-            let edited = EditedPages::read(applied.editor, applied.pages, order, edited)?;
-            WebResult::Ok(ReplacedText { edited, report })
-        })?;
-        let changed = replaced.edited.content.iter();
-        self.edited.extend(changed.map(|page| page.number));
-        Ok(replaced)
+        let ChangedContent { edited, outcome } = self.change_content(edit)?;
+        let report = match outcome {
+            EditOutcome::Replaced { report, .. } => report,
+            EditOutcome::Unchanged | EditOutcome::Changed | EditOutcome::Copied(_) => {
+                ReplacementReport::default()
+            }
+        };
+        Ok(ReplacedText { edited, report })
     }
 
     /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` in the content
@@ -283,7 +280,7 @@ impl EditSession {
             object,
             image,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Adds the JPEG, JPEG 2000 or PNG `file` above the content `target` on `page`, which
@@ -307,7 +304,7 @@ impl EditSession {
             bounds: page_to_device.inverse_map_rect(&Rect::from(bounds))?,
             image,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Copies the objects `objects` of the content `target` on `page`, which `page_to_device`
@@ -351,7 +348,7 @@ impl EditSession {
             copied: copied.clone(),
             matrix: copied.placement(offset, page_to_device)?,
         };
-        let pages = self.change_content(edit)?;
+        let pages = self.change_content(edit)?.edited;
         self.follow(&pages, overlay);
         Ok(pages)
     }
@@ -363,14 +360,18 @@ impl EditSession {
     }
 
     /// Makes `edit`, which changes what pages draw but not their order, and reads those pages.
-    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<EditedPages> {
+    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<ChangedContent> {
         let (order, edited) = (&self.order, &self.edited);
-        let pages = self.history.apply(edit, |applied| {
-            EditedPages::read(applied.editor, applied.pages, order, edited)
+        let changed = self.history.apply(edit, |applied| {
+            let edited = EditedPages::read(applied.editor, applied.pages, order, edited)?;
+            WebResult::Ok(ChangedContent {
+                edited,
+                outcome: applied.outcome,
+            })
         })?;
-        self.edited
-            .extend(pages.content.iter().map(|page| page.number));
-        Ok(pages)
+        let pages = changed.edited.content.iter();
+        self.edited.extend(pages.map(|page| page.number));
+        Ok(changed)
     }
 
     /// Moves, turns, crops or removes pages. `page_to_device` places the page that a crop is
@@ -490,7 +491,9 @@ impl EditSession {
                 }
                 let report = match outcome {
                     EditOutcome::Copied(report) => report,
-                    _ => PageCopyReport::default(),
+                    EditOutcome::Unchanged
+                    | EditOutcome::Changed
+                    | EditOutcome::Replaced { .. } => PageCopyReport::default(),
                 };
                 let copies = CopiedPages::new(numbers.collect(), report);
                 Ok(AddedPages { edited, copies })
@@ -657,11 +660,7 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
-        let mut editor = self.history.editor().clone();
-        if self.history.has_annotation_changes() {
-            let font = self.annotation_font(&mut editor)?;
-            editor.apply_annotations(&overlay.snapshot(), font)?;
-        }
+        let editor = self.finished_editor(overlay)?;
         let is_encrypted = editor.is_encrypted();
         let mut file = Vec::new();
         if is_encrypted {
@@ -673,6 +672,35 @@ impl EditSession {
             file,
             keeps_removed_content: is_encrypted,
         })
+    }
+
+    /// Writes the document with its changes and the annotations and field values of `overlay` as a
+    /// new file, without what `redaction` asks to remove for good. The open document stays as it
+    /// is.
+    ///
+    /// # Errors
+    /// Fails with every reason when something cannot be removed or checked, or needs a decision.
+    pub fn save_redacted(
+        &self,
+        redaction: &WebRedaction,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<RedactedDocument> {
+        let editor = self.finished_editor(overlay)?;
+        let options = redaction.save_options();
+        let redaction = redaction.to_redaction(&self.order)?;
+        let mut file = Vec::new();
+        let report = editor.save_redacted(&redaction, &options, &mut BrowserEntropy, &mut file)?;
+        Ok(RedactedDocument { file, report })
+    }
+
+    /// The document with the annotations and field values of `overlay`.
+    fn finished_editor(&self, overlay: &WebAnnotationOverlay) -> WebResult<DocumentEditor> {
+        let mut editor = self.history.editor().clone();
+        if self.history.has_annotation_changes() {
+            let font = self.annotation_font(&mut editor)?;
+            editor.apply_annotations(&overlay.snapshot(), font)?;
+        }
+        Ok(editor)
     }
 
     /// Embeds the font for the text of new appearances of annotations and fields.
@@ -749,6 +777,14 @@ impl EditedPage {
     fn annotations(&self) -> &[SourceAnnotation] {
         self.page.page().annotations.as_deref().unwrap_or_default()
     }
+}
+
+/// The pages after a change to what they draw.
+struct ChangedContent {
+    /// The pages that the step affected.
+    edited: EditedPages,
+    /// What the change did.
+    outcome: EditOutcome,
 }
 
 /// What a [`DocumentEdit`] did.

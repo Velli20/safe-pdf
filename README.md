@@ -39,6 +39,8 @@ safe-pdf delete-object file.pdf out.pdf --object 12
 safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form XObject
 
 safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
+safe-pdf redact        file.pdf out.pdf "Jane Doe" --areas 1:72,600,300,640   # removes for good
+
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
 ```
@@ -72,6 +74,10 @@ editor.replace_text(0, &TextQuery::exact("Draft"), "Final", None)?;
 let mode = editor.default_save_mode();
 editor.save(mode, std::fs::File::create("edited.pdf")?)?;
 ```
+
+Edited files can still have what was removed. `Editor::save_redacted` removes areas and texts for
+good, searches the new file, and fails when something is left. The documentation of `pdf-writer`
+describes its limits.
 
 `Page::render` draws onto any `CanvasBackend`, and `Document::renderer` exposes the lower-level
 crates when you need more control.

@@ -10,8 +10,8 @@ use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     CharacterStyle, CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses,
-    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, ReplacementReport, SaveOptions,
-    WriteError, WriteResult,
+    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, Redaction, RedactionReport,
+    ReplacementReport, SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -275,6 +275,25 @@ impl Editor {
             SaveMode::Incremental => self.editor.save_incremental(entropy, output)?,
         }
         Ok(())
+    }
+
+    /// Writes the document with its changes to `output` as a new file, without what `redaction`
+    /// asks to remove for good, and returns what was removed.
+    ///
+    /// The new file is read again and searched before anything is written. When something cannot
+    /// be removed or checked, this fails with every reason. The file is encrypted only when
+    /// `options` say so. The documentation of [`crate::writer`] describes what the new file can
+    /// still tell.
+    pub fn save_redacted(
+        self,
+        redaction: &Redaction,
+        options: &SaveOptions,
+        output: impl io::Write,
+    ) -> Result<RedactionReport, Error> {
+        let entropy = &mut SystemEntropy;
+        Ok(self
+            .editor
+            .save_redacted(redaction, options, entropy, output)?)
     }
 }
 

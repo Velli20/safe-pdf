@@ -36,6 +36,8 @@ pub mod page_renderer;
 pub mod paragraph;
 /// Requests to change the look of paragraphs, and to correct how they were found.
 pub mod paragraph_change;
+/// Requests to remove content for good, and what was removed.
+pub mod redaction;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
 /// Text in paragraphs that is found and replaced.
@@ -67,6 +69,7 @@ pub use paragraph_change::{
     WebAlignment, WebCharacterStyle, WebFontWeight, WebParagraphChange, WebParagraphCorrection,
     WebParagraphCorrections, WebStyledCharacters,
 };
+pub use redaction::{RedactedDocument, WebRedaction, WebRedactionArea};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_replacement::{
     WebParagraphMatch, WebParagraphSpan, WebRefusedReplacement, WebReplacementReport,

@@ -8,7 +8,7 @@ use std::{
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ColorSpec, DrawingOrder, FormUses};
+use pdf_writer::{ColorSpec, DrawingOrder, FormUses, Retention};
 use safe_pdf::TextQuery;
 
 use crate::{
@@ -18,6 +18,7 @@ use crate::{
     paragraph_command::{
         AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
     },
+    redact_command::RedactCommand,
 };
 
 pub(crate) const USAGE: &str = "\
@@ -59,6 +60,11 @@ usage:
   safe-pdf remove-page <file.pdf> <out.pdf> [--page N]
   safe-pdf duplicate-page <file.pdf> <out.pdf> [--page N]
   safe-pdf extract-pages <file.pdf> <out.pdf> --pages LIST
+  safe-pdf redact <file.pdf> <out.pdf> [<text>...] [--areas PAGE:LEFT,BOTTOM,RIGHT,TOP[;...]]
+                  [--match-case] [--whole-words] [--mark RRGGBB|none]
+                  [--repeated-text keep|remove] [--attachments keep|remove] [--keep-shared]
+                  [--keep-unreadable] [--keep-names NAME[,NAME...]]
+                  [--output-password P | --decrypt]
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
 
@@ -112,16 +118,29 @@ have. Metadata and attachments stay in the file.
 Form fields on copied pages keep their values, but are renamed when the name is
 taken.
 
+`redact` removes each text wherever the document has it, and all that is in the
+areas, which are in points in the coordinates of the unrotated page. The new file
+is searched before it is written, and nothing is written when something cannot be
+removed. That includes what needs a decision: --repeated-text for text of an area
+that bookmarks, metadata, tags or fields repeat, --attachments for files that are
+not searched, --keep-shared for content that is also drawn where no area covers
+it, --keep-unreadable for text with unknown characters, and --keep-names for names
+of layers or colors with one of the texts. Text that images show is not found.
+
 Edited files are written anew, without what was removed. Encrypted ones are
 updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 7] = [
+const SWITCHES: [&str; 11] = [
     "--across-lines",
     "--all-uses",
+    "--decrypt",
     "--ignore-case",
     "--incremental",
+    "--keep-shared",
+    "--keep-unreadable",
+    "--match-case",
     "--reflow",
     "--stretch",
     "--whole-words",
@@ -146,13 +165,14 @@ pub(crate) enum Command {
         crosses_lines: bool,
     },
     Edit(EditCommand),
+    Redact(RedactCommand),
 }
 
 impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline => true,
+            Self::Outline | Self::Redact(_) => true,
             Self::Edit(command) => {
                 matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
             }
@@ -204,7 +224,7 @@ impl Invocation {
 
 /// The arguments that are not interpreted yet.
 #[derive(Default)]
-struct Arguments {
+pub(crate) struct Arguments {
     /// Those without a flag.
     positional: VecDeque<String>,
     /// The values by the flag they follow. Those of switches are empty.
@@ -230,20 +250,38 @@ impl Arguments {
                 args.next()
                     .ok_or_else(|| CliError::Usage(format!("{arg} needs a value")))?
             };
+            if arguments.options.contains_key(&arg) {
+                return Err(CliError::Usage(format!("{arg} is given twice")));
+            }
             arguments.options.insert(arg, value);
         }
         Ok(arguments)
     }
 
     /// Takes the next argument without a flag, which is the `meaning`.
-    fn positional(&mut self, meaning: &str) -> Result<String, CliError> {
+    pub(crate) fn positional(&mut self, meaning: &str) -> Result<String, CliError> {
         self.positional
             .pop_front()
             .ok_or_else(|| CliError::Usage(format!("missing {meaning}")))
     }
 
+    /// Takes all other arguments without a flag.
+    pub(crate) fn remaining(&mut self) -> impl Iterator<Item = String> + use<> {
+        std::mem::take(&mut self.positional).into_iter()
+    }
+
+    /// Takes what to do with something, which follows `flag`, if it is given.
+    pub(crate) fn retention(&mut self, flag: &str) -> Result<Option<Retention>, CliError> {
+        match self.option::<String>(flag)?.as_deref() {
+            None => Ok(None),
+            Some("keep") => Ok(Some(Retention::Keep)),
+            Some("remove") => Ok(Some(Retention::Remove)),
+            Some(_) => Err(CliError::Usage(format!("{flag} needs keep or remove"))),
+        }
+    }
+
     /// Takes the value of `flag`, if it is given.
-    fn option<T: FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
+    pub(crate) fn option<T: FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
         let Some(value) = self.options.remove(flag) else {
             return Ok(None);
         };
@@ -260,7 +298,7 @@ impl Arguments {
     }
 
     /// Takes the switch `flag`, and tells whether it is given.
-    fn switch(&mut self, flag: &str) -> bool {
+    pub(crate) fn switch(&mut self, flag: &str) -> bool {
         self.options.remove(flag).is_some()
     }
 
@@ -318,6 +356,7 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
+            "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
                 query: self.query()?,
                 crosses_lines: self.switch("--across-lines"),
@@ -406,7 +445,7 @@ impl Arguments {
                 return Ok(PageEdit::Rotate(turn));
             }
             EditKind::CropPage => {
-                let CropBox(bounds) = self.required("--box")?;
+                let PageBox(bounds) = self.required("--box")?;
                 return Ok(PageEdit::Crop(bounds));
             }
             EditKind::RemovePage => return Ok(PageEdit::Remove),
@@ -462,7 +501,7 @@ impl Arguments {
                 is_stretched: self.switch("--stretch"),
             },
             EditKind::CropImage => {
-                let CropBox(visible) = self.required("--box")?;
+                let PageBox(visible) = self.required("--box")?;
                 ObjectChange::Crop(visible)
             }
         };
@@ -582,9 +621,9 @@ impl FromStr for Offset {
 }
 
 /// A rectangle written as `LEFT,BOTTOM,RIGHT,TOP`.
-struct CropBox(Rect);
+pub(crate) struct PageBox(pub(crate) Rect);
 
-impl FromStr for CropBox {
+impl FromStr for PageBox {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
@@ -601,7 +640,7 @@ impl FromStr for CropBox {
 }
 
 /// A color written as six hexadecimal digits, with or without `#`.
-struct HexColor(u32);
+pub(crate) struct HexColor(u32);
 
 impl FromStr for HexColor {
     type Err = String;
@@ -620,7 +659,7 @@ impl FromStr for HexColor {
 
 impl HexColor {
     /// The color as it is written to a page.
-    fn into_spec(self) -> ColorSpec {
+    pub(crate) fn into_spec(self) -> ColorSpec {
         let [_, red, green, blue] = self.0.to_be_bytes();
         ColorSpec::Rgb([red, green, blue].map(|component| f32::from(component) / 255.0))
     }

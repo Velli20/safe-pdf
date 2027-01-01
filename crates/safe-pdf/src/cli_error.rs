@@ -37,6 +37,8 @@ pub(crate) enum CliError {
         "pages cannot be extracted from an encrypted file or with --incremental, since the other pages would stay in the file"
     )]
     IncrementalExtraction,
+    #[error("no text to remove was found, so nothing was written")]
+    NothingToRedact,
     #[error("object {0} is not visible, so it cannot be scaled or turned")]
     InvisibleObject(usize),
 }

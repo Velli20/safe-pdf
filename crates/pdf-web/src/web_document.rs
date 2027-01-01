@@ -8,14 +8,15 @@ use crate::{
     document_navigation::DestinationMapper,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     interop::{
-        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
-        WebSelectionBatch, WebSelectionController,
+        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebRedactedDocument,
+        WebSavedDocument, WebSelectionBatch, WebSelectionController,
     },
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
     paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
     paragraph_change::WebParagraphCorrections,
+    redaction::WebRedaction,
     text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
     text_replacement::{ReplacedText, WebParagraphMatch, WebParagraphSpan, WebReplacementReport},
     text_search::{WebTextMatch, WebTextQuery},
@@ -768,6 +769,18 @@ impl WebDocument {
         self.edits
             .save(&self.overlay)
             .map(WebSavedDocument::from_saved)
+            .map_err(error)
+    }
+
+    /// Writes the document with all changes as a new file, without what `redaction` asks to remove
+    /// for good, a `WebRedaction` in JSON. The new file is searched before it is returned. This
+    /// fails with every reason when something cannot be removed or checked, or needs a decision.
+    /// The open document stays as it is.
+    pub fn save_redacted(&self, redaction: &str) -> Result<WebRedactedDocument, JsValue> {
+        let redaction = WebRedaction::from_json(redaction).map_err(error)?;
+        self.edits
+            .save_redacted(&redaction, &self.overlay)
+            .map(WebRedactedDocument::from_redacted)
             .map_err(error)
     }
 
