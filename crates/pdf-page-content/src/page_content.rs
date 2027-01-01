@@ -5,7 +5,7 @@ use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 use crate::{
-    column_builder::{DirectedRows, PlacedColumn},
+    column_builder::DirectedRows,
     content_interpreter::ContentInterpreter,
     content_place::ContentPlace,
     line_builder::LineBuilder,
@@ -82,18 +82,12 @@ impl PageContent {
     /// text is drawn in, which can differ from the one they are read in.
     ///
     /// Pages only place glyphs, so this is a guess from positions and sizes. The cells of a table
-    /// can form columns, and a line that is broken by wide gaps can end one. Columns less than two
+    /// can form columns, which [`Self::divide_into_layout`] avoids, and a line that is broken by wide gaps can end one. Columns less than two
     /// font sizes apart are not divided when they are drawn row by row, as [`TextLine`]s then
     /// continue across them. Lines without visible characters belong to no paragraph.
     #[must_use]
     pub fn text_columns(&self) -> Vec<TextColumn> {
-        let groups = DirectedRows::read(self).into_iter();
-        let mut columns: Vec<_> = groups.flat_map(DirectedRows::into_columns).collect();
-        columns.sort_by_key(PlacedColumn::first_line);
-        columns
-            .into_iter()
-            .filter_map(PlacedColumn::into_text_column)
-            .collect()
+        DirectedRows::into_text_columns(DirectedRows::read(self))
     }
 
     /// Where `query` occurs, without overlaps. It is only found within lines, and not in form
