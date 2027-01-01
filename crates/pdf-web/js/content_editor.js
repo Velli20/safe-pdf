@@ -264,7 +264,7 @@ export class ContentEditor {
     }, { signal });
   }
 
-  /** The place of the pointer in device units. @param {PointerEvent} event */
+  /** The place of the pointer in device units. @param {MouseEvent} event */
   devicePoint(event) {
     const container = this.layer.offsetParent ?? this.layer;
     const origin = container.getBoundingClientRect();
