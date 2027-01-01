@@ -1,6 +1,6 @@
 //! Division of text into lines.
 
-use pdf_graphics::{LineFrame, point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{LineFrame, rect::Rect, transform::Transform};
 
 use crate::{
     page_object::{PageObject, PageObjectId, PageObjectKind},
@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// The narrowest gap that separates words, in fractions of the font size.
-const WORD_GAP: f32 = 0.18;
+pub(crate) const WORD_GAP: f32 = 0.18;
 /// The widest gap within a line. Wider ones separate columns.
 const WIDEST_GAP: f32 = 2.0;
 /// How far text can start before the end of the text it continues, as kerning does.
@@ -34,16 +34,37 @@ struct LineEnd {
     frame: Transform,
     /// The font size in that text space, which is never zero.
     size: f32,
+    /// Whether the text runs from left to right in it, instead of from top to bottom.
+    is_horizontal: bool,
+}
+
+/// The way from the end of a line to other text, in fractions of the font size.
+struct LineGap {
+    /// The distance along the line.
+    along: f32,
+    /// The distance across the line.
+    across: f32,
 }
 
 impl LineEnd {
-    /// The distance from the end of the line to text that starts at `start`, in fractions of
-    /// the font size; `None` when that text runs in another direction.
-    fn gap_to(&self, start: &Transform) -> Option<Point> {
+    /// The gap between the end of the line and text that starts at `start`; `None` when that text
+    /// runs in another direction.
+    fn gap_to(&self, start: &Transform) -> Option<LineGap> {
         let relative = self.frame.try_inverse().ok()?.post_concatenated(start);
         let length = relative.sx.hypot(relative.ky);
         let continues = relative.sx > 0.0 && relative.ky.abs() <= LineFrame::LARGEST_TURN * length;
-        continues.then(|| Point::new(relative.tx / self.size, relative.ty / self.size))
+        if !continues {
+            return None;
+        }
+        let (along, across) = if self.is_horizontal {
+            (relative.tx, relative.ty)
+        } else {
+            (-relative.ty, relative.tx)
+        };
+        Some(LineGap {
+            along: along / self.size,
+            across: across / self.size,
+        })
     }
 }
 
@@ -78,20 +99,26 @@ impl LineBuilder {
 
         let frame = object.transform.post_concatenated(&text.end.matrix);
         let size = text.parameters.font_size.abs();
-        self.end = (text.is_horizontal() && size > 0.0).then_some(LineEnd { frame, size });
+        self.end = (size > 0.0).then_some(LineEnd {
+            frame,
+            size,
+            is_horizontal: text.is_horizontal(),
+        });
     }
 
     /// Whether `text`, which starts at `start`, is on the current line. Adds the space
     /// between them if so.
     fn continues_at(&mut self, start: &Transform, text: &TextObject) -> bool {
-        let Some(gap) = self.end.as_ref().and_then(|end| end.gap_to(start)) else {
+        let end = self.end.as_ref();
+        let end = end.filter(|end| end.is_horizontal == text.is_horizontal());
+        let Some(gap) = end.and_then(|end| end.gap_to(start)) else {
             return false;
         };
-        let is_near = (-DEEPEST_OVERLAP..=WIDEST_GAP).contains(&gap.x);
-        if !text.is_horizontal() || !is_near || gap.y.abs() > BASELINE_SHIFT {
+        let is_near = (-DEEPEST_OVERLAP..=WIDEST_GAP).contains(&gap.along);
+        if !is_near || gap.across.abs() > BASELINE_SHIFT {
             return false;
         }
-        self.add_gap(gap.x);
+        self.add_gap(gap.along);
         true
     }
 

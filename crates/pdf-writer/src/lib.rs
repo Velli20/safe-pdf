@@ -52,12 +52,14 @@
 //! after replaced text moves along, and everything else stays.
 //! [`PageContentEditor::replace_in_paragraph`] breaks the lines of the paragraph again, but moves
 //! nothing else, so a paragraph with more lines can cover what is below it.
-//! [`PageContentEditor::replace_text_reflowed`] does the same for many places at once, and tells
-//! which of them could not be replaced. Lines and areas drawn
-//! around text, such as underlines and links, do not follow it.
+//! [`PageContentEditor::change_paragraph`] also changes the look of parts of a paragraph, its
+//! alignment and line spacing. [`PageContentEditor::replace_text_reflowed`] and
+//! [`PageContentEditor::restyle_text_reflowed`] change many places at once, and tell which of them
+//! could not be changed. Lines and areas drawn around text, such as underlines and links, do not
+//! follow it.
 //!
-//! Text that runs from right to left or top to bottom can be moved, deleted and restyled, but not
-//! replaced. Patterns and soft masks do not move with an object, and an object that shares a clip
+//! Text that runs from right to left or top to bottom is only replaced as part of a paragraph.
+//! Patterns and soft masks do not move with an object, and an object that shares a clip
 //! with others stays clipped by it. Replacing the recognized text of a scanned page does not
 //! change the scan.
 //!
@@ -333,12 +335,14 @@ mod field_value_entries;
 mod file_body;
 mod file_output;
 mod file_writer;
+mod font_choice;
 mod form_editor;
 mod form_font;
 mod form_uses;
 mod free_text_entries;
 mod graphics_state;
 mod interactive_form;
+mod joined_script;
 mod layout_area;
 mod layout_block;
 mod layout_character;
@@ -375,12 +379,14 @@ mod page;
 mod page_content_editor;
 mod page_copier;
 mod page_editor;
+mod page_fonts;
 mod page_retainer;
 mod page_tree;
 mod paragraph_edit;
 mod paragraph_flow;
 mod paragraph_reflow;
 mod paragraph_row;
+mod paragraph_style;
 mod parent_tree;
 mod pasted_objects;
 mod path_paint;
@@ -417,11 +423,14 @@ mod redaction_walk_images;
 mod redaction_walk_paths;
 mod redaction_walk_text;
 mod redactor;
+mod refaced_text;
 mod replacement_fonts;
 mod replacement_report;
 mod resource_builder;
 mod revision_trailer;
 mod role_map;
+mod row_baselines;
+mod row_spaces;
 mod save_options;
 mod signature;
 mod signature_editor;
@@ -467,6 +476,8 @@ pub use new_text::NewText;
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 pub use paragraph_edit::ParagraphReplacement;
+pub use paragraph_style::{CharacterStyle, ParagraphChanges, StyledCharacters, TextFace};
+pub use pdf_font::FontWeight;
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
 // Redaction.

@@ -2621,6 +2621,7 @@ dependencies = [
  "criterion",
  "num-traits",
  "pdf-annotation-core",
+ "pdf-cmap",
  "pdf-color-space",
  "pdf-content-stream",
  "pdf-content-stream-operators",
@@ -2646,6 +2647,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.12",
  "unicode-bidi",
+ "unicode-bidi-mirroring",
  "unicode-linebreak",
  "unicode-script",
 ]
@@ -3041,6 +3043,7 @@ dependencies = [
  "pdf-annotation-core",
  "pdf-canvas",
  "pdf-compare",
+ "pdf-content-stream-operators",
  "pdf-document",
  "pdf-font",
  "pdf-graphics",

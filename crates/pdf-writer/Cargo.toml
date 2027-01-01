@@ -13,6 +13,7 @@ serde = ["dep:serde"]
 
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
+pdf-cmap = { path = "../pdf-cmap" }
 pdf-color-space = { path = "../pdf-color-space" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
@@ -40,6 +41,7 @@ num-traits = "0.2.19"
 serde = { version = "1", features = ["derive"], optional = true }
 thiserror = "2.0.12"
 unicode-bidi = "0.3.18"
+unicode-bidi-mirroring = "0.4"
 unicode-linebreak = "0.1.5"
 unicode-script = "0.5.7"
 

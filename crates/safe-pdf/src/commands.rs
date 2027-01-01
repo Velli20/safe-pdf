@@ -224,9 +224,10 @@ impl Invocation {
         for index in pages {
             writeln!(out, "page {}:", index.saturating_add(1))?;
             let content = editor.form_content(index, &form.forms)?;
-            for column in content.text_columns() {
+            for (column_index, column) in content.text_columns().into_iter().enumerate() {
                 writeln!(out, "  column {}", Extent(column.bounds))?;
-                for paragraph in &column.paragraphs {
+                for (index, paragraph) in column.paragraphs.iter().enumerate() {
+                    write!(out, "    paragraph {column_index},{index}, ")?;
                     Self::paragraph(paragraph, &content, out)?;
                 }
             }
@@ -258,7 +259,7 @@ impl Invocation {
             marker.map(|marker| format!("{:?}", marker.kind).to_lowercase()),
         ];
         let properties: Vec<_> = properties.into_iter().flatten().collect();
-        writeln!(out, "    paragraph, {}", properties.join(", "))?;
+        writeln!(out, "{}", properties.join(", "))?;
         for row in &paragraph.rows {
             let lines = row.iter().filter_map(|line| content.lines.get(*line));
             let text: Vec<_> = lines.map(TextLine::text).collect();

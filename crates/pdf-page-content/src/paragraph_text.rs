@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use pdf_graphics::{LineFrame, point::Point, rect::Rect};
+use unicode_bidi::Level;
 use unicode_script::{Script, UnicodeScript};
 
 use crate::{
@@ -21,12 +22,14 @@ const DEEPEST_RETURN: f32 = 0.05;
 /// The text of a [`TextParagraph`] as one run of characters.
 ///
 /// Positions are in the [`frame`](Self::frame), in which x grows along the rows and y towards the
-/// next one, in points.
+/// next one, in points. It grows to the right also in text that is read from right to left.
 #[derive(Debug, Clone)]
 pub struct ParagraphText {
     /// The coordinate system of the positions.
     pub frame: LineFrame,
-    /// The characters of all rows, with the letters that ligatures stand for. Rows are joined by a
+    /// Whether most of it is read from right to left, so that its rows start on the right.
+    pub is_right_to_left: bool,
+    /// The characters of all rows in the order they are read in, with the letters that ligatures stand for. Rows are joined by a
     /// space, unless one ends with a space or a hyphen or the script has no spaces between words.
     pub characters: Vec<ParagraphCharacter>,
     /// The rows, from the first to the last.
@@ -44,6 +47,9 @@ pub struct ParagraphCharacter {
     pub glyph: Option<PlacedGlyph>,
     /// Whether it is a hyphen that seems to divide a word at the end of a row.
     divides_word: bool,
+    /// How deeply the text around it is embedded in text of the other direction. It is odd for text
+    /// that is read from right to left.
+    level: Level,
     /// Where it is among the lines of the page; `None` for a space between two of them.
     source: Option<LinePlace>,
 }
@@ -85,12 +91,12 @@ pub struct ParagraphRow {
     pub is_hyphenated: bool,
 }
 
-/// Where the visible text of a row starts and ends.
+/// Where the visible text of a row starts and ends, along the row and whichever way it is read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowExtent {
-    /// The start.
+    /// The start, which is the end on the left.
     pub start: f32,
-    /// The end, with the spacing after the last glyph.
+    /// The end on the right, with the spacing after the last glyph.
     pub end: f32,
 }
 
@@ -155,8 +161,11 @@ impl ParagraphText {
     /// Where those characters are; `None` when none of them is visible.
     #[must_use]
     pub fn row_extent(&self, index: usize) -> Option<RowExtent> {
-        let characters = self.characters.get(self.row_text(index)?)?.iter();
-        let mut visible = characters.filter_map(ParagraphCharacter::visible_glyph);
+        let text = self.row_text(index)?;
+        let order = self.visual_order(index).into_iter();
+        let mut visible = order
+            .filter(|position| text.contains(position))
+            .filter_map(|position| self.characters.get(position)?.visible_glyph());
         let first = visible.next()?;
         Some(RowExtent {
             start: first.start.x,
@@ -167,9 +176,9 @@ impl ParagraphText {
     /// Whether glyphs of a row are drawn over others of it, as to look bold.
     #[must_use]
     pub fn is_drawn_twice(&self) -> bool {
-        self.rows.iter().any(|row| {
-            let characters = self.characters.get(row.characters.clone());
-            let characters = characters.unwrap_or_default().iter();
+        self.rows.iter().enumerate().any(|(index, row)| {
+            let order = self.visual_order(index).into_iter();
+            let characters = order.filter_map(|position| self.characters.get(position));
             let visible: Vec<_> = characters
                 .filter(|found| found.visible_glyph().is_some())
                 .collect();
@@ -199,6 +208,7 @@ impl ParagraphText {
         let Some(line) = content.lines.get(index) else {
             return;
         };
+        let level = self.base_level();
         for (character, found) in line.characters.iter().enumerate() {
             let glyph = found
                 .glyph
@@ -213,6 +223,7 @@ impl ParagraphText {
                     character,
                     glyph,
                     divides_word: false,
+                    level,
                     source,
                 }));
         }
@@ -222,12 +233,8 @@ impl ParagraphText {
     fn add_space(&mut self) {
         let last = self.characters.last();
         if last.is_some_and(|last| !last.character.is_whitespace()) {
-            self.characters.push(ParagraphCharacter {
-                character: ' ',
-                glyph: None,
-                divides_word: false,
-                source: None,
-            });
+            let level = self.base_level();
+            self.characters.push(ParagraphCharacter::gap(level));
         }
     }
 
@@ -264,6 +271,41 @@ impl SearchedCharacter for ParagraphCharacter {
 }
 
 impl ParagraphCharacter {
+    /// A space that no glyph shows, at the embedding level `level`.
+    pub(crate) fn gap(level: Level) -> Self {
+        Self {
+            character: ' ',
+            glyph: None,
+            divides_word: false,
+            level,
+            source: None,
+        }
+    }
+
+    /// The same character at the embedding level `level`.
+    pub(crate) fn at_level(self, level: Level) -> Self {
+        Self { level, ..self }
+    }
+
+    /// Whether the text around it is read from right to left.
+    #[must_use]
+    pub fn is_right_to_left(&self) -> bool {
+        self.level.is_rtl()
+    }
+
+    /// How deeply the text around it is embedded in text of the other direction, by the Unicode
+    /// bidirectional algorithm.
+    #[must_use]
+    pub fn level(&self) -> Level {
+        self.level
+    }
+
+    /// Whether the same glyph shows it and `other`.
+    pub(crate) fn is_shown_with(&self, other: &Self) -> bool {
+        let position = |found: &Self| Some(found.glyph?.position);
+        position(self).is_some() && position(self) == position(other)
+    }
+
     /// The glyph that shows it, unless it is a space.
     fn visible_glyph(&self) -> Option<PlacedGlyph> {
         self.glyph.filter(|_| !self.character.is_whitespace())
@@ -291,6 +333,7 @@ impl PageContent {
         let first = self.lines.get(*paragraph.rows.first()?.first()?)?;
         let mut text = ParagraphText {
             frame: first.longest_text(self)?.text_frame()?,
+            is_right_to_left: paragraph.is_right_to_left,
             characters: Vec::new(),
             rows: Vec::new(),
             text_start: 0,
@@ -301,16 +344,21 @@ impl PageContent {
                 text.join_rows(next.characters.first().map(|found| found.character));
             }
             let start = text.characters.len();
-            for (index, line) in lines.iter().enumerate() {
+            let mut from_left = lines.clone();
+            if text.is_right_to_left {
+                from_left.reverse();
+            }
+            for (index, line) in from_left.into_iter().enumerate() {
                 if index > 0 {
                     text.add_space();
                 }
-                text.add_line(self, *line);
+                text.add_line(self, line);
             }
             let longest = lines
                 .iter()
                 .filter_map(|line| self.lines.get(*line)?.longest_text(self))
                 .max_by_key(|object| object.text().map_or(0, |text| text.glyphs.len()))?;
+            text.order_row(start, longest.font_size()?);
             let shown = text.characters.get(start..)?.iter();
             let cells = shown.filter_map(|found| found.glyph?.cell(self, &text.frame));
             let area = cells.reduce(|all, cell| all.union(&cell))?;

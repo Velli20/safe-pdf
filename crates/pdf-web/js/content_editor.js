@@ -326,8 +326,7 @@ export class ContentEditor {
     if (line === null) return;
     const paragraph = onlyLine ? undefined
       : this.host.readParagraphs?.().find(({ lines }) => lines.includes(line));
-    // The lines of a paragraph that is read from right to left cannot be broken again.
-    if (paragraph && !paragraph.is_right_to_left) this.editParagraph(paragraph, point);
+    if (paragraph) this.editParagraph(paragraph, point);
     else this.editText(item);
   }
 
@@ -515,6 +514,7 @@ export class ContentEditor {
     input.className = 'content-text';
     input.setAttribute('aria-label', 'Text of the paragraph');
     input.value = text;
+    input.dir = paragraph.is_right_to_left ? 'rtl' : 'ltr';
     input.style.fontSize = `${paragraph.font_size}px`;
     if (paragraph.line_spacing) input.style.lineHeight = `${paragraph.line_spacing}px`;
     const [left, top, right, bottom] = paragraph.bounds;
