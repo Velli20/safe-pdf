@@ -15,12 +15,13 @@ use crate::{
     text::TextGlyph,
 };
 use pdf_content_stream::ContentStream;
+use pdf_content_stream_operators::path_operators::PathPainting;
 use pdf_document::page::PdfPage;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{FontError, FontFaceId, GlyphGeometry, GlyphId, PdfFontSpec, Standard14Font};
 use pdf_graphics::{
-    AlphaConstant, DashPattern, PaintMode, PathFillType, color::Color, pdf_path::PdfPath,
-    rect::Rect, size::Size, transform::Transform,
+    AlphaConstant, DashPattern, PathFillType, color::Color, pdf_path::PdfPath, rect::Rect,
+    size::Size, transform::Transform,
 };
 use pdf_optional_content::OptionalContentState;
 
@@ -482,19 +483,22 @@ impl<'a, B: CanvasBackend> PdfCanvas<'a, B> {
     /// Returns an error if drawing or clipping fails.
     pub(crate) fn end_path(
         &mut self,
-        paint: Option<(PaintMode, PathFillType)>,
+        painting: Option<PathPainting>,
     ) -> Result<(), PdfCanvasError> {
+        if painting.is_some_and(|painting| painting.closes) {
+            self.current_path.close();
+        }
         let pending_clip = self.pending_clip.take();
         if self.current_path.verbs.is_empty() {
             return Ok(());
         }
         let mut path = std::mem::take(&mut self.current_path);
         // Hidden optional content paints nothing, so skip preparing its paint.
-        if let Some((mode, fill_type)) = paint
+        if let Some(painting) = painting
             && !self.content_hidden()
         {
             let device_path = CanvasPath::transformed(&path, self.state.transform);
-            self.draw_path(&device_path, mode, fill_type)?;
+            self.draw_path(&device_path, painting.mode, painting.fill_rule)?;
         }
         match pending_clip {
             Some(clip_rule) => self.set_clip_path(path, clip_rule),

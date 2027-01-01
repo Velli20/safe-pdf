@@ -505,7 +505,7 @@ pub(crate) struct PageEntries {
     /// The object.
     pub(crate) object: ObjectId,
     /// Its entries.
-    entries: Dictionary,
+    pub(crate) entries: Dictionary,
     /// Its resources, including inherited ones.
     pub(crate) resources: ResourceBuilder,
 }

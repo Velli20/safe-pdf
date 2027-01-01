@@ -2633,6 +2633,7 @@ dependencies = [
  "pdf-structure",
  "pdf-text-engine",
  "pdf-xref",
+ "serde",
  "thiserror 2.0.12",
  "unicode-bidi",
  "unicode-linebreak",

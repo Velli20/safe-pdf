@@ -7,6 +7,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Redaction decisions and reports as serde data.
+serde = ["dep:serde"]
+
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-color-space = { path = "../pdf-color-space" }
@@ -33,6 +37,7 @@ pdf-structure = { path = "../pdf-structure" }
 pdf-xref = { path = "../pdf-xref" }
 bytes = "1.10.1"
 num-traits = "0.2.19"
+serde = { version = "1", features = ["derive"], optional = true }
 thiserror = "2.0.12"
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"

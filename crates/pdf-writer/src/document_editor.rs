@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, io, mem, sync::Arc};
 
+use bytes::Bytes;
 use pdf_annotation_core::{
     engine::Snapshot,
     models::NewAnnotation,
@@ -41,6 +42,10 @@ use crate::{
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
+    redaction::Redaction,
+    redaction_check::RedactionCheck,
+    redaction_report::{RedactionProblem, RedactionReport},
+    redactor::Redactor,
     replacement_report::ReplacementReport,
     save_options::SaveOptions,
     signature::SignatureRequest,
@@ -429,9 +434,9 @@ impl DocumentEditor {
     /// Annotations, form fields, bookmarks, named destinations and tags that belong only to
     /// removed pages are removed too. Bookmarks that hold others which stay are kept.
     ///
-    /// This is not redaction. Metadata, attachments, scripts and resources shared by pages stay,
-    /// as do elements that were added to the structure with this editor. Only
-    /// [`Self::save_rewritten`] writes a file without what was removed.
+    /// This is not redaction, which [`Self::save_redacted`] does. Metadata, attachments, scripts and
+    /// resources shared by pages stay, as do elements that were added to the structure with this
+    /// editor. Only [`Self::save_rewritten`] writes a file without what was removed.
     ///
     /// # Errors
     /// Fails without changing anything when `pages` is empty, there is no page at one of the
@@ -739,6 +744,74 @@ impl DocumentEditor {
         if !options.conformance.is_empty() {
             return Err(WriteError::UnverifiableConformance);
         }
+        let roots = self.finish_detached()?;
+        self.write_copy(roots, options, entropy, output)
+    }
+
+    /// Writes a new file without what `redaction` asks to remove, and returns what was removed.
+    ///
+    /// The file is complete: it has no earlier revisions and no unreachable objects, also when the
+    /// original was encrypted. Before anything is written to `output`, the new file is read again
+    /// and searched for what had to be removed. The [crate documentation](crate#redaction)
+    /// describes what is removed and what the result can still tell.
+    ///
+    /// Existing signatures become invalid, and the original encryption is replaced by the one in
+    /// `options`.
+    ///
+    /// # Errors
+    /// Fails with [`WriteError::Redaction`] and every reason when something cannot be removed or
+    /// checked, or needs a decision that `redaction` does not make. Also fails as
+    /// [`Self::save_rewritten`] does.
+    pub fn save_redacted(
+        mut self,
+        redaction: &Redaction,
+        options: &SaveOptions,
+        entropy: &mut dyn EntropySource,
+        mut output: impl io::Write,
+    ) -> WriteResult<RedactionReport> {
+        if !options.conformance.is_empty() {
+            return Err(WriteError::UnverifiableConformance);
+        }
+        let is_unprotected = self.is_encrypted() && options.encryption.is_none();
+        let roots = self.finish_detached()?;
+        // What was edited is in the objects now.
+        self.page_tree = None;
+        let fonts = Arc::clone(&self.font_system);
+        let pages = self.pages()?;
+        let mut redactor = Redactor::new(redaction, pages.tree.pages().len(), &fonts);
+        if is_unprotected && !redaction.decrypts {
+            redactor
+                .findings
+                .add_problem(RedactionProblem::LostEncryption);
+        }
+        if !redactor.findings.problems.is_empty() {
+            return Err(WriteError::Redaction(redactor.findings.problems));
+        }
+        pages.tree.write(&mut pages.document.assets.objects)?;
+        redactor.run(pages)?;
+        let mut findings = redactor.findings;
+
+        let mut file = Vec::new();
+        self.write_copy(roots, options, entropy, &mut file)?;
+        let file = Bytes::from(file);
+        let password = options.encryption.as_ref();
+        let password = password.map(|settings| settings.owner_password.as_bytes());
+        RedactionCheck {
+            redaction,
+            findings: &mut findings,
+            fonts: &fonts,
+        }
+        .run(file.clone(), password);
+        if !findings.problems.is_empty() {
+            return Err(WriteError::Redaction(findings.problems));
+        }
+        output.write_all(&file)?;
+        output.flush()?;
+        Ok(findings.report)
+    }
+
+    /// Finishes editing for a new file, which has nothing that belongs to the original one.
+    fn finish_detached(&mut self) -> WriteResult<DocumentRoots> {
         self.document.edit_catalog(|catalog| {
             // The header states the version, and the permissions belong to signatures.
             catalog.take(b"Version");
@@ -746,8 +819,17 @@ impl DocumentEditor {
         })?;
         // The new trailer keeps nothing of the old one.
         self.information_object()?;
+        self.finish()
+    }
 
-        let roots = self.finish()?;
+    /// Writes a new file with the objects reachable from `roots`.
+    fn write_copy(
+        &self,
+        roots: DocumentRoots,
+        options: &SaveOptions,
+        entropy: &mut dyn EntropySource,
+        output: impl io::Write,
+    ) -> WriteResult<()> {
         let CopiedDocument { objects, roots } =
             CopiedDocument::new(self.document.objects(), roots)?;
         FileWriter::new(FileRevision::Complete(options), entropy)
