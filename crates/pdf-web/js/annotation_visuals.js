@@ -10,7 +10,7 @@ const svgElement = (tag, attributes) => {
   return node;
 };
 
-/** @param {import('./annotation_contract').ShapePaint} paint */
+/** @param {import('./annotation_contract.js').ShapePaint} paint */
 const paintAttributes = paint => ({
   fill: rgb(paint.fill), stroke: rgb(paint.stroke), 'stroke-width': paint.width, 'stroke-dasharray': paint.dash?.join(' ') ?? 'none',
   'fill-opacity': paint.fill?.a ?? 1, 'stroke-opacity': paint.stroke?.a ?? 1,
@@ -18,7 +18,7 @@ const paintAttributes = paint => ({
 });
 
 /** Draws Core-provided local-unit shapes; no PDF geometry is interpreted here.
- * @param {import('./annotation_contract').WebAnnotationEntry} entry */
+ * @param {import('./annotation_contract.js').WebAnnotationEntry} entry */
 export function drawSvg(entry) {
   const { width: w, height: h } = entry.size;
   const svg = svgElement('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: '100%', 'aria-hidden': 'true' });
@@ -41,7 +41,7 @@ export function drawSvg(entry) {
 }
 
 export class VisualComponent extends AnnotationComponent {
-  /** @param {import('./annotation_contract').WebAnnotationEntry} entry
+  /** @param {import('./annotation_contract.js').WebAnnotationEntry} entry
    * @param {import('./annotation_layer.js').NativeAnnotationLayer} layer */
   constructor(entry, layer) {
     super(entry, entry.content.kind === AnnotationKind.Link ? 'a' : 'div');

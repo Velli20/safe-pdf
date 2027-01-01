@@ -193,7 +193,7 @@ safe-pdf/
 └── README.md
 ```
 
-The workspace members are `crates/*`, `examples`, `examples/web-canvas`, and `xtask`.
+The workspace members are `crates/*`, `examples` and `xtask`.
 
 ## Examples And Features
 
@@ -205,6 +205,9 @@ The `examples` workspace member contains the currently supported demos.
   Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>. Its edit mode
   changes page content, also inside form XObjects, selected text can be highlighted, underlined
   or struck out, and Download saves that along with annotations and form fields.
+- `cargo xtask web-package`
+  Builds `pdf-web` as a package for applications in other repositories.
+  [Its README](crates/pdf-web/README.md) describes how to depend on it and which parts are stable.
 - `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`

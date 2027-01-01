@@ -3,7 +3,7 @@ import { AnnotationComponent, element } from './annotation_dom.js';
 
 /** Owns note visibility; linked popups resolve parent identities through the layer. */
 export class NoteComponent extends AnnotationComponent {
-  /** @param {import('./annotation_contract').WebAnnotationEntry} entry
+  /** @param {import('./annotation_contract.js').WebAnnotationEntry} entry
    * @param {import('./annotation_layer.js').NativeAnnotationLayer} layer */
   constructor(entry, layer) {
     const content = entry.content;

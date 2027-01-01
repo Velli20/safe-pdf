@@ -5,7 +5,10 @@ use pdf_web::WebAnnotationEntry;
 use std::path::Path;
 use ts_rs::TS;
 
+/// The file that the Rust types name as the place they are exported to.
 const CONTRACT_FILE: &str = "annotation_contract.ts";
+/// The checked-in contract. A declaration file can be used from the package as it is.
+const CONTRACT_DECLARATIONS: &str = "crates/pdf-web/js/annotation_contract.d.ts";
 
 /// Generates into a scratch directory first so removed Rust types cannot survive
 /// ts-rs's incremental file merging. Check mode leaves the checked-in file untouched.
@@ -33,7 +36,7 @@ pub(crate) fn generate(check: bool) -> Result<()> {
         .join("\n")
         + "\n")
         .into_bytes();
-    let destination = root.join("crates/pdf-web/js").join(CONTRACT_FILE);
+    let destination = root.join(CONTRACT_DECLARATIONS);
     if check {
         if std::fs::read(&destination).context("generate annotation types first")? != contents {
             bail!("annotation contract is stale; run cargo xtask annotation-types");

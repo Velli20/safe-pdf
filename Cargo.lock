@@ -4286,13 +4286,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "web-canvas-example"
-version = "0.1.0"
-dependencies = [
- "pdf-web",
-]
-
-[[package]]
 name = "web-sys"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
