@@ -5,6 +5,7 @@ pub mod document;
 pub mod document_destinations;
 pub mod document_origin;
 pub mod document_outline;
+pub mod document_revision;
 mod encrypt_objects;
 mod encryption_context;
 pub mod error;

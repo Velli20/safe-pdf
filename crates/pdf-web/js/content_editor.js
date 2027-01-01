@@ -9,9 +9,24 @@
  */
 
 /**
+ * An entry of `WebDocument.paragraphs`.
+ * @typedef {{
+ *   id: { column: number, index: number }, lines: number[], bounds: number[], text: string,
+ *   text_start: number, font_size: number, line_spacing: number | null,
+ *   alignment: string | null, is_right_to_left: boolean,
+ * }} Paragraph
+ */
+
+/**
+ * `readParagraphs` returns the paragraphs of the content that is shown, and `findCaret` the index
+ * of the character of one of them that a caret nearest to a point in device units is before.
+ * Without them, text is edited line by line.
+ *
  * `onForm` is called when a form was opened or closed. The host then calls `show` again, and gives
  * `ContentEditor.form` to `WebDocument` with every command until the next call.
  * @typedef {{
+ *   readParagraphs?: () => Paragraph[],
+ *   findCaret?: (paragraph: Paragraph, x: number, y: number) => number | undefined,
  *   onForm?: () => void,
  *   onSelect: (item: ContentItem | undefined) => void,
  *   onCommand: (command: object) => void,
@@ -249,7 +264,7 @@ export class ContentEditor {
     }, { signal });
   }
 
-  /** The place of the pointer in device units. @param {PointerEvent} event */
+  /** The place of the pointer in device units. @param {MouseEvent} event */
   devicePoint(event) {
     const container = this.layer.offsetParent ?? this.layer;
     const origin = container.getBoundingClientRect();
@@ -290,14 +305,28 @@ export class ContentEditor {
     place(element, item.bounds);
     element.addEventListener('focus', () => this.select(item, element));
     element.addEventListener('pointerdown', event => this.startMove(event, item, element));
-    element.addEventListener('dblclick', () => this.open(item));
+    element.addEventListener('dblclick', event => {
+      this.open(item, event.shiftKey, this.devicePoint(event));
+    });
     element.addEventListener('keydown', event => this.handleKey(event, item));
     return element;
   }
 
-  /** Edits the text of a line, or opens a form. @param {ContentItem} item */
-  open(item) {
-    if (item.kind === 'form') this.openForm(item);
+  /**
+   * Opens a form, or edits the paragraph that a line is in, with the caret at `point` in device
+   * units. `onlyLine` edits just the line, whose neighbors then stay as they are.
+   * @param {ContentItem} item @param {boolean} onlyLine @param {DOMPoint} [point]
+   */
+  open(item, onlyLine, point) {
+    if (item.kind === 'form') {
+      this.openForm(item);
+      return;
+    }
+    const { line } = item;
+    if (line === null) return;
+    const paragraph = onlyLine ? undefined
+      : this.host.readParagraphs?.().find(({ lines }) => lines.includes(line));
+    if (paragraph) this.editParagraph(paragraph, point);
     else this.editText(item);
   }
 
@@ -393,7 +422,7 @@ export class ContentEditor {
   handleKey(event, item) {
     const arrow = ARROWS[event.key];
     if (event.key === 'Delete' || event.key === 'Backspace') this.remove();
-    else if (event.key === 'Enter' && (item.line !== null || item.kind === 'form')) this.open(item);
+    else if (event.key === 'Enter' && (item.line !== null || item.kind === 'form')) this.open(item, event.shiftKey);
     // While an area is awaited, the host ends that instead.
     else if (event.key === 'Escape' && this.openForms.length && !this.placing) this.closeForm();
     else if (event.key === 'Escape') this.select(undefined);
@@ -471,6 +500,39 @@ export class ContentEditor {
     this.host.onCropping?.(true);
   }
 
+  /**
+   * Shows a text box over a paragraph, without its list marker. The caret is at `point` in device
+   * units, or all text is selected without one.
+   * @param {Paragraph} paragraph @param {DOMPoint} [point]
+   */
+  editParagraph(paragraph, point) {
+    // The library counts Unicode characters, and strings count UTF-16 units.
+    const characters = Array.from(paragraph.text);
+    const start = paragraph.text_start;
+    const text = characters.slice(start).join('');
+    const input = document.createElement('textarea');
+    input.className = 'content-text';
+    input.setAttribute('aria-label', 'Text of the paragraph');
+    input.value = text;
+    input.dir = paragraph.is_right_to_left ? 'rtl' : 'ltr';
+    input.style.fontSize = `${paragraph.font_size}px`;
+    if (paragraph.line_spacing) input.style.lineHeight = `${paragraph.line_spacing}px`;
+    const [left, top, right, bottom] = paragraph.bounds;
+    // Leaves room for another line.
+    const room = (paragraph.line_spacing ?? paragraph.font_size) * 1.5;
+    const caret = point && this.host.findCaret?.(paragraph, point.x, point.y);
+    this.openInput(input, [left, top, right + paragraph.font_size, bottom + room], () => {
+      if (input.value === text) return;
+      const replacements = [{ start, end: characters.length, text: input.value }];
+      this.host.onCommand({ replace_in_paragraph: { paragraph: paragraph.id, replacements } });
+    }, true);
+    if (caret === undefined) input.select();
+    else {
+      const offset = characters.slice(start, caret).join('').length;
+      input.setSelectionRange(offset, offset);
+    }
+  }
+
   /** Shows an input over a line of text. @param {ContentItem} item */
   editText(item) {
     if (item.line === null) return;
@@ -489,11 +551,11 @@ export class ContentEditor {
 
   /**
    * Shows `input` within `bounds` and focuses it. `commit` runs once it is closed, unless that is
-   * with Escape. Enter closes it if it has one line.
+   * with Escape. Enter closes it if `closesOnEnter`.
    * @param {HTMLElement} input @param {number[]} bounds
-   * @param {() => void} commit
+   * @param {() => void} commit @param {boolean} [closesOnEnter]
    */
-  openInput(input, bounds, commit) {
+  openInput(input, bounds, commit, closesOnEnter = input instanceof HTMLInputElement) {
     place(input, bounds);
     let isOpen = true;
     /** @param {boolean} commits */
@@ -506,7 +568,7 @@ export class ContentEditor {
     };
     input.addEventListener('keydown', event => {
       event.stopPropagation();
-      if (event.key === 'Enter' && input instanceof HTMLInputElement) close(true);
+      if (event.key === 'Enter' && closesOnEnter && !event.isComposing) close(true);
       else if (event.key === 'Escape') close(false);
     });
     input.addEventListener('blur', () => close(true));

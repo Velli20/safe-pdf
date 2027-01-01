@@ -1,6 +1,6 @@
 //! Standard structure types.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt};
 
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_writer::PdfVersion;
@@ -178,6 +178,27 @@ impl ListNumbering {
             Self::UpperAlpha => b"UpperAlpha",
             Self::LowerAlpha => b"LowerAlpha",
         }
+    }
+
+    /// Whether the labels tell the order of the items.
+    #[must_use]
+    pub fn is_ordered(self) -> bool {
+        match self {
+            Self::None | Self::Disc | Self::Circle | Self::Square => false,
+            Self::Decimal
+            | Self::UpperRoman
+            | Self::LowerRoman
+            | Self::UpperAlpha
+            | Self::LowerAlpha => true,
+        }
+    }
+}
+
+/// The name of the type in PDF 1.7, as [`StructureRole::name`] returns it.
+impl fmt::Display for StructureRole {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.name(PdfVersion::V1_7).map_err(|_| fmt::Error)?;
+        formatter.write_str(&String::from_utf8_lossy(&name))
     }
 }
 
@@ -360,6 +381,12 @@ impl StructureRole {
     #[must_use]
     pub fn is_row_group(&self) -> bool {
         matches!(self, Self::TableHead | Self::TableBody | Self::TableFoot)
+    }
+
+    /// Whether it is a cell of a table.
+    #[must_use]
+    pub fn is_cell(&self) -> bool {
+        matches!(self, Self::TableHeader(_) | Self::TableData)
     }
 
     /// The type this one has to be mapped to, since PDF 1.7 does not define it.

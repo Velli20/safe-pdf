@@ -21,6 +21,8 @@ pub(crate) enum CliError {
     Output(#[from] std::io::Error),
     #[error(transparent)]
     Pdf(#[from] safe_pdf::Error),
+    #[error(transparent)]
+    FormData(#[from] safe_pdf::FormDataError),
     #[error("page {} does not exist; the document has {count} pages", .index.saturating_add(1))]
     NoSuchPage {
         /// The zero-based index asked for.
@@ -29,10 +31,16 @@ pub(crate) enum CliError {
     },
     #[error("{0:?} was not found, so nothing was written")]
     TextNotFound(String),
+    #[error("{0:?} could not be replaced anywhere, so nothing was written")]
+    TextNotReplaced(String),
+    #[error("{0:?} could not be changed anywhere, so nothing was written")]
+    TextNotChanged(String),
     #[error(
         "pages cannot be extracted from an encrypted file or with --incremental, since the other pages would stay in the file"
     )]
     IncrementalExtraction,
+    #[error("no text to remove was found, so nothing was written")]
+    NothingToRedact,
     #[error("object {0} is not visible, so it cannot be scaled or turned")]
     InvisibleObject(usize),
 }

@@ -73,6 +73,14 @@ impl ParentTree {
         self.entries.retain(|_, parents| keep(parents));
     }
 
+    /// The element of the annotation with the key `key`, if it has one.
+    pub(crate) fn annotation_element(&self, key: i64) -> Option<ObjectId> {
+        match self.entries.get(&key)? {
+            ObjectVariant::Reference(element) => Some(*element),
+            _ => None,
+        }
+    }
+
     /// Adds the pages and annotations in `parents`, and gives a key to those without one.
     ///
     /// # Errors

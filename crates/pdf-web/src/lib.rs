@@ -18,10 +18,14 @@ pub mod copied_content;
 pub mod copied_pages;
 /// The places that bookmarks and links lead to.
 pub mod document_navigation;
+/// Signing with keys that stay with the host.
+pub mod document_signing;
 /// Changes to a document that can be undone and saved.
 pub mod edit_session;
 /// Browser integration errors.
 pub mod error;
+/// Requests about the values and the order of form fields.
+pub mod form_command;
 /// Concrete WASM exports for annotations and text selection.
 pub mod interop;
 /// Shapes and fonts of content that is added to pages.
@@ -32,8 +36,18 @@ pub mod page_command;
 pub mod page_order;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
+/// Paragraphs of text, and the places of carets in them.
+pub mod paragraph;
+/// Requests to change the look of paragraphs, and to correct how they were found.
+pub mod paragraph_change;
+/// Requests to remove content for good, and what was removed.
+pub mod redaction;
+/// What is found out about the signatures of a document.
+pub mod signature_report;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
+/// Text in paragraphs that is found and replaced.
+pub mod text_replacement;
 /// Requests to search pages, and what was found.
 pub mod text_search;
 /// CSS layout around shared page and canvas viewports.
@@ -50,13 +64,27 @@ pub use content_target::WebContentTarget;
 pub use copied_content::WebCopiedContent;
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
+pub use document_signing::{WebPreparedSignature, WebSignatureRequest};
 pub use edit_session::EditSession;
 pub use error::WebError;
+pub use form_command::{WebFormDataFormat, WebFormFillReport, WebRejectedValue, WebTabOrder};
 pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
+pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
+pub use paragraph_change::{
+    WebAlignment, WebCharacterStyle, WebFontWeight, WebParagraphChange, WebParagraphCorrection,
+    WebParagraphCorrections, WebStyledCharacters,
+};
+pub use redaction::{RedactedDocument, WebRedaction, WebRedactionArea};
+pub use signature_report::{
+    WebRemovedSignature, WebSignature, WebSignatureImpact, WebSignatureValidation,
+};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
+pub use text_replacement::{
+    WebParagraphMatch, WebParagraphSpan, WebRefusedReplacement, WebReplacementReport,
+};
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;
 pub use web_document::WebDocument;

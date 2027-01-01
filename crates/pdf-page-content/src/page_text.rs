@@ -18,16 +18,13 @@ use crate::{
     text_query::{Needle, TextQuery},
 };
 
-/// How many characters a match tells of the text on each side of it.
-const CONTEXT_LENGTH: usize = 40;
-
 /// The text of a page, including that in its form XObjects.
 ///
 /// Text in hidden layers belongs to it. Text in annotations and form fields does not.
 #[derive(Clone, Default)]
 pub struct PageText {
     /// The text of the page itself, followed by that of the forms on it.
-    parts: Vec<TextPart>,
+    pub(crate) parts: Vec<TextPart>,
 }
 
 impl PageText {
@@ -97,35 +94,37 @@ impl PageText {
 /// Collects the text of the content streams that show some.
 impl From<Vec<ContentPart>> for PageText {
     fn from(parts: Vec<ContentPart>) -> Self {
-        let parts = parts.into_iter().filter_map(|part| {
-            let lines = LineBuilder::build(&part.objects);
-            let lines: Vec<_> = lines.into_iter().map(TextLine::without_ligatures).collect();
-            (!lines.is_empty()).then_some(TextPart {
-                objects: part.objects,
-                lines,
-            })
-        });
+        let parts = parts.into_iter().map(|part| TextPart::new(part.objects));
         Self {
-            parts: parts.collect(),
+            parts: parts.filter(|part| !part.lines.is_empty()).collect(),
         }
     }
 }
 
 /// The text of one content stream.
 #[derive(Clone)]
-struct TextPart {
+pub(crate) struct TextPart {
     /// What the content stream paints.
-    objects: Vec<PageObject>,
+    pub(crate) objects: Vec<PageObject>,
     /// The lines its text forms.
-    lines: Vec<TextLine>,
+    pub(crate) lines: Vec<TextLine>,
 }
 
 impl TextPart {
+    /// Finds the lines that the text among `objects` forms.
+    pub(crate) fn new(objects: Vec<PageObject>) -> Self {
+        let lines = LineBuilder::build(&objects).into_iter();
+        Self {
+            lines: lines.map(TextLine::without_ligatures).collect(),
+            objects,
+        }
+    }
+
     /// The matches that can be seen.
     fn find(&self, needle: &Needle) -> Vec<TextMatch> {
         let mut matches = Vec::new();
         for line in &self.lines {
-            let found = needle.occurrences(line);
+            let found = needle.occurrences(&line.characters);
             matches.extend(
                 found
                     .into_iter()
@@ -142,19 +141,14 @@ impl TextPart {
         if !areas.iter().any(|area| area.is_visible) {
             return None;
         }
-        let before = range.start.saturating_sub(CONTEXT_LENGTH)..range.start;
-        let after_end = range.end.saturating_add(CONTEXT_LENGTH);
-        let after = range.end..after_end.min(line.characters.len());
-        Some(TextMatch {
-            text: line.text_in(range)?,
-            before: line.text_in(before)?,
-            after: line.text_in(after)?,
-            quads: areas.into_iter().map(|area| area.quad).collect(),
+        let quads = areas.into_iter().map(|area| area.quad).collect();
+        TextMatch::new(range, line.characters.len(), quads, |range| {
+            line.text_in(range)
         })
     }
 
     /// The areas of `characters`, one for each text object that shows some of them.
-    fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
+    pub(crate) fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
         let glyphs: Vec<_> = characters.iter().filter_map(|found| found.glyph).collect();
         let runs = glyphs.chunk_by(|glyph, next| glyph.object == next.object);
         runs.filter_map(|run| {
@@ -180,10 +174,10 @@ impl TextPart {
     }
 }
 
-/// The area of the part of a match that one text object shows.
-struct MatchArea {
+/// The area of the part of a match or word that one text object shows.
+pub(crate) struct MatchArea {
     /// The area in page space.
-    quad: Quad,
+    pub(crate) quad: Quad,
     /// Whether some of it can be seen.
-    is_visible: bool,
+    pub(crate) is_visible: bool,
 }

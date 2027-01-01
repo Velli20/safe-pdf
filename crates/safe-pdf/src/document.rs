@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::{DocumentOutline, Editor, Error, Page, PageSize, ResolvedDestination};
+use crate::{
+    DocumentComparison, DocumentOutline, Editor, Error, Page, PageSize, ResolvedDestination,
+};
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_document::{document::PdfDocument, error::PdfReaderError, reader::PdfReader};
 use pdf_renderer::PdfRenderer;
@@ -82,6 +84,12 @@ impl Document {
     pub fn add_fallback_font(&self, file: Vec<u8>, face_index: u32) -> Result<(), Error> {
         let fonts = self.renderer.font_system();
         Ok(fonts.add_fallback_font(file, face_index)?)
+    }
+
+    /// Prepares to compare the text of this document with that of `after`, a later version or
+    /// another document.
+    pub fn compare<'a>(&'a self, after: &'a Self) -> DocumentComparison<'a> {
+        DocumentComparison::new(self, after)
     }
 
     /// Starts to change the document, which can then be saved.

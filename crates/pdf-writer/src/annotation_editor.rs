@@ -1,8 +1,10 @@
 //! Changes to the annotations and fields of an existing document.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use pdf_annotation_core::{
     kind::AnnotationKind,
-    models::{Annotation, NewAnnotation},
+    models::{Annotation, AnnotationId, NewAnnotation},
 };
 use pdf_document_edit::{edited_form::EditedForm, edited_page_tree::EditedPageTree};
 use pdf_font_embedding::EmbeddedFont;
@@ -14,6 +16,14 @@ use crate::{
     edited_annotations::EditedAnnotations, edited_document::EditedDocument, error::WriteResult,
     field_editor::FieldEditor,
 };
+
+/// What applying edited annotations could not do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppliedAnnotations {
+    /// The full names that renamed fields had and that scripts of the document still use. The
+    /// scripts stay as they are, so what they do with these fields no longer works.
+    pub names_in_scripts: BTreeSet<String>,
+}
 
 /// Writes the difference between the annotations a document was read with and their edited
 /// state.
@@ -48,11 +58,14 @@ impl<'a> AnnotationEditor<'a> {
         })
     }
 
-    /// Writes all changes.
+    /// Writes all changes, and lists annotations as `orders` says, by the numbers of the pages.
     ///
     /// # Errors
     /// Fails when an object cannot be read or a changed value cannot be written.
-    pub(crate) fn apply(mut self) -> WriteResult<()> {
+    pub(crate) fn apply(
+        mut self,
+        orders: &BTreeMap<usize, Vec<AnnotationId>>,
+    ) -> WriteResult<AppliedAnnotations> {
         self.fields.add_fields(&mut self.annotations)?;
         self.add_annotations()?;
         self.fields.update_fields(&mut self.annotations)?;
@@ -63,8 +76,13 @@ impl<'a> AnnotationEditor<'a> {
         }
         .remove_all()?;
         self.fields.remove_fields(&mut self.annotations)?;
+        let names_in_scripts = self.fields.rename_fields(&mut self.annotations)?;
         self.fields.write(&mut self.annotations)?;
-        self.annotations.write()
+        for (page, order) in orders {
+            self.annotations.reorder(*page, order)?;
+        }
+        self.annotations.write()?;
+        Ok(AppliedAnnotations { names_in_scripts })
     }
 
     /// Adds the new annotations, popups last, since they refer to others.

@@ -4,7 +4,8 @@ use std::{collections::HashMap, mem};
 
 use pdf_object_reader::object_id::ObjectId;
 use pdf_structure::{
-    DocumentStructure, MarkedContent, StructureContent, StructureElementId, TaggedContent,
+    DocumentStructure, MarkedContent, StructureContent, StructureElement, StructureElementId,
+    TaggedContent,
 };
 
 use crate::{
@@ -15,7 +16,6 @@ use crate::{
 };
 
 /// An object of a page or of a form on it.
-#[derive(Clone)]
 pub(crate) struct ReadingObject {
     /// Its place among all objects of the page, in drawing order.
     pub(crate) order: usize,
@@ -63,14 +63,10 @@ impl ObjectGroup {
         });
         self.details.push(details);
     }
-
-    /// What is known about the object `id`.
-    pub(crate) fn details_of(&self, id: PageObjectId) -> Option<&ReadingObject> {
-        self.details.get(id.0)
-    }
 }
 
-/// The visible text and images of a page that are not artifacts.
+/// The visible text and images of a page that are not artifacts, with the shapes of elements that
+/// have a description.
 #[derive(Default)]
 pub(crate) struct ReadingObjects {
     /// Those that belong to structure elements.
@@ -176,11 +172,7 @@ impl<'a> ObjectCollector<'a> {
                 self.collect_part(*form);
                 continue;
             }
-            let is_read = matches!(
-                object.kind,
-                PageObjectKind::Text(_) | PageObjectKind::Image
-            );
-            if is_read && object.bounds.is_some() {
+            if object.bounds.is_some() {
                 self.add(index, object);
             }
         }
@@ -195,6 +187,10 @@ impl<'a> ObjectCollector<'a> {
             Membership::Element(tagged) => Some(tagged),
             Membership::Unknown => None,
         };
+        let is_read = matches!(object.kind, PageObjectKind::Text(_) | PageObjectKind::Image);
+        if !is_read && !owner.is_some_and(|tagged| self.is_described(tagged.element)) {
+            return;
+        }
         let details = ReadingObject {
             order: self.count,
             owner,
@@ -207,6 +203,12 @@ impl<'a> ObjectCollector<'a> {
             None => &mut self.found.untagged,
         };
         group.push(object, details);
+    }
+
+    /// Whether `element` has a description to read out instead of its content.
+    fn is_described(&self, element: StructureElementId) -> bool {
+        let element = self.structure.element(element);
+        element.is_some_and(StructureElement::has_alternative_text)
     }
 
     /// The marks around the marked content `mark` of the content stream `part`, and that itself,

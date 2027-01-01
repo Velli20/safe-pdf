@@ -90,6 +90,20 @@ impl DocumentStructure {
         std::iter::successors(Some(id), |id| self.source(*id)?.parent)
     }
 
+    /// The page that the first content in `id` is on; `None` when it has none.
+    #[must_use]
+    pub fn first_page(&self, id: StructureElementId) -> Option<ObjectId> {
+        let mut pending = vec![StructureContent::Element(id)];
+        while let Some(content) = pending.pop() {
+            let StructureContent::Element(element) = content else {
+                return content.page();
+            };
+            let contents = self.element(element).map(StructureElement::content);
+            pending.extend(contents.into_iter().flatten().rev());
+        }
+        None
+    }
+
     /// Whether `id` is in an element that is not part of the document proper.
     #[must_use]
     pub fn is_in_artifact(&self, id: StructureElementId) -> bool {

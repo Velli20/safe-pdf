@@ -37,7 +37,7 @@ impl TextObject {
 
     /// The cell of the glyph with this `index` in the frame that `to_frame` maps to, without the
     /// character spacing that is added after it.
-    fn cell_in(&self, to_frame: &Transform, index: usize) -> Option<Rect> {
+    pub(crate) fn cell_in(&self, to_frame: &Transform, index: usize) -> Option<Rect> {
         let mut cell = to_frame.map_rect(&self.glyphs.get(index)?.cell);
         if self.is_horizontal() {
             let parameters = &self.parameters;

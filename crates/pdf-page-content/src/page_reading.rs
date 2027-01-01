@@ -17,6 +17,9 @@ use crate::{
 /// It follows the tags of the document where there are some. Content that is marked as an artifact,
 /// such as a page number, is left out. Other text and images become nodes of their own.
 ///
+/// Without tags, paragraphs and lists are told from the places of the text, which can be wrong.
+/// Headings and tables are not told apart then, and annotations are left out.
+///
 /// Positions are in page space. Hidden layers are read as well, as they are when searching, while
 /// lines and other shapes are only read as part of an element with an alternative text.
 #[derive(Debug, Clone, Default)]
@@ -68,6 +71,8 @@ pub enum ReadingContent {
     Text(ReadingText),
     /// An image.
     Image(ReadingImage),
+    /// Lines and other shapes within this extent, which the element they are in describes.
+    Shapes(Rect),
     /// An annotation, such as a link or form field.
     Annotation(ReadingAnnotation),
     /// Another part.
@@ -179,7 +184,7 @@ impl ReadingNode {
                         ReadingContent::Image(image) => {
                             text.push_str(image.alternative_text.as_deref().unwrap_or_default());
                         }
-                        ReadingContent::Annotation(_) => {}
+                        ReadingContent::Shapes(_) | ReadingContent::Annotation(_) => {}
                         ReadingContent::Node(node) => node.append_text(text),
                     }
                 }
@@ -205,6 +210,7 @@ impl ReadingContent {
         match self {
             Self::Text(text) => text.bounds(),
             Self::Image(image) => Some(image.bounds),
+            Self::Shapes(extent) => Some(*extent),
             Self::Annotation(annotation) => annotation.bounds,
             Self::Node(node) => node.bounds(),
         }

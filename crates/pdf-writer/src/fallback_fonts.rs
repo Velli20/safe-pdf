@@ -9,6 +9,7 @@ use crate::{document_assets::DocumentAssets, error::WriteResult};
 
 /// The fallback fonts that have characters of a text and may be embedded, in the order they are
 /// tried. They are not in the document, so that it only gets those that are used.
+#[derive(Default)]
 pub(crate) struct FallbackFonts {
     /// Holds the fonts for shaping.
     assets: DocumentAssets,

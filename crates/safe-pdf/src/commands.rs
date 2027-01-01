@@ -3,8 +3,10 @@
 use std::{fmt, io::Write, ops::Range, path::Path};
 
 use pdf_graphics::rect::Rect;
-use pdf_page_content::{PageContent, PageObjectKind, TextLine, TextParagraph};
-use safe_pdf::{BookmarkTarget, Document, Page, TextQuery, annotation::pdf_data::AnnotationAction};
+use pdf_page_content::{PageContent, PageObjectKind, ParagraphMatch, TextLine, TextParagraph};
+use safe_pdf::{
+    BookmarkTarget, Document, Page, TextMatch, TextQuery, annotation::pdf_data::AnnotationAction,
+};
 
 use crate::{
     cli_error::{CliError, open_document, write_file},
@@ -13,7 +15,7 @@ use crate::{
 };
 
 /// Prints two opposite corners of a rectangle.
-struct Extent(Rect);
+pub(crate) struct Extent(pub(crate) Rect);
 
 impl fmt::Display for Extent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -21,6 +23,15 @@ impl fmt::Display for Extent {
         write!(f, "{:.1},{:.1} to ", area.left, area.top)?;
         write!(f, "{:.1},{:.1}", area.right, area.bottom)
     }
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// It did what it was asked to.
+    Done,
+    /// It compared documents that differ.
+    Different,
 }
 
 impl Invocation {
@@ -46,10 +57,10 @@ impl Invocation {
     }
 
     /// Runs the command, writing its report to `out`.
-    pub(crate) fn run(&self, out: &mut impl Write) -> Result<(), CliError> {
+    pub(crate) fn run(&self, out: &mut impl Write) -> Result<Outcome, CliError> {
         if let Command::Help = self.command {
             writeln!(out, "{USAGE}")?;
-            return Ok(());
+            return Ok(Outcome::Done);
         }
         let document = open_document(&self.input, self.password.as_deref())?;
         match &self.command {
@@ -60,7 +71,14 @@ impl Invocation {
             Command::Objects(form) => self.objects(document, form, out),
             Command::Paragraphs(form) => self.paragraphs(document, form, out),
             Command::Outline => Self::outline(&document, out),
-            Command::Find(query) => self.find(&document, query, out),
+            Command::Find {
+                query,
+                crosses_lines: false,
+            } => self.find(&document, query, out),
+            Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
+            Command::Redact(command) => command.run(document, out),
+            Command::ExportForm(export) => export.run(document.edit(), out),
+            Command::Compare(command) => return command.run(&document, out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {
                     self.check_page(&document)?;
@@ -68,7 +86,8 @@ impl Invocation {
                 let page_count = document.page_count();
                 command.run(document.edit(), self.page, page_count, out)
             }
-        }
+        }?;
+        Ok(Outcome::Done)
     }
 
     /// Prints the page count and each page's size.
@@ -111,9 +130,41 @@ impl Invocation {
             let page = page?;
             let number = page.index().saturating_add(1);
             for found in page.find(query)? {
-                let line = format!("{}[{}]{}", found.before, found.text, found.after);
-                let line = line.replace(char::is_control, " ");
-                writeln!(out, "page {number}: {line}")?;
+                writeln!(
+                    out,
+                    "{}",
+                    ListedMatch {
+                        found: &found,
+                        number
+                    }
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lists where `query` occurs in the paragraphs of the selected pages, as [`Self::find`] does.
+    fn find_in_paragraphs(
+        &self,
+        document: Document,
+        query: &TextQuery,
+        out: &mut impl Write,
+    ) -> Result<(), CliError> {
+        let pages = self.content_pages(&document, &FormPath::default())?;
+        let mut editor = document.edit();
+        for index in pages {
+            let number = index.saturating_add(1);
+            for ParagraphMatch { found, .. } in
+                editor.page_content(index)?.find_in_paragraphs(query)
+            {
+                writeln!(
+                    out,
+                    "{}",
+                    ListedMatch {
+                        found: &found,
+                        number
+                    }
+                )?;
             }
         }
         Ok(())
@@ -174,9 +225,10 @@ impl Invocation {
         for index in pages {
             writeln!(out, "page {}:", index.saturating_add(1))?;
             let content = editor.form_content(index, &form.forms)?;
-            for column in content.text_columns() {
+            for (column_index, column) in content.text_columns().into_iter().enumerate() {
                 writeln!(out, "  column {}", Extent(column.bounds))?;
-                for paragraph in &column.paragraphs {
+                for (index, paragraph) in column.paragraphs.iter().enumerate() {
+                    write!(out, "    paragraph {column_index},{index}, ")?;
                     Self::paragraph(paragraph, &content, out)?;
                 }
             }
@@ -208,7 +260,7 @@ impl Invocation {
             marker.map(|marker| format!("{:?}", marker.kind).to_lowercase()),
         ];
         let properties: Vec<_> = properties.into_iter().flatten().collect();
-        writeln!(out, "    paragraph, {}", properties.join(", "))?;
+        writeln!(out, "{}", properties.join(", "))?;
         for row in &paragraph.rows {
             let lines = row.iter().filter_map(|line| content.lines.get(*line));
             let text: Vec<_> = lines.map(TextLine::text).collect();
@@ -266,5 +318,26 @@ impl Invocation {
             raster.height()
         )?;
         Ok(())
+    }
+}
+
+/// A match as `find` lists it, with the text around it.
+struct ListedMatch<'a> {
+    /// The match.
+    found: &'a TextMatch,
+    /// The number of its page.
+    number: usize,
+}
+
+impl fmt::Display for ListedMatch<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let TextMatch {
+            text,
+            before,
+            after,
+            ..
+        } = self.found;
+        let line = format!("{before}[{text}]{after}").replace(char::is_control, " ");
+        write!(formatter, "page {}: {line}", self.number)
     }
 }

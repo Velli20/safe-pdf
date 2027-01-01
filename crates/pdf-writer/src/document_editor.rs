@@ -1,10 +1,15 @@
 //! Changes to existing documents.
 
-use std::{collections::BTreeSet, io, mem, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io, mem,
+    sync::Arc,
+};
 
+use bytes::Bytes;
 use pdf_annotation_core::{
     engine::Snapshot,
-    models::NewAnnotation,
+    models::{AnnotationId, DocumentData, NewAnnotation},
     pdf_data::{AnnotationDestination, ExplicitDestination},
 };
 use pdf_document::{
@@ -22,11 +27,12 @@ use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId, PageText, TextQuery};
+use pdf_signature::{DocumentState, PendingChanges, SignatureImpact};
 use pdf_text_engine::FontSystem;
 
 use crate::{
     annotation_baseline::AnnotationBaseline,
-    annotation_editor::AnnotationEditor,
+    annotation_editor::{AnnotationEditor, AppliedAnnotations},
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     copied_document::CopiedDocument,
@@ -41,9 +47,17 @@ use crate::{
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::PageEditor,
+    paragraph_style::CharacterStyle,
+    redaction::Redaction,
+    redaction_check::RedactionCheck,
+    redaction_report::{RedactionProblem, RedactionReport},
+    redactor::Redactor,
+    replacement_report::ReplacementReport,
     save_options::SaveOptions,
-    signature::SignatureRequest,
+    signature::{SignatureRequest, Signer},
     signature_editor::SignatureEditor,
+    signature_placeholder::PreparedSignature,
+    tab_order::TabOrder,
     xmp_packet::XmpPacket,
 };
 
@@ -71,6 +85,8 @@ pub struct DocumentEditor {
     metadata_stream: Option<ObjectRef<XmpPacket>>,
     /// Whether edited annotations have been written.
     has_applied_annotations: bool,
+    /// The orders in which pages are to list their annotations, by the numbers of the pages.
+    annotation_orders: BTreeMap<usize, Vec<AnnotationId>>,
     /// Loads the fonts of existing content.
     font_system: Arc<FontSystem>,
 }
@@ -89,6 +105,7 @@ impl DocumentEditor {
             information,
             metadata_stream: None,
             has_applied_annotations: false,
+            annotation_orders: BTreeMap::new(),
             font_system: FontSystem::bundled(),
         }
     }
@@ -356,8 +373,8 @@ impl DocumentEditor {
         Ok(())
     }
 
-    /// Replaces `text` by `replacement` wherever it occurs on the page at `index`, and returns
-    /// how often it does. It is only found within lines. `fallback` draws what the font of the
+    /// Replaces what `query` finds on the page at `index` by `replacement`, and returns how often
+    /// it does. Text is only found within lines. `fallback` draws what the font of the
     /// text cannot, as [`PageContentEditor::replace_text`] describes.
     ///
     /// # Errors
@@ -365,12 +382,12 @@ impl DocumentEditor {
     pub fn replace_text(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> WriteResult<usize> {
         self.edit_page_content(index, |page| {
-            let found = page.content().find(&TextQuery::exact(text));
+            let found = page.content().find(query);
             for span in &found {
                 page.replace_text(span, replacement, fallback)?;
             }
@@ -378,22 +395,48 @@ impl DocumentEditor {
         })
     }
 
-    /// Replaces `text` by `replacement` as [`Self::replace_text`] does, and breaks the lines of the
-    /// paragraphs it is in again, as [`PageContentEditor::replace_in_paragraph`] describes.
+    /// Replaces what `query` finds in the paragraphs of the page at `index` by `replacement`, and
+    /// breaks the lines of those paragraphs again. Text is also found where it continues on the
+    /// next line. What cannot be replaced stays as it is and is returned with the reason.
+    ///
+    /// To replace only some of the matches, or those in a form XObject, pass those that
+    /// [`PageContent::find_in_paragraphs`] finds to
+    /// [`PageContentEditor::replace_text_reflowed`].
     ///
     /// # Errors
-    /// Fails as [`Self::edit_page_content`] and [`PageContentEditor::replace_in_paragraph`] do.
+    /// Fails as [`Self::edit_page_content`] does.
     pub fn replace_text_reflowed(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
-    ) -> WriteResult<usize> {
+    ) -> WriteResult<ReplacementReport> {
         self.edit_page_content(index, |page| {
-            let found = page.content().find(&TextQuery::exact(text));
-            page.replace_text_reflowed(&found, replacement, fallback)?;
-            Ok(found.len())
+            let found = page.content().find_in_paragraphs(query).into_iter();
+            let spans: Vec<_> = found.map(|found| found.span).collect();
+            Ok(page.replace_text_reflowed(&spans, replacement, fallback))
+        })
+    }
+
+    /// Changes the look of what `query` finds in the paragraphs of the page at `index`, and breaks
+    /// the lines of those paragraphs again where it takes more or less space. Text is also found
+    /// where it continues on the next line. What cannot be changed stays as it is and is returned
+    /// with the reason.
+    ///
+    /// # Errors
+    /// Fails as [`Self::edit_page_content`] does.
+    pub fn restyle_text_reflowed(
+        &mut self,
+        index: usize,
+        query: &TextQuery,
+        style: &CharacterStyle,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<ReplacementReport> {
+        self.edit_page_content(index, |page| {
+            let found = page.content().find_in_paragraphs(query).into_iter();
+            let spans: Vec<_> = found.map(|found| found.span).collect();
+            Ok(page.restyle_text_reflowed(&spans, style, fallback))
         })
     }
 
@@ -423,9 +466,9 @@ impl DocumentEditor {
     /// Annotations, form fields, bookmarks, named destinations and tags that belong only to
     /// removed pages are removed too. Bookmarks that hold others which stay are kept.
     ///
-    /// This is not redaction. Metadata, attachments, scripts and resources shared by pages stay,
-    /// as do elements that were added to the structure with this editor. Only
-    /// [`Self::save_rewritten`] writes a file without what was removed.
+    /// This is not redaction, which [`Self::save_redacted`] does. Metadata, attachments, scripts and
+    /// resources shared by pages stay, as do elements that were added to the structure with this
+    /// editor. Only [`Self::save_rewritten`] writes a file without what was removed.
     ///
     /// # Errors
     /// Fails without changing anything when `pages` is empty, there is no page at one of the
@@ -556,24 +599,122 @@ impl DocumentEditor {
     /// annotation model does not represent, and its appearance as long as that still fits.
     /// `font` draws the text of new appearances. The value of a password field is left out.
     ///
+    /// Renamed fields keep their names in actions that submit, reset or hide them up to date.
+    /// Scripts are not changed; the result lists the old names they use.
+    ///
     /// # Errors
-    /// Fails before changing anything when `snapshot` is of another document or annotations
-    /// were applied before. Fails halfway, after which the editor should be dropped, when an
-    /// annotation cannot be written, a new field has the name of another one, or text has to
-    /// be drawn and there is no `font`.
+    /// Fails without changing anything when `snapshot` is of another document, annotations
+    /// were applied before, an annotation cannot be written, a new or renamed field has the
+    /// name of another one, a field would lose a limit that the group it is in states, or text
+    /// has to be drawn and there is no `font`.
     pub fn apply_annotations<State>(
         &mut self,
         snapshot: &Snapshot<State>,
         font: Option<ObjectRef<EmbeddedFont>>,
-    ) -> WriteResult<()> {
+    ) -> WriteResult<AppliedAnnotations> {
         if self.has_applied_annotations {
             return Err(WriteError::AnnotationsAlreadyApplied);
         }
         let baseline = AnnotationBaseline::read(&self.document.source, snapshot.adopted_pages())?;
-        let edits = EditedAnnotations::new(&baseline, snapshot.data())?;
+        let mut edited = self.clone();
+        let applied = edited.write_annotations(&baseline, snapshot.data(), font)?;
+        *self = edited;
+        Ok(applied)
+    }
+
+    /// Writes the difference between `baseline` and `data`.
+    fn write_annotations(
+        &mut self,
+        baseline: &AnnotationBaseline,
+        data: &DocumentData,
+        font: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<AppliedAnnotations> {
+        let edits = EditedAnnotations::new(baseline, data)?;
         self.has_applied_annotations = true;
+        let orders = mem::take(&mut self.annotation_orders);
         let PageEditor { document, tree } = self.pages()?;
-        AnnotationEditor::new(document, tree, font, &edits)?.apply()
+        AnnotationEditor::new(document, tree, font, &edits)?.apply(&orders)
+    }
+
+    /// Makes the page with the number `page`, one of [`Self::page_numbers`], list its
+    /// annotations in the order `order`, which the tab key follows with
+    /// [`TabOrder::Annotations`] and [`TabOrder::Widgets`], and in which they are drawn.
+    /// Annotations that are not in `order` keep their places in the list, and those that are
+    /// not on the page are passed over.
+    ///
+    /// [`Self::apply_annotations`] or saving puts them in order. Those created since the
+    /// document was read, or on added pages, are only known to the former.
+    ///
+    /// # Errors
+    /// Fails when annotations were applied already or there is no such page.
+    pub fn set_annotation_order(
+        &mut self,
+        page: usize,
+        order: Vec<AnnotationId>,
+    ) -> WriteResult<()> {
+        if self.has_applied_annotations {
+            return Err(WriteError::AnnotationsAlreadyApplied);
+        }
+        if !self.page_numbers()?.contains(&page) {
+            return Err(WriteError::PageOutOfRange(page));
+        }
+        self.annotation_orders.insert(page, order);
+        Ok(())
+    }
+
+    /// Whether [`Self::set_annotation_order`] was given an order that was not applied yet.
+    #[must_use]
+    pub fn has_annotation_orders(&self) -> bool {
+        !self.annotation_orders.is_empty()
+    }
+
+    /// The order in which the page with the number `page` lists the annotations of `snapshot`,
+    /// with those that [`Self::set_annotation_order`] was given in that order. New ones are
+    /// last.
+    ///
+    /// # Errors
+    /// Fails when the annotations the document was read with cannot be.
+    pub fn annotation_order<State>(
+        &self,
+        page: usize,
+        snapshot: &Snapshot<State>,
+    ) -> WriteResult<Vec<AnnotationId>> {
+        let baseline = AnnotationBaseline::read(&self.document.source, snapshot.adopted_pages())?;
+        let annotations = snapshot.data().annotations.iter();
+        let mut listed: Vec<_> = annotations
+            .filter(|annotation| AnnotationBaseline::page_index(annotation) == page)
+            .map(|annotation| annotation.id)
+            .collect();
+        listed.sort_by_key(|id| baseline.position(*id).unwrap_or(usize::MAX));
+        let mut seen = BTreeSet::new();
+        let order = self.annotation_orders.get(&page).into_iter().flatten();
+        let order: Vec<_> = order
+            .filter(|id| listed.contains(id) && seen.insert(**id))
+            .copied()
+            .collect();
+        let places = listed.iter_mut().filter(|id| order.contains(id));
+        for (place, id) in places.zip(&order) {
+            *place = *id;
+        }
+        Ok(listed)
+    }
+
+    /// The order in which the tab key goes through the annotations of the page at `index`.
+    /// `None` when the page leaves it to the viewer.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn page_tab_order(&mut self, index: usize) -> WriteResult<Option<TabOrder>> {
+        self.pages()?.tab_order(index)
+    }
+
+    /// Sets the order in which the tab key goes through the annotations of the page at
+    /// `index`, or leaves it to the viewer.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn set_page_tab_order(&mut self, index: usize, order: Option<TabOrder>) -> WriteResult<()> {
+        self.pages()?.set_tab_order(index, order)
     }
 
     /// What the document says about itself in its information dictionary, as edited so far, and
@@ -675,45 +816,80 @@ impl DocumentEditor {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let roots = self.finish()?;
-        self.write_update(roots, None, entropy, output)
-    }
-
-    /// Writes the original file followed by the changes and a signature over all of it.
-    ///
-    /// # Errors
-    /// Fails as [`Self::save_incremental`] does, or when the signer does. Also fails when the
-    /// field to sign holds a signature or is of another type, when a certifying signature
-    /// would not be the first, or when a new field is needed and the document has no pages.
-    pub fn save_incremental_signed(
-        mut self,
-        request: &SignatureRequest<'_>,
-        entropy: &mut dyn EntropySource,
-        output: impl io::Write,
-    ) -> WriteResult<()> {
-        let signature = SignatureEditor::new(self.pages()?)?.add(request)?;
-        let signing = Signing {
-            object: signature,
-            signer: request.signer,
-        };
-        let roots = self.finish()?;
-        self.write_update(roots, Some(signing), entropy, output)
-    }
-
-    /// Writes the original file followed by the changes, which are complete.
-    fn write_update(
-        self,
-        roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
-        entropy: &mut dyn EntropySource,
-        output: impl io::Write,
-    ) -> WriteResult<()> {
         let EditedDocument { source, assets, .. } = self.document;
         FileWriter::new(FileRevision::Update(source.origin()), entropy).write(
             assets.objects,
             roots,
-            signing,
             output,
         )
+    }
+
+    /// Writes the original file followed by the changes and a signature over all of it, which
+    /// `signer` makes.
+    ///
+    /// # Errors
+    /// Fails as [`Self::prepare_signature`] does, or when `signer` or `output` does.
+    pub fn save_incremental_signed(
+        self,
+        request: &SignatureRequest,
+        signer: &dyn Signer,
+        entropy: &mut dyn EntropySource,
+        mut output: impl io::Write,
+    ) -> WriteResult<()> {
+        let prepared = self.prepare_signature(request, signer.max_signature_len(), entropy)?;
+        output.write_all(&prepared.sign(signer)?)?;
+        output.flush()?;
+        Ok(())
+    }
+
+    /// Writes the original file followed by the changes to memory, with room for a signature of
+    /// `reserved_len` bytes over all of it, which the host makes afterwards.
+    ///
+    /// # Errors
+    /// Fails as [`Self::save_incremental`] does. Also fails when the field to sign holds a
+    /// signature or is of another type, when a certifying signature would not be the first, or
+    /// when a new field is needed and the document has no pages.
+    pub fn prepare_signature(
+        mut self,
+        request: &SignatureRequest,
+        reserved_len: usize,
+        entropy: &mut dyn EntropySource,
+    ) -> WriteResult<PreparedSignature> {
+        let object = SignatureEditor::new(self.pages()?)?.add(request)?;
+        let signing = Signing {
+            object,
+            reserved_len,
+        };
+        let roots = self.finish()?;
+        let EditedDocument { source, assets, .. } = self.document;
+        FileWriter::new(FileRevision::Update(source.origin()), entropy).prepare(
+            assets.objects,
+            roots,
+            signing,
+        )
+    }
+
+    /// What saving the changes with [`Self::save_incremental`] means for each signature that the
+    /// document was read with. [`Self::save_rewritten`] keeps none of them intact.
+    ///
+    /// This does not tell whether the signatures are valid now, or what was changed after
+    /// signing before.
+    ///
+    /// # Errors
+    /// Fails when the changes cannot be written.
+    pub fn signature_impacts(&self) -> WriteResult<Vec<SignatureImpact>> {
+        let mut edited = self.clone();
+        let roots = edited.finish()?;
+        let source = &edited.document.source;
+        let mut trailer = (*source.origin().trailer().dictionary).clone();
+        if let Some(information) = roots.information {
+            trailer.insert(b"Info", ObjectVariant::Reference(information.id()));
+        }
+        let pending = PendingChanges {
+            document: source,
+            edited: DocumentState::new(edited.document.objects(), &trailer),
+        };
+        Ok(pending.impacts())
     }
 
     /// Writes a new file with the changes merged in and unreachable objects left out.
@@ -733,6 +909,74 @@ impl DocumentEditor {
         if !options.conformance.is_empty() {
             return Err(WriteError::UnverifiableConformance);
         }
+        let roots = self.finish_detached()?;
+        self.write_copy(roots, options, entropy, output)
+    }
+
+    /// Writes a new file without what `redaction` asks to remove, and returns what was removed.
+    ///
+    /// The file is complete: it has no earlier revisions and no unreachable objects, also when the
+    /// original was encrypted. Before anything is written to `output`, the new file is read again
+    /// and searched for what had to be removed. The [crate documentation](crate#redaction)
+    /// describes what is removed and what the result can still tell.
+    ///
+    /// Existing signatures become invalid, and the original encryption is replaced by the one in
+    /// `options`.
+    ///
+    /// # Errors
+    /// Fails with [`WriteError::Redaction`] and every reason when something cannot be removed or
+    /// checked, or needs a decision that `redaction` does not make. Also fails as
+    /// [`Self::save_rewritten`] does.
+    pub fn save_redacted(
+        mut self,
+        redaction: &Redaction,
+        options: &SaveOptions,
+        entropy: &mut dyn EntropySource,
+        mut output: impl io::Write,
+    ) -> WriteResult<RedactionReport> {
+        if !options.conformance.is_empty() {
+            return Err(WriteError::UnverifiableConformance);
+        }
+        let is_unprotected = self.is_encrypted() && options.encryption.is_none();
+        let roots = self.finish_detached()?;
+        // What was edited is in the objects now.
+        self.page_tree = None;
+        let fonts = Arc::clone(&self.font_system);
+        let pages = self.pages()?;
+        let mut redactor = Redactor::new(redaction, pages.tree.pages().len(), &fonts);
+        if is_unprotected && !redaction.decrypts {
+            redactor
+                .findings
+                .add_problem(RedactionProblem::LostEncryption);
+        }
+        if !redactor.findings.problems.is_empty() {
+            return Err(WriteError::Redaction(redactor.findings.problems));
+        }
+        pages.tree.write(&mut pages.document.assets.objects)?;
+        redactor.run(pages)?;
+        let mut findings = redactor.findings;
+
+        let mut file = Vec::new();
+        self.write_copy(roots, options, entropy, &mut file)?;
+        let file = Bytes::from(file);
+        let password = options.encryption.as_ref();
+        let password = password.map(|settings| settings.owner_password.as_bytes());
+        RedactionCheck {
+            redaction,
+            findings: &mut findings,
+            fonts: &fonts,
+        }
+        .run(file.clone(), password);
+        if !findings.problems.is_empty() {
+            return Err(WriteError::Redaction(findings.problems));
+        }
+        output.write_all(&file)?;
+        output.flush()?;
+        Ok(findings.report)
+    }
+
+    /// Finishes editing for a new file, which has nothing that belongs to the original one.
+    fn finish_detached(&mut self) -> WriteResult<DocumentRoots> {
         self.document.edit_catalog(|catalog| {
             // The header states the version, and the permissions belong to signatures.
             catalog.take(b"Version");
@@ -740,12 +984,20 @@ impl DocumentEditor {
         })?;
         // The new trailer keeps nothing of the old one.
         self.information_object()?;
+        self.finish()
+    }
 
-        let roots = self.finish()?;
+    /// Writes a new file with the objects reachable from `roots`.
+    fn write_copy(
+        &self,
+        roots: DocumentRoots,
+        options: &SaveOptions,
+        entropy: &mut dyn EntropySource,
+        output: impl io::Write,
+    ) -> WriteResult<()> {
         let CopiedDocument { objects, roots } =
             CopiedDocument::new(self.document.objects(), roots)?;
-        FileWriter::new(FileRevision::Complete(options), entropy)
-            .write(objects, roots, None, output)
+        FileWriter::new(FileRevision::Complete(options), entropy).write(objects, roots, output)
     }
 
     /// The pages, with their tree read on first use.
@@ -763,6 +1015,10 @@ impl DocumentEditor {
     /// Writes the changed page tree and named destinations, the added fonts and the structure
     /// into the object store, and returns what the trailer refers to.
     fn finish(&mut self) -> WriteResult<DocumentRoots> {
+        if !self.annotation_orders.is_empty() {
+            let baseline = AnnotationBaseline::read(&self.document.source, &[])?;
+            self.write_annotations(&baseline, baseline.data(), None)?;
+        }
         let DocumentAssets {
             objects,
             fonts,

@@ -6,6 +6,7 @@ use num_traits::ToPrimitive;
 use pdf_annotation_core::{
     Validate,
     error::ValidationError,
+    field_calculator::FieldCalculator,
     fields::{Field, FieldId, NewField, OptionId},
     style::ResolvedStyle,
 };
@@ -126,7 +127,7 @@ impl InteractiveFormBuilder {
     /// Fails when the name of the field is invalid or taken.
     pub(crate) fn add_signature(
         &mut self,
-        request: &SignatureRequest<'_>,
+        request: &SignatureRequest,
         page: ObjectRef<Page>,
         objects: &mut ObjectStore,
     ) -> WriteResult<SignatureField> {
@@ -161,8 +162,12 @@ impl InteractiveFormBuilder {
         resources.object(b"Font", fonts);
         let resources = resources.finish();
 
+        let definitions = self.fields.values().map(|object| &object.field);
+        let calculated = FieldCalculator::new(definitions).order().into_iter();
+        let calculated = calculated.filter_map(|id| Some(self.fields.get(&id)?.reference.id()));
         let form = objects.add(&FormDictionary {
             fields,
+            calculated: calculated.collect(),
             resources,
             is_signed: self.is_signed,
         })?;
@@ -294,6 +299,8 @@ impl ToPdfObject for FieldGroup<'_> {
 struct FormDictionary {
     /// The fields and groups that are in no group.
     fields: Vec<ObjectId>,
+    /// The calculated fields, in the order in which they are calculated.
+    calculated: Vec<ObjectId>,
     /// The fonts of default appearances.
     resources: ObjectVariant,
     /// Whether one of the fields holds a signature.
@@ -304,6 +311,9 @@ impl ToPdfObject for FormDictionary {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.entry(b"Fields", self.fields.as_slice())?;
+        if !self.calculated.is_empty() {
+            dictionary.entry(b"CO", self.calculated.as_slice())?;
+        }
         dictionary.object(b"DR", self.resources.clone());
         if self.is_signed {
             dictionary.entry(b"SigFlags", &SIGNED_FORM_FLAGS)?;

@@ -6,6 +6,7 @@ use pdf_object_reader::{BoxedError, object_variant::ObjectVariant};
 use pdf_object_writer::{
     DictionaryEncoder, ObjectStore, ObjectWriteResult, TextString, ToPdfObject,
 };
+use pdf_signature::{CertificationLevel, SignatureFormat};
 
 use crate::pdf_date::PdfDate;
 
@@ -24,37 +25,15 @@ pub trait Signer {
     fn sign(&self, signed_ranges: [&[u8]; 2]) -> Result<Vec<u8>, BoxedError>;
 }
 
-/// The format of the CMS container a signer returns.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SignatureFormat {
-    /// PAdES, `/ETSI.CAdES.detached`.
-    #[default]
-    Pades,
-    /// The older `/adbe.pkcs7.detached`.
-    Pkcs7Detached,
-}
-
-/// What may change after a certifying signature without invalidating it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CertificationLevel {
-    /// Nothing.
-    NoChanges,
-    /// Filling in the form and signing.
-    FormFilling,
-    /// Filling in the form, signing and annotating.
-    FormFillingAndAnnotations,
-}
-
 /// A signature to add on saving.
 ///
 /// The field created for it shows nothing on the page. A field the document has already keeps
 /// its appearance, and restrictions it places on its signature are not checked. Neither
 /// timestamps nor data for long-term validation are added to the document; a timestamp can be
-/// part of what the signer returns.
-pub struct SignatureRequest<'a> {
-    /// Who signs.
-    pub signer: &'a dyn Signer,
-    /// The format of the signer's containers.
+/// part of the container.
+#[derive(Debug, Clone)]
+pub struct SignatureRequest {
+    /// The format of the container.
     pub format: SignatureFormat,
     /// The name of the signature field, created if the document has no such field.
     pub field_name: String,
@@ -70,7 +49,7 @@ pub struct SignatureRequest<'a> {
 
 /// The signature dictionary without `/ByteRange` and `/Contents`, which are written when the
 /// rest of the file is complete.
-impl ToPdfObject for SignatureRequest<'_> {
+impl ToPdfObject for SignatureRequest {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let mut dictionary = DictionaryEncoder::new(objects);
         dictionary.name(b"Type", b"Sig");
@@ -82,44 +61,6 @@ impl ToPdfObject for SignatureRequest<'_> {
         if let Some(certification) = &self.certification {
             dictionary.entry(b"Reference", slice::from_ref(certification))?;
         }
-        Ok(dictionary.finish())
-    }
-}
-
-impl SignatureFormat {
-    /// The name PDF has for the format.
-    fn name(self) -> &'static [u8] {
-        match self {
-            Self::Pades => b"ETSI.CAdES.detached",
-            Self::Pkcs7Detached => b"adbe.pkcs7.detached",
-        }
-    }
-}
-
-impl CertificationLevel {
-    /// The number PDF has for the level.
-    fn number(self) -> i64 {
-        match self {
-            Self::NoChanges => 1,
-            Self::FormFilling => 2,
-            Self::FormFillingAndAnnotations => 3,
-        }
-    }
-}
-
-/// A signature reference dictionary, which tells how to detect changes that are not permitted.
-impl ToPdfObject for CertificationLevel {
-    fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
-        let mut parameters = DictionaryEncoder::new(objects);
-        parameters.name(b"Type", b"TransformParams");
-        parameters.entry(b"P", &self.number())?;
-        parameters.name(b"V", b"1.2");
-        let parameters = parameters.finish();
-
-        let mut dictionary = DictionaryEncoder::new(objects);
-        dictionary.name(b"Type", b"SigRef");
-        dictionary.name(b"TransformMethod", b"DocMDP");
-        dictionary.object(b"TransformParams", parameters);
         Ok(dictionary.finish())
     }
 }

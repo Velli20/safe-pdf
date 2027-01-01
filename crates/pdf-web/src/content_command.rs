@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::WebResult,
     new_content::{NewTextFonts, WebFont, WebShape, WebShapePaint},
+    paragraph::{WebParagraphId, WebParagraphReplacement},
+    paragraph_change::WebParagraphChange,
 };
 
 /// Something on a page that can be selected: a line of text, or another object.
@@ -81,6 +83,16 @@ pub enum WebContentCommand {
         /// Its new text.
         text: String,
     },
+    /// Changes parts of a paragraph and breaks its lines again. Lines that are added are drawn over
+    /// what is below the paragraph.
+    ReplaceInParagraph {
+        /// The paragraph.
+        paragraph: WebParagraphId,
+        /// The changes, which do not overlap.
+        replacements: Vec<WebParagraphReplacement>,
+    },
+    /// Changes the text and look of a paragraph, and breaks its lines again where that needs it.
+    ChangeParagraph(WebParagraphChange),
     /// Moves and scales objects.
     Place {
         /// The objects.
@@ -197,10 +209,11 @@ impl WebContentCommand {
     /// The programs of the fonts that the change draws new text with, taken from `fonts`.
     ///
     /// # Errors
-    /// Fails when a font is unknown, or a shape cannot be painted.
+    /// Fails when a font is unknown or not available, or a shape cannot be painted.
     pub(crate) fn prepare(&self, fonts: &NewTextFonts) -> WebResult<Vec<FontSource>> {
         match self {
             Self::AddText { font, text, .. } => fonts.choose(*font, text),
+            Self::ChangeParagraph(change) => change.fonts(fonts),
             Self::AddShape { paint, .. } => paint.validate().map(|()| Vec::new()),
             _ => Ok(Vec::new()),
         }
@@ -224,6 +237,17 @@ impl WebContentCommand {
                 };
                 page.replace_text(&span, text, None)
             }
+            Self::ReplaceInParagraph {
+                paragraph,
+                replacements,
+            } => {
+                let columns = page.content().text_columns();
+                let column = columns.get(paragraph.column);
+                let column = column.ok_or(WriteError::UnknownText)?;
+                let replacements: Vec<_> = replacements.iter().map(Into::into).collect();
+                page.replace_in_paragraph(column, paragraph.index, &replacements, None)
+            }
+            Self::ChangeParagraph(change) => change.apply(page, fonts),
             Self::Place { objects, from, to } => {
                 let placement = Rect::from(*from).transform_onto(&Rect::from(*to));
                 let placement = placement.ok_or(WriteError::UnusableTransform)?;
