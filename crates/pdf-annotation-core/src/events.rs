@@ -45,4 +45,11 @@ pub enum Change {
         /// Includes all radio options and repeated views; empty for an unplaced field.
         widgets: Vec<AnnotationId>,
     },
+    /// Calculated fields got new values.
+    FieldsCalculated {
+        /// The fields whose values changed.
+        fields: Vec<FieldId>,
+        /// The widgets that display them.
+        widgets: Vec<AnnotationId>,
+    },
 }

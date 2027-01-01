@@ -261,6 +261,7 @@ mod edited_structure;
 mod error;
 mod existing_content;
 mod fallback_fonts;
+mod field_action_entries;
 mod field_editor;
 mod field_object;
 mod field_tree;
@@ -335,6 +336,7 @@ mod state_trail;
 mod structure_pruner;
 mod structure_root;
 mod structure_writer;
+mod tab_order;
 mod text_list;
 mod text_operators;
 mod text_rewriter;
@@ -406,8 +408,10 @@ pub use pdf_structure::{
 };
 
 // Annotations and signatures.
+pub use annotation_editor::AppliedAnnotations;
 pub use annotation_object::AnnotationObject;
 pub use signature::{CertificationLevel, SignatureFormat, SignatureRequest, Signer};
+pub use tab_order::TabOrder;
 
 // Saving.
 pub use output_intent::OutputIntent;

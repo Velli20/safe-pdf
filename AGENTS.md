@@ -82,6 +82,7 @@ structure.
 Supporting crates:
 - `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`) and of objects as PDF syntax (`ObjectSerializer`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
 - `pdf-document-edit`: Changes to the object trees of an existing document (pages, form fields, bookmarks, named destinations) and copies of its objects, for `pdf-writer`; it knows nothing of fonts, content or files, and its types keep `/Parent` and `/Kids` in step
+- `pdf-form-data`: Values of form fields as FDF and XFDF files (`FormData`), and filling them into the annotations and fields of `pdf-annotation-core`; input is untrusted and has limits
 - `pdf-structure`: Model of the logical structure of tagged PDF (`StructureTree`, `StructureRole`), which `pdf-writer` fills and writes and `pdf-standards` checks; it knows pages and annotations only by their objects
 - `pdf-standards`: Checks of finished objects against PDF/A and PDF/UA (`ConformanceSubject`), for `pdf-writer`; it only reads, and `pdf-writer` writes what a standard requires
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`

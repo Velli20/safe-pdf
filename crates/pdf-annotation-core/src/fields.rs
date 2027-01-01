@@ -225,7 +225,8 @@ pub struct NewField {
     /// Historical source properties; never a second live field value.
     #[serde(default)]
     pub metadata: crate::metadata::FieldMetadata,
-    /// Host-facing field name; names need not be unique and are not identities.
+    /// The full name, whose parts are separated by periods. Those of imported fields need not
+    /// be unique, so it is not an identity.
     pub name: String,
     /// Accessible label for native controls.
     pub label: String,
@@ -235,6 +236,9 @@ pub struct NewField {
     pub required: bool,
     /// Fixed configuration and initial value to validate at creation.
     pub content: FieldKind,
+    /// How the field formats and calculates its value.
+    #[serde(default)]
+    pub behavior: crate::field_behavior::FieldBehavior,
 }
 
 /// Shared document field stored once regardless of how many widgets display it.

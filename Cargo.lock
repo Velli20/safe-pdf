@@ -2274,6 +2274,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-form-data"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "pdf-annotation-core",
+ "pdf-object-reader",
+ "pdf-object-writer",
+ "pdf-parser",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-function"
 version = "0.1.0"
 dependencies = [
@@ -2596,6 +2608,7 @@ dependencies = [
  "pdf-canvas",
  "pdf-document",
  "pdf-font",
+ "pdf-form-data",
  "pdf-graphics",
  "pdf-graphics-web",
  "pdf-object-reader",
@@ -3042,6 +3055,7 @@ dependencies = [
  "pdf-compare",
  "pdf-document",
  "pdf-font",
+ "pdf-form-data",
  "pdf-graphics",
  "pdf-graphics-skia",
  "pdf-object-reader",

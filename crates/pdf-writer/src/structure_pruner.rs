@@ -220,6 +220,7 @@ impl<'a> StructurePruner<'a> {
     /// Removes the elements left without content, and writes those that keep some. Returns the
     /// entries of the root, or `None` when nothing changed.
     fn remove_elements(&mut self) -> Option<Dictionary> {
+        let mut has_removed = false;
         // From the last, so that what is below an element is known before it is reached.
         while let Some(element) = self.elements.pop() {
             let PrunedElement {
@@ -241,8 +242,9 @@ impl<'a> StructurePruner<'a> {
                 entries.take(b"Pg");
             }
             let Some(listed) = listed else {
-                return is_changed.then_some(entries);
+                return (is_changed || has_removed).then_some(entries);
             };
+            has_removed |= is_gone;
             let entries = if is_gone {
                 ObjectVariant::Null
             } else {

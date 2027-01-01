@@ -70,6 +70,7 @@ impl Invocation {
             Command::Paragraphs(form) => self.paragraphs(document, form, out),
             Command::Outline => Self::outline(&document, out),
             Command::Find(query) => self.find(&document, query, out),
+            Command::ExportForm(export) => export.run(document.edit(), out),
             Command::Compare(command) => return command.run(&document, out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {

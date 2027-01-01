@@ -10,6 +10,9 @@ use crate::{
 use pdf_graphics::{color::Color, rect::Rect};
 use std::sync::Arc;
 
+/// The color of negative numbers in formats that tell them apart by it.
+const RED: Color = Color::from_rgb(1.0, 0.0, 0.0);
+
 /// A text-entry widget's live value and the `/DA` text state it is drawn with.
 #[derive(Clone, Debug)]
 pub struct VariableText {
@@ -74,6 +77,7 @@ impl Annotation {
             }
             _ => return None,
         };
+        let shown = definition.behavior.format.show(&value);
         if !self.has_normal_appearance() {
             return None;
         }
@@ -84,11 +88,12 @@ impl Annotation {
             .font
             .clone()?;
         let style = &self.content.style;
+        let is_red = shown.as_ref().is_some_and(|shown| shown.is_red);
         Some(VariableText {
-            value,
+            value: shown.map_or(value, |shown| shown.text),
             font,
             font_size: style.font_size,
-            color: style.color,
+            color: if is_red { RED } else { style.color },
             alignment: style.alignment,
             inset: self.text_inset(style.border_width),
             multiline,
@@ -125,7 +130,11 @@ impl Annotation {
         let Some(widget) = self.source_widget() else {
             return false;
         };
-        match &field.definition.content {
+        let definition = &field.definition;
+        if widget.behavior(&definition.content).format != definition.behavior.format {
+            return false;
+        }
+        match &definition.content {
             FieldKind::Text(text) => widget.text_value().is_ok_and(|value| value == text.value),
             FieldKind::ComboBox(_) => widget
                 .choice_field()

@@ -1,5 +1,6 @@
 //! Errors returned by the facade.
 
+use pdf_annotation_core::AnnotationLayerError;
 use pdf_document::error::PdfReaderError;
 use pdf_font::FontError;
 use pdf_renderer::PdfRendererError;
@@ -21,6 +22,9 @@ pub enum Error {
     /// The document could not be changed or saved.
     #[error("cannot edit document: {0}")]
     Edit(#[from] WriteError),
+    /// The annotations or form fields could not be read or changed.
+    #[error("cannot edit annotations: {0}")]
+    Annotations(#[from] AnnotationLayerError),
     /// The requested page index is past the end of the document.
     #[error("page index {index} is out of range; the document has {count} pages")]
     PageOutOfRange {

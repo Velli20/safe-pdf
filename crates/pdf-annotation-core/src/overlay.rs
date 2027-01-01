@@ -7,6 +7,7 @@ use crate::{
     copied_page::CopiedPage,
     engine::{DocumentView, Snapshot, Unsaved},
     entry::AnnotationEntry,
+    error::ValidationError,
     events::{Change, Event},
     import::ImportedDocument,
     layer_error::{AnnotationLayerError, AnnotationLayerResult},
@@ -286,6 +287,11 @@ impl AnnotationOverlay {
             if let Operation::Translate { delta, .. } = &mut command.command.operation {
                 *delta = self.clamp_drag(annotation, *delta, page_bounds)?;
             }
+        }
+        if let Operation::CreateField { field } = &command.command.operation {
+            let data = self.document.engine.view().data();
+            data.check_name(&field.name, None)
+                .map_err(ValidationError::from)?;
         }
         let deleted_page = self.page_of_deleted(&command.command.operation);
         let event = self.document.engine.dispatch(command.command)?;
@@ -631,6 +637,7 @@ impl AnnotationOverlay {
                 self.modified.remove(&id.0);
             }
             Change::FieldUpdated { widgets: ids, .. }
+            | Change::FieldsCalculated { widgets: ids, .. }
             | Change::VisibilityUpdated { annotations: ids } => {
                 for id in ids {
                     pages.extend(self.page_of(*id));
