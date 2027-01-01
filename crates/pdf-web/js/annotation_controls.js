@@ -3,7 +3,7 @@ import { AnnotationComponent, element, LINE_SPACING } from './annotation_dom.js'
 import { EditPhase } from './annotation_sessions.js';
 
 /** DOM events that run a widget's pointer and focus trigger actions.
- * @type {Array<[keyof HTMLElementEventMap, import('./annotation_contract').ActionTrigger]>} */
+ * @type {Array<[keyof HTMLElementEventMap, import('./annotation_contract.js').ActionTrigger]>} */
 const TRIGGER_EVENTS = [
   ['pointerenter', 'cursor_enter'], ['pointerleave', 'cursor_exit'], ['pointerdown', 'mouse_down'],
   ['pointerup', 'mouse_up'], ['focus', 'focus'], ['blur', 'blur'],
@@ -11,7 +11,7 @@ const TRIGGER_EVENTS = [
 
 /** Owns form drafts, composition, option nodes, and control listeners for a Core-derived control. */
 export class FormControl extends AnnotationComponent {
-  /** @param {import('./annotation_contract').WebAnnotationEntry} entry
+  /** @param {import('./annotation_contract.js').WebAnnotationEntry} entry
    * @param {import('./annotation_layer.js').NativeAnnotationLayer} layer */
   constructor(entry, layer) {
     const model = entry.control;
@@ -77,7 +77,7 @@ export class FormControl extends AnnotationComponent {
   }
 
   /** The element, and for inputs its type, that presents `control`.
-   * @param {import('./annotation_contract').WidgetControl} control
+   * @param {import('./annotation_contract.js').WidgetControl} control
    * @returns {{ tag: keyof HTMLElementTagNameMap, type?: string }} */
   static presentation({ content }) {
     switch (content.kind) {
@@ -95,7 +95,7 @@ export class FormControl extends AnnotationComponent {
   }
 
   /** Identifies the element presenting `control`; a control whose element changes is recreated.
-   * @param {import('./annotation_contract').WidgetControl} control */
+   * @param {import('./annotation_contract.js').WidgetControl} control */
   static componentType(control) {
     const { tag, type } = FormControl.presentation(control);
     return `control:${tag}:${type ?? ''}`;
@@ -103,14 +103,14 @@ export class FormControl extends AnnotationComponent {
 
   /** Whether `control` takes typed text: a text field or an editable combo box. A combo box
    * that only picks an option is a select, as a list box is.
-   * @param {import('./annotation_contract').WidgetControl} control */
+   * @param {import('./annotation_contract.js').WidgetControl} control */
   static isTextEntry({ content }) { return content.kind === ControlKind.Text || content.kind === ControlKind.ComboBox && content.data.field.editable; }
 
   /** Whether the canvas paints `control`'s value, which the control shows only while edited.
-   * @param {import('./annotation_contract').WidgetControl | null | undefined} control */
+   * @param {import('./annotation_contract.js').WidgetControl | null | undefined} control */
   static isPaintedTextEntry(control) { return !!control?.painted && FormControl.isTextEntry(control); }
 
-  /** @returns {import('./annotation_contract').WidgetControl} */
+  /** @returns {import('./annotation_contract.js').WidgetControl} */
   control() {
     if (!this.entry.control) throw new Error('Widget lost its resolved field');
     return this.entry.control;
@@ -149,7 +149,7 @@ export class FormControl extends AnnotationComponent {
     });
   }
 
-  /** @returns {import('./annotation_contract').Operation | undefined} */
+  /** @returns {import('./annotation_contract.js').Operation | undefined} */
   command() {
     const node = this.node, { field, content } = this.control();
     switch (content.kind) {
@@ -219,7 +219,7 @@ export class FormControl extends AnnotationComponent {
   }
 
   /** Shows the control's current value.
-   * @param {import('./annotation_contract').WidgetControl} p */
+   * @param {import('./annotation_contract.js').WidgetControl} p */
   updateContent(p) {
     const { content } = p;
     switch (content.kind) {
@@ -236,7 +236,7 @@ export class FormControl extends AnnotationComponent {
   /** Spaces a canvas-painted text entry's text as the canvas paints its value, so it stays
    * in place while edited: inset by the control's `text_inset`, with lines the field font's
    * line height apart. Other controls keep the default spacing.
-   * @param {import('./annotation_contract').WidgetControl} p */
+   * @param {import('./annotation_contract.js').WidgetControl} p */
   updateSpacing(p) {
     const style = this.node.style, { data } = p.content;
     if (!FormControl.isPaintedTextEntry(p) || !('text_inset' in data)) {
@@ -253,7 +253,7 @@ export class FormControl extends AnnotationComponent {
   /** Starts a comb field's characters in the cell the canvas paints the first one in: the
    * first cell, the cell that leaves the remaining cells after the value, or the middle of
    * those, by the field's alignment. The field font spaces the characters one per cell.
-   * @param {import('./annotation_contract').WidgetControl} p */
+   * @param {import('./annotation_contract.js').WidgetControl} p */
   updateCombStart({ content }) {
     if (content.kind !== ControlKind.Text) return;
     const node = this.node, { comb: cells, text_inset: inset } = content.data;
@@ -266,7 +266,7 @@ export class FormControl extends AnnotationComponent {
   }
 
   /** Rotates the control by its `/MK /R` angle; quarter turns swap its sides so the rotated box still covers the widget rectangle.
-   * @param {import('./annotation_contract').WidgetControl} p */
+   * @param {import('./annotation_contract.js').WidgetControl} p */
   updateRotation(p) {
     const angle = ((p.rotation % 360) + 360) % 360, style = this.node.style;
     const { width, height } = this.entry.size, quarter = angle === 90 || angle === 270;
@@ -296,7 +296,7 @@ export class FormControl extends AnnotationComponent {
     node.name = `pdf-${this.entry.page}-${this.entry.id}`;
   }
 
-  /** @param {import('./annotation_contract').WidgetControl} p
+  /** @param {import('./annotation_contract.js').WidgetControl} p
    * @param {string} caption */
   updateButton(p, caption) {
     const title = caption || p.label;
@@ -304,7 +304,7 @@ export class FormControl extends AnnotationComponent {
     this.node.title = title;
   }
 
-  /** @param {Extract<import('./annotation_contract').ControlContent, { kind: 'list_box' }>['data']} list */
+  /** @param {Extract<import('./annotation_contract.js').ControlContent, { kind: 'list_box' }>['data']} list */
   updateListBox({ field: { options, selection }, top_index }) {
     const node = this.node;
     if (!(node instanceof HTMLSelectElement)) return;
@@ -317,7 +317,7 @@ export class FormControl extends AnnotationComponent {
   }
 
   /** Shows a combo box as a select, or an editable one as an input suggesting its options.
-   * @param {import('./annotation_contract').ComboBoxField} combo */
+   * @param {import('./annotation_contract.js').ComboBoxField} combo */
   updateComboBox({ options, value }) {
     const node = this.node, selected = value.kind === 'option' ? value.value : null;
     if (node instanceof HTMLSelectElement) {
@@ -336,7 +336,7 @@ export class FormControl extends AnnotationComponent {
 
   /** Rebuilds the option nodes when the entry has changed.
    * @param {HTMLElement} parent
-   * @param {Array<import('./annotation_contract').ChoiceOption>} options */
+   * @param {Array<import('./annotation_contract.js').ChoiceOption>} options */
   updateOptions(parent, options) {
     if (this.optionsRevision === this.entry.modified_revision) return;
     parent.replaceChildren(...options.map(option => element('option', { value: option.export_value, textContent: option.label })));
@@ -345,8 +345,8 @@ export class FormControl extends AnnotationComponent {
 
   /** Selects the options whose identities appear in `selected`.
    * @param {HTMLSelectElement} node
-   * @param {Array<import('./annotation_contract').ChoiceOption>} options
-   * @param {Array<import('./annotation_contract').OptionId | null>} selected */
+   * @param {Array<import('./annotation_contract.js').ChoiceOption>} options
+   * @param {Array<import('./annotation_contract.js').OptionId | null>} selected */
   updateSelection(node, options, selected) {
     for (const option of node.options) option.selected = selected.includes(options[option.index].id);
     if (!options.some(option => selected.includes(option.id))) node.selectedIndex = -1;

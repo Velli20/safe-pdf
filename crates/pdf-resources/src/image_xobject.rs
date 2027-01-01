@@ -1,6 +1,6 @@
 use crate::resource::Resource;
 use bytes::Bytes;
-use pdf_graphics::{Image, PixelFormat};
+use pdf_graphics::{Image, PixelFormat, rect::Rect};
 use pdf_image::{Matte, PdfImage, PdfImageError, SoftMask};
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 use std::sync::Arc;
@@ -52,6 +52,11 @@ impl ImageXObject {
             return None;
         }
         self.image.jpeg_file()
+    }
+
+    /// Returns the bounds of the pixels, without those of its mask.
+    pub fn size(&self) -> Rect<usize> {
+        self.image.size()
     }
 
     /// Returns whether the image has its own `/SMask`, which replaces the graphics

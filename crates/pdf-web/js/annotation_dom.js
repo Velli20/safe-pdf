@@ -1,5 +1,5 @@
 export const LINE_SPACING = 1.2;
-/** @param {import('./annotation_contract').Color | null} color */
+/** @param {import('./annotation_contract.js').Color | null} color */
 export const rgb = color => color ? `rgb(${[color.r, color.g, color.b].map(v => Math.round(v * 255)).join(' ')})` : 'none';
 /**
  * @template {keyof HTMLElementTagNameMap} K
@@ -11,7 +11,7 @@ export const element = (tag, attributes = {}) => Object.assign(document.createEl
 
 /** Owns a component's DOM nodes and listeners until dispose. */
 export class AnnotationComponent {
-  /** @param {import('./annotation_contract').WebAnnotationEntry} entry
+  /** @param {import('./annotation_contract.js').WebAnnotationEntry} entry
    * @param {keyof HTMLElementTagNameMap} [tag] */
   constructor(entry, tag = 'div') {
     this.entry = entry;

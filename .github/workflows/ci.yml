@@ -62,6 +62,16 @@ jobs:
       - name: Type-check native annotation components
         run: npx --yes --package=typescript@5.9.3 tsc --project crates/pdf-web/tsconfig.json
 
+      - name: Check generated types of the pdf-web package
+        run: |
+          rm -r crates/pdf-web/types
+          npx --yes --package=typescript@5.9.3 tsc --project crates/pdf-web/tsconfig.types.json
+          if [ -n "$(git status --porcelain crates/pdf-web/types)" ]; then
+            git diff crates/pdf-web/types
+            echo "::error ::Types are stale. Run tsc --project crates/pdf-web/tsconfig.types.json"
+            exit 1
+          fi
+
       - name: Run tests
         run: cargo test --no-fail-fast
 
@@ -142,13 +152,24 @@ jobs:
             exit 1
           fi
 
+      - name: Build the pdf-web package
+        run: cargo xtask web-package --profile release
+
+      # Installs the package as an application does, and compiles a use of all its stable parts.
+      - name: Check the types of the pdf-web package
+        working-directory: crates/pdf-web/package-check
+        run: |
+          npm install --no-package-lock
+          npm run check
+
       - name: Build web-canvas via cargo xtask
         run: cargo xtask web-canvas --profile release
 
       - name: Verify build artifacts exist
         run: |
+          test -f examples/web-canvas/pkg/pdf_web.js
+          test -f examples/web-canvas/pkg/pdf_web_bg.wasm
           test -f examples/web-canvas/pkg/web_canvas_example.js
-          test -f examples/web-canvas/pkg/web_canvas_example_bg.wasm
           test -f examples/web-canvas/pkg/annotation_layer.js
           test -f examples/web-canvas/pkg/annotation_layer.css
           echo "✅ web-canvas artifacts built successfully"

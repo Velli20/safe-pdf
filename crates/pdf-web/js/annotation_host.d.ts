@@ -1,5 +1,5 @@
 // Browser-owned lifecycle types. Wire fields come exclusively from the generated contract.
-import type { ActionTrigger, Operation, WebAnnotationEntry } from './annotation_contract';
+import type { ActionTrigger, Operation, WebAnnotationEntry } from './annotation_contract.js';
 
 export interface AnnotationLayerSnapshot {
   entries: WebAnnotationEntry[];

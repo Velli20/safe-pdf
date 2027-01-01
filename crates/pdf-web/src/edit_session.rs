@@ -22,8 +22,8 @@ use pdf_page_content::{PageContent, PageObjectId, ParagraphSpan};
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, ObjectRef, PageCopyReport, ReplacementReport, SaveOptions, TabOrder,
-    WriteError, WriteResult,
+    ImageFit, ImageXObject, ObjectRef, PageCopyReport, RecognizedText, ReplacementReport,
+    SaveOptions, TabOrder, WriteError, WriteResult,
 };
 
 use crate::{
@@ -98,6 +98,10 @@ enum DocumentEdit {
         copied: WebCopiedContent,
         matrix: Transform,
     },
+    /// Invisible text is added to the page at the index `page`.
+    RecognizedText { page: usize, text: RecognizedText },
+    /// What the page at the index `page` draws is turned back by an angle.
+    Straighten { page: usize, skew: f32 },
     /// The pages themselves.
     Arrangement(PageArrangement),
     /// A copy of a page follows it.
@@ -409,6 +413,33 @@ impl EditSession {
         self.edited.extend(command.redrawn_pages());
         self.follow(&pages, overlay);
         Ok(pages)
+    }
+
+    /// Adds `text`, which was recognized on an image of the page `page` as it is displayed, as
+    /// invisible text. Without words this is no step to undo.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page, it cannot be read, or a position
+    /// or the size of the image is not usable.
+    pub fn add_recognized_text(
+        &mut self,
+        page: u32,
+        text: RecognizedText,
+    ) -> WebResult<EditedPages> {
+        let page = self.order.position(page)?;
+        let edit = DocumentEdit::RecognizedText { page, text };
+        Ok(self.change_content(edit)?.edited)
+    }
+
+    /// Turns what the page `page` draws back by the clockwise angle `skew` in degrees.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page, it cannot be read, or the angle
+    /// is 45 degrees or more.
+    pub fn straighten_page(&mut self, page: u32, skew: f32) -> WebResult<EditedPages> {
+        let page = self.order.position(page)?;
+        let edit = DocumentEdit::Straighten { page, skew };
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Inserts a copy of the page `page` after it. Its annotations and fields are as they are in
@@ -988,6 +1019,12 @@ impl DocumentChange for DocumentEdit {
                 copied,
                 matrix,
             } => content.paste(editor, copied.objects(), matrix)?,
+            Self::RecognizedText { page, text } => {
+                if editor.add_recognized_text(*page, text)? == 0 {
+                    return Ok(EditOutcome::Unchanged);
+                }
+            }
+            Self::Straighten { page, skew } => editor.straighten_page(*page, *skew)?,
             Self::Arrangement(arrangement) => arrangement.apply(editor)?,
             Self::Duplicate { page } => {
                 return editor.duplicate_page(*page).map(EditOutcome::Copied);
@@ -1024,6 +1061,9 @@ impl DocumentChange for DocumentEdit {
             | Self::Image { content, .. }
             | Self::NewImage { content, .. }
             | Self::Paste { content, .. } => content.changed_pages(),
+            Self::RecognizedText { page, .. } | Self::Straighten { page, .. } => {
+                ChangedPages::content(*page)
+            }
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),

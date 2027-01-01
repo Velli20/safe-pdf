@@ -7,6 +7,7 @@ use pdf_filter::{
     image_payload::{EncodedPayload, ImagePayload},
     jpeg_frame::JpegFrameHeader,
 };
+use pdf_graphics::rect::Rect;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReadError, ReadResult,
     dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName, stream::StreamObject,
@@ -181,6 +182,14 @@ impl InlineImage {
                 .as_ref()
                 .and_then(ColorSpace::underlying_device_color),
             Self::ResourceColorSpace { .. } => None,
+        }
+    }
+
+    /// Returns the bounds of the pixels.
+    pub fn size(&self) -> Rect<usize> {
+        match self {
+            Self::Ready(image) => image.size(),
+            Self::ResourceColorSpace { entries, .. } => entries.size,
         }
     }
 

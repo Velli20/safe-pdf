@@ -22,13 +22,14 @@ use crate::{
         AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
     },
     redact_command::RedactCommand,
+    scan_command::ScanCommand,
 };
 
 pub(crate) const USAGE: &str = "\
 usage:
   safe-pdf info    <file.pdf> [--page N]
   safe-pdf text    <file.pdf> [--page N]
-  safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
+  safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S | --for-recognition]
   safe-pdf objects <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
@@ -37,6 +38,10 @@ usage:
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
                    [--other-password P]
   safe-pdf export  <file.pdf> <out.md|out.docx> [--pages LIST] [--format md|docx]
+
+  safe-pdf scans   <file.pdf> [--page N]
+  safe-pdf add-recognized-text <file.pdf> <out.pdf> <words.tsv> [--page N]
+  safe-pdf straighten-page <file.pdf> <out.pdf> [--page N] [--degrees D]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
                          [--ignore-case] [--whole-words] [--reflow]
@@ -80,6 +85,13 @@ usage:
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 144 DPI).
+
+`scans` lists which pages consist of a scan, and whether those have text. With
+--for-recognition, `render` keeps the pixels of a scan, between 300 and 600 DPI.
+`add-recognized-text` adds the words found on such an image as invisible text. They
+come from a table as `tesseract page.png words tsv` writes it, whose page numbers
+count unless --page is given. `straighten-page` turns the page back whose lines are
+turned clockwise by D degrees, or by an angle that it measures.
 
 `outline` lists the bookmarks with the pages they lead to.
 
@@ -157,11 +169,12 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 12] = [
+const SWITCHES: [&str; 13] = [
     "--across-lines",
     "--all-uses",
     "--appearance",
     "--decrypt",
+    "--for-recognition",
     "--ignore-case",
     "--incremental",
     "--keep-shared",
@@ -179,8 +192,9 @@ pub(crate) enum Command {
     Text,
     Render {
         output: PathBuf,
-        scale: f32,
+        scale: RenderScale,
     },
+    Scan(ScanCommand),
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
@@ -195,6 +209,15 @@ pub(crate) enum Command {
     Compare(CompareCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
+}
+
+/// How many pixels a page is drawn with.
+#[derive(Clone, Copy)]
+pub(crate) enum RenderScale {
+    /// This many for each point.
+    Fixed(f32),
+    /// Those of its scan, as far as recognizing text needs them.
+    ForRecognition,
 }
 
 impl Command {
@@ -413,9 +436,16 @@ impl Arguments {
             }
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
-                scale: self.option("--scale")?.unwrap_or(2.0),
+                scale: if self.switch("--for-recognition") {
+                    RenderScale::ForRecognition
+                } else {
+                    RenderScale::Fixed(self.option("--scale")?.unwrap_or(2.0))
+                },
             },
             _ => {
+                if let Some(command) = ScanCommand::parse(name, self)? {
+                    return Ok(Command::Scan(command));
+                }
                 let Some(kind) = EditKind::named(name) else {
                     return Err(CliError::Usage(format!("unknown command {name}")));
                 };

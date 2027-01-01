@@ -43,6 +43,11 @@ safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form
 safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
 safe-pdf redact        file.pdf out.pdf "Jane Doe" --areas 1:72,600,300,640   # removes for good
 
+safe-pdf scans         file.pdf                                  # which pages need text recognition
+safe-pdf render        file.pdf page.png --for-recognition
+safe-pdf add-recognized-text file.pdf out.pdf words.tsv          # invisible, as `tesseract ... tsv` found it
+safe-pdf straighten-page file.pdf out.pdf --page 1
+
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
 ```
@@ -196,7 +201,7 @@ safe-pdf/
 └── README.md
 ```
 
-The workspace members are `crates/*`, `examples`, `examples/web-canvas`, and `xtask`.
+The workspace members are `crates/*`, `examples` and `xtask`.
 
 ## Examples And Features
 
@@ -208,6 +213,9 @@ The `examples` workspace member contains the currently supported demos.
   Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>. Its edit mode
   changes page content, also inside form XObjects, selected text can be highlighted, underlined
   or struck out, and Download saves that along with annotations and form fields.
+- `cargo xtask web-package`
+  Builds `pdf-web` as a package for applications in other repositories.
+  [Its README](crates/pdf-web/README.md) describes how to depend on it and which parts are stable.
 - `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`

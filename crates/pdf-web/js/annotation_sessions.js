@@ -5,7 +5,7 @@ export const EditPhase = Object.freeze({ Clean: 'clean', Draft: 'draft', Composi
 
 /** Owns a free-text draft and its listeners. The host owns persisted text. */
 export class FreeTextComponent extends AnnotationComponent {
-  /** @param {import('./annotation_contract').WebAnnotationEntry} entry
+  /** @param {import('./annotation_contract.js').WebAnnotationEntry} entry
    * @param {import('./annotation_layer.js').NativeAnnotationLayer} layer */
   constructor(entry, layer) {
     super(entry);

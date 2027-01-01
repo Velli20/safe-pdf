@@ -80,6 +80,16 @@
 //! [`DocumentEditor::save_redacted`] removes content for good. Changes also break existing
 //! signatures, or are shown as made after signing.
 //!
+//! # Scanned pages
+//!
+//! [`DocumentEditor::add_recognized_text`] adds the words that an OCR engine found on the image of a
+//! page as invisible text, for searching, selecting and copying. It uses a small font without
+//! outlines, in which every character of every script has a code, so no font for the script is
+//! needed. [`PageScan`](pdf_page_content::PageScan) tells which pages need that, and
+//! [`DocumentEditor::straighten_page`] turns a page whose paper was not straight.
+//!
+//! Recognizing text again does not replace what was added before, and the text is not tagged.
+//!
 //! # Redaction
 //!
 //! [`DocumentEditor::save_redacted`] writes a new file without the areas and texts of a
@@ -397,6 +407,9 @@ mod path_paint;
 mod pattern;
 mod pdf_date;
 mod placed_text;
+mod recognized_line_layout;
+mod recognized_text;
+mod recognized_text_layer;
 mod redaction;
 mod redaction_annotations;
 mod redaction_area_check;
@@ -486,6 +499,7 @@ pub use pdf_font::FontWeight;
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
 // Redaction.
+pub use recognized_text::{RecognizedLine, RecognizedText, RecognizedWord};
 pub use redaction::{Redaction, RedactionArea, Retention};
 pub use redaction_report::{RedactionProblem, RedactionReport};
 

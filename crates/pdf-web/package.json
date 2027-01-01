@@ -1,0 +1,24 @@
+{
+  "name": "pdf-web",
+  "version": "0.1.0",
+  "description": "Open, render, edit and save PDF documents in the browser",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "./pdf_web.js",
+  "types": "./pdf_web.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pdf_web.d.ts",
+      "default": "./pdf_web.js"
+    },
+    "./*.js": {
+      "types": "./*.d.ts",
+      "default": "./*.js"
+    },
+    "./*": "./*"
+  },
+  "sideEffects": [
+    "*.css"
+  ]
+}
