@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use safe_pdf::Document;
 use thiserror::Error;
 
-use crate::invocation::USAGE;
+use crate::{invocation::USAGE, word_table::WordTableError};
 
 /// Why the command failed.
 #[derive(Debug, Error)]
@@ -39,6 +39,14 @@ pub(crate) enum CliError {
         "pages cannot be extracted from an encrypted file or with --incremental, since the other pages would stay in the file"
     )]
     IncrementalExtraction,
+    #[error(transparent)]
+    WordTable(#[from] WordTableError),
+    #[error("the table has no words with an area, so nothing was written")]
+    NoWords,
+    #[error("the angle of the lines cannot be told; --degrees gives it")]
+    UnknownSkew,
+    #[error("the lines are straight, so nothing was written")]
+    NotSkewed,
     #[error("no text to remove was found, so nothing was written")]
     NothingToRedact,
     #[error("object {0} is not visible, so it cannot be scaled or turned")]

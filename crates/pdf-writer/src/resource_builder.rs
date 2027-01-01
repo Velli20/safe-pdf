@@ -9,7 +9,7 @@ use pdf_color_space::{icc_profile::IccProfile, spot_color::SpotColor};
 use pdf_content_stream_operators::{
     marked_content_operators::MarkedContentProperties, variants::PdfOperatorVariant,
 };
-use pdf_font_embedding::{EmbeddedFont, StandardFont};
+use pdf_font_embedding::{EmbeddedFont, GlyphlessFont, StandardFont};
 use pdf_image::ImageXObject;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
@@ -109,6 +109,10 @@ impl Resource for EmbeddedFont {
 }
 
 impl Resource for StandardFont {
+    const CATEGORY: ResourceCategory = ResourceCategory::Font;
+}
+
+impl Resource for GlyphlessFont {
     const CATEGORY: ResourceCategory = ResourceCategory::Font;
 }
 

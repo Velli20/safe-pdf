@@ -1,7 +1,7 @@
 //! Comparing how pages look.
 
 use num_traits::ToPrimitive;
-use pdf_compare::{AppearanceTolerance, PageImage, PageLook};
+use pdf_compare::{AppearanceTolerance, PageLook};
 use pdf_graphics::{Size, rect::Rect, transform::Transform};
 
 use crate::{Error, Page, Raster};
@@ -91,14 +91,5 @@ impl Page<'_> {
             index: self.index(),
         })?;
         Ok(*viewport.device_to_page())
-    }
-}
-
-impl Raster {
-    /// Wraps `pixels`, which are those of the raster, to compare them.
-    fn image<'a>(&self, pixels: &'a [u8]) -> Result<PageImage<'a>, Error> {
-        let edge = |length: u32| usize::try_from(length).map_err(|_| Error::PixelReadback);
-        let image = PageImage::new(edge(self.width())?, edge(self.height())?, pixels);
-        image.map_err(|_| Error::PixelReadback)
     }
 }

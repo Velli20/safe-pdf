@@ -12,7 +12,7 @@ use pdf_document_edit::{
     page_copy_report::PageCopyReport,
     resource_usage::ResourceUsage,
 };
-use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
+use pdf_graphics::{QuarterTurn, Size, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -415,6 +415,38 @@ impl PageEditor<'_> {
         self.document.edit_dictionary(page.object, |page| {
             page.insert(b"Rotate", rotation);
         })
+    }
+
+    /// Turns the content of the page at `index` back by the clockwise angle `skew` in degrees.
+    pub(crate) fn straighten(self, index: usize, skew: f32) -> WriteResult<()> {
+        const LARGEST_SKEW: f32 = 45.0;
+
+        if !skew.is_finite() || skew.abs() >= LARGEST_SKEW {
+            return Err(WriteError::InvalidSkew(skew));
+        }
+        let geometry = self.geometry(&self.find(index)?)?;
+        let geometry: PageGeometry = self
+            .document
+            .reader()
+            .read(&ObjectVariant::Dictionary(geometry))?;
+        let visible = geometry.visible_box().unwrap_or(PageGeometry::LETTER);
+        let Size { width, height } = visible.size();
+        let x = visible.left + width / 2.0;
+        let y = visible.top + height / 2.0;
+        // Page coordinates grow upwards, which makes positive angles counterclockwise.
+        let mut matrix = Transform::from_translate(-x, -y);
+        matrix.rotate(skew.to_radians()).translate(x, y);
+
+        let PageEntries {
+            object,
+            entries: mut page,
+            resources,
+        } = self.entries(index)?;
+        let existing = ExistingContent::read(&page, &resources, &self.document.reader())?;
+        let objects = &mut self.document.assets.objects;
+        page.insert(b"Contents", existing.transformed(&matrix, objects)?);
+        objects.replace(object, ObjectVariant::Dictionary(page));
+        Ok(())
     }
 
     /// The order in which the tab key goes through the annotations of the page at `index`, if

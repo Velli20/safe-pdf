@@ -2658,6 +2658,7 @@ dependencies = [
 name = "pdf-page-content"
 version = "0.1.0"
 dependencies = [
+ "num-traits",
  "pdf-cmap",
  "pdf-content-stream",
  "pdf-content-stream-operators",
@@ -2733,6 +2734,14 @@ dependencies = [
  "pdf-optional-content",
  "pdf-shading",
  "thiserror 2.0.12",
+]
+
+[[package]]
+name = "pdf-scan"
+version = "0.1.0"
+dependencies = [
+ "num-traits",
+ "pdf-graphics",
 ]
 
 [[package]]
@@ -2840,6 +2849,7 @@ dependencies = [
  "pdf-optional-content",
  "pdf-page-content",
  "pdf-renderer",
+ "pdf-scan",
  "pdf-signature",
  "pdf-text-engine",
  "pdf-writer",
@@ -3396,6 +3406,7 @@ dependencies = [
  "pdf-object-reader",
  "pdf-page-content",
  "pdf-renderer",
+ "pdf-scan",
  "pdf-text-engine",
  "pdf-writer",
  "skia-safe",

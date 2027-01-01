@@ -16,12 +16,15 @@
 //! what the form itself paints. [`PageText`] searches the text of a page together with that of
 //! its forms, line by line, and divides it into words. [`PageContent::find_in_paragraphs`] also
 //! finds text that continues on the next line, for replacing it.
+//!
+//! [`PageScan`] tells whether a page consists of a scan, and whether that has text to search.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
 mod column_builder;
 mod content_interpreter;
 mod content_place;
+mod content_reader;
 mod glyph_search;
 mod graphics_state;
 mod ligature;
@@ -30,6 +33,7 @@ mod line_placement;
 mod list_marker;
 mod page_content;
 mod page_object;
+mod page_scan;
 mod page_text;
 mod paragraph_builder;
 mod paragraph_caret;
@@ -51,6 +55,7 @@ pub use graphics_state::ColorSource;
 pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
+pub use page_scan::PageScan;
 pub use page_text::PageText;
 pub use paragraph_caret::{Caret, CaretPosition};
 pub use paragraph_correction::ParagraphCorrection;

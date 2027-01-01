@@ -136,6 +136,12 @@ pub enum WriteError {
     /// Content was to be added in an area that is empty or not finite.
     #[error("content cannot be added in an area that is empty or not finite")]
     InvalidPlacement,
+    /// A page was to be straightened by an angle that is not finite or that [`QuarterTurn`]s are
+    /// for.
+    ///
+    /// [`QuarterTurn`]: pdf_graphics::QuarterTurn
+    #[error("a page cannot be straightened by {0} degrees")]
+    InvalidSkew(f32),
     /// An image was to be cropped to an area that shows nothing of it.
     #[error("an image cannot be cropped to an area that is not finite or shows nothing of it")]
     InvalidCrop,

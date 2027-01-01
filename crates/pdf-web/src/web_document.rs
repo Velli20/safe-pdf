@@ -16,6 +16,7 @@ use crate::{
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
+    page_scan::{WebPageScan, WebRecognizedText},
     paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
     paragraph_change::WebParagraphCorrections,
     redaction::WebRedaction,
@@ -690,6 +691,63 @@ impl WebDocument {
             .edits
             .change_pages(&mut self.overlay, &command, page_to_device.as_ref())
             .map_err(error)?;
+        self.show_all(edited)
+    }
+
+    /// Finds out whether a page, as edited so far, consists of a scan, and whether it has text.
+    /// Returns a `WebPageScan` as JSON. The page does not have to be mounted.
+    pub fn page_scan(&self, page: u32) -> Result<String, JsValue> {
+        let size = self.page(page)?.page_size();
+        let size = size.ok_or_else(|| error(pdf_canvas::ViewportError::Bounds))?;
+        let scan = self.renderer.page_scan(page).map_err(error)?;
+        serde_json::to_string(&WebPageScan::new(&scan, size)).map_err(error)
+    }
+
+    /// Draws a page as it is displayed, without annotations, for recognizing its text. `scale` is
+    /// the number of pixels per point, or the `recognition_scale` of `page_scan` when it is left
+    /// out. The page does not have to be mounted, and stays mounted as it is.
+    pub fn render_for_recognition(
+        &self,
+        page: u32,
+        canvas: WebCanvas,
+        scale: Option<f32>,
+    ) -> Result<(), JsValue> {
+        let displayed = self.page(page)?;
+        let size = displayed.page_size();
+        let size = size.ok_or_else(|| error(pdf_canvas::ViewportError::Bounds))?;
+        let scale = match scale {
+            Some(scale) => scale,
+            None => {
+                let scan = self.renderer.page_scan(page).map_err(error)?;
+                scan.recognition_scale(size)
+            }
+        };
+        let viewport = WebViewport::for_page(displayed, scale, 1.0, 0, 0).map_err(error)?;
+        let options = WebCanvasOptions::default();
+        let mut backend =
+            WebCanvasBackend::new(canvas, *viewport.canvas(), options).map_err(error)?;
+        self.renderer
+            .render_content(page, &mut backend, &viewport, &self.overlay)
+            .map_err(error)
+    }
+
+    /// Adds text that the host recognized on an image of a page, such as one that
+    /// `render_for_recognition` drew, as the JSON `WebRecognizedText` says. It is invisible, but
+    /// can be found, selected and copied. The page does not have to be mounted. Returns the pages
+    /// that the host renders again. A failed change has no effect.
+    ///
+    /// Text that was added before stays. The text is not tagged.
+    pub fn add_recognized_text(&mut self, page: u32, text: &str) -> Result<Vec<u32>, JsValue> {
+        let text = WebRecognizedText::from_json(text).map_err(error)?;
+        let edited = self.edits.add_recognized_text(page, text.into());
+        self.show_all(edited.map_err(error)?)
+    }
+
+    /// Turns what a page draws back by `skew`, the clockwise angle in degrees by which its lines are
+    /// turned as displayed, such as `measure_skew` returns. Annotations stay where they are.
+    /// Returns the pages that the host renders again. A failed change has no effect.
+    pub fn straighten_page(&mut self, page: u32, skew: f32) -> Result<Vec<u32>, JsValue> {
+        let edited = self.edits.straighten_page(page, skew).map_err(error)?;
         self.show_all(edited)
     }
 

@@ -42,6 +42,11 @@ safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form
 safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
 safe-pdf redact        file.pdf out.pdf "Jane Doe" --areas 1:72,600,300,640   # removes for good
 
+safe-pdf scans         file.pdf                                  # which pages need text recognition
+safe-pdf render        file.pdf page.png --for-recognition
+safe-pdf add-recognized-text file.pdf out.pdf words.tsv          # invisible, as `tesseract ... tsv` found it
+safe-pdf straighten-page file.pdf out.pdf --page 1
+
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
 ```
