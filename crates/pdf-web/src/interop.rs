@@ -5,6 +5,7 @@ use crate::{
     edit_session::SavedDocument,
     error::{WebError, WebResult},
     page_renderer::FieldFont,
+    redaction::{RedactedDocument, WebRedactionReport},
 };
 use pdf_annotation_core::AnnotationCommandRequest;
 use pdf_graphics::size::Size;
@@ -314,6 +315,33 @@ impl WebSavedDocument {
     #[wasm_bindgen(getter)]
     pub fn keeps_removed_content(&self) -> bool {
         self.saved.keeps_removed_content
+    }
+}
+
+/// A document written to memory without what was to be removed for good.
+#[wasm_bindgen]
+pub struct WebRedactedDocument {
+    redacted: RedactedDocument,
+}
+
+impl WebRedactedDocument {
+    /// Exports `redacted` to the browser.
+    pub fn from_redacted(redacted: RedactedDocument) -> Self {
+        Self { redacted }
+    }
+}
+
+#[wasm_bindgen]
+impl WebRedactedDocument {
+    /// Takes the bytes of the file.
+    pub fn take_file(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.redacted.file)
+    }
+
+    /// What was removed and checked, as JSON.
+    pub fn report(&self) -> Result<String, JsValue> {
+        let report = WebRedactionReport::from(self.redacted.report.clone());
+        serde_json::to_string(&report).map_err(|error| js_error(error.into()))
     }
 }
 

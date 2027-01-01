@@ -36,6 +36,7 @@ use crate::{
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
+    redaction::{RedactedDocument, WebRedaction},
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
     text_replacement::ReplacedText,
     viewport::WebViewport,
@@ -657,11 +658,7 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
-        let mut editor = self.history.editor().clone();
-        if self.history.has_annotation_changes() {
-            let font = self.annotation_font(&mut editor)?;
-            editor.apply_annotations(&overlay.snapshot(), font)?;
-        }
+        let editor = self.finished_editor(overlay)?;
         let is_encrypted = editor.is_encrypted();
         let mut file = Vec::new();
         if is_encrypted {
@@ -673,6 +670,35 @@ impl EditSession {
             file,
             keeps_removed_content: is_encrypted,
         })
+    }
+
+    /// Writes the document with its changes and the annotations and field values of `overlay` as a
+    /// new file, without what `redaction` asks to remove for good. The open document stays as it
+    /// is.
+    ///
+    /// # Errors
+    /// Fails with every reason when something cannot be removed or checked, or needs a decision.
+    pub fn save_redacted(
+        &self,
+        redaction: &WebRedaction,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<RedactedDocument> {
+        let editor = self.finished_editor(overlay)?;
+        let options = redaction.save_options(editor.is_encrypted())?;
+        let redaction = redaction.to_redaction(&self.order)?;
+        let mut file = Vec::new();
+        let report = editor.save_redacted(&redaction, &options, &mut BrowserEntropy, &mut file)?;
+        Ok(RedactedDocument { file, report })
+    }
+
+    /// The document with the annotations and field values of `overlay`.
+    fn finished_editor(&self, overlay: &WebAnnotationOverlay) -> WebResult<DocumentEditor> {
+        let mut editor = self.history.editor().clone();
+        if self.history.has_annotation_changes() {
+            let font = self.annotation_font(&mut editor)?;
+            editor.apply_annotations(&overlay.snapshot(), font)?;
+        }
+        Ok(editor)
     }
 
     /// Embeds the font for the text of new appearances of annotations and fields.
