@@ -71,7 +71,7 @@ Key architectural traits:
 
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
 `Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
-`objects`, and commands that edit pages).
+`objects`, `compare`, and commands that edit pages).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
 created, edited (including the content of pages) and saved, with annotations, forms, tags,
@@ -89,6 +89,7 @@ Supporting crates:
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
 - `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs), which `pdf-writer` and `pdf-web` edit through, and search of its text
+- `pdf-compare`: Differences between the text of two documents and between the pixels of rendered pages, as data; it only reads page text and pixels from the caller, and knows no files or graphics backends
 - `pdf-font-embedding`: Embedded fonts and text shaped with them, for `pdf-writer`
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-font-embedding`
 - `pdf-graphics`: Common graphics types (color, transforms)

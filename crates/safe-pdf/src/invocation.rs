@@ -13,6 +13,7 @@ use safe_pdf::TextQuery;
 
 use crate::{
     cli_error::CliError,
+    compare_command::CompareCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
     form_path::FormPath,
     paragraph_command::{
@@ -31,6 +32,8 @@ usage:
   safe-pdf outline <file.pdf>
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
                    [--across-lines]
+  safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
+                   [--other-password P]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
                          [--ignore-case] [--whole-words] [--reflow]
@@ -77,6 +80,14 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 `find` lists where the text occurs within a line, between the text around it.
 With --across-lines, it also finds text of a paragraph that continues on the next
 line, but not text in forms.
+
+`compare` lists what differs between the texts of two documents, with places in
+points. Text that is only on another line or page is the same. Lines that repeat
+at the top or bottom of pages are listed once. With --appearance, pages that
+belong together are also drawn, at S pixels per point (default 2), and the areas
+that look different are listed. Pages that only one document has are listed too,
+but are no difference when just the same text takes more pages. The exit status is 0 when nothing differs, 1 when
+something does, and 2 when the documents could not be compared.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
 those are set. Distances are in points. Each has the number of its column and its
@@ -132,9 +143,10 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 11] = [
+const SWITCHES: [&str; 12] = [
     "--across-lines",
     "--all-uses",
+    "--appearance",
     "--decrypt",
     "--ignore-case",
     "--incremental",
@@ -164,6 +176,7 @@ pub(crate) enum Command {
         /// Whether it can continue on the next line.
         crosses_lines: bool,
     },
+    Compare(CompareCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
 }
@@ -172,7 +185,7 @@ impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline | Self::Redact(_) => true,
+            Self::Outline | Self::Redact(_) | Self::Compare(_) => true,
             Self::Edit(command) => {
                 matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
             }
@@ -361,6 +374,15 @@ impl Arguments {
                 query: self.query()?,
                 crosses_lines: self.switch("--across-lines"),
             },
+            "compare" => {
+                let draws_pages = self.switch("--appearance");
+                let scale = draws_pages.then(|| self.option("--scale")).transpose()?;
+                Command::Compare(CompareCommand {
+                    other: self.positional("other document")?.into(),
+                    other_password: self.option("--other-password")?,
+                    appearance_scale: scale.map(|scale| scale.unwrap_or(2.0)),
+                })
+            }
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
                 scale: self.option("--scale")?.unwrap_or(2.0),

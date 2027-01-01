@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Prints two opposite corners of a rectangle.
-struct Extent(Rect);
+pub(crate) struct Extent(pub(crate) Rect);
 
 impl fmt::Display for Extent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -23,6 +23,15 @@ impl fmt::Display for Extent {
         write!(f, "{:.1},{:.1} to ", area.left, area.top)?;
         write!(f, "{:.1},{:.1}", area.right, area.bottom)
     }
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// It did what it was asked to.
+    Done,
+    /// It compared documents that differ.
+    Different,
 }
 
 impl Invocation {
@@ -48,10 +57,10 @@ impl Invocation {
     }
 
     /// Runs the command, writing its report to `out`.
-    pub(crate) fn run(&self, out: &mut impl Write) -> Result<(), CliError> {
+    pub(crate) fn run(&self, out: &mut impl Write) -> Result<Outcome, CliError> {
         if let Command::Help = self.command {
             writeln!(out, "{USAGE}")?;
-            return Ok(());
+            return Ok(Outcome::Done);
         }
         let document = open_document(&self.input, self.password.as_deref())?;
         match &self.command {
@@ -68,6 +77,7 @@ impl Invocation {
             } => self.find(&document, query, out),
             Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
             Command::Redact(command) => command.run(document, out),
+            Command::Compare(command) => return command.run(&document, out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {
                     self.check_page(&document)?;
@@ -75,7 +85,8 @@ impl Invocation {
                 let page_count = document.page_count();
                 command.run(document.edit(), self.page, page_count, out)
             }
-        }
+        }?;
+        Ok(Outcome::Done)
     }
 
     /// Prints the page count and each page's size.
