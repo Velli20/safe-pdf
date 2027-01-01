@@ -6,7 +6,8 @@
 //! show a line one word or letter at a time.
 //!
 //! [`PageContent::text_columns`] finds the paragraphs that the lines form, and
-//! [`PageContent::paragraph_text`] reads one of them as a single run of text.
+//! [`PageContent::paragraph_text`] reads one of them as a single run of text, with the places of
+//! carets and selections in it.
 //!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
 //!
@@ -28,6 +29,7 @@ mod page_content;
 mod page_object;
 mod page_text;
 mod paragraph_builder;
+mod paragraph_caret;
 mod paragraph_text;
 mod text_line;
 mod text_match;
@@ -41,6 +43,7 @@ pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_text::PageText;
+pub use paragraph_caret::{Caret, CaretPosition};
 pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph, RowExtent};
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};
 pub use text_match::TextMatch;
