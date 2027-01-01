@@ -464,18 +464,7 @@ impl PdfOperatorVariant {
 
     /// Whether the operator paints the current path or only ends it.
     pub fn ends_path(&self) -> bool {
-        matches!(
-            self,
-            Self::StrokePath
-                | Self::CloseStrokePath
-                | Self::FillPathNonZero
-                | Self::FillPathEvenOdd
-                | Self::FillAndStrokePathNonZero
-                | Self::FillAndStrokePathEvenOdd
-                | Self::CloseFillAndStrokePathNonZero
-                | Self::CloseFillAndStrokePathEvenOdd
-                | Self::EndPath
-        )
+        matches!(self, Self::EndPath) || self.path_painting().is_some()
     }
 
     /// Reads the operator named `name` from the operands collected before it.

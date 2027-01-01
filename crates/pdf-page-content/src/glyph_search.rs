@@ -3,29 +3,13 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    ligature::Ligature,
-    page_content::PageContent,
-    text_line::GlyphPosition,
-    text_query::{SearchedCharacter, TextQuery},
+    page_content::PageContent, placed_character::PlacedCharacter, text_line::GlyphPosition,
+    text_query::TextQuery,
 };
 
 /// The fewest characters of a query that is also searched for without the gaps between glyphs.
 /// Shorter ones would match parts of neighboring words.
 const FEWEST_JOINED: usize = 5;
-
-/// A character without the gap before it.
-struct JoinedCharacter {
-    /// The character.
-    character: char,
-    /// The glyph that shows it.
-    glyph: GlyphPosition,
-}
-
-impl SearchedCharacter for JoinedCharacter {
-    fn character(&self) -> char {
-        self.character
-    }
-}
 
 impl PageContent {
     /// The glyphs that show `query`, within lines and where it continues on the next one.
@@ -85,12 +69,12 @@ impl PageContent {
         let characters = self.joined_characters();
         for range in query.needle().occurrences(&characters) {
             let characters = characters.get(range).unwrap_or_default();
-            found.extend(characters.iter().map(|character| character.glyph));
+            found.extend(characters.iter().map(|character| character.place));
         }
     }
 
     /// The characters of all glyphs in drawing order.
-    fn joined_characters(&self) -> Vec<JoinedCharacter> {
+    fn joined_characters(&self) -> Vec<PlacedCharacter<GlyphPosition>> {
         let texts = self
             .objects
             .iter()
@@ -99,20 +83,12 @@ impl PageContent {
             .flat_map(|(object, text)| {
                 let glyphs = text.glyphs.iter().enumerate();
                 glyphs.flat_map(move |(glyph, shown)| {
-                    JoinedCharacter::of_glyph(
-                        shown.unicode.as_slice(),
-                        GlyphPosition { object, glyph },
-                    )
+                    let characters = shown.unicode.as_slice().iter();
+                    characters.flat_map(move |character| {
+                        PlacedCharacter::letters(*character, GlyphPosition { object, glyph })
+                    })
                 })
             })
             .collect()
-    }
-}
-
-impl JoinedCharacter {
-    /// The characters `unicode` of `glyph`, with the letters of ligatures.
-    fn of_glyph(unicode: &[char], glyph: GlyphPosition) -> Vec<Self> {
-        let letters = unicode.iter().flat_map(|found| Ligature(*found).letters());
-        letters.map(|character| Self { character, glyph }).collect()
     }
 }

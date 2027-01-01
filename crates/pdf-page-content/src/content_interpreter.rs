@@ -132,19 +132,14 @@ impl<'a> ContentInterpreter<'a> {
 
     /// Handles operators that end a path. Returns whether `operator` is one.
     fn paint_path(&mut self, index: usize, operator: &Operator) -> bool {
-        let paint_mode = match operator {
-            Operator::EndPath => None,
-            Operator::StrokePath | Operator::CloseStrokePath => Some(PaintMode::Stroke),
-            Operator::FillPathNonZero | Operator::FillPathEvenOdd => Some(PaintMode::Fill),
-            Operator::FillAndStrokePathNonZero
-            | Operator::FillAndStrokePathEvenOdd
-            | Operator::CloseFillAndStrokePathNonZero
-            | Operator::CloseFillAndStrokePathEvenOdd => Some(PaintMode::FillAndStroke),
-            _ => return false,
-        };
+        if !operator.ends_path() {
+            return false;
+        }
+        let painting = operator.path_painting();
         let PathInProgress { path, start, clips } = mem::take(&mut self.path);
         let bounds = path.bounds(&self.state.transform).ok().flatten();
-        if let (Some(start), Some(mode)) = (start, paint_mode) {
+        if let (Some(start), Some(painting)) = (start, painting) {
+            let mode = painting.mode;
             let kind = PageObjectKind::Path(PathObject {
                 paint_mode: mode,
                 clips,

@@ -34,6 +34,7 @@ mod paragraph_builder;
 mod paragraph_caret;
 mod paragraph_search;
 mod paragraph_text;
+mod placed_character;
 mod string_search;
 mod text_line;
 mod text_match;
