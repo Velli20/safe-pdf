@@ -67,6 +67,7 @@ fn form_resource(name: &str, stream: ContentStream) -> Resources {
                     group: None,
                 },
                 resources: None,
+                structure_key: None,
                 content_stream: stream,
             })),
         )]),
@@ -338,6 +339,7 @@ fn image_soft_mask_replaces_the_graphics_state_soft_mask() {
             }),
         },
         resources: None,
+        structure_key: None,
         content_stream: content_stream(b"q Q"),
     };
     let graphics_state = ObjectHandle::from(ExternalGraphicsState {

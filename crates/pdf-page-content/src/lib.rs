@@ -13,11 +13,16 @@
 //! A form XObject is one object of the content that paints it. [`PageContent::read_form`] lists
 //! what the form itself paints. [`PageText`] searches the text of a page together with that of
 //! its forms.
+//!
+//! [`PageReading`] is the content of a page in reading order, by the tags of the document or, where
+//! there are none, by the paragraphs found.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
 mod column_builder;
 mod content_interpreter;
+mod content_mark;
+mod content_parts;
 mod content_place;
 mod graphics_state;
 mod ligature;
@@ -26,20 +31,29 @@ mod line_placement;
 mod list_marker;
 mod page_content;
 mod page_object;
+mod page_reading;
 mod page_text;
 mod paragraph_builder;
 mod paragraph_text;
+mod reading_builder;
+mod reading_objects;
+mod reading_text;
 mod text_line;
 mod text_match;
 mod text_object;
 mod text_paragraph;
 mod text_query;
 
+pub use content_mark::ContentMark;
 pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
 pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
+pub use page_reading::{
+    PageReading, ReadingAnnotation, ReadingContent, ReadingImage, ReadingNode, ReadingOrigin,
+    ReadingText, TextProperties,
+};
 pub use page_text::PageText;
 pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph, RowExtent};
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};

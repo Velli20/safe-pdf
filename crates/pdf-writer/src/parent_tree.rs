@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use num_traits::ToPrimitive;
-use pdf_document::search_tree_reader::SearchTreeReader;
 use pdf_document_edit::{
     edited_objects::EditedObjects,
     search_tree::{KeyedValue, SearchTree},
 };
+use pdf_object_reader::search_tree_reader::SearchTreeReader;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     pdf_array::PdfArray,
@@ -175,13 +175,13 @@ impl StructureParents {
         for (element, object) in tree.elements().iter().zip(elements) {
             for content in element.content() {
                 if let StructureContent::Marked(marked) = content {
-                    let page = pages.entry(marked.page).or_default();
+                    let page = pages.entry(marked.container()).or_default();
                     page.elements.insert(marked.identifier, *object);
                 }
             }
         }
         let annotations = tree
-            .annotation_elements()
+            .object_elements()
             .into_iter()
             .filter_map(|(annotation, element)| Some((annotation, *element.select(elements)?)))
             .collect();

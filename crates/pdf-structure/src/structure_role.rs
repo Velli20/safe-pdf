@@ -15,16 +15,68 @@ const DEEPEST_1_7_HEADING: u8 = 6;
 pub enum StructureRole {
     /// The whole document.
     Document,
+    /// An excerpt of another document.
+    DocumentFragment,
+    /// A large division of the document, such as one of several volumes.
+    Part,
+    /// A text that stands on its own.
+    Article,
     /// A part of the document.
     Section,
+    /// Elements that are grouped without a meaning of their own.
+    Division,
+    /// A longer quotation, set apart from the text around it.
+    BlockQuote,
+    /// Content beside the main text.
+    Aside,
+    /// A table of contents.
+    TableOfContents,
+    /// An entry of a table of contents.
+    TableOfContentsItem,
+    /// An index of keywords.
+    Index,
+    /// Elements that are grouped without telling readers.
+    NonStructural,
+    /// Elements that only their producer understands.
+    Private,
     /// The document's title, as opposed to a heading in it.
     Title,
     /// A heading, from level 1.
     Heading(u8),
+    /// A heading whose level is the depth of the elements it is in.
+    UnleveledHeading,
     /// A paragraph.
     Paragraph,
     /// A span of text within a paragraph.
     Span,
+    /// Emphasized text.
+    Emphasis,
+    /// Important text.
+    Strong,
+    /// A part of a block, such as a numbered line.
+    SubBlock,
+    /// A quotation within a paragraph.
+    Quote,
+    /// A reference to another place in the document.
+    Reference,
+    /// The description of a cited source.
+    BibliographyEntry,
+    /// Program text.
+    Code,
+    /// Text with annotations that tell its pronunciation.
+    Ruby,
+    /// The annotated text of a ruby.
+    RubyBase,
+    /// The annotations of a ruby.
+    RubyText,
+    /// The punctuation around the annotations of a ruby.
+    RubyPunctuation,
+    /// A comment set in two small lines within a line.
+    Warichu,
+    /// The text of a warichu.
+    WarichuText,
+    /// The punctuation around a warichu.
+    WarichuPunctuation,
     /// A link.
     Link,
     /// An annotation other than a link or a form field.
@@ -39,6 +91,12 @@ pub enum StructureRole {
     ListBody,
     /// A table.
     Table,
+    /// The rows of a table that hold its headers.
+    TableHead,
+    /// The rows of a table between its head and foot.
+    TableBody,
+    /// The rows of a table that hold its totals.
+    TableFoot,
     /// A row of a table.
     TableRow,
     /// A header cell of a table.
@@ -55,6 +113,10 @@ pub enum StructureRole {
     Form,
     /// A footnote or endnote.
     Note,
+    /// Content that is not part of the document proper.
+    Artifact,
+    /// A type that is neither standard nor mapped to one, as in damaged documents.
+    Unknown(PdfName),
     /// A type of the document's own, mapped to a standard one.
     Custom {
         /// The type's name.
@@ -97,6 +159,8 @@ pub enum HeaderScope {
     Column,
     /// Those in its row and its column.
     Both,
+    /// Not stated, so that readers have to guess from its place in the table.
+    Unstated,
 }
 
 impl ListNumbering {
@@ -118,13 +182,14 @@ impl ListNumbering {
 }
 
 impl HeaderScope {
-    /// The name PDF gives the scope.
+    /// The name PDF gives the scope; `None` when it is not stated.
     #[must_use]
-    pub fn pdf_name(self) -> &'static [u8] {
+    pub fn pdf_name(self) -> Option<&'static [u8]> {
         match self {
-            Self::Row => b"Row",
-            Self::Column => b"Column",
-            Self::Both => b"Both",
+            Self::Row => Some(b"Row"),
+            Self::Column => Some(b"Column"),
+            Self::Both => Some(b"Both"),
+            Self::Unstated => None,
         }
     }
 }
@@ -137,12 +202,38 @@ impl StructureRole {
     pub fn name(&self, version: PdfVersion) -> StructureResult<Cow<'_, [u8]>> {
         let name: &[u8] = match self {
             Self::Document => b"Document",
+            Self::DocumentFragment => b"DocumentFragment",
+            Self::Part => b"Part",
+            Self::Article => b"Art",
             Self::Section => b"Sect",
+            Self::Division => b"Div",
+            Self::BlockQuote => b"BlockQuote",
+            Self::Aside => b"Aside",
+            Self::TableOfContents => b"TOC",
+            Self::TableOfContentsItem => b"TOCI",
+            Self::Index => b"Index",
+            Self::NonStructural => b"NonStruct",
+            Self::Private => b"Private",
             Self::Title => b"Title",
             Self::Heading(0) => return Err(StructureError::InvalidHeadingLevel),
             Self::Heading(level) => return Ok(format!("H{level}").into_bytes().into()),
+            Self::UnleveledHeading => b"H",
             Self::Paragraph => b"P",
             Self::Span => b"Span",
+            Self::Emphasis => b"Em",
+            Self::Strong => b"Strong",
+            Self::SubBlock => b"Sub",
+            Self::Quote => b"Quote",
+            Self::Reference => b"Reference",
+            Self::BibliographyEntry => b"BibEntry",
+            Self::Code => b"Code",
+            Self::Ruby => b"Ruby",
+            Self::RubyBase => b"RB",
+            Self::RubyText => b"RT",
+            Self::RubyPunctuation => b"RP",
+            Self::Warichu => b"Warichu",
+            Self::WarichuText => b"WT",
+            Self::WarichuPunctuation => b"WP",
             Self::Link => b"Link",
             Self::Annotation => b"Annot",
             Self::List(_) => b"L",
@@ -150,6 +241,9 @@ impl StructureRole {
             Self::ListLabel => b"Lbl",
             Self::ListBody => b"LBody",
             Self::Table => b"Table",
+            Self::TableHead => b"THead",
+            Self::TableBody => b"TBody",
+            Self::TableFoot => b"TFoot",
             Self::TableRow => b"TR",
             Self::TableHeader(_) => b"TH",
             Self::TableData => b"TD",
@@ -161,9 +255,111 @@ impl StructureRole {
                 PdfVersion::V1_7 => b"Note",
                 PdfVersion::V2_0 => b"FENote",
             },
-            Self::Custom { name, .. } => name.as_bytes(),
+            Self::Artifact => b"Artifact",
+            Self::Unknown(name) | Self::Custom { name, .. } => name.as_bytes(),
         };
         Ok(name.into())
+    }
+
+    /// The standard type called `name`. The numbering of a list and the scope of a table header,
+    /// which are not part of the name, are left unstated.
+    #[must_use]
+    pub fn from_standard_name(name: &[u8]) -> Option<Self> {
+        Some(match name {
+            b"Document" => Self::Document,
+            b"DocumentFragment" => Self::DocumentFragment,
+            b"Part" => Self::Part,
+            b"Art" => Self::Article,
+            b"Sect" => Self::Section,
+            b"Div" => Self::Division,
+            b"BlockQuote" => Self::BlockQuote,
+            b"Aside" => Self::Aside,
+            b"TOC" => Self::TableOfContents,
+            b"TOCI" => Self::TableOfContentsItem,
+            b"Index" => Self::Index,
+            b"NonStruct" => Self::NonStructural,
+            b"Private" => Self::Private,
+            b"Title" => Self::Title,
+            b"H" => Self::UnleveledHeading,
+            b"P" => Self::Paragraph,
+            b"Span" => Self::Span,
+            b"Em" => Self::Emphasis,
+            b"Strong" => Self::Strong,
+            b"Sub" => Self::SubBlock,
+            b"Quote" => Self::Quote,
+            b"Reference" => Self::Reference,
+            b"BibEntry" => Self::BibliographyEntry,
+            b"Code" => Self::Code,
+            b"Ruby" => Self::Ruby,
+            b"RB" => Self::RubyBase,
+            b"RT" => Self::RubyText,
+            b"RP" => Self::RubyPunctuation,
+            b"Warichu" => Self::Warichu,
+            b"WT" => Self::WarichuText,
+            b"WP" => Self::WarichuPunctuation,
+            b"Link" => Self::Link,
+            b"Annot" => Self::Annotation,
+            b"L" => Self::List(ListNumbering::None),
+            b"LI" => Self::ListItem,
+            b"Lbl" => Self::ListLabel,
+            b"LBody" => Self::ListBody,
+            b"Table" => Self::Table,
+            b"THead" => Self::TableHead,
+            b"TBody" => Self::TableBody,
+            b"TFoot" => Self::TableFoot,
+            b"TR" => Self::TableRow,
+            b"TH" => Self::TableHeader(HeaderScope::Unstated),
+            b"TD" => Self::TableData,
+            b"Figure" => Self::Figure,
+            b"Caption" => Self::Caption,
+            b"Formula" => Self::Formula,
+            b"Form" => Self::Form,
+            b"Note" | b"FENote" => Self::Note,
+            b"Artifact" => Self::Artifact,
+            _ => return Self::heading_named(name),
+        })
+    }
+
+    /// The heading whose type is called `name`, such as `H2`.
+    fn heading_named(name: &[u8]) -> Option<Self> {
+        let digits = name.strip_prefix(b"H")?;
+        if digits.first() == Some(&b'0') || !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let level = str::from_utf8(digits).ok()?.parse().ok()?;
+        Some(Self::Heading(level))
+    }
+
+    /// Whether it is part of a line of text rather than a block of its own.
+    #[must_use]
+    pub fn is_inline(&self) -> bool {
+        matches!(
+            self.standard(),
+            Self::Span
+                | Self::Emphasis
+                | Self::Strong
+                | Self::SubBlock
+                | Self::Quote
+                | Self::Reference
+                | Self::BibliographyEntry
+                | Self::Code
+                | Self::Ruby
+                | Self::RubyBase
+                | Self::RubyText
+                | Self::RubyPunctuation
+                | Self::Warichu
+                | Self::WarichuText
+                | Self::WarichuPunctuation
+                | Self::Link
+                | Self::Annotation
+                | Self::Form
+        )
+    }
+
+    /// Whether it groups the rows of a table.
+    #[must_use]
+    pub fn is_row_group(&self) -> bool {
+        matches!(self, Self::TableHead | Self::TableBody | Self::TableFoot)
     }
 
     /// The type this one has to be mapped to, since PDF 1.7 does not define it.
@@ -172,9 +368,18 @@ impl StructureRole {
         match self {
             Self::Custom { standard, .. } => Some(standard),
             Self::Title => Some(&Self::Paragraph),
+            Self::Emphasis | Self::Strong | Self::SubBlock => Some(&Self::Span),
+            Self::Aside | Self::DocumentFragment => Some(&Self::Division),
+            Self::Artifact => Some(&Self::NonStructural),
             Self::Heading(level) if *level > DEEPEST_1_7_HEADING => Some(&Self::Paragraph),
             _ => None,
         }
+    }
+
+    /// Whether [`Self::mapped_to`] is the type called `name`.
+    pub(crate) fn is_mapped_to(&self, name: &[u8]) -> bool {
+        let mapped = self.mapped_to().map(|role| role.name(PdfVersion::V1_7));
+        mapped.is_some_and(|mapped| mapped.is_ok_and(|mapped| *mapped == *name))
     }
 
     /// The type itself, or the standard one a type of the document's own is mapped to.
@@ -192,12 +397,21 @@ impl StructureRole {
         match self {
             Self::List(_) => matches!(child, Self::List(_) | Self::ListItem | Self::Caption),
             Self::ListItem => matches!(child, Self::ListLabel | Self::ListBody),
-            Self::Table => matches!(child, Self::TableRow | Self::Caption),
+            Self::TableOfContents => matches!(
+                child,
+                Self::TableOfContents | Self::TableOfContentsItem | Self::Caption
+            ),
+            Self::Table => matches!(child, Self::TableRow | Self::Caption) || child.is_row_group(),
+            Self::TableHead | Self::TableBody | Self::TableFoot => *child == Self::TableRow,
             Self::TableRow => matches!(child, Self::TableHeader(_) | Self::TableData),
             _ => !matches!(
                 child,
                 Self::ListItem
                     | Self::ListBody
+                    | Self::TableOfContentsItem
+                    | Self::TableHead
+                    | Self::TableBody
+                    | Self::TableFoot
                     | Self::TableRow
                     | Self::TableHeader(_)
                     | Self::TableData
@@ -210,7 +424,14 @@ impl StructureRole {
     pub fn allows_content(&self) -> bool {
         !matches!(
             self,
-            Self::List(_) | Self::ListItem | Self::Table | Self::TableRow
+            Self::List(_)
+                | Self::ListItem
+                | Self::TableOfContents
+                | Self::Table
+                | Self::TableHead
+                | Self::TableBody
+                | Self::TableFoot
+                | Self::TableRow
         )
     }
 }

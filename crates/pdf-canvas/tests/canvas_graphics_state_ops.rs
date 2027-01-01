@@ -103,6 +103,7 @@ fn soft_mask_form_with_zero_area_bbox_is_ignored() {
             group: None,
         },
         resources: None,
+        structure_key: None,
         content_stream: ContentStream::default(),
     };
     let resources = Arc::new(graphics_state_resource(ExternalGraphicsState {
@@ -141,6 +142,7 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
             }),
         },
         resources: None,
+        structure_key: None,
         content_stream: content_stream(b"0 0 10 10 re f"),
     };
     let group = FormXObject {
@@ -158,6 +160,7 @@ fn soft_mask_applies_to_a_transparency_group_as_one_object() {
                 ..Default::default()
             }),
         )),
+        structure_key: None,
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f 5 5 5 5 re f"),
     };
     let mut resources = graphics_state_resource(ExternalGraphicsState {
@@ -203,6 +206,7 @@ fn luminosity_soft_mask_backdrop_covers_the_area_outside_the_group() {
             }),
         },
         resources: None,
+        structure_key: None,
         content_stream: content_stream(b"0 g 0 0 10 10 re f"),
     };
     let resources = Arc::new(graphics_state_resource(ExternalGraphicsState {
@@ -250,6 +254,7 @@ fn transparency_group_composites_with_the_alpha_and_blend_mode_active_at_do() {
                 ..Default::default()
             }),
         )),
+        structure_key: None,
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
     };
     let mut resources = graphics_state_resource(ExternalGraphicsState {
@@ -290,6 +295,7 @@ fn isolated_transparency_group_paints_its_blend_modes_in_its_own_layer() {
                 ..Default::default()
             }),
         )),
+        structure_key: None,
         content_stream: content_stream(b"/GS0 gs 0 0 5 5 re f"),
     };
     let mut resources = graphics_state_resource(ExternalGraphicsState::default());

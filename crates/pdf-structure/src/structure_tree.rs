@@ -15,7 +15,7 @@ use crate::{
 pub struct StructureElementId(usize);
 
 /// What belongs to a structure element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StructureContent {
     /// Content drawn on a page.
     Marked(MarkedContent),
@@ -24,6 +24,14 @@ pub enum StructureContent {
         /// The annotation.
         annotation: ObjectId,
         /// The page it is on.
+        page: ObjectId,
+    },
+    /// An image or form XObject that belongs to the element as a whole, which existing documents
+    /// can state. What is added to a document is marked where the page draws it instead.
+    ExternalObject {
+        /// The XObject.
+        object: ObjectId,
+        /// The page that draws it.
         page: ObjectId,
     },
     /// A child element.
@@ -36,7 +44,7 @@ impl StructureContent {
     pub fn page(&self) -> Option<ObjectId> {
         match self {
             Self::Marked(marked) => Some(marked.page),
-            Self::Annotation { page, .. } => Some(*page),
+            Self::Annotation { page, .. } | Self::ExternalObject { page, .. } => Some(*page),
             Self::Element(_) => None,
         }
     }
@@ -69,6 +77,8 @@ pub struct StructureElement {
     pub alternative_text: Option<String>,
     /// The text the content stands for, when it cannot be extracted correctly.
     pub actual_text: Option<String>,
+    /// What an abbreviation stands for.
+    pub expansion: Option<String>,
     /// The natural language, when it differs from the parent's.
     pub language: Option<String>,
     /// The rows and columns covered, for the cells of a table.
@@ -85,6 +95,7 @@ impl StructureElement {
             role,
             alternative_text: None,
             actual_text: None,
+            expansion: None,
             language: None,
             cell_span: CellSpan::default(),
             content: Vec::new(),
@@ -215,29 +226,33 @@ impl StructureTree {
         }
     }
 
-    /// The element each annotation belongs to, by the object of the annotation.
+    /// The element each annotation and XObject belongs to, by its object.
     #[must_use]
-    pub fn annotation_elements(&self) -> BTreeMap<ObjectId, StructureElementId> {
+    pub fn object_elements(&self) -> BTreeMap<ObjectId, StructureElementId> {
         let mut elements = BTreeMap::new();
         for (index, element) in self.elements.iter().enumerate() {
             for content in &element.content {
-                if let StructureContent::Annotation { annotation, .. } = content {
-                    elements.insert(*annotation, StructureElementId(index));
-                }
+                let object = match content {
+                    StructureContent::Annotation { annotation, .. } => *annotation,
+                    StructureContent::ExternalObject { object, .. } => *object,
+                    StructureContent::Marked(_) | StructureContent::Element(_) => continue,
+                };
+                elements.insert(object, StructureElementId(index));
             }
         }
         elements
     }
 
-    /// The pages and annotations that belong to elements.
+    /// The pages, forms, annotations and other objects that belong to elements.
     #[must_use]
     pub fn tagged_objects(&self) -> BTreeSet<ObjectId> {
         self.elements
             .iter()
             .flat_map(|element| &element.content)
             .filter_map(|content| match content {
-                StructureContent::Marked(marked) => Some(marked.page),
+                StructureContent::Marked(marked) => Some(marked.container()),
                 StructureContent::Annotation { annotation, .. } => Some(*annotation),
+                StructureContent::ExternalObject { object, .. } => Some(*object),
                 StructureContent::Element(_) => None,
             })
             .collect()

@@ -2,11 +2,7 @@
 
 use std::{collections::HashMap, mem, ops::Range, sync::Arc};
 
-use pdf_content_stream_operators::{
-    PdfTextItem,
-    marked_content_operators::{BeginMarkedContentWithProps, MarkedContentProperties},
-    variants::PdfOperatorVariant as Operator,
-};
+use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant as Operator};
 use pdf_font::{PdfFontSpec, pdf_font_handle::PdfFontHandle};
 use pdf_graphics::{PaintMode, pdf_path::PdfPath, rect::Rect};
 use pdf_object_reader::pdf_name::PdfName;
@@ -17,6 +13,7 @@ use pdf_resources::{
 use pdf_text_engine::{FontSystem, TextError, text::PdfTextRun};
 
 use crate::{
+    content_mark::ContentMark,
     content_place::ContentPlace,
     graphics_state::{ClipBounds, GraphicsState},
     page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject},
@@ -37,8 +34,10 @@ pub(crate) struct ContentInterpreter<'a> {
     state: GraphicsState,
     /// The states saved by `q`.
     groups: Vec<Group>,
-    /// The marked content around the current operator.
-    marked_content: Vec<MarkedContent>,
+    /// The marked content found so far.
+    marks: Vec<ContentMark>,
+    /// The indices of the marked content around the current operator.
+    open_marks: Vec<usize>,
     /// Whether the current operator is in a text object.
     is_in_text: bool,
     /// The path under construction.
@@ -57,10 +56,12 @@ struct Group {
     first_object: usize,
 }
 
-/// Marked content that has begun.
-struct MarkedContent {
-    /// The operator that began it, if its inline properties state a text for it.
-    actual_text: Option<usize>,
+/// What a content stream paints.
+pub(crate) struct InterpretedContent {
+    /// The objects, in drawing order.
+    pub(crate) objects: Vec<PageObject>,
+    /// The marked content, in the order it begins.
+    pub(crate) marks: Vec<ContentMark>,
 }
 
 /// A path that has not been painted yet.
@@ -84,7 +85,8 @@ impl<'a> ContentInterpreter<'a> {
             loaded_fonts: HashMap::new(),
             state: GraphicsState::default(),
             groups: Vec::new(),
-            marked_content: Vec::new(),
+            marks: Vec::new(),
+            open_marks: Vec::new(),
             is_in_text: false,
             path: PathInProgress::default(),
             objects: Vec::new(),
@@ -104,8 +106,8 @@ impl<'a> ContentInterpreter<'a> {
         self
     }
 
-    /// The objects that `operators` paint, in drawing order.
-    pub(crate) fn interpret(mut self, operators: &[Operator]) -> Vec<PageObject> {
+    /// What `operators` paint.
+    pub(crate) fn interpret(mut self, operators: &[Operator]) -> InterpretedContent {
         for (index, operator) in operators.iter().enumerate() {
             if self.construct_path(index, operator) || self.paint_path(index, operator) {
                 continue;
@@ -116,7 +118,10 @@ impl<'a> ContentInterpreter<'a> {
                 self.show_text(index, items);
             }
         }
-        self.objects
+        InterpretedContent {
+            objects: self.objects,
+            marks: self.marks,
+        }
     }
 
     /// Handles operators that construct a path. Returns whether `operator` is one.
@@ -233,16 +238,14 @@ impl<'a> ContentInterpreter<'a> {
             | Operator::SetStrokeColorSpace { .. } => self.state.stroke.select_space(index),
             Operator::SetNonStrokingColor(_) => self.state.fill.color = Some(index),
             Operator::SetStrokingColor(_) => self.state.stroke.color = Some(index),
-            Operator::BeginMarkedContent { .. } => {
-                self.marked_content
-                    .push(MarkedContent { actual_text: None });
+            Operator::BeginMarkedContent { tag } => {
+                self.begin_mark(ContentMark::plain(index, tag));
             }
             Operator::BeginMarkedContentWithProps(begin) => {
-                let actual_text = states_text(begin).then_some(index);
-                self.marked_content.push(MarkedContent { actual_text });
+                self.begin_mark(ContentMark::with_properties(index, begin, self.resources));
             }
             Operator::EndMarkedContent => {
-                self.marked_content.pop();
+                self.open_marks.pop();
             }
             Operator::InvokeXObject { name } => self.paint_external_object(index, name),
             Operator::InlineImage(_) => {
@@ -258,6 +261,21 @@ impl<'a> ContentInterpreter<'a> {
             }
             _ => {}
         }
+    }
+
+    /// Starts marked content.
+    fn begin_mark(&mut self, mark: ContentMark) {
+        let parent = self.open_marks.last().copied();
+        self.open_marks.push(self.marks.len());
+        self.marks.push(ContentMark { parent, ..mark });
+    }
+
+    /// The operator that begins the innermost marked content whose inline properties state a text.
+    fn stated_text(&self) -> Option<usize> {
+        let open = self.open_marks.iter().rev();
+        open.filter_map(|index| self.marks.get(*index))
+            .find(|mark| mark.is_inline && mark.entries.actual_text.is_some())
+            .map(|mark| mark.operator)
     }
 
     /// Restores the state saved last.
@@ -345,11 +363,7 @@ impl<'a> ContentInterpreter<'a> {
             rendering_mode: self.state.rendering_mode,
             font,
             glyphs,
-            actual_text: self
-                .marked_content
-                .iter()
-                .rev()
-                .find_map(|content| content.actual_text),
+            actual_text: self.stated_text(),
         };
         let kind = PageObjectKind::Text(Box::new(text));
         self.add_object(kind, index..index.saturating_add(1), bounds);
@@ -427,19 +441,10 @@ impl<'a> ContentInterpreter<'a> {
             clip: self.state.clip.map(ClipBounds::area),
             transform: self.state.transform,
             scope: None,
+            mark: self.open_marks.last().copied(),
             fill: self.state.fill,
             stroke: self.state.stroke,
         });
-    }
-}
-
-/// Whether the inline properties of marked content state a text for it.
-fn states_text(begin: &BeginMarkedContentWithProps) -> bool {
-    match begin.property_list() {
-        Some(MarkedContentProperties::Inline(properties)) => {
-            properties.get(b"ActualText").is_some()
-        }
-        _ => false,
     }
 }
 

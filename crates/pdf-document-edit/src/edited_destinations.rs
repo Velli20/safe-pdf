@@ -6,8 +6,8 @@ use std::{
 };
 
 use pdf_annotation_core::pdf_data::ExplicitDestination;
-use pdf_document::search_tree_reader::SearchTreeReader;
 use pdf_object_reader::object_variant::ObjectVariant;
+use pdf_object_reader::search_tree_reader::SearchTreeReader;
 use pdf_object_writer::{ByteString, ObjectStore};
 
 use crate::{

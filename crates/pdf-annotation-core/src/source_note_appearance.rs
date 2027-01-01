@@ -55,6 +55,7 @@ impl SourceAnnotation {
                 group: None,
             },
             resources: None,
+            structure_key: None,
             content_stream,
         }))
     }

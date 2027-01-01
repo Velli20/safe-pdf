@@ -2439,6 +2439,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-object-reader",
  "pdf-resources",
+ "pdf-structure",
  "pdf-text-engine",
  "unicode-bidi",
  "unicode-script",
@@ -2546,6 +2547,7 @@ dependencies = [
 name = "pdf-structure"
 version = "0.1.0"
 dependencies = [
+ "num-traits",
  "pdf-object-reader",
  "pdf-object-writer",
  "thiserror 2.0.12",

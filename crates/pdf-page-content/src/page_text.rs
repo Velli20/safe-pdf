@@ -1,16 +1,15 @@
 //! The text of a page, for searching it.
 
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 use pdf_content_stream::ContentStream;
-use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
 use pdf_document::page::PdfPage;
 use pdf_graphics::{geometry::Bounds, quad::Quad};
-use pdf_resources::{form::FormXObject, resource::Resource, resources::Resources};
+use pdf_resources::resources::Resources;
 use pdf_text_engine::{FontSystem, MissingCharacters};
 
 use crate::{
-    content_interpreter::ContentInterpreter,
+    content_parts::{ContentPart, PartReader},
     content_place::ContentPlace,
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId, PageObjectKind},
@@ -19,10 +18,6 @@ use crate::{
     text_query::{Needle, TextQuery},
 };
 
-/// How deep forms are read within others, as when they are drawn.
-const DEEPEST_FORM: usize = 40;
-/// How many forms of a page are read. Nested ones can repeat each other without limit.
-const MOST_FORMS: usize = 4096;
 /// How many characters a match tells of the text on each side of it.
 const CONTEXT_LENGTH: usize = 40;
 
@@ -48,7 +43,10 @@ impl PageText {
         };
         let resources = page.resources.clone().unwrap_or_default();
         let place = ContentPlace::within(*visible.bounds());
-        TextReader::new(fonts, None).read_all(content, &resources, &place)
+        let parts = PartReader::new(fonts, None);
+        parts
+            .read_all(&content.operators, &resources, &place)
+            .into()
     }
 
     /// Reads the text that `content`, that of the appearance of an annotation, shows with
@@ -62,7 +60,8 @@ impl PageText {
         fonts: &FontSystem,
     ) -> Self {
         let place = ContentPlace::default();
-        TextReader::new(fonts, fallback_fonts).read_all(content, resources, &place)
+        let parts = PartReader::new(fonts, fallback_fonts);
+        parts.read_all(&content.operators, resources, &place).into()
     }
 
     /// The characters that no available font can draw. Those of invisible text, such as the
@@ -92,6 +91,23 @@ impl PageText {
         let needle = query.without_ligatures().needle();
         let parts = self.parts.iter();
         parts.flat_map(|part| part.find(&needle)).collect()
+    }
+}
+
+/// Collects the text of the content streams that show some.
+impl From<Vec<ContentPart>> for PageText {
+    fn from(parts: Vec<ContentPart>) -> Self {
+        let parts = parts.into_iter().filter_map(|part| {
+            let lines = LineBuilder::build(&part.objects);
+            let lines: Vec<_> = lines.into_iter().map(TextLine::without_ligatures).collect();
+            (!lines.is_empty()).then_some(TextPart {
+                objects: part.objects,
+                lines,
+            })
+        });
+        Self {
+            parts: parts.collect(),
+        }
     }
 }
 
@@ -151,10 +167,7 @@ impl TextPart {
     /// The area of `glyphs` of the text object `id`.
     fn area(&self, id: PageObjectId, glyphs: impl Iterator<Item = usize>) -> Option<MatchArea> {
         let object = self.objects.get(id.0)?;
-        let text = object.text()?;
-        let cells = glyphs.filter_map(|glyph| text.glyphs.get(glyph).map(|glyph| glyph.cell));
-        let cell = cells.reduce(|area, cell| area.union(&cell))?;
-        let quad = Quad::from(cell).transformed(&object.text_to_page()?);
+        let quad = object.glyph_area(glyphs)?;
         // The bounds of the object are those of the part inside the clip.
         let seen = object
             .bounds
@@ -173,105 +186,4 @@ struct MatchArea {
     quad: Quad,
     /// Whether some of it can be seen.
     is_visible: bool,
-}
-
-/// Collects the text of a page and its forms.
-struct TextReader<'a> {
-    /// Loads fonts and lays out text.
-    fonts: &'a FontSystem,
-    /// Where fonts are that the resources of the content lack.
-    fallback_fonts: Option<&'a Resources>,
-    /// What was read so far.
-    parts: Vec<TextPart>,
-    /// The forms around what is read now.
-    open_forms: Vec<Arc<FormXObject>>,
-    /// How many more forms are read.
-    forms_left: usize,
-}
-
-impl<'a> TextReader<'a> {
-    /// Starts without any text.
-    fn new(fonts: &'a FontSystem, fallback_fonts: Option<&'a Resources>) -> Self {
-        Self {
-            fonts,
-            fallback_fonts,
-            parts: Vec::new(),
-            open_forms: Vec::new(),
-            forms_left: MOST_FORMS,
-        }
-    }
-
-    /// Reads the text that `content` shows at `place`, including that in its forms.
-    fn read_all(
-        mut self,
-        content: &ContentStream,
-        resources: &Resources,
-        place: &ContentPlace,
-    ) -> PageText {
-        self.read(&content.operators, resources, place);
-        PageText { parts: self.parts }
-    }
-
-    /// Reads the text that `operators` show at `place`, and then that of the forms they paint.
-    fn read(&mut self, operators: &[Operator], resources: &Resources, place: &ContentPlace) {
-        let objects = ContentInterpreter::new(resources, self.fonts)
-            .with_fallback_fonts(self.fallback_fonts)
-            .starting_at(place)
-            .interpret(operators);
-        let forms: Vec<PageObject> = objects
-            .iter()
-            .filter(|object| matches!(object.kind, PageObjectKind::Form))
-            .cloned()
-            .collect();
-        let lines = LineBuilder::build(&objects);
-        let lines: Vec<_> = lines.into_iter().map(TextLine::without_ligatures).collect();
-        if !lines.is_empty() {
-            self.parts.push(TextPart { objects, lines });
-        }
-        for object in &forms {
-            self.read_form(object, operators, resources, place);
-        }
-    }
-
-    /// Reads the text of the form that `object`, one of those `operators` paint at `place`,
-    /// stands for.
-    fn read_form(
-        &mut self,
-        object: &PageObject,
-        operators: &[Operator],
-        resources: &Resources,
-        place: &ContentPlace,
-    ) {
-        let Some(forms_left) = self.forms_left.checked_sub(1) else {
-            return;
-        };
-        self.forms_left = forms_left;
-        let Some(Operator::InvokeXObject { name }) = operators.get(object.operators.start) else {
-            return;
-        };
-        let Some(resource) = resources.xobject(name) else {
-            return;
-        };
-        let Resource::Form(form) = resource.as_ref() else {
-            return;
-        };
-        let Ok(form) = form.get() else {
-            return;
-        };
-        // Damaged forms can contain themselves. Like drawing, this does not follow them.
-        let is_open = self.open_forms.iter().any(|open| Arc::ptr_eq(open, &form));
-        if is_open || self.open_forms.len() >= DEEPEST_FORM {
-            return;
-        }
-        let place = place.of_form(object, &form);
-        if place.is_hidden() {
-            return;
-        }
-        // A form without resources uses those of the content that paints it.
-        let own = form.resources.as_ref().and_then(|own| own.get().ok());
-        let resources = own.as_deref().unwrap_or(resources);
-        self.open_forms.push(Arc::clone(&form));
-        self.read(&form.content_stream.operators, resources, &place);
-        self.open_forms.pop();
-    }
 }

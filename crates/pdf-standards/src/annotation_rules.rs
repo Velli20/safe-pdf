@@ -25,7 +25,7 @@ pub(crate) struct AnnotationRules<'a> {
 impl AnnotationRules<'_> {
     /// Adds what is wrong with the annotations to `report`.
     pub(crate) fn check(&self, report: &mut ConformanceReport) {
-        let elements = self.tree.annotation_elements();
+        let elements = self.tree.object_elements();
         for (id, object) in self.reader.source().iter() {
             if !self.is_annotation(object) {
                 continue;

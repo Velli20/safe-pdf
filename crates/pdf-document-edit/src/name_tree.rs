@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use pdf_document::search_tree_reader::SearchTreeReader;
+use pdf_object_reader::search_tree_reader::SearchTreeReader;
 use pdf_object_reader::{ObjectReader, object_variant::ObjectVariant};
 use pdf_object_writer::{ByteString, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 

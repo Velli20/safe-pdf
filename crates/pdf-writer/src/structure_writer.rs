@@ -124,9 +124,12 @@ impl ElementContent<'_> {
                         dictionary.insert(b"Type", ObjectVariant::name_from_bytes(b"MCR"));
                         dictionary.insert(b"MCID", identifier);
                     }
-                    StructureContent::Annotation { annotation, .. } => {
+                    StructureContent::Annotation {
+                        annotation: object, ..
+                    }
+                    | StructureContent::ExternalObject { object, .. } => {
                         dictionary.insert(b"Type", ObjectVariant::name_from_bytes(b"OBJR"));
-                        dictionary.insert(b"Obj", ObjectVariant::Reference(*annotation));
+                        dictionary.insert(b"Obj", ObjectVariant::Reference(*object));
                     }
                 }
                 Some(ObjectVariant::Dictionary(dictionary))
@@ -171,6 +174,8 @@ impl ToPdfObject for ElementObject<'_> {
         dictionary.optional(b"Alt", alternative_text.map(TextString))?;
         let actual_text = element.actual_text.as_deref();
         dictionary.optional(b"ActualText", actual_text.map(TextString))?;
+        let expansion = element.expansion.as_deref();
+        dictionary.optional(b"E", expansion.map(TextString))?;
         dictionary.optional(b"Lang", element.language.as_deref().map(TextString))?;
         if let Some(attributes) = self.attributes()? {
             dictionary.object(b"A", ObjectVariant::Dictionary(attributes));
@@ -193,7 +198,9 @@ impl ElementObject<'_> {
                 attributes.insert(b"ListNumbering", name(numbering.pdf_name()));
             }
             StructureRole::TableHeader(scope) => {
-                attributes.insert(b"Scope", name(scope.pdf_name()));
+                if let Some(scope) = scope.pdf_name() {
+                    attributes.insert(b"Scope", name(scope));
+                }
             }
             _ => {}
         }

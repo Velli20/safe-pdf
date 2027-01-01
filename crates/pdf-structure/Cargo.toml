@@ -8,6 +8,7 @@ publish = false
 workspace = true
 
 [dependencies]
+num-traits = "0.2.19"
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-object-writer = { path = "../pdf-object-writer" }
 thiserror = "2.0.12"

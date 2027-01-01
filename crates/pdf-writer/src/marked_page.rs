@@ -42,6 +42,7 @@ impl MarkedPage {
         self.next = identifier.saturating_add(1);
         let marked = MarkedContent {
             page: self.page.id(),
+            form: None,
             identifier,
         };
         self.added.push(marked);

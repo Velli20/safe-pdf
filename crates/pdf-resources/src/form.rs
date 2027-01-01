@@ -38,6 +38,9 @@ pub struct FormXObject {
     pub attributes: FormAttributes,
     /// Resources needed to paint the form.
     pub resources: Option<ObjectHandle<Resources>>,
+    /// The key under which the parent tree of the document lists the structure elements that the
+    /// form's marked content belongs to.
+    pub structure_key: Option<i64>,
     /// Parsed form operators; empty for a dictionary-only form.
     pub content_stream: ContentStream,
 }
@@ -131,7 +134,9 @@ impl FromPdfObject for FormXObject {
     ) -> ReadResult<Self> {
         let attributes = context.reborrow().decode()?;
         // Retain deferred handles so recursive resource graphs can finish decoding.
-        let resources = context.entries()?.optional(b"Resources")?;
+        let mut entries = context.entries()?;
+        let resources = entries.optional(b"Resources")?;
+        let structure_key = entries.lenient(b"StructParents");
         let content_stream = match context.object().kind() {
             // Dictionary-only forms have no drawing operators.
             ObjectKind::Dictionary => ContentStream::default(),
@@ -140,6 +145,7 @@ impl FromPdfObject for FormXObject {
         Ok(Self {
             attributes,
             resources,
+            structure_key,
             content_stream,
         })
     }

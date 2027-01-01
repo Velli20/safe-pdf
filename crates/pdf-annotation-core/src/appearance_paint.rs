@@ -260,6 +260,7 @@ mod tests {
                 group: None,
             },
             resources: None,
+            structure_key: None,
             content_stream: ContentStream::default(),
         }))
     }
