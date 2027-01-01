@@ -1,8 +1,11 @@
 //! Changes to the logical structure of an existing document.
 
+use std::iter;
+
 use pdf_document_edit::{edited_objects::EditedObjects, name_tree::NameTree};
 use pdf_object_reader::{
-    ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant, pdf_name::PdfName,
+    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_name::PdfName,
 };
 use pdf_object_writer::PdfVersion;
 use pdf_structure::StructureTree;
@@ -42,6 +45,48 @@ impl EditedDocument {
                 ObjectVariant::Reference(written.root.id()),
             );
         })
+    }
+
+    /// Makes the structure element of the annotation `from`, which has the key `key` in the
+    /// parent tree, refer to it as `to`, the object that holds it now.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub(crate) fn move_tagged_annotation(
+        &mut self,
+        key: i64,
+        from: ObjectId,
+        to: ObjectId,
+    ) -> WriteResult<()> {
+        let Some(root) = self.structure_node()? else {
+            return Ok(());
+        };
+        let reader = self.reader();
+        let parents = ParentTree::read(&root.entries, iter::empty(), &reader);
+        let Some(object) = parents.annotation_element(key) else {
+            return Ok(());
+        };
+        let Ok(entries) = reader.read_indirect(object) else {
+            return Ok(());
+        };
+        let mut element = StructureNode { object, entries };
+        let mut kids = element.kids(&reader);
+        for kid in &mut kids {
+            let Ok(mut content) = reader.read::<Dictionary>(kid) else {
+                continue;
+            };
+            if content.reference(b"Obj") == Some(from) {
+                content.insert(b"Obj", ObjectVariant::Reference(to));
+                *kid = ObjectVariant::Dictionary(content);
+            }
+        }
+        drop(reader);
+        element
+            .entries
+            .insert(b"K", ObjectVariant::Array(kids.into()));
+        let element = ObjectVariant::Dictionary(element.entries);
+        self.assets.objects.replace(object, element);
+        Ok(())
     }
 
     /// The root of the structure tree, if the document has one. One held by the catalog

@@ -128,6 +128,8 @@ impl AnnotationEdit {
                     self.annotations.keep(*id, data.annotation(*id));
                 }
             }
+            // The fields these change are known once they succeed.
+            Operation::ReplaceField { .. } | Operation::Calculate => {}
             Operation::DeleteField { field }
             | Operation::SetText { field, .. }
             | Operation::SetCheckbox { field, .. }

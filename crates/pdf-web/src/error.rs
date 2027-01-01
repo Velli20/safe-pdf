@@ -39,6 +39,9 @@ pub enum WebError {
     /// The document could not be signed.
     #[error(transparent)]
     Signing(#[from] pdf_signature::SigningError),
+    /// Form data could not be read or written.
+    #[error(transparent)]
+    FormData(#[from] pdf_form_data::FormDataError),
     /// A font for new text could not be prepared.
     #[error(transparent)]
     Text(#[from] pdf_text_engine::TextError),

@@ -1,7 +1,7 @@
 //! Form fields.
 
 use pdf_annotation_core::{
-    fields::{Field, FieldKind, ListSelection, OptionId, TextMode},
+    fields::{ChoiceOption, Field, FieldKind, ListSelection, OptionId, TextMode},
     pdf_data::WidgetFieldFlags,
 };
 use pdf_object_reader::{object_id::ObjectId, object_variant::ObjectVariant};
@@ -12,7 +12,7 @@ use pdf_object_writer::{
 
 use crate::{
     annotation_object::AnnotationObject, button_states::ButtonStates,
-    field_value_entries::FieldValueEntries,
+    field_action_entries::FieldActionEntries, field_value_entries::FieldValueEntries,
 };
 
 /// The check mark in Zapf Dingbats.
@@ -65,7 +65,7 @@ impl FieldObject {
     }
 
     /// The flags viewers handle the field by.
-    fn flags(&self) -> WidgetFieldFlags {
+    pub(crate) fn flags(&self) -> WidgetFieldFlags {
         let definition = &self.field.definition;
         let mut flags = WidgetFieldFlags::empty();
         flags.set(WidgetFieldFlags::READ_ONLY, definition.read_only);
@@ -104,6 +104,30 @@ impl FieldObject {
             let mut before = self.widgets.iter().take(index);
             before.any(|other| other.option == widget.option)
         })
+    }
+
+    /// Names the states of the options that no widget in `displayed` has. An existing document
+    /// takes the name of a state for the value, unless it lists the values.
+    pub(crate) fn name_added_states(&mut self, displayed: &[Option<OptionId>]) {
+        let added: Vec<_> = self
+            .button_options()
+            .iter()
+            .filter(|option| !displayed.contains(&Some(option.id)))
+            .cloned()
+            .collect();
+        for option in added {
+            let name = self.states.free_name(option.id, &option.export_value);
+            self.states.rename(Some(option.id), name);
+        }
+    }
+
+    /// The options of its checkboxes or radio buttons; none for other fields.
+    pub(crate) fn button_options(&self) -> &[ChoiceOption] {
+        match &self.field.definition.content {
+            FieldKind::CheckboxGroup(group) => &group.options,
+            FieldKind::Radio(radio) => &radio.options,
+            _ => &[],
+        }
     }
 
     /// The type of the field, its value and what the value is chosen from.
@@ -158,6 +182,12 @@ impl ToPdfObject for PlacedField<'_> {
             dictionary.entry(b"Ff", &i64::from(flags.bits()))?;
         }
         self.object.value_entries().describe(&mut dictionary)?;
+        let actions = FieldActionEntries {
+            behavior: &definition.behavior,
+        };
+        if !actions.is_empty() {
+            dictionary.entry(b"AA", &actions)?;
+        }
         dictionary.entry(b"Kids", widgets.as_slice())?;
         Ok(dictionary.finish())
     }

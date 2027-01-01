@@ -1,5 +1,7 @@
 //! Changes to the list of annotations of an existing page.
 
+use std::collections::BTreeSet;
+
 use pdf_annotation_core::SourceAnnotation;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, object_id::ObjectId,
@@ -130,6 +132,25 @@ impl EditedAnnotationList {
         for element in &mut self.elements {
             if *element == Some(ObjectVariant::Reference(id)) {
                 *element = None;
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Puts the annotations `order` in that order, in the places they have together. The others
+    /// stay where they are.
+    pub(crate) fn reorder(&mut self, order: &[ObjectId]) {
+        let mut seen = BTreeSet::new();
+        let order = order.iter().filter(|id| seen.insert(**id));
+        let listed: Vec<_> = order
+            .map(|id| Some(ObjectVariant::Reference(*id)))
+            .filter(|id| self.elements.contains(id))
+            .collect();
+        let mut places = self.elements.iter_mut();
+        for id in &listed {
+            let place = places.find(|element| listed.contains(element));
+            if let Some(place) = place.filter(|place| *place != id) {
+                place.clone_from(id);
                 self.changed = true;
             }
         }

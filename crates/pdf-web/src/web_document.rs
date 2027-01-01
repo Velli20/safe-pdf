@@ -8,6 +8,7 @@ use crate::{
     document_navigation::DestinationMapper,
     document_signing::WebPreparedSignature,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
+    form_command::{WebFormDataFormat, WebTabOrder},
     interop::{
         WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
         WebSelectionBatch, WebSelectionController,
@@ -22,10 +23,12 @@ use crate::{
 };
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
 use pdf_document::{page::PdfPage, reader::PdfReader};
+use pdf_form_data::FormData;
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvas, WebCanvasBackend, WebCanvasOptions};
 use pdf_page_content::{PageContent, PageObjectId};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
+use pdf_writer::TabOrder;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -660,6 +663,56 @@ impl WebDocument {
             .import_pages(&mut self.overlay, to, Arc::new(source), pages)
             .map_err(error)?;
         self.show_added(added)
+    }
+
+    /// Writes the values of the form fields as they are now to a file in `format`, a JSON
+    /// `WebFormDataFormat`. Passwords are left out.
+    pub fn export_form_data(&self, format: &str) -> Result<Vec<u8>, JsValue> {
+        let format: WebFormDataFormat = serde_json::from_str(format).map_err(error)?;
+        let data = FormData::of_fields(&self.overlay.snapshot().data().fields);
+        data.write(format.into()).map_err(error)
+    }
+
+    /// Fills in the values of the FDF or XFDF file `file`, as one step to undo. Returns a
+    /// `WebFormFillReport` as JSON, with the pages whose annotations the host requests again.
+    /// Annotation commands sent afterwards have to expect the revision in it.
+    pub fn import_form_data(&mut self, file: &[u8]) -> Result<String, JsValue> {
+        let data = FormData::read(file).map_err(error)?;
+        let report = self
+            .edits
+            .fill_form(&mut self.overlay, &data)
+            .map_err(error)?;
+        serde_json::to_string(&report).map_err(error)
+    }
+
+    /// The order in which the tab key goes through a page, as a JSON `WebTabOrder` or `null`.
+    pub fn tab_order(&self, page: u32) -> Result<String, JsValue> {
+        let order = self.edits.tab_order(page).map_err(error)?;
+        serde_json::to_string(&order.map(WebTabOrder::from)).map_err(error)
+    }
+
+    /// Sets the order in which the tab key goes through a page to a JSON `WebTabOrder`, or leaves
+    /// it to the viewer for `null`.
+    pub fn set_tab_order(&mut self, page: u32, order: &str) -> Result<(), JsValue> {
+        let order: Option<WebTabOrder> = serde_json::from_str(order).map_err(error)?;
+        self.edits
+            .set_tab_order(page, order.map(TabOrder::from))
+            .map_err(error)
+    }
+
+    /// The Core ids of the annotations of a page, widgets included, in the order in which the
+    /// saved page lists them.
+    pub fn annotation_order(&self, page: u32) -> Result<Vec<u32>, JsValue> {
+        let order = self.edits.annotation_order(&self.overlay, page);
+        let order = order.map_err(error)?.into_iter();
+        Ok(order.map(|id| id.0).collect())
+    }
+
+    /// Makes the saved page list the annotations with the Core ids `order` in that order, which
+    /// the tab key can follow. The others keep their places.
+    pub fn set_annotation_order(&mut self, page: u32, order: Vec<u32>) -> Result<(), JsValue> {
+        let order = order.into_iter().map(AnnotationId).collect();
+        self.edits.set_annotation_order(page, order).map_err(error)
     }
 
     /// Makes the changes from now on one step to undo, until `end_change_group`, `undo` or

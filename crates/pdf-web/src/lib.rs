@@ -24,6 +24,8 @@ pub mod document_signing;
 pub mod edit_session;
 /// Browser integration errors.
 pub mod error;
+/// Requests about the values and the order of form fields.
+pub mod form_command;
 /// Concrete WASM exports for annotations and text selection.
 pub mod interop;
 /// Shapes and fonts of content that is added to pages.
@@ -59,6 +61,7 @@ pub use document_navigation::{WebBookmark, WebDestination};
 pub use document_signing::{WebPreparedSignature, WebSignatureRequest};
 pub use edit_session::EditSession;
 pub use error::WebError;
+pub use form_command::{WebFormDataFormat, WebFormFillReport, WebRejectedValue, WebTabOrder};
 pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;

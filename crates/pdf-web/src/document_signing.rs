@@ -3,6 +3,8 @@
 //! Browsers sign asynchronously, so this takes two steps: the document is prepared, and once the
 //! host has signed the bytes, the signature is put into it.
 
+use std::collections::BTreeSet;
+
 use pdf_signature::{CertificateList, ContainerDraft, SigningAlgorithm, SigningIdentity};
 use pdf_writer::{
     CertificationLevel, PdfDate, PreparedSignature, SignatureFormat, SignatureRequest,
@@ -13,7 +15,7 @@ use wasm_bindgen::prelude::*;
 use crate::{
     annotation_overlay::WebAnnotationOverlay,
     browser_entropy::BrowserEntropy,
-    edit_session::{EditSession, SavedDocument},
+    edit_session::{EditSession, FinishedEdits, SavedDocument},
     error::{WebError, WebResult},
     interop::WebSavedDocument,
 };
@@ -174,6 +176,8 @@ pub struct WebPreparedSignature {
     document: PreparedSignature,
     /// What the signature is put into.
     container: ContainerDraft,
+    /// The names that renamed fields had and that scripts still use.
+    names_in_scripts: BTreeSet<String>,
 }
 
 #[wasm_bindgen]
@@ -209,6 +213,7 @@ impl WebPreparedSignature {
         Ok(SavedDocument {
             file: self.document.finish(&container)?,
             keeps_removed_content: true,
+            names_in_scripts: self.names_in_scripts,
         })
     }
 }
@@ -229,14 +234,18 @@ impl EditSession {
         let request: WebSignatureRequest = serde_json::from_str(request)?;
         let identity = SigningIdentity::new(CertificateList::parse(certificates)?)?;
         let reserved_len = identity.max_container_len()?;
-        let document = self
-            .finished_editor(overlay)?
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
+        let document = editor
             .prepare_signature(&request.into(), reserved_len, &mut BrowserEntropy)
             .map_err(WebError::from)?;
         let container = identity.draft(document.signed_ranges())?;
         Ok(WebPreparedSignature {
             document,
             container,
+            names_in_scripts,
         })
     }
 }

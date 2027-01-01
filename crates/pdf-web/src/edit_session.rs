@@ -15,13 +15,15 @@ use pdf_document::{
     document_outline::DocumentOutline, revised_page::RevisedPage,
 };
 use pdf_font::{FontSource, Standard14Font};
+use pdf_form_data::FormData;
 use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId};
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, WriteError, WriteResult,
+    ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, TabOrder, WriteError,
+    WriteResult,
 };
 
 use crate::{
@@ -32,6 +34,7 @@ use crate::{
     copied_content::WebCopiedContent,
     copied_pages::CopiedPages,
     error::{WebError, WebResult},
+    form_command::WebFormFillReport,
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
@@ -97,6 +100,16 @@ enum DocumentEdit {
         index: usize,
         source: Arc<PdfDocument>,
         pages: Vec<usize>,
+    },
+    /// The tab key goes through the page at the index `page` in another order.
+    TabOrder {
+        page: usize,
+        order: Option<TabOrder>,
+    },
+    /// The page with the number `page` lists its annotations in another order.
+    AnnotationOrder {
+        page: usize,
+        order: Vec<AnnotationId>,
     },
 }
 
@@ -498,6 +511,73 @@ impl EditSession {
         Ok(receipt)
     }
 
+    /// Fills `data` into the fields of `overlay`, as one step to undo. Values that the form does
+    /// not accept are only reported.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the fields cannot be calculated.
+    pub fn fill_form(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        data: &FormData,
+    ) -> WebResult<WebFormFillReport> {
+        let mut report = self
+            .history
+            .edit_annotations(overlay.core_mut(), |annotations| {
+                let report = data.fill(annotations)?;
+                WebResult::Ok(WebFormFillReport::new(report, annotations))
+            })?;
+        report.pages.retain(|page| self.order.contains(*page));
+        Ok(report)
+    }
+
+    /// The order in which the tab key goes through the page `page`, if it states one.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn tab_order(&self, page: u32) -> WebResult<Option<TabOrder>> {
+        let position = self.order.position(page)?;
+        Ok(self.history.editor().clone().page_tab_order(position)?)
+    }
+
+    /// Sets the order in which the tab key goes through the page `page`, or leaves it to the
+    /// viewer.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page or it cannot be read.
+    pub fn set_tab_order(&mut self, page: u32, order: Option<TabOrder>) -> WebResult<()> {
+        let page = self.order.position(page)?;
+        self.change_content(DocumentEdit::TabOrder { page, order })?;
+        Ok(())
+    }
+
+    /// The order in which the page `page` lists the annotations of `overlay`.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or the document cannot be read.
+    pub fn annotation_order(
+        &self,
+        overlay: &WebAnnotationOverlay,
+        page: u32,
+    ) -> WebResult<Vec<AnnotationId>> {
+        self.order.position(page)?;
+        let number = usize::try_from(page).map_err(WriteError::from)?;
+        let editor = self.history.editor();
+        Ok(editor.annotation_order(number, &overlay.snapshot())?)
+    }
+
+    /// Makes the page `page` list its annotations in the order `order`. The ones that are not in
+    /// it keep their places.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page.
+    pub fn set_annotation_order(&mut self, page: u32, order: Vec<AnnotationId>) -> WebResult<()> {
+        self.order.position(page)?;
+        let page = usize::try_from(page).map_err(WriteError::from)?;
+        self.change_content(DocumentEdit::AnnotationOrder { page, order })?;
+        Ok(())
+    }
+
     /// Marks the text in `areas` as `markup` says, with one annotation on each page. All of them
     /// are one step to undo. Without areas nothing changes.
     ///
@@ -616,7 +696,10 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
-        let editor = self.finished_editor(overlay)?;
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
         let is_encrypted = editor.is_encrypted();
         let mut file = Vec::new();
         if is_encrypted {
@@ -627,6 +710,7 @@ impl EditSession {
         Ok(SavedDocument {
             file,
             keeps_removed_content: is_encrypted,
+            names_in_scripts,
         })
     }
 
@@ -636,12 +720,16 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save_incremental(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
         let mut file = Vec::new();
-        self.finished_editor(overlay)?
-            .save_incremental(&mut BrowserEntropy, &mut file)?;
+        editor.save_incremental(&mut BrowserEntropy, &mut file)?;
         Ok(SavedDocument {
             file,
             keeps_removed_content: true,
+            names_in_scripts,
         })
     }
 
@@ -654,16 +742,21 @@ impl EditSession {
     ///
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
-    pub(crate) fn finished_editor(
+    pub(crate) fn finished_edits(
         &self,
         overlay: &WebAnnotationOverlay,
-    ) -> WebResult<DocumentEditor> {
+    ) -> WebResult<FinishedEdits> {
         let mut editor = self.history.editor().clone();
-        if self.history.has_annotation_changes() {
+        let mut names_in_scripts = BTreeSet::new();
+        if self.history.has_annotation_changes() || editor.has_annotation_orders() {
             let font = self.annotation_font(&mut editor)?;
-            editor.apply_annotations(&overlay.snapshot(), font)?;
+            let applied = editor.apply_annotations(&overlay.snapshot(), font)?;
+            names_in_scripts = applied.names_in_scripts;
         }
-        Ok(editor)
+        Ok(FinishedEdits {
+            editor,
+            names_in_scripts,
+        })
     }
 
     /// Embeds the font for the text of new appearances of annotations and fields.
@@ -678,6 +771,14 @@ impl EditSession {
     }
 }
 
+/// The document with all changes, ready to be saved or signed.
+pub(crate) struct FinishedEdits {
+    /// The changed document.
+    pub editor: DocumentEditor,
+    /// The names that renamed fields had and that scripts still use.
+    pub names_in_scripts: BTreeSet<String>,
+}
+
 /// A document written to memory.
 pub struct SavedDocument {
     /// The file.
@@ -685,6 +786,8 @@ pub struct SavedDocument {
     /// Whether removed content can be recovered from it, as from the update of an encrypted
     /// file.
     pub keeps_removed_content: bool,
+    /// The names that renamed fields had and that scripts still use.
+    pub names_in_scripts: BTreeSet<String>,
 }
 
 impl EditedPages {
@@ -809,6 +912,10 @@ impl DocumentChange for DocumentEdit {
                 let report = editor.import_pages(*index, source, pages)?;
                 return Ok(EditOutcome::Copied(report));
             }
+            Self::TabOrder { page, order } => editor.set_page_tab_order(*page, *order)?,
+            Self::AnnotationOrder { page, order } => {
+                editor.set_annotation_order(*page, order.clone())?;
+            }
         }
         Ok(EditOutcome::Changed)
     }
@@ -826,6 +933,8 @@ impl DocumentChange for DocumentEdit {
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),
+            // Nothing is drawn in another way before the document is saved.
+            Self::TabOrder { .. } | Self::AnnotationOrder { .. } => ChangedPages::default(),
         }
     }
 }

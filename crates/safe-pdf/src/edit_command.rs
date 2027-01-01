@@ -11,6 +11,7 @@ use safe_pdf::{Editor, SaveMode};
 
 use crate::{
     cli_error::{CliError, open_document, read_file, write_file},
+    form_command::FormImport,
     form_path::FormPath,
     page_list::PageList,
 };
@@ -81,6 +82,8 @@ pub(crate) enum PageEdit {
     Crop(Rect),
     /// Removes the page.
     Remove,
+    /// Fills values into the form.
+    ImportForm(FormImport),
 }
 
 /// Another document than the edited one.
@@ -254,6 +257,7 @@ impl EditCommand {
             }
             PageEdit::Rotate(turn) => editor.rotate_page(page.unwrap_or_default(), *turn)?,
             PageEdit::Crop(bounds) => editor.crop_page(page.unwrap_or_default(), *bounds)?,
+            PageEdit::ImportForm(import) => import.run(&mut editor, out)?,
             PageEdit::Remove => editor.remove_page(page.unwrap_or_default())?,
         }
 

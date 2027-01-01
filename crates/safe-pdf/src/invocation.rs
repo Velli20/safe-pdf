@@ -15,6 +15,7 @@ use crate::{
     cli_error::CliError,
     compare_command::CompareCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
+    form_command::{FormExport, FormImport},
     form_path::FormPath,
 };
 
@@ -54,6 +55,9 @@ usage:
   safe-pdf extract-pages <file.pdf> <out.pdf> --pages LIST
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
+
+  safe-pdf export-form <file.pdf> <out.fdf|out.xfdf> [--format fdf|xfdf]
+  safe-pdf import-form <file.pdf> <out.pdf> <data.fdf|data.xfdf> [--font FILE]
 
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
@@ -105,6 +109,10 @@ have. Metadata and attachments stay in the file.
 Form fields on copied pages keep their values, but are renamed when the name is
 taken.
 
+`export-form` writes the values of the form fields, without passwords. `import-form`
+fills such values in, and lists those that the form does not accept. Then sums and
+the like are calculated from them, but no scripts run.
+
 Edited files are written anew, without what was removed. Encrypted ones are
 updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
@@ -130,6 +138,7 @@ pub(crate) enum Command {
     Paragraphs(FormPath),
     Outline,
     Find(TextQuery),
+    ExportForm(FormExport),
     Compare(CompareCommand),
     Edit(EditCommand),
 }
@@ -138,9 +147,12 @@ impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline | Self::Compare(_) => true,
+            Self::Outline | Self::ExportForm(_) | Self::Compare(_) => true,
             Self::Edit(command) => {
-                matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
+                matches!(
+                    command.edit,
+                    PageEdit::Extract(_) | PageEdit::Merge { .. } | PageEdit::ImportForm(_)
+                )
             }
             _ => false,
         }
@@ -285,6 +297,10 @@ impl Arguments {
                     whole_words: self.switch("--whole-words"),
                 })
             }
+            "export-form" => Command::ExportForm(FormExport {
+                output: self.positional("output file")?.into(),
+                format: self.option("--format")?,
+            }),
             "compare" => {
                 let draws_pages = self.switch("--appearance");
                 let scale = draws_pages.then(|| self.option("--scale")).transpose()?;
@@ -366,6 +382,12 @@ impl Arguments {
                     pages: self.option("--pages")?,
                     before: self.page_index("--at")?,
                 });
+            }
+            EditKind::ImportForm => {
+                return Ok(PageEdit::ImportForm(FormImport {
+                    data: self.positional("form data")?.into(),
+                    font: self.option("--font")?,
+                }));
             }
             EditKind::DeleteObject => ObjectChange::Delete,
             EditKind::MoveObject => {
@@ -461,6 +483,7 @@ enum EditKind {
     ExtractPages,
     DuplicatePage,
     Merge,
+    ImportForm,
 }
 
 impl EditKind {
@@ -483,6 +506,7 @@ impl EditKind {
             "extract-pages" => Self::ExtractPages,
             "duplicate-page" => Self::DuplicatePage,
             "merge" => Self::Merge,
+            "import-form" => Self::ImportForm,
             _ => return None,
         })
     }

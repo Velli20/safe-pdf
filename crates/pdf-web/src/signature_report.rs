@@ -400,7 +400,7 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn signature_impacts(&self, overlay: &WebAnnotationOverlay) -> WebResult<String> {
-        let impacts = self.finished_editor(overlay)?.signature_impacts()?;
+        let impacts = self.finished_edits(overlay)?.editor.signature_impacts()?;
         let impacts: Vec<_> = impacts.into_iter().map(WebSignatureImpact::from).collect();
         Ok(serde_json::to_string(&impacts)?)
     }

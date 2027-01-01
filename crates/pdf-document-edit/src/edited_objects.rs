@@ -1,6 +1,6 @@
 //! The objects of an existing document with the changes made to it.
 
-use std::{borrow::Cow, convert::Infallible};
+use std::{borrow::Cow, collections::BTreeSet, convert::Infallible};
 
 use pdf_document::{document::PdfDocument, document_destinations::DocumentDestinations};
 use pdf_object_reader::{
@@ -57,6 +57,13 @@ impl<'a> EditedObjects<'a> {
             .and_then(|pending| pending.get(number))
             .or_else(|| self.changed.get(number))
             .or_else(|| self.document.objects().source().get(number))
+    }
+
+    /// The numbers of all objects.
+    pub fn numbers(self) -> BTreeSet<u32> {
+        let source = self.document.objects().source().map.keys().copied();
+        let changed = self.changed.iter().map(|(id, _)| id.number);
+        source.chain(changed).collect()
     }
 
     /// Whether there is an object `id` that is not null.

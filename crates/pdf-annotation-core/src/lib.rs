@@ -78,6 +78,17 @@ mod encode_field_value;
 pub mod encode_style_entries;
 /// Backend-neutral annotation entries projected into one host viewport.
 pub mod entry;
+/// How form fields format and calculate their values.
+pub mod field_behavior;
+/// The values of fields that are calculated from others.
+pub mod field_calculator;
+/// Dates and times as form fields show them.
+pub mod field_date;
+/// Numbers as form fields show them.
+pub mod field_number;
+mod field_redefinition;
+/// The scripts that state how fields format and calculate their values.
+pub mod field_scripts;
 mod field_validation;
 mod import;
 mod kind_validation;
@@ -91,6 +102,7 @@ pub mod overlay;
 mod projection;
 /// Command envelopes and committed edit receipts shared by every host.
 pub mod requests;
+mod script_call;
 /// Session-only annotation storage.
 pub mod session_store;
 /// Local-unit outlines for annotations drawn by hosts.

@@ -125,6 +125,7 @@ Two design points matter most if you are evaluating the repo:
   existing document, as trees of objects.
 - `pdf-structure`: the logical structure of tagged documents.
 - `pdf-standards`: checks of documents against PDF/A and PDF/UA before they are written.
+- `pdf-form-data`: the values of form fields as FDF and XFDF files, and filling them in.
 - `pdf-page-content`: the text, paths and images a page draws, for finding and editing them.
 - `pdf-compare`: the differences between the text of two documents, and between rendered pages.
 - `pdf-writer`: creation and editing of documents and of what their pages draw, with layout of
