@@ -71,7 +71,7 @@ Key architectural traits:
 
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
 `Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
-`objects`, `compare`, and commands that edit pages).
+`objects`, `compare`, `check`, and commands that edit pages).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
 created, edited (including the content of pages) and saved, with annotations, forms, tags,
@@ -84,8 +84,8 @@ Supporting crates:
 - `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`) and of objects as PDF syntax (`ObjectSerializer`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
 - `pdf-document-edit`: Changes to the object trees of an existing document (pages, form fields, bookmarks, named destinations) and copies of its objects, for `pdf-writer`; it knows nothing of fonts, content or files, and its types keep `/Parent` and `/Kids` in step
 - `pdf-form-data`: Values of form fields as FDF and XFDF files (`FormData`), and filling them into the annotations and fields of `pdf-annotation-core`; input is untrusted and has limits
-- `pdf-structure`: Model of the logical structure of tagged PDF (`StructureTree`, `StructureRole`), which `pdf-writer` fills and writes and `pdf-standards` checks, and reading it from existing documents (`DocumentStructure`); it knows pages and annotations only by their objects
-- `pdf-standards`: Checks of finished objects against PDF/A and PDF/UA (`ConformanceSubject`), for `pdf-writer`; it only reads, and `pdf-writer` writes what a standard requires
+- `pdf-structure`: Model of the logical structure of tagged PDF (`StructureTree`, `StructureRole`), which `pdf-writer` fills and writes and `pdf-standards` checks, reading it from existing documents (`DocumentStructure`), and moving and adding elements; it knows pages and annotations only by their objects
+- `pdf-standards`: Checks of finished objects against PDF/A and PDF/UA (`ConformanceSubject`), and what a check of an existing document finds (`AccessibilityFinding`), for `pdf-writer`; it only reads, and `pdf-writer` writes what a standard requires
 - `pdf-signature`: Validation of signatures (what they cover, CMS containers, certificates against those the caller trusts, changes since) and containers for new ones around signatures the host makes; used by `pdf-writer` and `pdf-web`. It never sees private keys or the network
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering

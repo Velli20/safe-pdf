@@ -23,6 +23,7 @@ safe-pdf info   file.pdf                         # page count and page sizes
 safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
 safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
 safe-pdf compare before.pdf after.pdf --appearance  # what differs; exit status 1 if anything does
+safe-pdf check file.pdf                             # accessibility problems; exit status 1 if any
 
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final version" --reflow  # break lines again

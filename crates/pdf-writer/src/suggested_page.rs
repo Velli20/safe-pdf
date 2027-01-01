@@ -426,8 +426,10 @@ impl PageDivider<'_> {
             if let Some(SuggestedContent::Element(link)) = content.last_mut()
                 && is_in(open_link)
             {
+                // The annotation stays last.
+                let end = link.content.len().saturating_sub(1);
                 link.content
-                    .insert(0, SuggestedContent::Objects(vec![*object]));
+                    .insert(end, SuggestedContent::Objects(vec![*object]));
                 continue;
             }
             open_link = None;
@@ -455,9 +457,6 @@ impl PageDivider<'_> {
         }
         for part in &mut content {
             if let SuggestedContent::Element(link) = part {
-                let annotation = link.content.pop();
-                link.content.reverse();
-                link.content.extend(annotation);
                 *link = SuggestedElement {
                     bounds: self
                         .element(StructureRole::Link, link.content.clone())
