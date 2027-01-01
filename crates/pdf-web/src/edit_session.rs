@@ -1,6 +1,6 @@
 //! The changes made to an open document.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{cell::OnceCell, collections::BTreeSet, sync::Arc};
 
 use pdf_annotation_core::{
     ActionReceipt, ActionTrigger, AnnotationCommandRequest, AnnotationOverlay, AnnotationReceipt,
@@ -19,6 +19,7 @@ use pdf_form_data::FormData;
 use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId, ParagraphSpan};
+use pdf_structure::DocumentStructure;
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
@@ -38,6 +39,7 @@ use crate::{
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
+    page_reading::WebPageReading,
     redaction::{RedactedDocument, WebRedaction},
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
     text_replacement::ReplacedText,
@@ -61,6 +63,8 @@ pub struct EditSession {
     edited: BTreeSet<u32>,
     /// The fonts for new text.
     fonts: NewTextFonts,
+    /// The logical structure of the document as it is now, once it was read.
+    structure: OnceCell<DocumentStructure>,
 }
 
 /// A change to the document, with pages given by the index they had then.
@@ -165,6 +169,7 @@ impl EditSession {
             order: PageOrder::unchanged(count),
             edited: BTreeSet::new(),
             fonts: NewTextFonts::new(fonts),
+            structure: OnceCell::new(),
         })
     }
 
@@ -212,6 +217,24 @@ impl EditSession {
     /// Fails when a bundled font cannot be prepared, or the text is too long.
     pub fn missing_characters_in(&self, text: &str) -> WebResult<MissingCharacters> {
         self.fonts.missing_characters(text)
+    }
+
+    /// What the page `page` says now, in the order it is read.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn page_reading(&self, page: u32) -> WebResult<WebPageReading> {
+        let position = self.order.position(page)?;
+        let mut editor = self.history.editor().clone();
+        let structure = match self.structure.get() {
+            Some(structure) => structure,
+            None => {
+                let structure = editor.structure()?;
+                self.structure.get_or_init(|| structure)
+            }
+        };
+        let reading = editor.page_reading(position, structure)?;
+        Ok(WebPageReading::new(reading, structure))
     }
 
     /// The objects and lines of text that the form `target` on the page `page` draws now.
@@ -381,6 +404,7 @@ impl EditSession {
                 outcome: applied.outcome,
             })
         })?;
+        self.structure.take();
         let pages = changed.edited.content.iter();
         self.edited.extend(pages.map(|page| page.number));
         Ok(changed)
@@ -406,6 +430,7 @@ impl EditSession {
         let pages = self.history.apply(edit, |applied| {
             EditedPages::read(applied.editor, applied.pages, order, edited)
         })?;
+        self.structure.take();
         self.edited.extend(command.redrawn_pages());
         self.follow(&pages, overlay);
         Ok(pages)
@@ -511,6 +536,7 @@ impl EditSession {
                 Ok(AddedPages { edited, copies })
             },
         )?;
+        self.structure.take();
         self.follow(&pages.edited, overlay);
         Ok(pages)
     }
@@ -712,6 +738,7 @@ impl EditSession {
         let pages = self.history.undo(overlay.core_mut(), |editor, changed| {
             EditedPages::read(editor, changed, order, edited)
         })?;
+        self.structure.take();
         if let Some(pages) = &pages {
             self.follow(pages, overlay);
         }
@@ -727,6 +754,7 @@ impl EditSession {
         let pages = self.history.redo(overlay.core_mut(), |editor, changed| {
             EditedPages::read(editor, changed, order, edited)
         })?;
+        self.structure.take();
         if let Some(pages) = &pages {
             self.follow(pages, overlay);
         }

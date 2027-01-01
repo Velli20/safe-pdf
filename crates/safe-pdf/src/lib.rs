@@ -106,7 +106,9 @@ pub use pdf_form_data::{
 };
 pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
-pub use pdf_page_content::{TextMatch, TextQuery};
+pub use pdf_page_content::{PageReading, TextMatch, TextQuery};
+pub use pdf_structure as structure;
+pub use pdf_structure::DocumentStructure;
 pub use pdf_text_engine::MissingCharacters;
 pub use pdf_writer as writer;
 #[cfg(feature = "skia")]

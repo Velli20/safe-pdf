@@ -34,6 +34,7 @@ pub mod new_content;
 pub mod page_command;
 /// The order of the pages while they are edited.
 pub mod page_order;
+mod page_reading;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
 /// Paragraphs of text, and the places of carets in them.

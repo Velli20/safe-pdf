@@ -84,13 +84,13 @@ Supporting crates:
 - `pdf-object-writer`: Encoding of values as PDF objects (`ToPdfObject`, `ObjectStore`, `ObjectRef`) and of objects as PDF syntax (`ObjectSerializer`), the counterpart of `pdf-object-reader`; each crate encodes the types it owns
 - `pdf-document-edit`: Changes to the object trees of an existing document (pages, form fields, bookmarks, named destinations) and copies of its objects, for `pdf-writer`; it knows nothing of fonts, content or files, and its types keep `/Parent` and `/Kids` in step
 - `pdf-form-data`: Values of form fields as FDF and XFDF files (`FormData`), and filling them into the annotations and fields of `pdf-annotation-core`; input is untrusted and has limits
-- `pdf-structure`: Model of the logical structure of tagged PDF (`StructureTree`, `StructureRole`), which `pdf-writer` fills and writes and `pdf-standards` checks; it knows pages and annotations only by their objects
+- `pdf-structure`: Model of the logical structure of tagged PDF (`StructureTree`, `StructureRole`), which `pdf-writer` fills and writes and `pdf-standards` checks, and reading it from existing documents (`DocumentStructure`); it knows pages and annotations only by their objects
 - `pdf-standards`: Checks of finished objects against PDF/A and PDF/UA (`ConformanceSubject`), for `pdf-writer`; it only reads, and `pdf-writer` writes what a standard requires
 - `pdf-signature`: Validation of signatures (what they cover, CMS containers, certificates against those the caller trusts, changes since) and containers for new ones around signatures the host makes; used by `pdf-writer` and `pdf-web`. It never sees private keys or the network
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
-- `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs), which `pdf-writer` and `pdf-web` edit through, and search of its text
+- `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs), which `pdf-writer` and `pdf-web` edit through, and search of its text. `PageReading` is what a page says in reading order, by its tags or else the paragraphs found, for assistive technology
 - `pdf-compare`: Differences between the text of two documents and between the pixels of rendered pages, as data; it only reads page text and pixels from the caller, and knows no files or graphics backends
 - `pdf-font-embedding`: Embedded fonts and text shaped with them, for `pdf-writer`
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-font-embedding`

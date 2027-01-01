@@ -26,8 +26,9 @@ use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_object_reader::object_variant::ObjectVariant;
 use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::{PageContent, PageObjectId, PageText, TextQuery};
+use pdf_page_content::{PageContent, PageObjectId, PageReading, PageText, TextQuery};
 use pdf_signature::{DocumentState, PendingChanges, SignatureImpact};
+use pdf_structure::DocumentStructure;
 use pdf_text_engine::FontSystem;
 
 use crate::{
@@ -250,6 +251,34 @@ impl DocumentEditor {
         let content = revised.content_stream()?;
         let fonts = &self.font_system;
         Ok(PageText::read(revised.page(), content.as_ref(), fonts))
+    }
+
+    /// The logical structure of the document as edited so far, which says what its content is and
+    /// in which order it is read. What is damaged is left out.
+    ///
+    /// # Errors
+    /// Fails when the catalog or page tree cannot be read or no object numbers are left.
+    pub fn structure(&mut self) -> WriteResult<DocumentStructure> {
+        let pages = self.pages()?.tree.pages();
+        let catalog = self.document.catalog()?;
+        let reader = self.document.reader();
+        Ok(DocumentStructure::read(&catalog, &pages, &reader))
+    }
+
+    /// What the page at `index` says as edited so far, in the order it is read by `structure`,
+    /// which [`Self::structure`] returned after the last change.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_reading(
+        &mut self,
+        index: usize,
+        structure: &DocumentStructure,
+    ) -> WriteResult<PageReading> {
+        let revised = self.revised_page(index)?;
+        let content = revised.content_stream()?;
+        let (page, fonts) = (revised.page(), &self.font_system);
+        Ok(PageReading::read(page, content.as_ref(), structure, fonts))
     }
 
     /// The page at `index` as edited so far, for drawing it without writing the document.
