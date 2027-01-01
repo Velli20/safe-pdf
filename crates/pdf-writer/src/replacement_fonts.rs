@@ -2,17 +2,23 @@
 
 use std::sync::Arc;
 
+use pdf_cmap::WritingMode;
 use pdf_content_stream_operators::PdfTextItem;
-use pdf_font::{Standard14Font, pdf_font_handle::PdfFontHandle};
-use pdf_font_embedding::{EmbeddedFont, ShapedText, StandardFont};
+use pdf_font::{FontWeight, Standard14Font, pdf_font_handle::PdfFontHandle};
+use pdf_font_embedding::{Direction, EmbeddedFont, ShapedText, StandardFont};
+use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_writer::ObjectRef;
 use pdf_text_engine::{FontSystem, TextError, text::PdfTextRun, text_parameters::TextParameters};
+use unicode_bidi_mirroring::get_mirrored;
 
 use crate::{
-    divided_text::FontRun,
+    divided_text::{FontRun, TextClusters},
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
-    fallback_fonts::FallbackFonts,
+    font_choice::{Candidate, FontChoice, OtherFont},
+    joined_script::ContextualForm,
+    page_fonts::PageFont,
+    paragraph_style::TextFace,
 };
 
 /// The width of a space shown as a gap, in thousandths of the font size, for fonts without a
@@ -26,8 +32,12 @@ pub(crate) struct ReplacementFonts<'a> {
     pub(crate) fonts: &'a FontSystem,
     /// The font of the existing text.
     pub(crate) own: &'a PdfFontHandle,
-    /// Fonts of the document to use when that lacks a character, in the order they are tried.
-    pub(crate) embedded: Vec<ObjectRef<EmbeddedFont>>,
+    /// The fonts to use, in the order they are tried.
+    pub(crate) candidates: Vec<Candidate<'a>>,
+    /// Whether fallback fonts of the font system are tried after them.
+    pub(crate) uses_fallback_fonts: bool,
+    /// The weight of the standard font, if it is not that of the existing text.
+    weight: Option<FontWeight>,
     /// The size and spacing of the new text.
     pub(crate) parameters: TextParameters,
 }
@@ -41,6 +51,17 @@ pub(crate) enum ReplacementFont {
     Embedded(ObjectRef<EmbeddedFont>),
     /// The standard font that looks most like that of the text.
     Standard(LoadedStandardFont),
+    /// Another one of the page.
+    Page(LoadedPageFont),
+}
+
+/// Another font of the page that new text can be shown in.
+#[derive(Clone)]
+pub(crate) struct LoadedPageFont {
+    /// The name it has in the resources of the page.
+    pub(crate) name: PdfName,
+    /// The font.
+    pub(crate) handle: Arc<PdfFontHandle>,
 }
 
 /// A standard font that new text can be shown in.
@@ -49,20 +70,7 @@ pub(crate) struct LoadedStandardFont {
     /// Which one it is.
     font: Standard14Font,
     /// The font as it is drawn.
-    handle: Arc<PdfFontHandle>,
-}
-
-/// One of the fonts that text is divided between.
-#[derive(Clone, Copy, PartialEq)]
-enum Candidate {
-    /// The one the existing text has.
-    Own,
-    /// One embedded while editing.
-    Embedded(ObjectRef<EmbeddedFont>),
-    /// The standard font.
-    Standard,
-    /// The one of the [`FallbackFonts`] at this index.
-    Fallback(usize),
+    pub(crate) handle: Arc<PdfFontHandle>,
 }
 
 /// New text in one font, ready to be shown.
@@ -70,7 +78,7 @@ enum Candidate {
 pub(crate) struct PreparedText {
     /// The text in its font.
     pub(crate) content: PreparedContent,
-    /// How far it moves what follows, in text space.
+    /// How far it moves what follows in the direction the text runs in, in text space.
     pub(crate) width: f32,
 }
 
@@ -88,6 +96,13 @@ pub(crate) enum PreparedContent {
         /// The strings.
         items: Vec<PdfTextItem>,
     },
+    /// Strings for another font of the page.
+    Page {
+        /// The name of the font.
+        name: PdfName,
+        /// The strings.
+        items: Vec<PdfTextItem>,
+    },
 }
 
 impl PreparedContent {
@@ -95,7 +110,7 @@ impl PreparedContent {
     pub(crate) fn shows_glyphs(&self) -> bool {
         match self {
             Self::Embedded(_) => true,
-            Self::Own(items) | Self::Standard { items, .. } => {
+            Self::Own(items) | Self::Standard { items, .. } | Self::Page { items, .. } => {
                 let mut items = items.iter();
                 items.any(|item| matches!(item, PdfTextItem::Text(_)))
             }
@@ -103,7 +118,84 @@ impl PreparedContent {
     }
 }
 
-impl ReplacementFonts<'_> {
+impl<'a> ReplacementFonts<'a> {
+    /// The fonts for text that looks like existing text in the font `own` with these `parameters`:
+    /// that font, those of `embedded`, a standard font and the fallback fonts of `fonts`.
+    pub(crate) fn new(
+        fonts: &'a FontSystem,
+        own: &'a PdfFontHandle,
+        embedded: impl IntoIterator<Item = ObjectRef<EmbeddedFont>>,
+        parameters: TextParameters,
+    ) -> Self {
+        let mut candidates = vec![Candidate::Own];
+        candidates.extend(embedded.into_iter().map(Candidate::Embedded));
+        candidates.push(Candidate::Standard);
+        Self {
+            fonts,
+            own,
+            candidates,
+            uses_fallback_fonts: true,
+            weight: None,
+            parameters,
+        }
+    }
+
+    /// The fonts for the same text in `face`. `page_fonts` are those of the page, and `fallback`
+    /// draws what those of that weight cannot.
+    pub(crate) fn in_face(
+        mut self,
+        face: TextFace,
+        page_fonts: &[PageFont<'a>],
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> Self {
+        let weight = match face {
+            TextFace::Embedded(font) => {
+                self.candidates.insert(0, Candidate::Embedded(font));
+                return self;
+            }
+            TextFace::Weight(weight) => weight,
+        };
+        let own = self.own.spec().style();
+        if own.weight == weight {
+            return self;
+        }
+        let same = page_fonts.iter().filter(|font| {
+            font.style.weight == weight
+                && font.style.family == own.family
+                && font.style.is_italic == own.is_italic
+        });
+        let same = same.map(|font| {
+            Candidate::Page(OtherFont {
+                name: font.name,
+                handle: font.handle,
+            })
+        });
+        self.candidates = same.collect();
+        self.candidates.push(Candidate::Standard);
+        self.candidates.extend(fallback.map(Candidate::Embedded));
+        // Those of the font system have one weight.
+        self.uses_fallback_fonts = false;
+        self.weight = Some(weight);
+        self
+    }
+
+    /// Whether the text runs from top to bottom.
+    pub(crate) fn is_vertical(&self) -> bool {
+        self.own.spec().writing_mode() == WritingMode::Vertical
+    }
+
+    /// The direction of text that is read from right to left if `is_right_to_left`, unless it runs
+    /// from top to bottom.
+    pub(crate) fn direction(&self, is_right_to_left: bool) -> Direction {
+        if self.is_vertical() {
+            Direction::TopToBottom
+        } else if is_right_to_left {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        }
+    }
+
     /// Divides `text` by the fonts that show it: the first font that has all its characters, or
     /// else the first for each. Fallback fonts are embedded when they are used.
     ///
@@ -114,84 +206,11 @@ impl ReplacementFonts<'_> {
         text: &str,
         assets: &mut DocumentAssets,
     ) -> WriteResult<Vec<FontRun<ReplacementFont>>> {
-        let whole = |font| {
-            Ok(vec![FontRun {
-                font,
-                text: text.to_owned(),
-            }])
-        };
-        if self.can_show(self.own, text)? {
-            return whole(ReplacementFont::Own);
-        }
-        for font in &self.embedded {
-            if self.can_shape(*font, text, assets)? {
-                return whole(ReplacementFont::Embedded(*font));
-            }
-        }
-        let standard = self.standard_font()?;
-        if self.can_show(&standard.handle, text)? {
-            return whole(ReplacementFont::Standard(standard));
-        }
-        let fallback = FallbackFonts::load(self.fonts, text);
-        if let Some(source) = fallback
-            .covering(text)?
-            .and_then(|index| fallback.source(index))
-        {
-            let font = assets.embed_font(source.clone())?;
-            return whole(ReplacementFont::Embedded(font));
-        }
-        self.divide(text, &standard, &fallback, assets)
+        FontChoice::new(self, assets).choose(text)
     }
 
-    /// Divides `text`, which no font has all characters of, between several fonts.
-    fn divide(
-        &self,
-        text: &str,
-        standard: &LoadedStandardFont,
-        fallback: &FallbackFonts,
-        assets: &mut DocumentAssets,
-    ) -> WriteResult<Vec<FontRun<ReplacementFont>>> {
-        let mut candidates = vec![Candidate::Own];
-        candidates.extend(self.embedded.iter().copied().map(Candidate::Embedded));
-        candidates.push(Candidate::Standard);
-        let runs = FontRun::divide(text, |cluster, previous| {
-            // Spaces do not divide words of the same font.
-            let previous = previous.filter(|_| cluster.chars().all(char::is_whitespace));
-            for font in previous.into_iter().chain(&candidates).copied() {
-                let has_cluster = match font {
-                    Candidate::Own => self.can_show(self.own, cluster)?,
-                    Candidate::Standard => self.can_show(&standard.handle, cluster)?,
-                    Candidate::Embedded(font) => self.can_shape(font, cluster, assets)?,
-                    Candidate::Fallback(index) => fallback.has(index, cluster)?,
-                };
-                if has_cluster {
-                    return Ok(Some(font));
-                }
-            }
-            Ok(fallback.covering(cluster)?.map(Candidate::Fallback))
-        })?;
-        runs.into_iter()
-            .map(|run| {
-                let font = match run.font {
-                    Candidate::Own => ReplacementFont::Own,
-                    Candidate::Embedded(font) => ReplacementFont::Embedded(font),
-                    Candidate::Standard => ReplacementFont::Standard(standard.clone()),
-                    Candidate::Fallback(index) => {
-                        let Some(source) = fallback.source(index) else {
-                            return Err(WriteError::UndrawableText(run.text));
-                        };
-                        ReplacementFont::Embedded(assets.embed_font(source.clone())?)
-                    }
-                };
-                Ok(FontRun {
-                    font,
-                    text: run.text,
-                })
-            })
-            .collect()
-    }
-
-    /// Prepares `text`, all or part of what was chosen to be shown in `font`.
+    /// Prepares `text`, all or part of what was chosen to be shown in `font`, all of which runs in
+    /// `direction`.
     ///
     /// # Errors
     /// Fails when the font lacks a character.
@@ -199,37 +218,59 @@ impl ReplacementFonts<'_> {
         &self,
         font: &ReplacementFont,
         text: &str,
+        direction: Direction,
         assets: &DocumentAssets,
     ) -> WriteResult<PreparedText> {
         let undrawable = || WriteError::UndrawableText(text.to_owned());
+        let items = |handle| {
+            let items = match direction {
+                Direction::RightToLeft => self.items(handle, &text.displayed_from_left()),
+                _ => self.items(handle, text),
+            };
+            items?.ok_or_else(undrawable)
+        };
         match font {
             ReplacementFont::Own => {
-                let items = self.items(self.own, text)?.ok_or_else(undrawable)?;
+                let items = items(self.own)?;
                 Ok(PreparedText {
                     width: self.width(self.own, &items)?,
                     content: PreparedContent::Own(items),
                 })
             }
-            ReplacementFont::Standard(standard) => {
-                let items = self.items(&standard.handle, text)?.ok_or_else(undrawable)?;
+            ReplacementFont::Page(LoadedPageFont { name, handle }) => {
+                let items = items(handle)?;
                 Ok(PreparedText {
-                    width: self.width(&standard.handle, &items)?,
-                    content: PreparedContent::Standard {
-                        font: standard.font,
+                    width: self.width(handle, &items)?,
+                    content: PreparedContent::Page {
+                        name: name.clone(),
                         items,
                     },
                 })
             }
+            ReplacementFont::Standard(LoadedStandardFont { font, handle }) => {
+                let items = items(handle)?;
+                Ok(PreparedText {
+                    width: self.width(handle, &items)?,
+                    content: PreparedContent::Standard { font: *font, items },
+                })
+            }
             ReplacementFont::Embedded(font) => {
-                let shaped = self.shape(*font, text, assets)?;
-                if !shaped.is_complete() {
+                let shaped = self.shape(*font, text, Some(direction), assets)?;
+                let is_vertical = direction == Direction::TopToBottom;
+                // The font is only shown from left to right, so glyphs are placed one by one.
+                if !shaped.is_complete() || (is_vertical && shaped.glyphs.len() > 1) {
                     return Err(undrawable());
                 }
                 // Codes of two bytes get no word spacing.
                 let spacing = self.parameters.character_spacing;
                 let spacing: f32 = shaped.glyphs.iter().map(|_| spacing).sum();
+                let scale = if is_vertical {
+                    1.0
+                } else {
+                    self.parameters.horizontal_scale
+                };
                 Ok(PreparedText {
-                    width: (shaped.width() + spacing) * self.parameters.horizontal_scale,
+                    width: (shaped.width() + spacing) * scale,
                     content: PreparedContent::Embedded(shaped),
                 })
             }
@@ -237,44 +278,46 @@ impl ReplacementFonts<'_> {
     }
 
     /// Whether `font`, which is not embedded while editing, has all of `text`.
-    fn can_show(&self, font: &PdfFontHandle, text: &str) -> WriteResult<bool> {
+    pub(crate) fn can_show(&self, font: &PdfFontHandle, text: &str) -> WriteResult<bool> {
+        if !text.chars().all(char::has_one_form) {
+            return Ok(false);
+        }
         Ok(self.items(font, text)?.is_some())
     }
 
-    /// Whether the embedded font `font` has all of `text`.
-    fn can_shape(
-        &self,
-        font: ObjectRef<EmbeddedFont>,
-        text: &str,
-        assets: &DocumentAssets,
-    ) -> WriteResult<bool> {
-        Ok(self.shape(font, text, assets)?.is_complete())
-    }
-
     /// Shapes `text` with the embedded font `font`, with ordinary spaces for all others.
-    fn shape(
+    /// The script decides in which direction when there is no `direction`.
+    pub(crate) fn shape(
         &self,
         font: ObjectRef<EmbeddedFont>,
         text: &str,
+        direction: Option<Direction>,
         assets: &DocumentAssets,
     ) -> WriteResult<ShapedText> {
         let text = text.replace(char::is_whitespace, " ");
-        assets.shape(font, self.parameters.font_size, &text)
+        let size = self.parameters.font_size;
+        match direction {
+            Some(direction) => assets.shape_directed(font, size, &text, direction),
+            None => assets.shape(font, size, &text),
+        }
     }
 
     /// Loads the standard font that looks most like that of the existing text.
-    fn standard_font(&self) -> WriteResult<LoadedStandardFont> {
-        let font = match self.own.spec().substitute_standard14() {
+    pub(crate) fn load_standard_font(&self) -> WriteResult<LoadedStandardFont> {
+        let mut font = match self.own.spec().substitute_standard14() {
             // They have no letters.
             Standard14Font::Symbol | Standard14Font::ZapfDingbats => Standard14Font::Helvetica,
             font => font,
         };
+        if let Some(weight) = self.weight {
+            font = font.in_style(weight, self.own.spec().style().is_italic);
+        }
         let spec = Arc::new(StandardFont(font).spec()?);
         let handle = Arc::new(self.fonts.load_pdf_font(spec)?);
         Ok(LoadedStandardFont { font, handle })
     }
 
-    /// How far `items` move what follows them in `font`.
+    /// How far `items` move what follows them in `font`, in the direction it is written in.
     fn width(&self, font: &PdfFontHandle, items: &[PdfTextItem]) -> WriteResult<f32> {
         let run = PdfTextRun {
             font,
@@ -282,7 +325,10 @@ impl ReplacementFonts<'_> {
             parameters: self.parameters,
         };
         let advance = self.fonts.visit_pdf(&run, |_, _| Ok::<(), TextError>(()))?;
-        Ok(advance.x)
+        Ok(match font.spec().writing_mode() {
+            WritingMode::Horizontal => advance.x,
+            WritingMode::Vertical => -advance.y,
+        })
     }
 
     /// The strings that show `text` in `font`, or `None` when it lacks a character. All spaces are
@@ -306,5 +352,22 @@ impl ReplacementFonts<'_> {
             }
         }
         Ok(Some(items))
+    }
+}
+
+/// Text as fonts show it that text is not shaped with.
+trait DisplayedText {
+    /// The characters of text from right to left in the order they are drawn in, from the left.
+    fn displayed_from_left(&self) -> String;
+}
+
+impl DisplayedText for str {
+    fn displayed_from_left(&self) -> String {
+        let mut clusters: Vec<_> = self.clusters().collect();
+        clusters.reverse();
+        let characters = clusters.into_iter().flat_map(str::chars);
+        characters
+            .map(|character| get_mirrored(character).unwrap_or(character))
+            .collect()
     }
 }

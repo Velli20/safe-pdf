@@ -103,40 +103,82 @@ impl SignaturePlaceholder {
             .ok_or(WriteError::FileTooLarge)
     }
 
-    /// Signs `file` and writes the signature into it. The file's length does not change.
-    ///
-    /// # Errors
-    /// Fails when the signer does, or returns more than it reserved.
-    pub(crate) fn fill(&self, file: &mut [u8], signer: &dyn Signer) -> WriteResult<()> {
-        let signed_before = self.digits.start.saturating_sub(1);
-        let signed_after = self.digits.end.saturating_add(1);
-        let len_after = file.len().saturating_sub(signed_after);
-
-        // The array is signed itself, so it has to be complete first.
-        let byte_range = format!("[0 {signed_before} {signed_after} {len_after}]");
+    /// Writes the `/ByteRange` array into `file`. It is signed itself, so it has to be complete
+    /// before the file is signed.
+    fn state_range(&self, file: &mut [u8]) -> WriteResult<()> {
+        let Range { start, end } = self.gap();
+        let len_after = file.len().saturating_sub(end);
+        let byte_range = format!("[0 {start} {end} {len_after}]");
         let mut target = file
             .get_mut(self.byte_range.clone())
             .ok_or(WriteError::FileTooLarge)?;
         write!(target, "{byte_range:<BYTE_RANGE_LEN$}")?;
+        Ok(())
+    }
 
-        let before = file.get(..signed_before).ok_or(WriteError::FileTooLarge)?;
-        let after = file.get(signed_after..).ok_or(WriteError::FileTooLarge)?;
-        let signature = signer.sign([before, after]).map_err(WriteError::Signing)?;
+    /// The part of the file that is not signed.
+    fn gap(&self) -> Range<usize> {
+        self.digits.start.saturating_sub(1)..self.digits.end.saturating_add(1)
+    }
+}
 
-        let reserved = self.digits.len() / 2;
-        if signature.len() > reserved {
+/// A complete file that only lacks its signature.
+///
+/// The host signs [`Self::signed_ranges`], which can take as long as it needs, and
+/// [`Self::finish`] puts the signature into the file. The file must not change in between.
+#[derive(Debug, Clone)]
+pub struct PreparedSignature {
+    /// The file, with zeros in the place of the signature.
+    file: Vec<u8>,
+    /// Where the signature goes.
+    placeholder: SignaturePlaceholder,
+}
+
+impl PreparedSignature {
+    /// Prepares `file`, which has room for a signature at `placeholder`.
+    pub(crate) fn new(mut file: Vec<u8>, placeholder: SignaturePlaceholder) -> WriteResult<Self> {
+        placeholder.state_range(&mut file)?;
+        Ok(Self { file, placeholder })
+    }
+
+    /// The parts of the file before and after the signature. The digest is taken over both, one
+    /// after the other.
+    #[must_use]
+    pub fn signed_ranges(&self) -> [&[u8]; 2] {
+        let Range { start, end } = self.placeholder.gap();
+        let before = self.file.get(..start).unwrap_or_default();
+        let after = self.file.get(end..).unwrap_or_default();
+        [before, after]
+    }
+
+    /// Writes the signature, a DER-encoded CMS container, into the file and returns the file.
+    ///
+    /// # Errors
+    /// Fails when it is longer than the space that was reserved.
+    pub fn finish(mut self, container: &[u8]) -> WriteResult<Vec<u8>> {
+        let reserved = self.placeholder.digits.len() / 2;
+        if container.len() > reserved {
             return Err(WriteError::SignatureTooLong {
                 reserved,
-                actual: signature.len(),
+                actual: container.len(),
             });
         }
         // The zeros after the signature stay: its own encoding states where it ends.
-        let mut digits = file
-            .get_mut(self.digits.clone())
+        let mut digits = self
+            .file
+            .get_mut(self.placeholder.digits.clone())
             .ok_or(WriteError::FileTooLarge)?;
-        for byte in signature {
+        for byte in container {
             write!(digits, "{byte:02X}")?;
         }
-        Ok(())
+        Ok(self.file)
+    }
+
+    /// Has `signer` sign the file, and returns it.
+    pub(crate) fn sign(self, signer: &dyn Signer) -> WriteResult<Vec<u8>> {
+        let container = signer
+            .sign(self.signed_ranges())
+            .map_err(WriteError::Signing)?;
+        self.finish(&container)
     }
 }

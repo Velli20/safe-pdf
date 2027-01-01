@@ -8,6 +8,7 @@ use pdf_document::{document::PdfDocument, page_geometry::PageGeometry, revised_p
 use pdf_document_edit::{
     edited_destinations::EditedDestinations,
     edited_page_tree::{EditedPageTree, KidPosition},
+    entry_changes::EntryChanges,
     page_copy_report::PageCopyReport,
     resource_usage::ResourceUsage,
 };
@@ -39,6 +40,7 @@ use crate::{
     page_retainer::PageRetainer,
     pasted_objects::PastedObjects,
     resource_builder::ResourceBuilder,
+    tab_order::TabOrder,
 };
 
 /// Changes pages, by their index in the document as edited so far.
@@ -415,6 +417,29 @@ impl PageEditor<'_> {
         })
     }
 
+    /// The order in which the tab key goes through the annotations of the page at `index`, if
+    /// it states one.
+    pub(crate) fn tab_order(&self, index: usize) -> WriteResult<Option<TabOrder>> {
+        let page = self.find(index)?;
+        let reader = self.document.reader();
+        let entries: Dictionary = reader.read_indirect(page.object)?;
+        Ok(reader.lenient(&entries, b"Tabs"))
+    }
+
+    /// Sets the order in which the tab key goes through the annotations of the page at
+    /// `index`, or leaves it to the viewer.
+    pub(crate) fn set_tab_order(self, index: usize, order: Option<TabOrder>) -> WriteResult<()> {
+        let page = self.find(index)?;
+        let objects = &mut self.document.assets.objects;
+        let order = order
+            .map(|order| order.to_pdf_object(objects))
+            .transpose()?;
+        let mut changes = EntryChanges::default();
+        changes.put(b"Tabs", order);
+        self.document
+            .edit_dictionary(page.object, |page| changes.apply(page))
+    }
+
     /// Shows only `bounds` of the page at `index`.
     pub(crate) fn crop(self, index: usize, bounds: Rect) -> WriteResult<()> {
         let page = self.find(index)?;
@@ -505,7 +530,7 @@ pub(crate) struct PageEntries {
     /// The object.
     pub(crate) object: ObjectId,
     /// Its entries.
-    entries: Dictionary,
+    pub(crate) entries: Dictionary,
     /// Its resources, including inherited ones.
     pub(crate) resources: ResourceBuilder,
 }

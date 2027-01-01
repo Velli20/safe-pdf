@@ -6,24 +6,32 @@ use crate::{
     content_target::WebContentTarget,
     copied_content::WebCopiedContent,
     document_navigation::DestinationMapper,
+    document_signing::WebPreparedSignature,
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
+    form_command::{WebFormDataFormat, WebTabOrder},
     interop::{
-        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
-        WebSelectionBatch, WebSelectionController,
+        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebRedactedDocument,
+        WebSavedDocument, WebSelectionBatch, WebSelectionController,
     },
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
+    paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
+    paragraph_change::WebParagraphCorrections,
+    redaction::WebRedaction,
     text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
+    text_replacement::{ReplacedText, WebParagraphMatch, WebParagraphSpan, WebReplacementReport},
     text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
 };
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
 use pdf_document::{page::PdfPage, reader::PdfReader};
+use pdf_form_data::FormData;
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvas, WebCanvasBackend, WebCanvasOptions};
-use pdf_page_content::PageObjectId;
+use pdf_page_content::{PageContent, PageObjectId};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
+use pdf_writer::TabOrder;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -266,7 +274,8 @@ impl WebDocument {
     /// be mounted. To search the document, call it for each number in `page_order`, which lets the
     /// host show progress or stop in between.
     ///
-    /// Text that continues on another line is not found, nor is that of annotations and fields.
+    /// Text that continues on another line is not found, but `find_in_paragraphs` finds it. That of
+    /// annotations and fields is not found either.
     /// The positions are valid until the page changes.
     pub fn find_text(&self, page: u32, query: &str) -> Result<String, JsValue> {
         let query = WebTextQuery::from_json(query).map_err(error)?;
@@ -277,6 +286,54 @@ impl WebDocument {
             .map_err(error)?;
         let found: Vec<WebTextMatch> = found.into_iter().map(WebTextMatch::from).collect();
         serde_json::to_string(&found).map_err(error)
+    }
+
+    /// Searches the paragraphs of a page, as edited so far, for a JSON `WebTextQuery`, also for text
+    /// that continues on the next line. Returns a JSON array of `WebParagraphMatch` values, which
+    /// `replace_text` takes. The page does not have to be mounted.
+    ///
+    /// Text in forms is not found, unless `target` leads to the form, as in `content_items`. The
+    /// matches are valid until the page changes.
+    pub fn find_in_paragraphs(
+        &self,
+        page: u32,
+        query: &str,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let query = WebTextQuery::from_json(query).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        self.page(page)?;
+        let content = self.content(page, &target)?;
+        let found = content.find_in_paragraphs(&query.into()).into_iter();
+        let found: Vec<_> = found.map(WebParagraphMatch::from).collect();
+        serde_json::to_string(&found).map_err(error)
+    }
+
+    /// Replaces the text of `matches`, a JSON array of those that `find_in_paragraphs` returned for
+    /// the page and `target`, or of `WebParagraphSpan` values, by `text`. The lines of their
+    /// paragraphs are broken again. Lines that are added are drawn over what is below. The page does
+    /// not have to be mounted.
+    ///
+    /// Returns a `WebReplacementReport` as JSON, with the pages that the host renders again. Matches
+    /// that cannot be replaced stay as they are and are in it with the reason. When this fails, it
+    /// has no effect.
+    ///
+    /// To replace matches on several pages in one step to undo, call it for each page between
+    /// `begin_change_group` and `end_change_group`.
+    pub fn replace_text(
+        &mut self,
+        page: u32,
+        matches: &str,
+        text: String,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let spans: Vec<WebParagraphSpan> = serde_json::from_str(matches).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let spans = spans.into_iter().map(Into::into).collect();
+        let replaced = self.edits.replace_text(page, &target, spans, text);
+        let ReplacedText { edited, report } = replaced.map_err(error)?;
+        let pages = self.show_all(edited)?;
+        serde_json::to_string(&WebReplacementReport::new(report, pages)).map_err(error)
     }
 
     /// Adds the font at `face_index`, or else the first, of the TrueType or OpenType file or
@@ -457,14 +514,51 @@ impl WebDocument {
     ) -> Result<String, JsValue> {
         let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let page_to_device = self.viewport(page_index)?.page().page_to_device();
-        let content = if target.form.is_empty() {
-            self.renderer.content(page_index)
-        } else {
-            self.edits.form_content(page_index, &target)
-        };
-        let content = content.map_err(error)?;
+        let content = self.content(page_index, &target)?;
         let items = ContentItem::list(&content, page_to_device);
         serde_json::to_string(&items).map_err(error)
+    }
+
+    /// Returns the paragraphs found on a mounted page as a JSON array of `WebParagraph` values,
+    /// placed in device coordinates. They are valid until the page changes. `target` is as in
+    /// `content_items`.
+    ///
+    /// Where paragraphs are found wrongly, `corrections` joins and divides them: a JSON array of
+    /// `WebParagraphCorrection` values, which are made in order. `paragraph_text` and the
+    /// `change_paragraph` command then need the same ones.
+    pub fn paragraphs(
+        &self,
+        page_index: u32,
+        target: Option<String>,
+        corrections: Option<String>,
+    ) -> Result<String, JsValue> {
+        let corrections = WebParagraphCorrections::from_json(corrections.as_deref());
+        let corrections = corrections.map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let content = self.content(page_index, &target)?;
+        let paragraphs = WebParagraph::list(&content, &corrections, page_to_device);
+        serde_json::to_string(&paragraphs.map_err(error)?).map_err(error)
+    }
+
+    /// Reads one of the `paragraphs` of a mounted page, given by its `column` and `index`, for
+    /// placing carets and selections in it. `target` and `corrections` are as in `paragraphs`. The
+    /// `replace_in_paragraph` command changes its text, and `change_paragraph` also its look.
+    pub fn paragraph_text(
+        &self,
+        page_index: u32,
+        column: usize,
+        index: usize,
+        target: Option<String>,
+        corrections: Option<String>,
+    ) -> Result<WebParagraphText, JsValue> {
+        let corrections = WebParagraphCorrections::from_json(corrections.as_deref());
+        let corrections = corrections.map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let content = self.content(page_index, &target)?;
+        let id = WebParagraphId { column, index };
+        WebParagraphText::read(&content, &corrections, id, page_to_device).map_err(error)
     }
 
     /// Changes the content of a mounted page, or adds to it, as the JSON `WebContentCommand` says.
@@ -637,6 +731,56 @@ impl WebDocument {
         self.show_added(added)
     }
 
+    /// Writes the values of the form fields as they are now to a file in `format`, a JSON
+    /// `WebFormDataFormat`. Passwords are left out.
+    pub fn export_form_data(&self, format: &str) -> Result<Vec<u8>, JsValue> {
+        let format: WebFormDataFormat = serde_json::from_str(format).map_err(error)?;
+        let data = FormData::of_fields(&self.overlay.snapshot().data().fields);
+        data.write(format.into()).map_err(error)
+    }
+
+    /// Fills in the values of the FDF or XFDF file `file`, as one step to undo. Returns a
+    /// `WebFormFillReport` as JSON, with the pages whose annotations the host requests again.
+    /// Annotation commands sent afterwards have to expect the revision in it.
+    pub fn import_form_data(&mut self, file: &[u8]) -> Result<String, JsValue> {
+        let data = FormData::read(file).map_err(error)?;
+        let report = self
+            .edits
+            .fill_form(&mut self.overlay, &data)
+            .map_err(error)?;
+        serde_json::to_string(&report).map_err(error)
+    }
+
+    /// The order in which the tab key goes through a page, as a JSON `WebTabOrder` or `null`.
+    pub fn tab_order(&self, page: u32) -> Result<String, JsValue> {
+        let order = self.edits.tab_order(page).map_err(error)?;
+        serde_json::to_string(&order.map(WebTabOrder::from)).map_err(error)
+    }
+
+    /// Sets the order in which the tab key goes through a page to a JSON `WebTabOrder`, or leaves
+    /// it to the viewer for `null`.
+    pub fn set_tab_order(&mut self, page: u32, order: &str) -> Result<(), JsValue> {
+        let order: Option<WebTabOrder> = serde_json::from_str(order).map_err(error)?;
+        self.edits
+            .set_tab_order(page, order.map(TabOrder::from))
+            .map_err(error)
+    }
+
+    /// The Core ids of the annotations of a page, widgets included, in the order in which the
+    /// saved page lists them.
+    pub fn annotation_order(&self, page: u32) -> Result<Vec<u32>, JsValue> {
+        let order = self.edits.annotation_order(&self.overlay, page);
+        let order = order.map_err(error)?.into_iter();
+        Ok(order.map(|id| id.0).collect())
+    }
+
+    /// Makes the saved page list the annotations with the Core ids `order` in that order, which
+    /// the tab key can follow. The others keep their places.
+    pub fn set_annotation_order(&mut self, page: u32, order: Vec<u32>) -> Result<(), JsValue> {
+        let order = order.into_iter().map(AnnotationId).collect();
+        self.edits.set_annotation_order(page, order).map_err(error)
+    }
+
     /// Makes the changes from now on one step to undo, until `end_change_group`, `undo` or
     /// `redo`. A change that fails is not part of it.
     pub fn begin_change_group(&mut self) {
@@ -682,6 +826,61 @@ impl WebDocument {
             .map_err(error)
     }
 
+    /// Writes the document with all changes as a new file, without what `redaction` asks to remove
+    /// for good, a `WebRedaction` in JSON. The new file is searched before it is returned. This
+    /// fails with every reason when something cannot be removed or checked, or needs a decision.
+    /// The open document stays as it is.
+    pub fn save_redacted(&self, redaction: &str) -> Result<WebRedactedDocument, JsValue> {
+        let redaction = WebRedaction::from_json(redaction).map_err(error)?;
+        self.edits
+            .save_redacted(&redaction, &self.overlay)
+            .map(WebRedactedDocument::from_redacted)
+            .map_err(error)
+    }
+
+    /// Writes the document as it was opened, followed by all changes. Unlike [`Self::save`], this
+    /// keeps signatures that the changes do not break.
+    pub fn save_incremental(&self) -> Result<WebSavedDocument, JsValue> {
+        self.edits
+            .save_incremental(&self.overlay)
+            .map(WebSavedDocument::from_saved)
+            .map_err(error)
+    }
+
+    /// Validates the signatures of the document as it was opened, and returns a JSON
+    /// `WebSignatureValidation`. Signatures that later changes removed are listed separately, as
+    /// long as they are still in the file.
+    ///
+    /// Only the certificates `trusted`, in PEM or DER format, and those issued by them are
+    /// trusted. `now` is the current time as `Date.now()` returns it.
+    pub fn signatures(&self, trusted: Option<Vec<u8>>, now: f64) -> Result<String, JsValue> {
+        self.edits
+            .signatures(trusted.as_deref(), now)
+            .map_err(error)
+    }
+
+    /// What the changes made since the document was opened mean for each of its signatures when
+    /// they are saved with [`Self::save_incremental`] or signed, as a JSON array of
+    /// `WebSignatureImpact` values. [`Self::save`] breaks all signatures of a document that is
+    /// not encrypted.
+    pub fn signature_impacts(&self) -> Result<String, JsValue> {
+        self.edits.signature_impacts(&self.overlay).map_err(error)
+    }
+
+    /// Prepares signing the document with all changes. `request` is a JSON
+    /// `WebSignatureRequest`, and `certificates` are those of the signer, first, and of the
+    /// issuers, in PEM or DER format. The host signs the bytes and passes only the signature
+    /// back.
+    pub fn prepare_signature(
+        &self,
+        request: &str,
+        certificates: Vec<u8>,
+    ) -> Result<WebPreparedSignature, JsValue> {
+        self.edits
+            .prepare_signature(&self.overlay, request, &certificates)
+            .map_err(error)
+    }
+
     /// Evicts a page's browser assets and extracted layout.
     pub fn evict_page(&mut self, page: u32) -> Result<(), JsValue> {
         self.overlay.remove_page(page);
@@ -692,6 +891,16 @@ impl WebDocument {
 }
 
 impl WebDocument {
+    /// Reads what a page draws now, or the form on it that `target` leads to.
+    fn content(&self, page: u32, target: &WebContentTarget) -> Result<PageContent, JsValue> {
+        let content = if target.form.is_empty() {
+            self.renderer.content(page)
+        } else {
+            self.edits.form_content(page, target)
+        };
+        content.map_err(error)
+    }
+
     /// Shows the pages after copies were added, and describes the copies as JSON.
     fn show_added(&mut self, added: AddedPages) -> Result<String, JsValue> {
         let AddedPages { edited, copies } = added;

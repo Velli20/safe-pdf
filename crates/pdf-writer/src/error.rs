@@ -22,6 +22,8 @@ use pdf_text_engine::TextError;
 use pdf_xref::error::XrefWriteError;
 use thiserror::Error;
 
+use crate::redaction_report::RedactionProblem;
+
 /// A result returned by PDF writing operations.
 pub type WriteResult<T> = Result<T, WriteError>;
 
@@ -72,6 +74,10 @@ pub enum WriteError {
     /// The document breaks a standard it was to be saved as; nothing was written.
     #[error("the document breaks {} conformance requirements", .0.len())]
     Conformance(Vec<ConformanceIssue>),
+    /// Something that was to be removed for good could not be, or may still be in the file; nothing
+    /// was written.
+    #[error("the document cannot be redacted: {}", listed(.0))]
+    Redaction(Vec<RedactionProblem>),
     /// An existing document was to be saved as a standard, which its original content may break.
     #[error("conformance of an existing document cannot be verified")]
     UnverifiableConformance,
@@ -96,6 +102,9 @@ pub enum WriteError {
     /// Two fields have the same name, or one is named like a group of others.
     #[error("the field name {0:?} conflicts with that of another field")]
     FieldNameTaken(String),
+    /// A field was to lose a value or limit that a group above it still states.
+    #[error("the field {0:?} would take a value or limit from its group")]
+    InheritedFieldEntry(String),
     /// A place was to be given a name that links to another place of the document use.
     #[error("another destination has the name {0:?}")]
     DestinationNameTaken(String),
@@ -200,6 +209,12 @@ pub enum WriteError {
     NoCrossReferenceSection,
 }
 
+/// The descriptions of `problems`, one after another.
+fn listed(problems: &[RedactionProblem]) -> String {
+    let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    problems.join("; ")
+}
+
 impl From<StructureError> for WriteError {
     fn from(error: StructureError) -> Self {
         match error {
@@ -215,6 +230,8 @@ impl From<DocumentEditError> for WriteError {
             DocumentEditError::ObjectWrite(error) => Self::Object(error),
             DocumentEditError::ObjectRead(error) => Self::ObjectRead(error),
             DocumentEditError::DestinationNameTaken(name) => Self::DestinationNameTaken(name),
+            DocumentEditError::FieldNameTaken(name) => Self::FieldNameTaken(name),
+            DocumentEditError::InheritedFieldEntry(name) => Self::InheritedFieldEntry(name),
             DocumentEditError::TooManyPages => Self::FileTooLarge,
         }
     }

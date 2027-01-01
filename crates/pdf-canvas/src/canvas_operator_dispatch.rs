@@ -1,7 +1,7 @@
 //! Dispatch of parsed content-stream operators to their canvas handlers.
 use pdf_color_space::color_space::ColorSpace;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_graphics::{PaintMode, PaintTarget, PathFillType, color::Color};
+use pdf_graphics::{PaintTarget, PathFillType, color::Color};
 
 use crate::{
     canvas_backend::CanvasBackend, canvas_state::ContentColoring, error::PdfCanvasError,
@@ -62,34 +62,15 @@ impl<B: CanvasBackend> PdfCanvas<'_, B> {
                 self.current_path.rect(*x, *y, *width, *height);
                 Ok(())
             }
-            PdfOperatorVariant::StrokePath => {
-                self.end_path(Some((PaintMode::Stroke, PathFillType::default())))
-            }
-            PdfOperatorVariant::CloseStrokePath => {
-                self.current_path.close();
-                self.end_path(Some((PaintMode::Stroke, PathFillType::default())))
-            }
-            PdfOperatorVariant::FillPathNonZero => {
-                self.end_path(Some((PaintMode::Fill, PathFillType::Winding)))
-            }
-            PdfOperatorVariant::FillPathEvenOdd => {
-                self.end_path(Some((PaintMode::Fill, PathFillType::EvenOdd)))
-            }
-            PdfOperatorVariant::FillAndStrokePathNonZero => {
-                self.end_path(Some((PaintMode::FillAndStroke, PathFillType::Winding)))
-            }
-            PdfOperatorVariant::FillAndStrokePathEvenOdd => {
-                self.end_path(Some((PaintMode::FillAndStroke, PathFillType::EvenOdd)))
-            }
-            PdfOperatorVariant::CloseFillAndStrokePathNonZero => {
-                self.current_path.close();
-                self.end_path(Some((PaintMode::FillAndStroke, PathFillType::Winding)))
-            }
-            PdfOperatorVariant::CloseFillAndStrokePathEvenOdd => {
-                self.current_path.close();
-                self.end_path(Some((PaintMode::FillAndStroke, PathFillType::EvenOdd)))
-            }
-            PdfOperatorVariant::EndPath => self.end_path(None),
+            PdfOperatorVariant::StrokePath
+            | PdfOperatorVariant::CloseStrokePath
+            | PdfOperatorVariant::FillPathNonZero
+            | PdfOperatorVariant::FillPathEvenOdd
+            | PdfOperatorVariant::FillAndStrokePathNonZero
+            | PdfOperatorVariant::FillAndStrokePathEvenOdd
+            | PdfOperatorVariant::CloseFillAndStrokePathNonZero
+            | PdfOperatorVariant::CloseFillAndStrokePathEvenOdd
+            | PdfOperatorVariant::EndPath => self.end_path(op.path_painting()),
             PdfOperatorVariant::ClipNonZero => {
                 self.pending_clip = Some(PathFillType::Winding);
                 Ok(())

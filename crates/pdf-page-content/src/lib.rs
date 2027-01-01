@@ -6,19 +6,23 @@
 //! show a line one word or letter at a time.
 //!
 //! [`PageContent::text_columns`] finds the paragraphs that the lines form, and
-//! [`PageContent::paragraph_text`] reads one of them as a single run of text.
+//! [`PageContent::paragraph_text`] reads one of them as a single run of text, with the places of
+//! carets and selections in it. [`PageContent::corrected_columns`] joins and divides them where they
+//! were found wrongly.
 //!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
 //!
 //! A form XObject is one object of the content that paints it. [`PageContent::read_form`] lists
 //! what the form itself paints. [`PageText`] searches the text of a page together with that of
-//! its forms.
+//! its forms, line by line, and divides it into words. [`PageContent::find_in_paragraphs`] also
+//! finds text that continues on the next line, for replacing it.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
 mod column_builder;
 mod content_interpreter;
 mod content_place;
+mod glyph_search;
 mod graphics_state;
 mod ligature;
 mod line_builder;
@@ -28,12 +32,19 @@ mod page_content;
 mod page_object;
 mod page_text;
 mod paragraph_builder;
+mod paragraph_caret;
+mod paragraph_correction;
+mod paragraph_search;
 mod paragraph_text;
+mod placed_character;
+mod reading_order;
+mod string_search;
 mod text_line;
 mod text_match;
 mod text_object;
 mod text_paragraph;
 mod text_query;
+mod word_line;
 
 pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
@@ -41,9 +52,13 @@ pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_text::PageText;
+pub use paragraph_caret::{Caret, CaretPosition};
+pub use paragraph_correction::ParagraphCorrection;
+pub use paragraph_search::{ParagraphId, ParagraphMatch, ParagraphSpan};
 pub use paragraph_text::{ParagraphCharacter, ParagraphRow, ParagraphText, PlacedGlyph, RowExtent};
 pub use text_line::{GlyphPosition, LineCharacter, TextLine, TextSpan};
 pub use text_match::TextMatch;
 pub use text_object::{TextFont, TextGlyph, TextObject};
 pub use text_paragraph::{TextColumn, TextParagraph};
 pub use text_query::TextQuery;
+pub use word_line::{PlacedWord, WordLine};

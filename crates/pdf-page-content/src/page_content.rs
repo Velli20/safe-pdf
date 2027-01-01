@@ -97,13 +97,14 @@ impl PageContent {
     }
 
     /// Where `query` occurs, without overlaps. It is only found within lines, and not in form
-    /// XObjects, whose text cannot be changed. [`PageText`](crate::PageText) has that too.
+    /// XObjects. [`PageText`](crate::PageText) has the text of those too, and
+    /// [`Self::find_in_paragraphs`] finds text that continues on the next line.
     #[must_use]
     pub fn find(&self, query: &TextQuery) -> Vec<TextSpan> {
         let needle = query.needle();
         let spans = |(line, content): (usize, &TextLine)| {
             needle
-                .occurrences(content)
+                .occurrences(&content.characters)
                 .into_iter()
                 .map(move |characters| TextSpan { line, characters })
                 .collect::<Vec<_>>()

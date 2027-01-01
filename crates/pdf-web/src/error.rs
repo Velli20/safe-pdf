@@ -33,6 +33,15 @@ pub enum WebError {
     /// The document could not be edited or saved.
     #[error(transparent)]
     Write(#[from] pdf_writer::WriteError),
+    /// The certificates given by the host cannot be read.
+    #[error(transparent)]
+    Certificate(#[from] pdf_signature::CertificateError),
+    /// The document could not be signed.
+    #[error(transparent)]
+    Signing(#[from] pdf_signature::SigningError),
+    /// Form data could not be read or written.
+    #[error(transparent)]
+    FormData(#[from] pdf_form_data::FormDataError),
     /// A font for new text could not be prepared.
     #[error(transparent)]
     Text(#[from] pdf_text_engine::TextError),

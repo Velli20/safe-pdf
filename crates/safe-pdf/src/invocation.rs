@@ -8,13 +8,19 @@ use std::{
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ColorSpec, DrawingOrder, FormUses};
+use pdf_writer::{ColorSpec, DrawingOrder, FormUses, Retention};
 use safe_pdf::TextQuery;
 
 use crate::{
     cli_error::CliError,
+    compare_command::CompareCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
+    form_command::{FormExport, FormImport},
     form_path::FormPath,
+    paragraph_command::{
+        AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
+    },
+    redact_command::RedactCommand,
 };
 
 pub(crate) const USAGE: &str = "\
@@ -26,9 +32,18 @@ usage:
   safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
+                   [--across-lines]
+  safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
+                   [--other-password P]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
-                         [--reflow]
+                         [--ignore-case] [--whole-words] [--reflow]
+  safe-pdf style-text    <file.pdf> <out.pdf> <text> [--page N] [--ignore-case]
+                         [--whole-words] [LOOK]
+  safe-pdf style-paragraph <file.pdf> <out.pdf> --paragraph C,I [--page N] [LOOK]
+                         [--align start|center|end|left|right|justify] [--line-spacing S]
+                         [--join C,I] [--end-row N]
+  LOOK is [--font FILE | --weight regular|bold] [--font-size S] [--fill RRGGBB]
   safe-pdf delete-object <file.pdf> <out.pdf> --object ID [--page N]
   safe-pdf move-object   <file.pdf> <out.pdf> --object ID [--page N] [--by X,Y] [--scale S]
                          [--rotate D]
@@ -49,8 +64,16 @@ usage:
   safe-pdf remove-page <file.pdf> <out.pdf> [--page N]
   safe-pdf duplicate-page <file.pdf> <out.pdf> [--page N]
   safe-pdf extract-pages <file.pdf> <out.pdf> --pages LIST
+  safe-pdf redact <file.pdf> <out.pdf> [<text>...] [--areas PAGE:LEFT,BOTTOM,RIGHT,TOP[;...]]
+                  [--match-case] [--whole-words] [--mark RRGGBB|none]
+                  [--repeated-text keep|remove] [--attachments keep|remove] [--keep-shared]
+                  [--keep-unreadable] [--keep-names NAME[,NAME...]]
+                  [--output-password P | --decrypt]
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
+
+  safe-pdf export-form <file.pdf> <out.fdf|out.xfdf> [--format fdf|xfdf]
+  safe-pdf import-form <file.pdf> <out.pdf> <data.fdf|data.xfdf> [--font FILE]
 
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
@@ -59,9 +82,24 @@ pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 `outline` lists the bookmarks with the pages they lead to.
 
 `find` lists where the text occurs within a line, between the text around it.
+With --across-lines, it also finds text of a paragraph that continues on the next
+line, but not text in forms.
+
+`compare` lists what differs between the texts of two documents, with places in
+points. Text that is only on another line or page is the same. Lines that repeat
+at the top or bottom of pages are listed once. With --appearance, pages that
+belong together are also drawn, at S pixels per point (default 2), and the areas
+that look different are listed. Pages that only one document has are listed too,
+but are no difference when just the same text takes more pages. The exit status is 0 when nothing differs, 1 when
+something does, and 2 when the documents could not be compared.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
-those are set. Distances are in points.
+those are set. Distances are in points. Each has the number of its column and its
+own, as --paragraph takes them.
+
+`style-text` and `style-paragraph` break the lines of paragraphs again. Where the
+paragraphs are found wrongly, --join adds another one to the end of --paragraph,
+and --end-row leaves out its rows from the one with this number on, counted from 0.
 
 `objects` lists the identities that --object takes; they can change with every
 edit. Commands for one page use the first unless --page is given. `--by` moves
@@ -72,7 +110,8 @@ of the image, so 0,0,1,0.5 shows its lower half; the rest is hidden, not removed
 New images are JPEG, JPEG 2000 or PNG files and keep their proportions unless
 --stretch is given. Font sizes are in points on the page.
 Text that the font of the page cannot show uses the TrueType or OpenType file
---font, or else a standard font.
+--font, or else a standard font. With --reflow, `replace-text` also replaces text
+that continues on the next line, and breaks the lines of the paragraph again.
 
 `copy-object` draws a copy on page M, where the object is on page N. With --from,
 the object and page N are those of <other.pdf>.
@@ -94,15 +133,34 @@ have. Metadata and attachments stay in the file.
 Form fields on copied pages keep their values, but are renamed when the name is
 taken.
 
+`redact` removes each text wherever the document has it, and all that is in the
+areas, which are in points in the coordinates of the unrotated page. The new file
+is searched before it is written, and nothing is written when something cannot be
+removed. That includes what needs a decision: --repeated-text for text of an area
+that bookmarks, metadata, tags or fields repeat, --attachments for files that are
+not searched, --keep-shared for content that is also drawn where no area covers
+it, --keep-unreadable for text with unknown characters, and --keep-names for names
+of layers or colors with one of the texts. Text that images show is not found.
+
+`export-form` writes the values of the form fields, without passwords. `import-form`
+fills such values in, and lists those that the form does not accept. Then sums and
+the like are calculated from them, but no scripts run.
+
 Edited files are written anew, without what was removed. Encrypted ones are
 updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 6] = [
+const SWITCHES: [&str; 12] = [
+    "--across-lines",
     "--all-uses",
+    "--appearance",
+    "--decrypt",
     "--ignore-case",
     "--incremental",
+    "--keep-shared",
+    "--keep-unreadable",
+    "--match-case",
     "--reflow",
     "--stretch",
     "--whole-words",
@@ -113,21 +171,35 @@ pub(crate) enum Command {
     Help,
     Info,
     Text,
-    Render { output: PathBuf, scale: f32 },
+    Render {
+        output: PathBuf,
+        scale: f32,
+    },
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
-    Find(TextQuery),
+    Find {
+        /// What to find.
+        query: TextQuery,
+        /// Whether it can continue on the next line.
+        crosses_lines: bool,
+    },
+    ExportForm(FormExport),
+    Compare(CompareCommand),
     Edit(EditCommand),
+    Redact(RedactCommand),
 }
 
 impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline => true,
+            Self::Outline | Self::ExportForm(_) | Self::Redact(_) | Self::Compare(_) => true,
             Self::Edit(command) => {
-                matches!(command.edit, PageEdit::Extract(_) | PageEdit::Merge { .. })
+                matches!(
+                    command.edit,
+                    PageEdit::Extract(_) | PageEdit::Merge { .. } | PageEdit::ImportForm(_)
+                )
             }
             _ => false,
         }
@@ -177,7 +249,7 @@ impl Invocation {
 
 /// The arguments that are not interpreted yet.
 #[derive(Default)]
-struct Arguments {
+pub(crate) struct Arguments {
     /// Those without a flag.
     positional: VecDeque<String>,
     /// The values by the flag they follow. Those of switches are empty.
@@ -203,20 +275,38 @@ impl Arguments {
                 args.next()
                     .ok_or_else(|| CliError::Usage(format!("{arg} needs a value")))?
             };
+            if arguments.options.contains_key(&arg) {
+                return Err(CliError::Usage(format!("{arg} is given twice")));
+            }
             arguments.options.insert(arg, value);
         }
         Ok(arguments)
     }
 
     /// Takes the next argument without a flag, which is the `meaning`.
-    fn positional(&mut self, meaning: &str) -> Result<String, CliError> {
+    pub(crate) fn positional(&mut self, meaning: &str) -> Result<String, CliError> {
         self.positional
             .pop_front()
             .ok_or_else(|| CliError::Usage(format!("missing {meaning}")))
     }
 
+    /// Takes all other arguments without a flag.
+    pub(crate) fn remaining(&mut self) -> impl Iterator<Item = String> + use<> {
+        std::mem::take(&mut self.positional).into_iter()
+    }
+
+    /// Takes what to do with something, which follows `flag`, if it is given.
+    pub(crate) fn retention(&mut self, flag: &str) -> Result<Option<Retention>, CliError> {
+        match self.option::<String>(flag)?.as_deref() {
+            None => Ok(None),
+            Some("keep") => Ok(Some(Retention::Keep)),
+            Some("remove") => Ok(Some(Retention::Remove)),
+            Some(_) => Err(CliError::Usage(format!("{flag} needs keep or remove"))),
+        }
+    }
+
     /// Takes the value of `flag`, if it is given.
-    fn option<T: FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
+    pub(crate) fn option<T: FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
         let Some(value) = self.options.remove(flag) else {
             return Ok(None);
         };
@@ -233,7 +323,7 @@ impl Arguments {
     }
 
     /// Takes the switch `flag`, and tells whether it is given.
-    fn switch(&mut self, flag: &str) -> bool {
+    pub(crate) fn switch(&mut self, flag: &str) -> bool {
         self.options.remove(flag).is_some()
     }
 
@@ -253,6 +343,36 @@ impl Arguments {
         }
     }
 
+    /// Takes the text to find, and how it is compared.
+    fn query(&mut self) -> Result<TextQuery, CliError> {
+        let text = self.positional("text to find")?;
+        if text.is_empty() {
+            return Err(CliError::Usage("the text to find is empty".into()));
+        }
+        Ok(TextQuery {
+            text,
+            matches_case: !self.switch("--ignore-case"),
+            whole_words: self.switch("--whole-words"),
+        })
+    }
+
+    /// Takes the new look of text.
+    fn look(&mut self) -> Result<TextLook, CliError> {
+        let weight: Option<WeightName> = self.option("--weight")?;
+        let look = TextLook {
+            font: self.option("--font")?,
+            weight: weight.map(|weight| weight.0),
+            size: self.option("--font-size")?,
+            color: self.option("--fill")?.map(HexColor::into_spec),
+        };
+        if look.font.is_some() && look.weight.is_some() {
+            return Err(CliError::Usage(
+                "--font and --weight exclude each other".into(),
+            ));
+        }
+        Ok(look)
+    }
+
     /// Takes the arguments of the command `name`.
     fn command(&mut self, name: &str) -> Result<Command, CliError> {
         Ok(match name {
@@ -261,15 +381,22 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
-            "find" => {
-                let text = self.positional("text to find")?;
-                if text.is_empty() {
-                    return Err(CliError::Usage("the text to find is empty".into()));
-                }
-                Command::Find(TextQuery {
-                    text,
-                    matches_case: !self.switch("--ignore-case"),
-                    whole_words: self.switch("--whole-words"),
+            "redact" => Command::Redact(RedactCommand::parse(self)?),
+            "find" => Command::Find {
+                query: self.query()?,
+                crosses_lines: self.switch("--across-lines"),
+            },
+            "export-form" => Command::ExportForm(FormExport {
+                output: self.positional("output file")?.into(),
+                format: self.option("--format")?,
+            }),
+            "compare" => {
+                let draws_pages = self.switch("--appearance");
+                let scale = draws_pages.then(|| self.option("--scale")).transpose()?;
+                Command::Compare(CompareCommand {
+                    other: self.positional("other document")?.into(),
+                    other_password: self.option("--other-password")?,
+                    appearance_scale: scale.map(|scale| scale.unwrap_or(2.0)),
                 })
             }
             "render" => Command::Render {
@@ -294,11 +421,36 @@ impl Arguments {
         let change = match kind {
             EditKind::ReplaceText => {
                 return Ok(PageEdit::ReplaceText {
-                    old: self.positional("text to replace")?,
+                    query: self.query()?,
                     new: self.positional("new text")?,
                     font: self.option("--font")?,
                     is_reflowed: self.switch("--reflow"),
                 });
+            }
+            EditKind::StyleText => {
+                let query = self.query()?;
+                let look = self.look()?;
+                if look.is_empty() {
+                    let message = "missing --font, --weight, --font-size or --fill";
+                    return Err(CliError::Usage(message.into()));
+                }
+                let command = ParagraphCommand::StyleText { query, look };
+                return Ok(PageEdit::StyleParagraphs(command));
+            }
+            EditKind::StyleParagraph => {
+                let ParagraphNumber(paragraph) = self.required("--paragraph")?;
+                let next: Option<ParagraphNumber> = self.option("--join")?;
+                let alignment: Option<AlignmentName> = self.option("--align")?;
+                let styling = ParagraphStyling {
+                    paragraph,
+                    next: next.map(|next| next.0),
+                    end_row: self.option("--end-row")?,
+                    look: self.look()?,
+                    alignment: alignment.map(|alignment| alignment.0),
+                    line_spacing: self.option("--line-spacing")?,
+                };
+                let command = ParagraphCommand::StyleParagraph(styling);
+                return Ok(PageEdit::StyleParagraphs(command));
             }
             EditKind::CopyObject => {
                 let to = self.page_index("--to-page")?;
@@ -331,7 +483,7 @@ impl Arguments {
                 return Ok(PageEdit::Rotate(turn));
             }
             EditKind::CropPage => {
-                let CropBox(bounds) = self.required("--box")?;
+                let PageBox(bounds) = self.required("--box")?;
                 return Ok(PageEdit::Crop(bounds));
             }
             EditKind::RemovePage => return Ok(PageEdit::Remove),
@@ -344,6 +496,12 @@ impl Arguments {
                     pages: self.option("--pages")?,
                     before: self.page_index("--at")?,
                 });
+            }
+            EditKind::ImportForm => {
+                return Ok(PageEdit::ImportForm(FormImport {
+                    data: self.positional("form data")?.into(),
+                    font: self.option("--font")?,
+                }));
             }
             EditKind::DeleteObject => ObjectChange::Delete,
             EditKind::MoveObject => {
@@ -387,7 +545,7 @@ impl Arguments {
                 is_stretched: self.switch("--stretch"),
             },
             EditKind::CropImage => {
-                let CropBox(visible) = self.required("--box")?;
+                let PageBox(visible) = self.required("--box")?;
                 ObjectChange::Crop(visible)
             }
         };
@@ -424,6 +582,8 @@ impl Arguments {
 #[derive(Clone, Copy)]
 enum EditKind {
     ReplaceText,
+    StyleText,
+    StyleParagraph,
     DeleteObject,
     MoveObject,
     DuplicateObject,
@@ -439,6 +599,7 @@ enum EditKind {
     ExtractPages,
     DuplicatePage,
     Merge,
+    ImportForm,
 }
 
 impl EditKind {
@@ -446,6 +607,8 @@ impl EditKind {
     fn named(name: &str) -> Option<Self> {
         Some(match name {
             "replace-text" => Self::ReplaceText,
+            "style-text" => Self::StyleText,
+            "style-paragraph" => Self::StyleParagraph,
             "delete-object" => Self::DeleteObject,
             "move-object" => Self::MoveObject,
             "duplicate-object" => Self::DuplicateObject,
@@ -461,6 +624,7 @@ impl EditKind {
             "extract-pages" => Self::ExtractPages,
             "duplicate-page" => Self::DuplicatePage,
             "merge" => Self::Merge,
+            "import-form" => Self::ImportForm,
             _ => return None,
         })
     }
@@ -503,9 +667,9 @@ impl FromStr for Offset {
 }
 
 /// A rectangle written as `LEFT,BOTTOM,RIGHT,TOP`.
-struct CropBox(Rect);
+pub(crate) struct PageBox(pub(crate) Rect);
 
-impl FromStr for CropBox {
+impl FromStr for PageBox {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
@@ -522,7 +686,7 @@ impl FromStr for CropBox {
 }
 
 /// A color written as six hexadecimal digits, with or without `#`.
-struct HexColor(u32);
+pub(crate) struct HexColor(u32);
 
 impl FromStr for HexColor {
     type Err = String;
@@ -541,7 +705,7 @@ impl FromStr for HexColor {
 
 impl HexColor {
     /// The color as it is written to a page.
-    fn into_spec(self) -> ColorSpec {
+    pub(crate) fn into_spec(self) -> ColorSpec {
         let [_, red, green, blue] = self.0.to_be_bytes();
         ColorSpec::Rgb([red, green, blue].map(|component| f32::from(component) / 255.0))
     }

@@ -1,6 +1,7 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
 import { COPY_OFFSET, ContentEditor } from './pkg/content_editor.js';
 import { FallbackFonts } from './fallback_fonts.js';
+import { describeSignatures, saveDocument, signDocument } from './signing.js';
 import { TextSearch } from './text_search.js';
 import init, {
   WebAnnotationEvent,
@@ -93,7 +94,7 @@ class PdfViewer {
         'download', 'tools', 'color', 'size', 'image', 'turn', 'crop', 'duplicate', 'forward', 'backward',
         'copy-object', 'paste-object', 'form-tools', 'all-uses', 'close-form', 'remove', 'insert', 'insert-tool', 'add-tools', 'new-image', 'outline', 'bookmarks',
         'search', 'find', 'match-case', 'whole-words', 'find-previous', 'find-next', 'found-count',
-        'font', 'missing-scripts',
+        'font', 'sign', 'missing-scripts',
       ].map(id => {
         const element = document.getElementById(id);
         if (!element) throw new Error(`Missing viewer element: ${id}`);
@@ -149,7 +150,7 @@ class PdfViewer {
   }
 
   setDocumentControlsEnabled(enabled) {
-    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find', 'font']) this.elements[name].disabled = !enabled;
+    for (const name of ['zoom', 'rotate', 'copy', 'edit', 'download', 'find', 'font', 'sign']) this.elements[name].disabled = !enabled;
     this.elements.mark.hidden = !enabled;
   }
 
@@ -200,6 +201,7 @@ class PdfViewer {
     undo.addEventListener('click', this.handle(() => this.travel(this.pdf.undo())));
     redo.addEventListener('click', this.handle(() => this.travel(this.pdf.redo())));
     download.addEventListener('click', this.handle(() => this.download()));
+    this.elements.sign.addEventListener('change', this.handle(() => this.sign()));
     color.addEventListener('change', this.handle(() => {
       this.editTarget?.page.editor?.restyle({ color: this.chosenColor() });
     }));
@@ -410,6 +412,15 @@ class PdfViewer {
       return;
     }
     page.editor ??= new ContentEditor(page.element, {
+      readParagraphs: () => JSON.parse(this.pdf.paragraphs(index, this.contentTarget(page))),
+      findCaret: ({ id }, x, y) => {
+        const text = this.pdf.paragraph_text(index, id.column, id.index, this.contentTarget(page));
+        try {
+          return text.caret_at(x, y)?.[1];
+        } finally {
+          text.free();
+        }
+      },
       onSelect: item => {
         if (!item && this.editTarget?.page !== page) return;
         this.editTarget = item && { index, page, item };
@@ -613,8 +624,27 @@ class PdfViewer {
   }
 
   download() {
-    const saved = this.pdf.save();
+    const { saved, broken } = saveDocument(this.pdf);
     const keepsRemovedContent = saved.keeps_removed_content;
+    this.downloadSaved(saved);
+    const notes = ['Saved.'];
+    if (keepsRemovedContent) notes.push('Removed content can be recovered from the file.');
+    if (broken.length) notes.push(`The changes break these signatures: ${broken.join(', ')}.`);
+    this.elements.status.textContent = notes.join(' ');
+  }
+
+  async sign() {
+    const { sign, status } = this.elements;
+    const [file] = sign.files;
+    if (!file) return;
+    const pdf = this.pdf;
+    const pem = await file.text();
+    sign.value = '';
+    this.downloadSaved(await signDocument(pdf, pem, `Signature ${Date.now()}`));
+    status.textContent = 'Saved a signed copy.';
+  }
+
+  downloadSaved(saved) {
     const url = URL.createObjectURL(new Blob([saved.take_file()], { type: 'application/pdf' }));
     saved.free();
     const link = document.createElement('a');
@@ -622,9 +652,6 @@ class PdfViewer {
     link.download = this.fileName;
     link.click();
     URL.revokeObjectURL(url);
-    this.elements.status.textContent = keepsRemovedContent
-      ? 'Saved. The file stays encrypted, but removed content can be recovered from it.'
-      : 'Saved.';
   }
 
   disposePage(page) {
@@ -672,6 +699,8 @@ class PdfViewer {
       this.renderPages();
       this.search.repeat();
       this.fallbackFonts.check();
+      const signatures = describeSignatures(next);
+      if (signatures) this.elements.status.textContent = `Signatures: ${signatures}`;
       const diagnostics = JSON.parse(next.annotation_diagnostics());
       if (diagnostics.length) this.showError(diagnostics.map(d => `Page ${d.page + 1}${d.object ? `, object ${d.object.number}` : ''}: ${d.message}`).join('\n'));
     } catch (error) {

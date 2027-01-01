@@ -9,8 +9,9 @@ use pdf_object_reader::BoxedError;
 use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses, ImageXObject, ObjectRef,
-    PageContentEditor, PageCopyReport, SaveOptions, WriteError, WriteResult,
+    CharacterStyle, CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses,
+    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, Redaction, RedactionReport,
+    ReplacementReport, SaveOptions, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -62,7 +63,8 @@ impl Editor {
     }
 
     /// Finds `query` on the page at `index`, as edited so far. Positions are in the coordinates of
-    /// the unrotated page. Text that continues on another line is not found.
+    /// the unrotated page. Text that continues on another line is not found;
+    /// [`PageContent::find_in_paragraphs`] finds that too.
     pub fn find_text(&mut self, index: usize, query: &TextQuery) -> Result<Vec<TextMatch>, Error> {
         Ok(self.editor.page_text(index)?.find(query))
     }
@@ -127,34 +129,55 @@ impl Editor {
             .paste_objects(index, form, uses, copied, matrix)?)
     }
 
-    /// Replaces `text` by `replacement` wherever it occurs within a line on the page at `index`,
-    /// and returns how often it does. `fallback` draws what the font of the text cannot.
+    /// Replaces what `query` finds within lines of the page at `index` by `replacement`, and
+    /// returns how often it does. `fallback` draws what the font of the text cannot.
     pub fn replace_text(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> Result<usize, Error> {
         let replaced = self
             .editor
-            .replace_text(index, text, replacement, fallback)?;
+            .replace_text(index, query, replacement, fallback)?;
         Ok(replaced)
     }
 
-    /// Replaces `text` as [`Self::replace_text`] does, and breaks the lines of the paragraphs it is
-    /// in again. Other paragraphs stay where they are.
+    /// Replaces what `query` finds in the paragraphs of the page at `index`, also where it continues
+    /// on the next line, and breaks the lines of those paragraphs again. Other paragraphs stay where
+    /// they are. What cannot be replaced is returned with the reason.
     pub fn replace_text_reflowed(
         &mut self,
         index: usize,
-        text: &str,
+        query: &TextQuery,
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
-    ) -> Result<usize, Error> {
+    ) -> Result<ReplacementReport, Error> {
         let replaced = self
             .editor
-            .replace_text_reflowed(index, text, replacement, fallback)?;
+            .replace_text_reflowed(index, query, replacement, fallback)?;
         Ok(replaced)
+    }
+
+    /// Changes the look of what `query` finds in the paragraphs of the page at `index`, also where it
+    /// continues on the next line, and breaks the lines of those paragraphs again where it takes
+    /// more or less space. `fallback` draws text in another weight that no other font has. What
+    /// cannot be changed is returned with the reason.
+    ///
+    /// [`Self::edit_page`] with [`PageContentEditor::change_paragraph`] changes one paragraph, also
+    /// its alignment and line spacing.
+    pub fn restyle_text_reflowed(
+        &mut self,
+        index: usize,
+        query: &TextQuery,
+        style: &CharacterStyle,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> Result<ReplacementReport, Error> {
+        let changed = self
+            .editor
+            .restyle_text_reflowed(index, query, style, fallback)?;
+        Ok(changed)
     }
 
     /// Moves the page at `from` so that its index becomes `to`. Links and bookmarks to it still
@@ -252,6 +275,25 @@ impl Editor {
             SaveMode::Incremental => self.editor.save_incremental(entropy, output)?,
         }
         Ok(())
+    }
+
+    /// Writes the document with its changes to `output` as a new file, without what `redaction`
+    /// asks to remove for good, and returns what was removed.
+    ///
+    /// The new file is read again and searched before anything is written. When something cannot
+    /// be removed or checked, this fails with every reason. The file is encrypted only when
+    /// `options` say so. The documentation of [`crate::writer`] describes what the new file can
+    /// still tell.
+    pub fn save_redacted(
+        self,
+        redaction: &Redaction,
+        options: &SaveOptions,
+        output: impl io::Write,
+    ) -> Result<RedactionReport, Error> {
+        let entropy = &mut SystemEntropy;
+        Ok(self
+            .editor
+            .save_redacted(redaction, options, entropy, output)?)
     }
 }
 

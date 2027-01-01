@@ -30,6 +30,8 @@ pub mod entry_changes;
 pub mod error;
 pub mod field_ancestry;
 pub mod field_placement;
+pub mod field_references;
+pub mod field_renaming;
 pub mod name_tree;
 pub mod object_copier;
 pub mod object_editor;

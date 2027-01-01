@@ -15,13 +15,15 @@ use pdf_document::{
     document_outline::DocumentOutline, revised_page::RevisedPage,
 };
 use pdf_font::{FontSource, Standard14Font};
+use pdf_form_data::FormData;
 use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
-use pdf_page_content::{PageContent, PageObjectId};
+use pdf_page_content::{PageContent, PageObjectId, ParagraphSpan};
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, ObjectRef, PageCopyReport, SaveOptions, WriteError, WriteResult,
+    ImageFit, ImageXObject, ObjectRef, PageCopyReport, ReplacementReport, SaveOptions, TabOrder,
+    WriteError, WriteResult,
 };
 
 use crate::{
@@ -32,10 +34,13 @@ use crate::{
     copied_content::WebCopiedContent,
     copied_pages::CopiedPages,
     error::{WebError, WebResult},
+    form_command::WebFormFillReport,
     new_content::NewTextFonts,
     page_command::{PageArrangement, WebPageCommand},
     page_order::PageOrder,
+    redaction::{RedactedDocument, WebRedaction},
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
+    text_replacement::ReplacedText,
     viewport::WebViewport,
 };
 
@@ -69,6 +74,12 @@ enum DocumentEdit {
         /// The fonts of new text.
         fonts: Vec<FontSource>,
     },
+    /// Parts of paragraphs get the new text `text`.
+    ReplaceText {
+        content: EditedContent,
+        spans: Vec<ParagraphSpan>,
+        text: String,
+    },
     /// An image is drawn instead of the one with the identity `object`.
     Image {
         content: EditedContent,
@@ -97,6 +108,16 @@ enum DocumentEdit {
         index: usize,
         source: Arc<PdfDocument>,
         pages: Vec<usize>,
+    },
+    /// The tab key goes through the page at the index `page` in another order.
+    TabOrder {
+        page: usize,
+        order: Option<TabOrder>,
+    },
+    /// The page with the number `page` lists its annotations in another order.
+    AnnotationOrder {
+        page: usize,
+        order: Vec<AnnotationId>,
     },
 }
 
@@ -221,7 +242,36 @@ impl EditSession {
             command,
             page_to_device: *page_to_device,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
+    }
+
+    /// Replaces the characters of each of `spans` in the content `target` on `page` by `text`, and
+    /// breaks the lines of the paragraphs they are in again. Those that cannot be replaced stay as
+    /// they are. When none changes, this is no step to undo.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page or form, or it cannot be
+    /// read or written.
+    pub fn replace_text(
+        &mut self,
+        page: u32,
+        target: &WebContentTarget,
+        spans: Vec<ParagraphSpan>,
+        text: String,
+    ) -> WebResult<ReplacedText> {
+        let edit = DocumentEdit::ReplaceText {
+            content: self.locate(page, target)?,
+            spans,
+            text,
+        };
+        let ChangedContent { edited, outcome } = self.change_content(edit)?;
+        let report = match outcome {
+            EditOutcome::Replaced { report, .. } => report,
+            EditOutcome::Unchanged | EditOutcome::Changed | EditOutcome::Copied(_) => {
+                ReplacementReport::default()
+            }
+        };
+        Ok(ReplacedText { edited, report })
     }
 
     /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` in the content
@@ -242,7 +292,7 @@ impl EditSession {
             object,
             image,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Adds the JPEG, JPEG 2000 or PNG `file` above the content `target` on `page`, which
@@ -266,7 +316,7 @@ impl EditSession {
             bounds: page_to_device.inverse_map_rect(&Rect::from(bounds))?,
             image,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Copies the objects `objects` of the content `target` on `page`, which `page_to_device`
@@ -310,7 +360,7 @@ impl EditSession {
             copied: copied.clone(),
             matrix: copied.placement(offset, page_to_device)?,
         };
-        let pages = self.change_content(edit)?;
+        let pages = self.change_content(edit)?.edited;
         self.follow(&pages, overlay);
         Ok(pages)
     }
@@ -322,14 +372,18 @@ impl EditSession {
     }
 
     /// Makes `edit`, which changes what pages draw but not their order, and reads those pages.
-    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<EditedPages> {
+    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<ChangedContent> {
         let (order, edited) = (&self.order, &self.edited);
-        let pages = self.history.apply(edit, |editor, changed| {
-            EditedPages::read(editor, changed, order, edited)
+        let changed = self.history.apply(edit, |applied| {
+            let edited = EditedPages::read(applied.editor, applied.pages, order, edited)?;
+            WebResult::Ok(ChangedContent {
+                edited,
+                outcome: applied.outcome,
+            })
         })?;
-        self.edited
-            .extend(pages.content.iter().map(|page| page.number));
-        Ok(pages)
+        let pages = changed.edited.content.iter();
+        self.edited.extend(pages.map(|page| page.number));
+        Ok(changed)
     }
 
     /// Moves, turns, crops or removes pages. `page_to_device` places the page that a crop is
@@ -349,8 +403,8 @@ impl EditSession {
         }
         let edit = DocumentEdit::Arrangement(arrangement);
         let (order, edited) = (&self.order, &self.edited);
-        let pages = self.history.apply(edit, |editor, changed| {
-            EditedPages::read(editor, changed, order, edited)
+        let pages = self.history.apply(edit, |applied| {
+            EditedPages::read(applied.editor, applied.pages, order, edited)
         })?;
         self.edited.extend(command.redrawn_pages());
         self.follow(&pages, overlay);
@@ -449,7 +503,9 @@ impl EditSession {
                 }
                 let report = match outcome {
                     EditOutcome::Copied(report) => report,
-                    EditOutcome::Changed | EditOutcome::Unchanged => PageCopyReport::default(),
+                    EditOutcome::Unchanged
+                    | EditOutcome::Changed
+                    | EditOutcome::Replaced { .. } => PageCopyReport::default(),
                 };
                 let copies = CopiedPages::new(numbers.collect(), report);
                 Ok(AddedPages { edited, copies })
@@ -496,6 +552,73 @@ impl EditSession {
                 })?;
         receipt.pages.retain(|page| self.order.contains(*page));
         Ok(receipt)
+    }
+
+    /// Fills `data` into the fields of `overlay`, as one step to undo. Values that the form does
+    /// not accept are only reported.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the fields cannot be calculated.
+    pub fn fill_form(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        data: &FormData,
+    ) -> WebResult<WebFormFillReport> {
+        let mut report = self
+            .history
+            .edit_annotations(overlay.core_mut(), |annotations| {
+                let report = data.fill(annotations)?;
+                WebResult::Ok(WebFormFillReport::new(report, annotations))
+            })?;
+        report.pages.retain(|page| self.order.contains(*page));
+        Ok(report)
+    }
+
+    /// The order in which the tab key goes through the page `page`, if it states one.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn tab_order(&self, page: u32) -> WebResult<Option<TabOrder>> {
+        let position = self.order.position(page)?;
+        Ok(self.history.editor().clone().page_tab_order(position)?)
+    }
+
+    /// Sets the order in which the tab key goes through the page `page`, or leaves it to the
+    /// viewer.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page or it cannot be read.
+    pub fn set_tab_order(&mut self, page: u32, order: Option<TabOrder>) -> WebResult<()> {
+        let page = self.order.position(page)?;
+        self.change_content(DocumentEdit::TabOrder { page, order })?;
+        Ok(())
+    }
+
+    /// The order in which the page `page` lists the annotations of `overlay`.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or the document cannot be read.
+    pub fn annotation_order(
+        &self,
+        overlay: &WebAnnotationOverlay,
+        page: u32,
+    ) -> WebResult<Vec<AnnotationId>> {
+        self.order.position(page)?;
+        let number = usize::try_from(page).map_err(WriteError::from)?;
+        let editor = self.history.editor();
+        Ok(editor.annotation_order(number, &overlay.snapshot())?)
+    }
+
+    /// Makes the page `page` list its annotations in the order `order`. The ones that are not in
+    /// it keep their places.
+    ///
+    /// # Errors
+    /// Fails without changing anything when there is no such page.
+    pub fn set_annotation_order(&mut self, page: u32, order: Vec<AnnotationId>) -> WebResult<()> {
+        self.order.position(page)?;
+        let page = usize::try_from(page).map_err(WriteError::from)?;
+        self.change_content(DocumentEdit::AnnotationOrder { page, order })?;
+        Ok(())
     }
 
     /// Marks the text in `areas` as `markup` says, with one annotation on each page. All of them
@@ -616,11 +739,10 @@ impl EditSession {
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
     pub fn save(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
-        let mut editor = self.history.editor().clone();
-        if self.history.has_annotation_changes() {
-            let font = self.annotation_font(&mut editor)?;
-            editor.apply_annotations(&overlay.snapshot(), font)?;
-        }
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
         let is_encrypted = editor.is_encrypted();
         let mut file = Vec::new();
         if is_encrypted {
@@ -631,6 +753,71 @@ impl EditSession {
         Ok(SavedDocument {
             file,
             keeps_removed_content: is_encrypted,
+            names_in_scripts,
+        })
+    }
+
+    /// Writes the document with its changes and the annotations and field values of `overlay` as a
+    /// new file, without what `redaction` asks to remove for good. The open document stays as it
+    /// is.
+    ///
+    /// # Errors
+    /// Fails with every reason when something cannot be removed or checked, or needs a decision.
+    pub fn save_redacted(
+        &self,
+        redaction: &WebRedaction,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<RedactedDocument> {
+        let editor = self.finished_edits(overlay)?.editor;
+        let options = redaction.save_options();
+        let redaction = redaction.to_redaction(&self.order)?;
+        let mut file = Vec::new();
+        let report = editor.save_redacted(&redaction, &options, &mut BrowserEntropy, &mut file)?;
+        Ok(RedactedDocument { file, report })
+    }
+
+    /// Writes the document as it was opened, followed by its changes, so that signatures stay
+    /// intact unless a change breaks them.
+    ///
+    /// # Errors
+    /// Fails when a changed annotation or field cannot be written.
+    pub fn save_incremental(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
+        let mut file = Vec::new();
+        editor.save_incremental(&mut BrowserEntropy, &mut file)?;
+        Ok(SavedDocument {
+            file,
+            keeps_removed_content: true,
+            names_in_scripts,
+        })
+    }
+
+    /// The document as it was opened, without the changes.
+    pub(crate) fn opened_document(&self) -> &PdfDocument {
+        self.history.editor().document()
+    }
+
+    /// A copy of the document with all changes, including those of `overlay`.
+    ///
+    /// # Errors
+    /// Fails when a changed annotation or field cannot be written.
+    pub(crate) fn finished_edits(
+        &self,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<FinishedEdits> {
+        let mut editor = self.history.editor().clone();
+        let mut names_in_scripts = BTreeSet::new();
+        if self.history.has_annotation_changes() || editor.has_annotation_orders() {
+            let font = self.annotation_font(&mut editor)?;
+            let applied = editor.apply_annotations(&overlay.snapshot(), font)?;
+            names_in_scripts = applied.names_in_scripts;
+        }
+        Ok(FinishedEdits {
+            editor,
+            names_in_scripts,
         })
     }
 
@@ -646,6 +833,14 @@ impl EditSession {
     }
 }
 
+/// The document with all changes, ready to be saved or signed.
+pub(crate) struct FinishedEdits {
+    /// The changed document.
+    pub editor: DocumentEditor,
+    /// The names that renamed fields had and that scripts still use.
+    pub names_in_scripts: BTreeSet<String>,
+}
+
 /// A document written to memory.
 pub struct SavedDocument {
     /// The file.
@@ -653,6 +848,8 @@ pub struct SavedDocument {
     /// Whether removed content can be recovered from it, as from the update of an encrypted
     /// file.
     pub keeps_removed_content: bool,
+    /// The names that renamed fields had and that scripts still use.
+    pub names_in_scripts: BTreeSet<String>,
 }
 
 impl EditedPages {
@@ -710,12 +907,27 @@ impl EditedPage {
     }
 }
 
+/// The pages after a change to what they draw.
+struct ChangedContent {
+    /// The pages that the step affected.
+    edited: EditedPages,
+    /// What the change did.
+    outcome: EditOutcome,
+}
+
 /// What a [`DocumentEdit`] did.
 enum EditOutcome {
     /// Everything is as it was.
     Unchanged,
     /// The document changed.
     Changed,
+    /// Text was to be replaced.
+    Replaced {
+        /// What was replaced, and what was not.
+        report: ReplacementReport,
+        /// Whether that changed anything.
+        has_changes: bool,
+    },
     /// Pages were copied, with what is not the same on the copies.
     Copied(PageCopyReport),
 }
@@ -738,6 +950,18 @@ impl DocumentChange for DocumentEdit {
                 if !has_changes {
                     return Ok(EditOutcome::Unchanged);
                 }
+            }
+            Self::ReplaceText {
+                content,
+                spans,
+                text,
+            } => {
+                return content.edit(editor, |page| {
+                    Ok(EditOutcome::Replaced {
+                        report: page.replace_text_reflowed(spans, text, None),
+                        has_changes: page.has_changes(),
+                    })
+                });
             }
             Self::Image {
                 content,
@@ -777,23 +1001,34 @@ impl DocumentChange for DocumentEdit {
                 let report = editor.import_pages(*index, source, pages)?;
                 return Ok(EditOutcome::Copied(report));
             }
+            Self::TabOrder { page, order } => editor.set_page_tab_order(*page, *order)?,
+            Self::AnnotationOrder { page, order } => {
+                editor.set_annotation_order(*page, order.clone())?;
+            }
         }
         Ok(EditOutcome::Changed)
     }
 
     fn has_effect(outcome: &Self::Outcome) -> bool {
-        !matches!(outcome, EditOutcome::Unchanged)
+        match outcome {
+            EditOutcome::Unchanged => false,
+            EditOutcome::Replaced { has_changes, .. } => *has_changes,
+            EditOutcome::Changed | EditOutcome::Copied(_) => true,
+        }
     }
 
     fn changed_pages(&self) -> ChangedPages {
         match self {
             Self::Content { content, .. }
+            | Self::ReplaceText { content, .. }
             | Self::Image { content, .. }
             | Self::NewImage { content, .. }
             | Self::Paste { content, .. } => content.changed_pages(),
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
             Self::Import { index, .. } => ChangedPages::moved_from(*index),
+            // Nothing is drawn in another way before the document is saved.
+            Self::TabOrder { .. } | Self::AnnotationOrder { .. } => ChangedPages::default(),
         }
     }
 }

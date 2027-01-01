@@ -76,6 +76,15 @@ impl PdfCMap for Type0EncodingCMap {
         })
     }
 
+    fn has_code(&self, code: PdfCode) -> bool {
+        let length = usize::from(code.byte_len());
+        match self {
+            Self::Identity { .. } => length == 2,
+            Self::Predefined(cmap) => cmap.has_code_space(code.value(), length),
+            Self::Embedded(cmap) => cmap.has_code_space(code.value(), length),
+        }
+    }
+
     /// Returns the writing mode declared by the identity, predefined, or embedded CMap.
     fn writing_mode(&self) -> WritingMode {
         match self {

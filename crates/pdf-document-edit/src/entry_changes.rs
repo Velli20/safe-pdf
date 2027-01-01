@@ -41,6 +41,11 @@ impl EntryChanges {
         self.entries.extend(other.entries);
     }
 
+    /// The keys of the changed entries.
+    pub fn keys(&self) -> impl Iterator<Item = &[u8]> {
+        self.entries.keys().map(PdfName::as_bytes)
+    }
+
     /// Whether nothing changes.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()

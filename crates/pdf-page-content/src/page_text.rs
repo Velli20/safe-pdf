@@ -23,8 +23,6 @@ use crate::{
 const DEEPEST_FORM: usize = 40;
 /// How many forms of a page are read. Nested ones can repeat each other without limit.
 const MOST_FORMS: usize = 4096;
-/// How many characters a match tells of the text on each side of it.
-const CONTEXT_LENGTH: usize = 40;
 
 /// The text of a page, including that in its form XObjects.
 ///
@@ -32,7 +30,7 @@ const CONTEXT_LENGTH: usize = 40;
 #[derive(Clone, Default)]
 pub struct PageText {
     /// The text of the page itself, followed by that of the forms on it.
-    parts: Vec<TextPart>,
+    pub(crate) parts: Vec<TextPart>,
 }
 
 impl PageText {
@@ -97,11 +95,11 @@ impl PageText {
 
 /// The text of one content stream.
 #[derive(Clone)]
-struct TextPart {
+pub(crate) struct TextPart {
     /// What the content stream paints.
     objects: Vec<PageObject>,
     /// The lines its text forms.
-    lines: Vec<TextLine>,
+    pub(crate) lines: Vec<TextLine>,
 }
 
 impl TextPart {
@@ -109,7 +107,7 @@ impl TextPart {
     fn find(&self, needle: &Needle) -> Vec<TextMatch> {
         let mut matches = Vec::new();
         for line in &self.lines {
-            let found = needle.occurrences(line);
+            let found = needle.occurrences(&line.characters);
             matches.extend(
                 found
                     .into_iter()
@@ -126,19 +124,14 @@ impl TextPart {
         if !areas.iter().any(|area| area.is_visible) {
             return None;
         }
-        let before = range.start.saturating_sub(CONTEXT_LENGTH)..range.start;
-        let after_end = range.end.saturating_add(CONTEXT_LENGTH);
-        let after = range.end..after_end.min(line.characters.len());
-        Some(TextMatch {
-            text: line.text_in(range)?,
-            before: line.text_in(before)?,
-            after: line.text_in(after)?,
-            quads: areas.into_iter().map(|area| area.quad).collect(),
+        let quads = areas.into_iter().map(|area| area.quad).collect();
+        TextMatch::new(range, line.characters.len(), quads, |range| {
+            line.text_in(range)
         })
     }
 
     /// The areas of `characters`, one for each text object that shows some of them.
-    fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
+    pub(crate) fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
         let glyphs: Vec<_> = characters.iter().filter_map(|found| found.glyph).collect();
         let runs = glyphs.chunk_by(|glyph, next| glyph.object == next.object);
         runs.filter_map(|run| {
@@ -167,12 +160,12 @@ impl TextPart {
     }
 }
 
-/// The area of the part of a match that one text object shows.
-struct MatchArea {
+/// The area of the part of a match or word that one text object shows.
+pub(crate) struct MatchArea {
     /// The area in page space.
-    quad: Quad,
+    pub(crate) quad: Quad,
     /// Whether some of it can be seen.
-    is_visible: bool,
+    pub(crate) is_visible: bool,
 }
 
 /// Collects the text of a page and its forms.

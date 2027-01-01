@@ -64,7 +64,8 @@ impl Validate for NewField {
     type Error = FieldValidationError;
 
     fn validate(&self) -> Result<(), FieldValidationError> {
-        self.content.validate()
+        self.content.validate()?;
+        self.behavior.validate(&self.content)
     }
 }
 

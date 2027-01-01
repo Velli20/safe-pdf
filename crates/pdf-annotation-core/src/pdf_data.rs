@@ -404,6 +404,32 @@ pub struct WidgetAdditionalActions {
     pub blur: Option<AnnotationAction>,
 }
 
+/// Actions a field's `/AA` dictionary runs when its value is entered, shown or calculated.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub struct FieldActions {
+    /// `/K`: something is entered.
+    pub keystroke: Option<FieldScript>,
+    /// `/F`: the value is about to be shown.
+    pub format: Option<FieldScript>,
+    /// `/V`: the value was changed.
+    pub validate: Option<FieldScript>,
+    /// `/C`: the value of another field was changed.
+    pub calculate: Option<FieldScript>,
+}
+
+/// An action that applies to the value of a field.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "annotation_contract.ts"))]
+pub enum FieldScript {
+    /// The bytes of a script that is all the action does.
+    Script(Arc<[u8]>),
+    /// Anything else.
+    Other,
+}
+
 /// The entries of a go-to action.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -912,6 +938,11 @@ pub struct WidgetAnnotation {
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub additional_actions: Option<WidgetAdditionalActions>,
+    /// The `/AA` actions of the field, which apply to its value. Defaulted on load so older
+    /// sidecars still deserialize.
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub field_actions: Option<FieldActions>,
 }
 
 /// Native PDF annotation subtype data.

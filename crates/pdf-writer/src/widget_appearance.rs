@@ -2,6 +2,8 @@
 
 use pdf_annotation_core::{
     comb_cells::CombCells,
+    field_behavior::FieldFormat,
+    field_number::ShownValue,
     fields::{FieldKind, ListBoxField, TextField, TextMode},
     pdf_data::{AppearanceDictionary, AppearanceState, AppearanceStreams, WidgetAnnotation},
     style::{Alignment, ResolvedStyle},
@@ -9,8 +11,8 @@ use pdf_annotation_core::{
 };
 use pdf_font_embedding::EmbeddedFont;
 use pdf_graphics::{
-    AlphaConstant, LineStyle, QuarterTurn, pdf_path::PdfPath, point::Point, polyline::Polyline,
-    rect::Rect, transform::Transform,
+    AlphaConstant, LineStyle, QuarterTurn, color::Color, pdf_path::PdfPath, point::Point,
+    polyline::Polyline, rect::Rect, transform::Transform,
 };
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_writer::ObjectRef;
@@ -40,6 +42,9 @@ const RADIO_DOT_INSET: f32 = 0.28;
 /// The background of selected list options, the light blue viewers commonly use.
 const SELECTION_COLOR: ColorSpec = ColorSpec::Rgb([0.6, 0.757, 0.855]);
 
+/// The color of negative numbers in formats that tell them apart by it.
+const RED: Color = Color::from_rgb(1.0, 0.0, 0.0);
+
 /// How a widget arranges its content, beyond what the annotation model says.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WidgetLayout {
@@ -63,6 +68,8 @@ impl From<&WidgetAnnotation> for WidgetLayout {
 pub(crate) struct WidgetAppearance<'a> {
     /// The field the widget displays, with its value.
     pub(crate) kind: &'a FieldKind,
+    /// How the value is shown.
+    pub(crate) format: &'a FieldFormat,
     /// The state in which the widget is on, for checkboxes and radio buttons.
     pub(crate) state: Option<&'a ButtonState>,
     /// The widget's style.
@@ -192,9 +199,10 @@ impl WidgetAppearance<'_> {
     fn draw_value(&self, canvas: &mut ContentCanvas<'_>) -> WriteResult<()> {
         match self.kind {
             FieldKind::Text(field) => self.draw_text_field(field, canvas),
-            FieldKind::ComboBox(combo) => self
-                .line(combo.display_text(), self.style.alignment)
-                .draw(canvas),
+            FieldKind::ComboBox(combo) => {
+                let shown = self.shown(combo.display_text());
+                self.value_line(&shown).draw(canvas)
+            }
             FieldKind::Button(button) => self.line(&button.caption, Alignment::Center).draw(canvas),
             FieldKind::ListBox(list) => self.draw_list(list, canvas),
             _ => Ok(()),
@@ -207,11 +215,12 @@ impl WidgetAppearance<'_> {
         field: &TextField,
         canvas: &mut ContentCanvas<'_>,
     ) -> WriteResult<()> {
-        let line = self.line(&field.value, self.style.alignment);
+        let shown = self.shown(&field.value);
+        let line = self.value_line(&shown);
         match field.mode {
             TextMode::Password => Ok(()),
-            TextMode::SingleLine => match self.layout.cells {
-                Some(cells) => self.draw_cells(&field.value, cells, canvas),
+            TextMode::SingleLine => match self.layout.cells.and(field.max_length) {
+                Some(cells) => self.draw_cells(&shown.text, cells, canvas),
                 None => line.draw(canvas),
             },
             TextMode::Multiline => AppearanceText {
@@ -285,6 +294,23 @@ impl WidgetAppearance<'_> {
             row.top -= row_height;
         }
         Ok(())
+    }
+
+    /// How `value` is shown.
+    fn shown(&self, value: &str) -> ShownValue {
+        self.format.show(value).unwrap_or_else(|| ShownValue {
+            text: value.to_owned(),
+            is_red: false,
+        })
+    }
+
+    /// The value `shown` on one line.
+    fn value_line<'text>(&self, shown: &'text ShownValue) -> AppearanceText<'text> {
+        let line = self.line(&shown.text, self.style.alignment);
+        AppearanceText {
+            color: if shown.is_red { RED } else { line.color },
+            ..line
+        }
     }
 
     /// One line of text in the middle of the widget.

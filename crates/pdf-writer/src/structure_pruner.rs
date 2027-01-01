@@ -5,14 +5,14 @@ use std::{collections::BTreeSet, iter};
 use pdf_document_edit::{edited_objects::EditedObjects, name_tree::NameTree};
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_array::PdfArray, pdf_name::PdfName,
+    pdf_array::PdfArray,
 };
 use pdf_object_writer::DictionaryEncoder;
 use pdf_structure::StructureElement;
 
 use crate::{
     edited_document::EditedDocument, error::WriteResult, parent_tree::ParentTree,
-    structure_root::StructureNode,
+    structure_kid::StructureKid, structure_root::StructureNode,
 };
 
 /// What a kid of a structure element is.
@@ -202,24 +202,23 @@ impl<'a> StructurePruner<'a> {
                 KidKind::Kept
             }
         };
-        if let ObjectVariant::Integer(_) = kid {
-            return content(is_removed(page));
-        }
-        let Ok(entries) = reader.read::<Dictionary>(kid) else {
-            return KidKind::Kept;
-        };
-        let page = entries.reference(b"Pg").or(page);
-        let kind: Option<PdfName> = reader.lenient(&entries, b"Type");
-        match kind.as_ref().map(PdfName::as_bytes) {
-            Some(b"MCR") => content(is_removed(page)),
-            Some(b"OBJR") => content(is_removed(page) || is_removed(entries.reference(b"Obj"))),
-            _ => KidKind::Element,
+        match reader.read::<StructureKid>(kid) {
+            Ok(StructureKid::Content(content_kid)) => {
+                content(is_removed(content_kid.page.or(page)))
+            }
+            Ok(StructureKid::Object {
+                page: stated,
+                object,
+            }) => content(is_removed(stated.or(page)) || is_removed(object)),
+            Ok(StructureKid::Element | StructureKid::Unknown) => KidKind::Element,
+            Ok(StructureKid::Missing) | Err(_) => KidKind::Kept,
         }
     }
 
     /// Removes the elements left without content, and writes those that keep some. Returns the
     /// entries of the root, or `None` when nothing changed.
     fn remove_elements(&mut self) -> Option<Dictionary> {
+        let mut has_removed = false;
         // From the last, so that what is below an element is known before it is reached.
         while let Some(element) = self.elements.pop() {
             let PrunedElement {
@@ -241,8 +240,9 @@ impl<'a> StructurePruner<'a> {
                 entries.take(b"Pg");
             }
             let Some(listed) = listed else {
-                return is_changed.then_some(entries);
+                return (is_changed || has_removed).then_some(entries);
             };
+            has_removed |= is_gone;
             let entries = if is_gone {
                 ObjectVariant::Null
             } else {

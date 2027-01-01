@@ -19,7 +19,9 @@ skia = ["dep:pdf-graphics-skia", "dep:skia-safe"]
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
 pdf-canvas = { path = "../pdf-canvas", default-features = false }
+pdf-compare = { path = "../pdf-compare" }
 pdf-document = { path = "../pdf-document" }
+pdf-form-data = { path = "../pdf-form-data" }
 pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }
@@ -39,3 +41,6 @@ skia-safe = { version = "0.91.1", default-features = false, features = ["binary-
 name = "safe-pdf"
 path = "src/main.rs"
 required-features = ["skia"]
+
+[dev-dependencies]
+pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }

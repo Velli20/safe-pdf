@@ -103,7 +103,9 @@ fn history(document: &Arc<PdfDocument>, count: usize) -> EditHistory<Move> {
     let mut history = EditHistory::new(DocumentEditor::new(Arc::clone(document)));
     for _ in 0..count {
         history
-            .apply(Move { page: 0 }, read_pages)
+            .apply(Move { page: 0 }, |applied| {
+                read_pages(applied.editor, applied.pages)
+            })
             .expect("change should be made");
     }
     history
@@ -129,7 +131,11 @@ fn page_edit(criterion: &mut Criterion) {
             group.bench_function(name("apply"), |bencher| {
                 bencher.iter_batched_ref(
                     || history(&document, earlier),
-                    |history| history.apply(last_page(&document), read_pages),
+                    |history| {
+                        history.apply(last_page(&document), |applied| {
+                            read_pages(applied.editor, applied.pages)
+                        })
+                    },
                     BatchSize::PerIteration,
                 );
             });

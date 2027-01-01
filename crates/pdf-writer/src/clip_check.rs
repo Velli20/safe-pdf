@@ -1,6 +1,6 @@
 //! Whether text that is laid out again stays where it can be seen.
 
-use pdf_graphics::{geometry::Translate, rect::Rect};
+use pdf_graphics::{geometry::Translate, point::Point, rect::Rect};
 use pdf_page_content::PageObject;
 
 use crate::{
@@ -45,23 +45,33 @@ impl PlacedText {
     fn overflow(&self, object: &PageObject, clip: &Rect) -> Option<f32> {
         let text = object.text()?;
         match &self.content {
-            PlacedContent::Kept { glyphs, distance } => {
+            PlacedContent::Kept { glyphs, origin } => {
                 let glyphs = text.glyphs.get(glyphs.clone())?.iter();
                 let visible = glyphs.filter(|glyph| glyph.is_visible());
                 let overflows = visible.map(|glyph| {
-                    let mut bounds = glyph.bounds;
-                    bounds.translate(*distance);
-                    bounds.distance_out_of(clip)
+                    let Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    } = glyph.bounds;
+                    let first = self.place(*origin, Point::new(left, top));
+                    let second = self.place(*origin, Point::new(right, bottom));
+                    Rect::from([first.x, first.y, second.x, second.y]).distance_out_of(clip)
                 });
                 Some(overflows.fold(0.0, f32::max))
             }
             PlacedContent::New(new) => {
-                let mut bounds = object.text_to_page()?.linear().map_rect(&Rect {
-                    left: 0.0,
-                    top: 0.0,
-                    right: new.width,
-                    bottom: LETTER_HEIGHT * text.parameters.font_size,
-                });
+                let size = self.scale * text.parameters.font_size;
+                let width = self.scale * new.width;
+                let area = if text.is_horizontal() {
+                    [0.0, 0.0, width, LETTER_HEIGHT * size]
+                } else {
+                    let side = LETTER_HEIGHT * size / 2.0;
+                    [-side, -width, side, 0.0]
+                };
+                let to_page = object.text_to_page()?.linear();
+                let mut bounds = to_page.map_rect(&Rect::from(area));
                 bounds.translate(self.start);
                 Some(bounds.distance_out_of(clip))
             }
