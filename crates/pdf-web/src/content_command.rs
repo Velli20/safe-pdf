@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::WebResult,
     new_content::{NewTextFonts, WebFont, WebShape, WebShapePaint},
+    paragraph::{WebParagraphId, WebParagraphReplacement},
 };
 
 /// Something on a page that can be selected: a line of text, or another object.
@@ -80,6 +81,14 @@ pub enum WebContentCommand {
         line: usize,
         /// Its new text.
         text: String,
+    },
+    /// Changes parts of a paragraph and breaks its lines again. Lines that are added are drawn over
+    /// what is below the paragraph.
+    ReplaceInParagraph {
+        /// The paragraph.
+        paragraph: WebParagraphId,
+        /// The changes, which do not overlap.
+        replacements: Vec<WebParagraphReplacement>,
     },
     /// Moves and scales objects.
     Place {
@@ -223,6 +232,16 @@ impl WebContentCommand {
                     characters: 0..replaced.characters.len(),
                 };
                 page.replace_text(&span, text, None)
+            }
+            Self::ReplaceInParagraph {
+                paragraph,
+                replacements,
+            } => {
+                let columns = page.content().text_columns();
+                let column = columns.get(paragraph.column);
+                let column = column.ok_or(WriteError::UnknownText)?;
+                let replacements: Vec<_> = replacements.iter().map(Into::into).collect();
+                page.replace_in_paragraph(column, paragraph.index, &replacements, None)
             }
             Self::Place { objects, from, to } => {
                 let placement = Rect::from(*from).transform_onto(&Rect::from(*to));

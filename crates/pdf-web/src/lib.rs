@@ -34,6 +34,8 @@ pub mod page_command;
 pub mod page_order;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
+/// Paragraphs of text, and the places of carets in them.
+pub mod paragraph;
 /// What is found out about the signatures of a document.
 pub mod signature_report;
 /// Requests to mark the selected text, and what they create.
@@ -61,6 +63,7 @@ pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
+pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
 pub use signature_report::{
     WebRemovedSignature, WebSignature, WebSignatureImpact, WebSignatureValidation,
 };

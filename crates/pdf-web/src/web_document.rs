@@ -15,6 +15,7 @@ use crate::{
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
+    paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
     text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
     text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
@@ -23,7 +24,7 @@ use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::Annotat
 use pdf_document::{page::PdfPage, reader::PdfReader};
 use pdf_graphics::{point::Point, size::Size, transform::Transform};
 use pdf_graphics_web::{WebCanvas, WebCanvasBackend, WebCanvasOptions};
-use pdf_page_content::PageObjectId;
+use pdf_page_content::{PageContent, PageObjectId};
 use pdf_renderer::{DocumentTextSelection, PdfRenderer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -458,14 +459,37 @@ impl WebDocument {
     ) -> Result<String, JsValue> {
         let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let page_to_device = self.viewport(page_index)?.page().page_to_device();
-        let content = if target.form.is_empty() {
-            self.renderer.content(page_index)
-        } else {
-            self.edits.form_content(page_index, &target)
-        };
-        let content = content.map_err(error)?;
+        let content = self.content(page_index, &target)?;
         let items = ContentItem::list(&content, page_to_device);
         serde_json::to_string(&items).map_err(error)
+    }
+
+    /// Returns the paragraphs found on a mounted page as a JSON array of `WebParagraph` values,
+    /// placed in device coordinates. They are valid until the page changes. `target` is as in
+    /// `content_items`.
+    pub fn paragraphs(&self, page_index: u32, target: Option<String>) -> Result<String, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let content = self.content(page_index, &target)?;
+        let paragraphs = WebParagraph::list(&content, page_to_device);
+        serde_json::to_string(&paragraphs).map_err(error)
+    }
+
+    /// Reads one of the `paragraphs` of a mounted page, given by its `column` and `index`, for
+    /// placing carets and selections in it. `target` is as in `content_items`. The
+    /// `replace_in_paragraph` command changes its text.
+    pub fn paragraph_text(
+        &self,
+        page_index: u32,
+        column: usize,
+        index: usize,
+        target: Option<String>,
+    ) -> Result<WebParagraphText, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let content = self.content(page_index, &target)?;
+        let id = WebParagraphId { column, index };
+        WebParagraphText::read(&content, id, page_to_device).map_err(error)
     }
 
     /// Changes the content of a mounted page, or adds to it, as the JSON `WebContentCommand` says.
@@ -736,6 +760,16 @@ impl WebDocument {
 }
 
 impl WebDocument {
+    /// Reads what a page draws now, or the form on it that `target` leads to.
+    fn content(&self, page: u32, target: &WebContentTarget) -> Result<PageContent, JsValue> {
+        let content = if target.form.is_empty() {
+            self.renderer.content(page)
+        } else {
+            self.edits.form_content(page, target)
+        };
+        content.map_err(error)
+    }
+
     /// Shows the pages after copies were added, and describes the copies as JSON.
     fn show_added(&mut self, added: AddedPages) -> Result<String, JsValue> {
         let AddedPages { edited, copies } = added;
