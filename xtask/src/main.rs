@@ -9,11 +9,13 @@
 use anyhow::{Context, Result, bail};
 mod annotation_types;
 mod generate_cmaps;
+mod web_package;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use web_package::PackageBuild;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum BuildProfile {
@@ -50,14 +52,18 @@ enum Commands {
         #[arg(long)]
         check: bool,
     },
-    /// Build the Canvas 2D wasm-bindgen example.
-    WebCanvas {
-        /// Build profile.
-        #[arg(long, value_enum, default_value_t = BuildProfile::Release)]
-        profile: BuildProfile,
-        /// Leave out the bundled CJK and Hebrew fonts, so that users add their own.
+    /// Build the package of `pdf-web` that applications depend on.
+    WebPackage {
+        #[command(flatten)]
+        package: PackageBuild,
+        /// Directory the package is written to, `target/pdf-web` by default.
         #[arg(long)]
-        no_script_fallback: bool,
+        out_dir: Option<PathBuf>,
+    },
+    /// Build the package of `pdf-web` for the Canvas 2D example.
+    WebCanvas {
+        #[command(flatten)]
+        package: PackageBuild,
         /// Serve the standalone example after building.
         #[arg(long)]
         serve: bool,
@@ -111,13 +117,18 @@ fn main() -> Result<()> {
 
     match cli.command {
         Commands::AnnotationTypes { check } => annotation_types::generate(check)?,
+        Commands::WebPackage { package, out_dir } => {
+            let root = project_root()?;
+            let out_dir = out_dir.unwrap_or_else(|| root.join("target/pdf-web"));
+            package.build(&root, &out_dir)?;
+            println!("Built the pdf-web package in {}", out_dir.display());
+        }
         Commands::WebCanvas {
-            profile,
-            no_script_fallback,
+            package,
             serve,
             port,
         } => {
-            build_web_canvas(profile, no_script_fallback)?;
+            package.build_for_example(&project_root()?)?;
             if serve {
                 let root = project_root()?.join("examples/web-canvas");
                 let status = Command::new("python3")
@@ -457,75 +468,5 @@ fn clean() -> Result<()> {
 
     println!("✅ Clean complete!");
 
-    Ok(())
-}
-
-fn build_web_canvas(profile: BuildProfile, no_script_fallback: bool) -> Result<()> {
-    let root = project_root()?;
-    let version = Command::new("wasm-bindgen")
-        .arg("--version")
-        .output()
-        .context("install wasm-bindgen-cli 0.2.100")?;
-    if !version.status.success()
-        || String::from_utf8_lossy(&version.stdout).trim() != "wasm-bindgen 0.2.100"
-    {
-        bail!(
-            "this example requires wasm-bindgen-cli 0.2.100; run cargo install wasm-bindgen-cli --version 0.2.100 --locked"
-        );
-    }
-    let mut build = Command::new("cargo");
-    build.current_dir(&root).args([
-        "build",
-        "-p",
-        "web-canvas-example",
-        "--target",
-        "wasm32-unknown-unknown",
-    ]);
-    if matches!(profile, BuildProfile::Release) {
-        build.arg("--release");
-    }
-    if no_script_fallback {
-        build.arg("--no-default-features");
-    }
-    let status = build.status().context("building Canvas 2D example")?;
-    if !status.success() {
-        bail!("Canvas 2D build failed: {status}");
-    }
-    let output = root.join("examples/web-canvas/pkg");
-    let wasm = root
-        .join("target/wasm32-unknown-unknown")
-        .join(profile.as_target_dir_name())
-        .join("web_canvas_example.wasm");
-    let status = Command::new("wasm-bindgen")
-        .arg(wasm)
-        .args(["--target", "web", "--out-dir"])
-        .arg(output)
-        .status()
-        .context("generating browser bindings")?;
-    if !status.success() {
-        bail!("wasm-bindgen failed: {status}");
-    }
-    for asset in [
-        "annotation_layer.js",
-        "annotation_layer.css",
-        "annotation_dom.js",
-        "annotation_models.js",
-        "annotation_drag.js",
-        "annotation_controls.js",
-        "annotation_sessions.js",
-        "annotation_notes.js",
-        "annotation_visuals.js",
-        "content_editor.js",
-        "content_editor.css",
-    ] {
-        std::fs::copy(
-            root.join("crates/pdf-web/js").join(asset),
-            root.join("examples/web-canvas/pkg").join(asset),
-        )
-        .context("copying native annotation browser module")?;
-    }
-    println!(
-        "Built examples/web-canvas. Run cargo xtask web-canvas --serve to open a local server."
-    );
     Ok(())
 }
