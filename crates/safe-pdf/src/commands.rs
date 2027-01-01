@@ -9,7 +9,7 @@ use safe_pdf::{
 };
 
 use crate::{
-    cli_error::{CliError, open_document, write_file},
+    cli_error::{CliError, file_length, open_document, write_file},
     form_path::FormPath,
     invocation::{Command, Invocation, USAGE},
     stamp_command::list_stamps,
@@ -88,6 +88,10 @@ impl Invocation {
             } => self.find(&document, query, out),
             Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
             Command::Redact(command) => command.run(document, out),
+            Command::Compress(command) => {
+                let length = file_length(&self.input)?;
+                command.run(document, length, out)
+            }
             Command::ExportForm(export) => export.run(document.edit(), out),
             Command::Compare(command) => return command.run(&document, out),
             Command::Edit(command) => {

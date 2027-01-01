@@ -13,7 +13,7 @@ use pdf_font_embedding::{EmbeddedFont, StandardFont};
 use pdf_image::ImageXObject;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
-    object_variant::ObjectVariant, pdf_name::PdfName,
+    object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 use pdf_optional_content::Layer;
@@ -161,6 +161,12 @@ impl UsedResources {
                 _ => {}
             }
         }
+    }
+
+    /// The category and name of each.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ResourceCategory, &PdfName)> {
+        let names = self.names.iter();
+        names.flat_map(|(category, names)| names.iter().map(|name| (*category, name)))
     }
 
     /// Whether `name` of `category` is used.
@@ -320,6 +326,28 @@ impl ResourceBuilder {
                 .collect();
         }
         self.categories.retain(|_, named| !named.is_empty());
+    }
+
+    /// Leaves out the resources that are objects for which `is_used` returns `false`, and returns
+    /// how many there were. Color spaces are kept, since they can apply without being named.
+    pub(crate) fn retain_objects(&mut self, is_used: impl Fn(ObjectId) -> bool) -> usize {
+        let count =
+            |builder: &Self| -> usize { builder.categories.values().map(Dictionary::len).sum() };
+        let before = count(self);
+        for (category, named) in &mut self.categories {
+            if *category == ResourceCategory::ColorSpace {
+                continue;
+            }
+            *named = mem::take(named)
+                .into_iter()
+                .filter(|(_, resource)| match resource {
+                    ObjectVariant::Reference(id) => is_used(*id),
+                    _ => true,
+                })
+                .collect();
+        }
+        self.categories.retain(|_, named| !named.is_empty());
+        before.saturating_sub(count(self))
     }
 
     /// Adds the resources of `ancestor`, a node above the page in the page tree, under the

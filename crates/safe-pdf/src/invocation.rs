@@ -14,6 +14,7 @@ use safe_pdf::TextQuery;
 use crate::{
     cli_error::CliError,
     compare_command::CompareCommand,
+    compress_command::CompressCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
     form_command::{FormExport, FormImport},
     form_path::FormPath,
@@ -72,6 +73,8 @@ usage:
                   [--repeated-text keep|remove] [--attachments keep|remove] [--keep-shared]
                   [--keep-unreadable] [--keep-names NAME[,NAME...]]
                   [--output-password P | --decrypt]
+  safe-pdf compress <file.pdf> <out.pdf> [--dpi D] [--quality Q] [--lossy] [--keep-images]
+                    [--output-password P | --decrypt]
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
 
@@ -157,6 +160,12 @@ not searched, --keep-shared for content that is also drawn where no area covers
 it, --keep-unreadable for text with unknown characters, and --keep-names for names
 of layers or colors with one of the texts. Text that images show is not found.
 
+`compress` leaves out unused objects and resources, and reduces images that have at least
+twice as many as D pixels per inch (default 150) where they are drawn largest. They keep
+at least D. Reduced JPEG and JPEG 2000 images become JPEG images of quality Q, from 1 to
+100 (default 80), and with --lossy so do those stored without loss. --keep-images changes
+no images. Text and vector graphics stay the same.
+
 `add-watermark` draws text or an image in the center of pages, all or those in LIST.
 It is turned clockwise by D degrees (default -45 for text) and then covers the
 fraction S of the page (default 0.8). O is its opacity (default 0.3). With --behind,
@@ -185,7 +194,7 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 14] = [
+const SWITCHES: [&str; 16] = [
     "--across-lines",
     "--all",
     "--all-uses",
@@ -194,8 +203,10 @@ const SWITCHES: [&str; 14] = [
     "--decrypt",
     "--ignore-case",
     "--incremental",
+    "--keep-images",
     "--keep-shared",
     "--keep-unreadable",
+    "--lossy",
     "--match-case",
     "--reflow",
     "--stretch",
@@ -225,6 +236,7 @@ pub(crate) enum Command {
     Compare(CompareCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
+    Compress(CompressCommand),
     /// The input is the file to write.
     CreateFromImages(ImagesCommand),
 }
@@ -236,6 +248,7 @@ impl Command {
             Self::Outline
             | Self::ExportForm(_)
             | Self::Redact(_)
+            | Self::Compress(_)
             | Self::Compare(_)
             | Self::CreateFromImages(_) => true,
             Self::Edit(command) => {
@@ -434,6 +447,7 @@ impl Arguments {
             "outline" => Command::Outline,
             "stamps" => Command::Stamps,
             "create-from-images" => Command::CreateFromImages(ImagesCommand::parse(self)?),
+            "compress" => Command::Compress(CompressCommand::parse(self)?),
             "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
                 query: self.query()?,

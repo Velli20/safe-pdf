@@ -309,6 +309,7 @@ mod content_patch;
 mod content_rewriter;
 mod content_sections;
 mod content_splices;
+mod content_usage;
 mod copied_annotation;
 mod copied_document;
 mod copied_fields;
@@ -346,6 +347,7 @@ mod form_uses;
 mod free_text_entries;
 mod graphics_state;
 mod image_page;
+mod image_replacer;
 mod interactive_form;
 mod joined_script;
 mod layout_area;
@@ -399,6 +401,7 @@ mod path_paint;
 mod pattern;
 mod pdf_date;
 mod placed_text;
+mod reachable_objects;
 mod redaction;
 mod redaction_annotations;
 mod redaction_area_check;
@@ -442,6 +445,7 @@ mod signature;
 mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
+mod size_reduction;
 mod stamp;
 mod state_trail;
 mod structure_kid;
@@ -452,6 +456,7 @@ mod tab_order;
 mod text_list;
 mod text_operators;
 mod text_rewriter;
+mod unused_resources;
 mod watermark;
 mod widget_appearance;
 mod widget_entries;
@@ -493,6 +498,9 @@ pub use replacement_report::{RefusedReplacement, ReplacementReport};
 // Page headers, footers and watermarks of existing pages.
 pub use stamp::{Stamp, StampKind};
 pub use watermark::{Watermark, WatermarkContent};
+
+// Reduction of the file size.
+pub use size_reduction::{SizeReduction, SizeReport};
 
 // Redaction.
 pub use redaction::{Redaction, RedactionArea, Retention};
@@ -543,6 +551,7 @@ pub use tab_order::TabOrder;
 // Saving.
 pub use output_intent::OutputIntent;
 pub use pdf_encryption::{EncryptionSettings, EntropySource, Permissions};
+pub use pdf_filter::encode::CompressionLevel;
 pub use pdf_object_writer::PdfVersion;
 pub use pdf_standards::{Conformance, ConformanceIssue, ConformanceViolation};
 pub use save_options::{FileLayout, SaveOptions};

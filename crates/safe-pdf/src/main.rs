@@ -3,6 +3,7 @@
 mod cli_error;
 mod commands;
 mod compare_command;
+mod compress_command;
 mod edit_command;
 mod form_command;
 mod form_path;

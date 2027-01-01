@@ -3,6 +3,7 @@ use pdf_decode::DecodeError;
 use pdf_filter::error::FilterError;
 use pdf_graphics::{ImageError, transform::TransformError};
 use pdf_jpeg2000::Jpeg2000Error;
+use pdf_object_reader::BoxedError;
 use pdf_object_reader::ObjectReadError;
 use thiserror::Error;
 
@@ -53,6 +54,8 @@ pub enum PdfImageError {
     },
     #[error("invalid /Decode value")]
     InvalidDecodeValue,
+    #[error("the image could not be encoded: {0}")]
+    Encoding(#[source] BoxedError),
     #[error("truncated image data: expected at least {expected_bytes} bytes, got {actual_bytes}")]
     TruncatedImageData {
         expected_bytes: usize,

@@ -11,7 +11,7 @@ use pdf_text_engine::FontSystem;
 use pdf_writer::{
     CharacterStyle, CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses,
     ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, Redaction, RedactionReport,
-    ReplacementReport, SaveOptions, WriteError, WriteResult,
+    ReplacementReport, SaveOptions, SizeReduction, SizeReport, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -257,7 +257,7 @@ impl Editor {
     /// The mode that keeps an encrypted document encrypted, and otherwise the one that really
     /// removes content.
     pub fn default_save_mode(&self) -> SaveMode {
-        if self.editor.is_encrypted() {
+        if self.is_encrypted() {
             SaveMode::Incremental
         } else {
             SaveMode::Rewritten
@@ -275,6 +275,30 @@ impl Editor {
             SaveMode::Incremental => self.editor.save_incremental(entropy, output)?,
         }
         Ok(())
+    }
+
+    /// Whether the document was encrypted when it was opened.
+    pub fn is_encrypted(&self) -> bool {
+        self.editor.is_encrypted()
+    }
+
+    /// Replaces images by smaller ones and removes resources that no page uses, as
+    /// [`DocumentEditor::reduce_size`] describes. Text and vector graphics stay as they are. Only
+    /// [`Self::save_with_options`] and [`SaveMode::Rewritten`] write a file without what was
+    /// replaced.
+    pub fn reduce_size(&mut self, reduction: &SizeReduction) -> Result<SizeReport, Error> {
+        Ok(self.editor.reduce_size(reduction)?)
+    }
+
+    /// Writes the document with its changes to `output` as a new file, without the content that
+    /// was removed. It is encrypted only when `options` say so.
+    pub fn save_with_options(
+        self,
+        options: &SaveOptions,
+        output: impl io::Write,
+    ) -> Result<(), Error> {
+        let entropy = &mut SystemEntropy;
+        Ok(self.editor.save_rewritten(options, entropy, output)?)
     }
 
     /// Writes the document with its changes to `output` as a new file, without what `redaction`

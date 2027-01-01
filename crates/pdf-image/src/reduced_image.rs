@@ -42,7 +42,7 @@ impl PixelBudget {
 
 /// How the bytes of one pixel are averaged.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PixelLayout {
+pub(crate) enum PixelLayout {
     /// One gray sample.
     Gray,
     /// Red, green and blue samples, averaged independently.
@@ -89,13 +89,13 @@ impl From<PixelFormat> for PixelLayout {
 }
 
 /// Averages blocks of `factor` × `factor` source pixels into single pixels.
-struct BoxReduction {
+pub(crate) struct BoxReduction {
     /// Side of the averaged blocks, in source pixels.
-    factor: usize,
+    pub(crate) factor: usize,
     /// Width of the source rows, in pixels.
-    source_width: usize,
+    pub(crate) source_width: usize,
     /// Layout of both source and output pixels.
-    layout: PixelLayout,
+    pub(crate) layout: PixelLayout,
 }
 
 impl BoxReduction {
@@ -125,6 +125,27 @@ impl BoxReduction {
         }
     }
 
+    /// Averages all of `samples`, packed rows of an image that is `height` rows high.
+    ///
+    /// # Errors
+    /// Fails when the reduced pixels cannot be allocated.
+    pub(crate) fn reduce(
+        &self,
+        samples: &[u8],
+        height: usize,
+    ) -> Result<Vec<u8>, ImageRasterError> {
+        let height = height.div_ceil(self.factor);
+        let mut output = self.buffer(height)?;
+        let band_len = self
+            .source_width
+            .saturating_mul(self.layout.bytes_per_pixel())
+            .saturating_mul(self.factor);
+        for band in samples.chunks(band_len.max(1)).take(height) {
+            self.reduce_band(band, &mut output);
+        }
+        Ok(output)
+    }
+
     /// Allocates the buffer for `height` reduced rows.
     fn buffer(&self, height: usize) -> Result<Vec<u8>, ImageRasterError> {
         raster::pixel_buffer(self.output_width(), height, self.layout.bytes_per_pixel())
@@ -149,19 +170,11 @@ impl ReduceImage for Image {
             source_width: self.width,
             layout: self.pixel_format.into(),
         };
-        let height = self.height.div_ceil(factor);
-        let mut data = reduction.buffer(height)?;
-        let band_len = self
-            .width
-            .saturating_mul(reduction.layout.bytes_per_pixel())
-            .saturating_mul(factor);
-        for band in self.data.chunks(band_len.max(1)).take(height) {
-            reduction.reduce_band(band, &mut data);
-        }
+        let data = reduction.reduce(&self.data, self.height)?;
         Ok(Image {
             data: data.into(),
             width: reduction.output_width(),
-            height,
+            height: self.height.div_ceil(factor),
             pixel_format: self.pixel_format,
             interpolate: self.interpolate,
         })
