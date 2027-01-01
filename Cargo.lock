@@ -2109,6 +2109,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-compare"
+version = "0.1.0"
+dependencies = [
+ "pdf-graphics",
+ "pdf-page-content",
+ "thiserror 2.0.12",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "pdf-content-stream"
 version = "0.1.0"
 dependencies = [
@@ -3042,6 +3052,7 @@ dependencies = [
  "num-traits",
  "pdf-annotation-core",
  "pdf-canvas",
+ "pdf-compare",
  "pdf-document",
  "pdf-font",
  "pdf-form-data",

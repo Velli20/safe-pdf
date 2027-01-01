@@ -68,24 +68,33 @@
 //! # }
 //! ```
 //!
+//! [`Document::compare`] finds what differs between the text of two documents.
+//!
 //! With the `skia` feature, [`Page::rasterize`] draws a page into an RGBA bitmap
 //! that encodes to PNG. Any other [`CanvasBackend`] can be driven with
 //! [`Page::render`].
 
 mod document;
+mod document_comparison;
 mod editor;
 mod editor_forms;
 mod error;
 mod page;
 #[cfg(feature = "skia")]
+mod page_comparison;
+#[cfg(feature = "skia")]
 mod raster;
 
 pub use document::Document;
+pub use document_comparison::DocumentComparison;
 pub use editor::{Editor, SaveMode};
 pub use error::Error;
 pub use page::{Page, PageSize};
+#[cfg(feature = "skia")]
+pub use page_comparison::{DifferingArea, PageDifference};
 pub use pdf_annotation_core as annotation;
 pub use pdf_canvas::canvas_backend::CanvasBackend;
+pub use pdf_compare as compare;
 pub use pdf_document::{
     destination_view::{DestinationPoint, DestinationView},
     document_destinations::ResolvedDestination,

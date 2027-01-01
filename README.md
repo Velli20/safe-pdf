@@ -22,6 +22,7 @@ cargo install --path crates/safe-pdf --features skia
 safe-pdf info   file.pdf                         # page count and page sizes
 safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
 safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
+safe-pdf compare before.pdf after.pdf --appearance  # what differs; exit status 1 if anything does
 
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final version" --reflow  # break lines again
@@ -124,6 +125,7 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-standards`: checks of documents against PDF/A and PDF/UA before they are written.
 - `pdf-form-data`: the values of form fields as FDF and XFDF files, and filling them in.
 - `pdf-page-content`: the text, paths and images a page draws, for finding and editing them.
+- `pdf-compare`: the differences between the text of two documents, and between rendered pages.
 - `pdf-writer`: creation and editing of documents and of what their pages draw, with layout of
   text, lists and tables, annotations, forms, tagging, encryption, signatures, PDF/A and PDF/UA.
 

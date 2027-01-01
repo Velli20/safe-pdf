@@ -410,6 +410,15 @@ class PdfViewer {
       return;
     }
     page.editor ??= new ContentEditor(page.element, {
+      readParagraphs: () => JSON.parse(this.pdf.paragraphs(index, this.contentTarget(page))),
+      findCaret: ({ id }, x, y) => {
+        const text = this.pdf.paragraph_text(index, id.column, id.index, this.contentTarget(page));
+        try {
+          return text.caret_at(x, y)?.[1];
+        } finally {
+          text.free();
+        }
+      },
       onSelect: item => {
         if (!item && this.editTarget?.page !== page) return;
         this.editTarget = item && { index, page, item };
