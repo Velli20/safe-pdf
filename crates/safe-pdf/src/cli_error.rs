@@ -46,6 +46,8 @@ pub(crate) enum CliError {
     IncrementalExtraction,
     #[error("no text to remove was found, so nothing was written")]
     NothingToRedact,
+    #[error("no header, footer or watermark to remove was found, so nothing was written")]
+    NoStamps,
     #[error("object {0} is not visible, so it cannot be scaled or turned")]
     InvisibleObject(usize),
 }

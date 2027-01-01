@@ -10,6 +10,9 @@ use crate::{
 /// How far content may exceed the space it has, in points, since sums of its sizes are inexact.
 pub(crate) const TOLERANCE: f32 = 0.01;
 
+/// What is wrong when margins leave nothing of a page.
+const NO_SPACE: WriteError = WriteError::ContentTooLarge("the margins leave no space");
+
 /// The part of a page between its margins, as the page is displayed.
 pub(crate) struct ContentArea {
     /// The size.
@@ -31,11 +34,16 @@ impl ContentArea {
     /// # Errors
     /// Fails when they leave nothing.
     pub(crate) fn new(setup: &PageSetup, margins: &Rect) -> WriteResult<Self> {
-        let no_space = WriteError::ContentTooLarge("the margins leave no space");
         let page = setup.geometry().visible_box();
-        let Some(displayed) = page.and_then(|page| DisplayedBox::new(page, setup.rotation)) else {
-            return Err(no_space);
-        };
+        let displayed = page.and_then(|page| DisplayedBox::new(page, setup.rotation));
+        Self::within(&displayed.ok_or(NO_SPACE)?, margins)
+    }
+
+    /// The area `margins` leave on a page displayed as `displayed`.
+    ///
+    /// # Errors
+    /// Fails when they leave nothing.
+    pub(crate) fn within(displayed: &DisplayedBox, margins: &Rect) -> WriteResult<Self> {
         let displayed_size = displayed.size();
         let size = Size {
             width: displayed_size.width - margins.left - margins.right,
@@ -50,6 +58,6 @@ impl ContentArea {
                 matrix: displayed.matrix(),
             });
         }
-        Err(no_space)
+        Err(NO_SPACE)
     }
 }

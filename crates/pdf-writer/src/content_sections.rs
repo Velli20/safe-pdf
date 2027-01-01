@@ -5,9 +5,12 @@ use pdf_content_stream_operators::{
     variants::PdfOperatorVariant,
 };
 use pdf_document_edit::edited_objects::EditedObjects;
-use pdf_object_reader::{ObjectReader, dictionary::Dictionary};
+use pdf_object_reader::{ObjectReader, dictionary::Dictionary, object_variant::ObjectVariant};
 
-use crate::resource_builder::{ResourceBuilder, ResourceCategory};
+use crate::{
+    resource_builder::{ResourceBuilder, ResourceCategory},
+    stamp::{ARTIFACT, Stamp},
+};
 
 /// Where the parts of existing content are.
 #[derive(Default)]
@@ -40,6 +43,8 @@ pub(crate) struct MarkedSection {
     pub(crate) section: Section,
     /// Its marked-content identifier.
     pub(crate) identifier: Option<u32>,
+    /// What it is when it is marked as a page header, footer or watermark.
+    pub(crate) stamp: Option<Stamp>,
     /// Whether it belongs to a structure element or states its text, so that it can only be in
     /// the content once.
     pub(crate) is_tagged: bool,
@@ -184,9 +189,19 @@ impl SectionReader<'_> {
                 self.sections.groups.push(Section::begin(index));
             }
             PdfOperatorVariant::RestoreGraphicsState => self.end_group(index),
-            PdfOperatorVariant::BeginMarkedContent { .. } => self.begin_marked(index, None),
+            PdfOperatorVariant::BeginMarkedContent { .. } => {
+                self.begin_marked(index, None, None);
+            }
             PdfOperatorVariant::BeginMarkedContentWithProps(begin) => {
-                self.begin_marked(index, self.properties(begin));
+                let properties = self.properties(begin);
+                let stamp = match &properties {
+                    Some(properties) if begin.tag() == ARTIFACT => self
+                        .reader
+                        .read(&ObjectVariant::Dictionary(properties.clone()))
+                        .ok(),
+                    _ => None,
+                };
+                self.begin_marked(index, properties, stamp);
             }
             PdfOperatorVariant::EndMarkedContent => self.end_marked(index),
             _ => {
@@ -207,8 +222,8 @@ impl SectionReader<'_> {
         }
     }
 
-    /// Begins marked content with `properties`.
-    fn begin_marked(&mut self, index: usize, properties: Option<Dictionary>) {
+    /// Begins marked content with `properties`, which is `stamp` if it is one.
+    fn begin_marked(&mut self, index: usize, properties: Option<Dictionary>, stamp: Option<Stamp>) {
         let identifier: Option<u32> = properties
             .as_ref()
             .and_then(|properties| self.reader.optional(properties, b"MCID").ok().flatten());
@@ -219,6 +234,7 @@ impl SectionReader<'_> {
         self.sections.marked.push(MarkedSection {
             section: Section::begin(index),
             identifier,
+            stamp,
             is_tagged: identifier.is_some() || states_text,
         });
     }

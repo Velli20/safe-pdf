@@ -42,12 +42,7 @@ impl NewText {
             return Err(WriteError::InvalidFontSize(self.size));
         }
         let fonts = &canvas.assets().fonts;
-        let paragraph = Paragraph {
-            runs: self.runs(fonts)?,
-            style: self.style.clone(),
-            role: StructureRole::Paragraph,
-            destination: None,
-        };
+        let paragraph = self.to_paragraph(fonts)?;
         let lines = LineBreaker::new(fonts, size.width).break_lines(&paragraph)?;
         let mut top = size.height;
         for line in &lines {
@@ -55,6 +50,34 @@ impl NewText {
             top -= line.height;
         }
         Ok(())
+    }
+
+    /// The text as a paragraph, such as for a page header. `fonts` holds the fonts.
+    ///
+    /// # Errors
+    /// Fails when a font is not in `fonts`, or none has some of the characters.
+    pub fn to_paragraph(&self, fonts: &FontSet) -> WriteResult<Paragraph> {
+        Ok(Paragraph {
+            runs: self.runs(fonts)?,
+            style: self.style.clone(),
+            role: StructureRole::Paragraph,
+            destination: None,
+        })
+    }
+
+    /// The size of the text when lines are only broken at line breaks.
+    ///
+    /// # Errors
+    /// Fails as [`Self::to_paragraph`] does.
+    pub(crate) fn unbroken_size(&self, fonts: &FontSet) -> WriteResult<Size> {
+        let paragraph = self.to_paragraph(fonts)?;
+        let lines = LineBreaker::new(fonts, f32::MAX).break_lines(&paragraph)?;
+        let width = lines.iter().map(|line| line.width).fold(0.0, f32::max);
+        // A line that is exactly as wide as the space could be broken.
+        Ok(Size::new(
+            width + 1.0,
+            lines.iter().map(|line| line.height).sum(),
+        ))
     }
 
     /// The characters, with the marks on them, that none of the fonts has. `fonts` holds the

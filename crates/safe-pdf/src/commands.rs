@@ -12,6 +12,7 @@ use crate::{
     cli_error::{CliError, open_document, write_file},
     form_path::FormPath,
     invocation::{Command, Invocation, USAGE},
+    stamp_command::list_stamps,
 };
 
 /// Prints two opposite corners of a rectangle.
@@ -74,6 +75,12 @@ impl Invocation {
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
             Command::Objects(form) => self.objects(document, form, out),
             Command::Paragraphs(form) => self.paragraphs(document, form, out),
+            Command::Stamps => {
+                self.check_page(&document)?;
+                let pages = (0..document.page_count())
+                    .filter(|index| self.page.is_none_or(|page| page == *index));
+                list_stamps(document.edit(), pages, out)
+            }
             Command::Outline => Self::outline(&document, out),
             Command::Find {
                 query,

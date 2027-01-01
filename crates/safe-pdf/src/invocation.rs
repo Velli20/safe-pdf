@@ -22,6 +22,7 @@ use crate::{
         AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
     },
     redact_command::RedactCommand,
+    stamp_command::{PageBandsCommand, StampRemoval, WatermarkCommand},
 };
 
 pub(crate) const USAGE: &str = "\
@@ -32,6 +33,7 @@ usage:
   safe-pdf objects <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
+  safe-pdf stamps  <file.pdf> [--page N]
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
                    [--across-lines]
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
@@ -72,6 +74,15 @@ usage:
                   [--output-password P | --decrypt]
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
+
+  safe-pdf add-watermark <file.pdf> <out.pdf> <text>|--image FILE [--pages LIST]
+                         [--name NAME] [--font FILE] [--fill RRGGBB] [--opacity O]
+                         [--rotate D] [--size S] [--behind]
+  safe-pdf add-header-footer <file.pdf> <out.pdf> [--header TEXT] [--footer TEXT]
+                         [--pages LIST] [--name NAME] [--font FILE] [--font-size S]
+                         [--fill RRGGBB] [--align start|center|end|left|right]
+                         [--distance D] [--margin M] [--first-number N]
+  safe-pdf remove-stamps <file.pdf> <out.pdf> [--name NAME | --all] [--pages LIST]
 
   safe-pdf create-from-images <out.pdf> <image>... [--dpi D]
                               [--page-size a4|letter|WIDTHxHEIGHT [--margin M]]
@@ -146,6 +157,20 @@ not searched, --keep-shared for content that is also drawn where no area covers
 it, --keep-unreadable for text with unknown characters, and --keep-names for names
 of layers or colors with one of the texts. Text that images show is not found.
 
+`add-watermark` draws text or an image in the center of pages, all or those in LIST.
+It is turned clockwise by D degrees (default -45 for text) and then covers the
+fraction S of the page (default 0.8). O is its opacity (default 0.3). With --behind,
+it is drawn below the content of the page.
+
+`add-header-footer` writes {page} in the texts as the number of the page and {pages} as
+that of all pages. With --first-number, the first of the pages in LIST gets number N
+and the others follow. The texts are D points (default 24) from the top and bottom
+edges, M points (default 54) from the sides, and have to fit within M points.
+
+`stamps` lists headers, footers and watermarks that are marked as such, also by other
+software. `remove-stamps` removes those with NAME (default safe-pdf, which those added
+without a name get), or with --all all of them. Those within forms are not found.
+
 `create-from-images` makes a page of each JPEG, JPEG 2000 or PNG file. It is as large
 as the image at D pixels per inch (default 150), or has the size given, in points,
 turned to fit the image, with at least M points around it. The orientation that a
@@ -160,10 +185,12 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 12] = [
+const SWITCHES: [&str; 14] = [
     "--across-lines",
+    "--all",
     "--all-uses",
     "--appearance",
+    "--behind",
     "--decrypt",
     "--ignore-case",
     "--incremental",
@@ -187,6 +214,7 @@ pub(crate) enum Command {
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
+    Stamps,
     Find {
         /// What to find.
         query: TextQuery,
@@ -213,7 +241,12 @@ impl Command {
             Self::Edit(command) => {
                 matches!(
                     command.edit,
-                    PageEdit::Extract(_) | PageEdit::Merge { .. } | PageEdit::ImportForm(_)
+                    PageEdit::Extract(_)
+                        | PageEdit::Merge { .. }
+                        | PageEdit::ImportForm(_)
+                        | PageEdit::AddWatermark(_)
+                        | PageEdit::AddPageBands(_)
+                        | PageEdit::RemoveStamps(_)
                 )
             }
             _ => false,
@@ -399,6 +432,7 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
+            "stamps" => Command::Stamps,
             "create-from-images" => Command::CreateFromImages(ImagesCommand::parse(self)?),
             "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
@@ -522,6 +556,15 @@ impl Arguments {
                     font: self.option("--font")?,
                 }));
             }
+            EditKind::AddWatermark => {
+                return Ok(PageEdit::AddWatermark(WatermarkCommand::parse(self)?));
+            }
+            EditKind::AddPageBands => {
+                return Ok(PageEdit::AddPageBands(PageBandsCommand::parse(self)?));
+            }
+            EditKind::RemoveStamps => {
+                return Ok(PageEdit::RemoveStamps(StampRemoval::parse(self)?));
+            }
             EditKind::DeleteObject => ObjectChange::Delete,
             EditKind::MoveObject => {
                 let by: Option<Offset> = self.option("--by")?;
@@ -619,6 +662,9 @@ enum EditKind {
     DuplicatePage,
     Merge,
     ImportForm,
+    AddWatermark,
+    AddPageBands,
+    RemoveStamps,
 }
 
 impl EditKind {
@@ -644,6 +690,9 @@ impl EditKind {
             "duplicate-page" => Self::DuplicatePage,
             "merge" => Self::Merge,
             "import-form" => Self::ImportForm,
+            "add-watermark" => Self::AddWatermark,
+            "add-header-footer" => Self::AddPageBands,
+            "remove-stamps" => Self::RemoveStamps,
             _ => return None,
         })
     }

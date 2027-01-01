@@ -172,7 +172,7 @@ impl FromPdfObject for ResourceKind {
 impl ResourceBuilder {
     /// Whether a form or Type 3 font among these, which are of `document`, has no resources of its
     /// own.
-    fn lends_resources(&self, document: &EditedDocument) -> bool {
+    pub(crate) fn lends_resources(&self, document: &EditedDocument) -> bool {
         let reader = document.reader();
         let borrows = |category, subtype: &[u8]| {
             self.of_category(category).any(|resource| {

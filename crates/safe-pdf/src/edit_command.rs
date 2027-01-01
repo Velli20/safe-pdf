@@ -16,6 +16,7 @@ use crate::{
     form_path::FormPath,
     page_list::PageList,
     paragraph_command::ParagraphCommand,
+    stamp_command::{PageBandsCommand, StampRemoval, WatermarkCommand},
 };
 
 /// A command that writes an edited document.
@@ -89,6 +90,12 @@ pub(crate) enum PageEdit {
     Remove,
     /// Fills values into the form.
     ImportForm(FormImport),
+    /// Adds a watermark to pages.
+    AddWatermark(WatermarkCommand),
+    /// Adds a header and footer to pages.
+    AddPageBands(PageBandsCommand),
+    /// Removes headers, footers and watermarks from pages.
+    RemoveStamps(StampRemoval),
 }
 
 /// Another document than the edited one.
@@ -279,6 +286,9 @@ impl EditCommand {
             PageEdit::Rotate(turn) => editor.rotate_page(page.unwrap_or_default(), *turn)?,
             PageEdit::Crop(bounds) => editor.crop_page(page.unwrap_or_default(), *bounds)?,
             PageEdit::ImportForm(import) => import.run(&mut editor, out)?,
+            PageEdit::AddWatermark(command) => command.run(&mut editor, page_count)?,
+            PageEdit::AddPageBands(command) => command.run(&mut editor, page_count)?,
+            PageEdit::RemoveStamps(removal) => removal.run(&mut editor, page_count, out)?,
             PageEdit::Remove => editor.remove_page(page.unwrap_or_default())?,
         }
 

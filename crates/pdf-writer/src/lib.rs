@@ -386,6 +386,7 @@ mod page_copier;
 mod page_editor;
 mod page_fonts;
 mod page_retainer;
+mod page_stamps;
 mod page_tree;
 mod paragraph_edit;
 mod paragraph_flow;
@@ -441,6 +442,7 @@ mod signature;
 mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
+mod stamp;
 mod state_trail;
 mod structure_kid;
 mod structure_pruner;
@@ -450,6 +452,7 @@ mod tab_order;
 mod text_list;
 mod text_operators;
 mod text_rewriter;
+mod watermark;
 mod widget_appearance;
 mod widget_entries;
 mod xmp_packet;
@@ -486,6 +489,10 @@ pub use paragraph_edit::ParagraphReplacement;
 pub use paragraph_style::{CharacterStyle, ParagraphChanges, StyledCharacters, TextFace};
 pub use pdf_font::FontWeight;
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
+
+// Page headers, footers and watermarks of existing pages.
+pub use stamp::{Stamp, StampKind};
+pub use watermark::{Watermark, WatermarkContent};
 
 // Redaction.
 pub use redaction::{Redaction, RedactionArea, Retention};

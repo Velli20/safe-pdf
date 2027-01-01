@@ -46,7 +46,7 @@ use crate::{
     metadata::DocumentMetadata,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
-    page_editor::PageEditor,
+    page_editor::{PageEditor, PageLayer},
     paragraph_style::CharacterStyle,
     redaction::Redaction,
     redaction_check::RedactionCheck,
@@ -154,7 +154,7 @@ impl DocumentEditor {
         index: usize,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        self.pages()?.draw_over(index, draw)
+        self.pages()?.draw_layer(index, PageLayer::Above, draw)
     }
 
     /// The numbers of the pages in their current order.
@@ -1001,7 +1001,7 @@ impl DocumentEditor {
     }
 
     /// The pages, with their tree read on first use.
-    fn pages(&mut self) -> WriteResult<PageEditor<'_>> {
+    pub(crate) fn pages(&mut self) -> WriteResult<PageEditor<'_>> {
         let tree = match &mut self.page_tree {
             Some(tree) => tree,
             unread => unread.insert(EditedPageTree::load(&mut self.document.editor())?),

@@ -91,6 +91,7 @@ mod document;
 mod document_comparison;
 mod editor;
 mod editor_forms;
+mod editor_stamps;
 mod error;
 mod image_document;
 mod page;
