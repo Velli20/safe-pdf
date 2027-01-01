@@ -62,6 +62,15 @@ impl EncryptionContext {
         }))
     }
 
+    /// Uses the authenticated `decryptor` for the revision of the same file that ends with
+    /// `trailer`.
+    pub(crate) fn continuing(decryptor: DocumentDecryptor, trailer: &Trailer) -> Self {
+        Self {
+            decryptor,
+            dictionary: trailer.dictionary.reference(b"Encrypt"),
+        }
+    }
+
     /// Decrypts an indirect object, leaving the encryption dictionary itself unchanged.
     pub(crate) fn decrypt(
         &self,

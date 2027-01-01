@@ -38,7 +38,8 @@ use crate::{
     page_tree::PageTree,
     resource_builder::ResourceBuilder,
     save_options::SaveOptions,
-    signature::SignatureRequest,
+    signature::{SignatureRequest, Signer},
+    signature_placeholder::PreparedSignature,
     structure_root::{StructureRoot, WrittenStructure},
     xmp_packet::XmpPacket,
 };
@@ -244,22 +245,41 @@ impl DocumentBuilder {
         output: impl io::Write,
     ) -> WriteResult<()> {
         let FinishedDocument { objects, roots } = self.finish(options)?;
-        FileWriter::new(FileRevision::Complete(options), entropy)
-            .write(objects, roots, None, output)
+        FileWriter::new(FileRevision::Complete(options), entropy).write(objects, roots, output)
     }
 
-    /// Writes the document to `output`, signed.
+    /// Writes the document to `output`, signed by `signer`.
     ///
     /// # Errors
-    /// Fails as [`Self::save`] does, when the signer does, when the document has no pages, or
-    /// when another field has the name of the signature field.
+    /// Fails as [`Self::prepare_signature`] does, or when `signer` or `output` does.
     pub fn save_signed(
+        self,
+        options: &SaveOptions,
+        request: &SignatureRequest,
+        signer: &dyn Signer,
+        entropy: &mut dyn EntropySource,
+        mut output: impl io::Write,
+    ) -> WriteResult<()> {
+        let reserved_len = signer.max_signature_len();
+        let prepared = self.prepare_signature(options, request, reserved_len, entropy)?;
+        output.write_all(&prepared.sign(signer)?)?;
+        output.flush()?;
+        Ok(())
+    }
+
+    /// Writes the document to memory, with room for a signature of `reserved_len` bytes over all
+    /// of it, which the host makes afterwards.
+    ///
+    /// # Errors
+    /// Fails as [`Self::save`] does, when the document has no pages, or when another field has
+    /// the name of the signature field.
+    pub fn prepare_signature(
         mut self,
         options: &SaveOptions,
-        request: &SignatureRequest<'_>,
+        request: &SignatureRequest,
+        reserved_len: usize,
         entropy: &mut dyn EntropySource,
-        output: impl io::Write,
-    ) -> WriteResult<()> {
+    ) -> WriteResult<PreparedSignature> {
         let first = self
             .pages
             .first_mut()
@@ -273,15 +293,10 @@ impl DocumentBuilder {
         self.certification = request.certification.map(|_| field.signature);
         let signing = Signing {
             object: field.signature,
-            signer: request.signer,
+            reserved_len,
         };
         let FinishedDocument { objects, roots } = self.finish(options)?;
-        FileWriter::new(FileRevision::Complete(options), entropy).write(
-            objects,
-            roots,
-            Some(signing),
-            output,
-        )
+        FileWriter::new(FileRevision::Complete(options), entropy).prepare(objects, roots, signing)
     }
 
     /// Writes the pages, fonts, structure and document level objects into the object store,

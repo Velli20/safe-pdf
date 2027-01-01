@@ -48,7 +48,7 @@ impl<'a> SignatureEditor<'a> {
     /// # Errors
     /// Fails when the field is signed already or is not for signatures, when a certifying
     /// signature would not be the first, or when a new field has no page to be on.
-    pub(crate) fn add(mut self, request: &SignatureRequest<'_>) -> WriteResult<ObjectId> {
+    pub(crate) fn add(mut self, request: &SignatureRequest) -> WriteResult<ObjectId> {
         let fields = self.form.fields(self.document.objects());
         if request.certification.is_some() && fields.iter().any(ExistingField::is_signed) {
             return Err(WriteError::CertificationNotFirst);
@@ -72,7 +72,7 @@ impl<'a> SignatureEditor<'a> {
     fn sign_field(
         &mut self,
         field: &ExistingField,
-        request: &SignatureRequest<'_>,
+        request: &SignatureRequest,
     ) -> WriteResult<ObjectId> {
         if !field.is_signature() {
             return Err(WriteError::FieldNameTaken(field.name.clone()));
@@ -88,7 +88,7 @@ impl<'a> SignatureEditor<'a> {
     }
 
     /// Adds a field with the signature to the first page.
-    fn add_field(&mut self, request: &SignatureRequest<'_>) -> WriteResult<ObjectId> {
+    fn add_field(&mut self, request: &SignatureRequest) -> WriteResult<ObjectId> {
         let page = self
             .tree
             .locate(0)

@@ -18,6 +18,8 @@ pub mod copied_content;
 pub mod copied_pages;
 /// The places that bookmarks and links lead to.
 pub mod document_navigation;
+/// Signing with keys that stay with the host.
+pub mod document_signing;
 /// Changes to a document that can be undone and saved.
 pub mod edit_session;
 /// Browser integration errors.
@@ -40,6 +42,8 @@ pub mod paragraph;
 pub mod paragraph_change;
 /// Requests to remove content for good, and what was removed.
 pub mod redaction;
+/// What is found out about the signatures of a document.
+pub mod signature_report;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
 /// Text in paragraphs that is found and replaced.
@@ -60,6 +64,7 @@ pub use content_target::WebContentTarget;
 pub use copied_content::WebCopiedContent;
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
+pub use document_signing::{WebPreparedSignature, WebSignatureRequest};
 pub use edit_session::EditSession;
 pub use error::WebError;
 pub use form_command::{WebFormDataFormat, WebFormFillReport, WebRejectedValue, WebTabOrder};
@@ -73,6 +78,9 @@ pub use paragraph_change::{
     WebParagraphCorrections, WebStyledCharacters,
 };
 pub use redaction::{RedactedDocument, WebRedaction, WebRedactionArea};
+pub use signature_report::{
+    WebRemovedSignature, WebSignature, WebSignatureImpact, WebSignatureValidation,
+};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_replacement::{
     WebParagraphMatch, WebParagraphSpan, WebRefusedReplacement, WebReplacementReport,

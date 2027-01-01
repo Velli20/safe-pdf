@@ -776,11 +776,38 @@ impl EditSession {
         Ok(RedactedDocument { file, report })
     }
 
+    /// Writes the document as it was opened, followed by its changes, so that signatures stay
+    /// intact unless a change breaks them.
+    ///
+    /// # Errors
+    /// Fails when a changed annotation or field cannot be written.
+    pub fn save_incremental(&self, overlay: &WebAnnotationOverlay) -> WebResult<SavedDocument> {
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
+        let mut file = Vec::new();
+        editor.save_incremental(&mut BrowserEntropy, &mut file)?;
+        Ok(SavedDocument {
+            file,
+            keeps_removed_content: true,
+            names_in_scripts,
+        })
+    }
+
+    /// The document as it was opened, without the changes.
+    pub(crate) fn opened_document(&self) -> &PdfDocument {
+        self.history.editor().document()
+    }
+
     /// A copy of the document with all changes, including those of `overlay`.
     ///
     /// # Errors
     /// Fails when a changed annotation or field cannot be written.
-    fn finished_edits(&self, overlay: &WebAnnotationOverlay) -> WebResult<FinishedEdits> {
+    pub(crate) fn finished_edits(
+        &self,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<FinishedEdits> {
         let mut editor = self.history.editor().clone();
         let mut names_in_scripts = BTreeSet::new();
         if self.history.has_annotation_changes() || editor.has_annotation_orders() {
@@ -806,12 +833,12 @@ impl EditSession {
     }
 }
 
-/// The document with all changes, ready to be saved.
-struct FinishedEdits {
+/// The document with all changes, ready to be saved or signed.
+pub(crate) struct FinishedEdits {
     /// The changed document.
-    editor: DocumentEditor,
+    pub editor: DocumentEditor,
     /// The names that renamed fields had and that scripts still use.
-    names_in_scripts: BTreeSet<String>,
+    pub names_in_scripts: BTreeSet<String>,
 }
 
 /// A document written to memory.
