@@ -15,6 +15,7 @@ use crate::{
     cli_error::CliError,
     compare_command::CompareCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
+    export_command::ExportCommand,
     form_command::{FormExport, FormImport},
     form_path::FormPath,
     paragraph_command::{
@@ -36,6 +37,7 @@ usage:
                    [--across-lines]
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
                    [--other-password P]
+  safe-pdf export  <file.pdf> <out.md|out.docx> [--pages LIST] [--format md|docx]
 
   safe-pdf scans   <file.pdf> [--page N]
   safe-pdf add-recognized-text <file.pdf> <out.pdf> <words.tsv> [--page N]
@@ -104,6 +106,10 @@ belong together are also drawn, at S pixels per point (default 2), and the areas
 that look different are listed. Pages that only one document has are listed too,
 but are no difference when just the same text takes more pages. The exit status is 0 when nothing differs, 1 when
 something does, and 2 when the documents could not be compared.
+
+`export` writes headings, paragraphs, lists, tables and images as Markdown or a Word
+file. What is which is a guess from how it looks. Page headers, page numbers and
+drawings are left out. The images of out.md are written to the folder out_images.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
 those are set. Distances are in points. Each has the number of its column and its
@@ -192,6 +198,7 @@ pub(crate) enum Command {
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
+    Export(ExportCommand),
     Find {
         /// What to find.
         query: TextQuery,
@@ -217,7 +224,11 @@ impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline | Self::ExportForm(_) | Self::Redact(_) | Self::Compare(_) => true,
+            Self::Outline
+            | Self::Export(_)
+            | Self::ExportForm(_)
+            | Self::Redact(_)
+            | Self::Compare(_) => true,
             Self::Edit(command) => {
                 matches!(
                     command.edit,
@@ -404,6 +415,7 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
+            "export" => Command::Export(ExportCommand::parse(self)?),
             "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
                 query: self.query()?,

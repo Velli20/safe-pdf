@@ -4,6 +4,7 @@ mod cli_error;
 mod commands;
 mod compare_command;
 mod edit_command;
+mod export_command;
 mod form_command;
 mod form_path;
 mod invocation;
