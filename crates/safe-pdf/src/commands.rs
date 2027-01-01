@@ -77,6 +77,7 @@ impl Invocation {
             } => self.find(&document, query, out),
             Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
             Command::Redact(command) => command.run(document, out),
+            Command::ExportForm(export) => export.run(document.edit(), out),
             Command::Compare(command) => return command.run(&document, out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {

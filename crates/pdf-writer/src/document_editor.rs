@@ -1,11 +1,15 @@
 //! Changes to existing documents.
 
-use std::{collections::BTreeSet, io, mem, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io, mem,
+    sync::Arc,
+};
 
 use bytes::Bytes;
 use pdf_annotation_core::{
     engine::Snapshot,
-    models::NewAnnotation,
+    models::{AnnotationId, DocumentData, NewAnnotation},
     pdf_data::{AnnotationDestination, ExplicitDestination},
 };
 use pdf_document::{
@@ -27,7 +31,7 @@ use pdf_text_engine::FontSystem;
 
 use crate::{
     annotation_baseline::AnnotationBaseline,
-    annotation_editor::AnnotationEditor,
+    annotation_editor::{AnnotationEditor, AppliedAnnotations},
     annotation_object::AnnotationObject,
     content_canvas::ContentCanvas,
     copied_document::CopiedDocument,
@@ -51,6 +55,7 @@ use crate::{
     save_options::SaveOptions,
     signature::SignatureRequest,
     signature_editor::SignatureEditor,
+    tab_order::TabOrder,
     xmp_packet::XmpPacket,
 };
 
@@ -78,6 +83,8 @@ pub struct DocumentEditor {
     metadata_stream: Option<ObjectRef<XmpPacket>>,
     /// Whether edited annotations have been written.
     has_applied_annotations: bool,
+    /// The orders in which pages are to list their annotations, by the numbers of the pages.
+    annotation_orders: BTreeMap<usize, Vec<AnnotationId>>,
     /// Loads the fonts of existing content.
     font_system: Arc<FontSystem>,
 }
@@ -96,6 +103,7 @@ impl DocumentEditor {
             information,
             metadata_stream: None,
             has_applied_annotations: false,
+            annotation_orders: BTreeMap::new(),
             font_system: FontSystem::bundled(),
         }
     }
@@ -589,24 +597,122 @@ impl DocumentEditor {
     /// annotation model does not represent, and its appearance as long as that still fits.
     /// `font` draws the text of new appearances. The value of a password field is left out.
     ///
+    /// Renamed fields keep their names in actions that submit, reset or hide them up to date.
+    /// Scripts are not changed; the result lists the old names they use.
+    ///
     /// # Errors
-    /// Fails before changing anything when `snapshot` is of another document or annotations
-    /// were applied before. Fails halfway, after which the editor should be dropped, when an
-    /// annotation cannot be written, a new field has the name of another one, or text has to
-    /// be drawn and there is no `font`.
+    /// Fails without changing anything when `snapshot` is of another document, annotations
+    /// were applied before, an annotation cannot be written, a new or renamed field has the
+    /// name of another one, a field would lose a limit that the group it is in states, or text
+    /// has to be drawn and there is no `font`.
     pub fn apply_annotations<State>(
         &mut self,
         snapshot: &Snapshot<State>,
         font: Option<ObjectRef<EmbeddedFont>>,
-    ) -> WriteResult<()> {
+    ) -> WriteResult<AppliedAnnotations> {
         if self.has_applied_annotations {
             return Err(WriteError::AnnotationsAlreadyApplied);
         }
         let baseline = AnnotationBaseline::read(&self.document.source, snapshot.adopted_pages())?;
-        let edits = EditedAnnotations::new(&baseline, snapshot.data())?;
+        let mut edited = self.clone();
+        let applied = edited.write_annotations(&baseline, snapshot.data(), font)?;
+        *self = edited;
+        Ok(applied)
+    }
+
+    /// Writes the difference between `baseline` and `data`.
+    fn write_annotations(
+        &mut self,
+        baseline: &AnnotationBaseline,
+        data: &DocumentData,
+        font: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<AppliedAnnotations> {
+        let edits = EditedAnnotations::new(baseline, data)?;
         self.has_applied_annotations = true;
+        let orders = mem::take(&mut self.annotation_orders);
         let PageEditor { document, tree } = self.pages()?;
-        AnnotationEditor::new(document, tree, font, &edits)?.apply()
+        AnnotationEditor::new(document, tree, font, &edits)?.apply(&orders)
+    }
+
+    /// Makes the page with the number `page`, one of [`Self::page_numbers`], list its
+    /// annotations in the order `order`, which the tab key follows with
+    /// [`TabOrder::Annotations`] and [`TabOrder::Widgets`], and in which they are drawn.
+    /// Annotations that are not in `order` keep their places in the list, and those that are
+    /// not on the page are passed over.
+    ///
+    /// [`Self::apply_annotations`] or saving puts them in order. Those created since the
+    /// document was read, or on added pages, are only known to the former.
+    ///
+    /// # Errors
+    /// Fails when annotations were applied already or there is no such page.
+    pub fn set_annotation_order(
+        &mut self,
+        page: usize,
+        order: Vec<AnnotationId>,
+    ) -> WriteResult<()> {
+        if self.has_applied_annotations {
+            return Err(WriteError::AnnotationsAlreadyApplied);
+        }
+        if !self.page_numbers()?.contains(&page) {
+            return Err(WriteError::PageOutOfRange(page));
+        }
+        self.annotation_orders.insert(page, order);
+        Ok(())
+    }
+
+    /// Whether [`Self::set_annotation_order`] was given an order that was not applied yet.
+    #[must_use]
+    pub fn has_annotation_orders(&self) -> bool {
+        !self.annotation_orders.is_empty()
+    }
+
+    /// The order in which the page with the number `page` lists the annotations of `snapshot`,
+    /// with those that [`Self::set_annotation_order`] was given in that order. New ones are
+    /// last.
+    ///
+    /// # Errors
+    /// Fails when the annotations the document was read with cannot be.
+    pub fn annotation_order<State>(
+        &self,
+        page: usize,
+        snapshot: &Snapshot<State>,
+    ) -> WriteResult<Vec<AnnotationId>> {
+        let baseline = AnnotationBaseline::read(&self.document.source, snapshot.adopted_pages())?;
+        let annotations = snapshot.data().annotations.iter();
+        let mut listed: Vec<_> = annotations
+            .filter(|annotation| AnnotationBaseline::page_index(annotation) == page)
+            .map(|annotation| annotation.id)
+            .collect();
+        listed.sort_by_key(|id| baseline.position(*id).unwrap_or(usize::MAX));
+        let mut seen = BTreeSet::new();
+        let order = self.annotation_orders.get(&page).into_iter().flatten();
+        let order: Vec<_> = order
+            .filter(|id| listed.contains(id) && seen.insert(**id))
+            .copied()
+            .collect();
+        let places = listed.iter_mut().filter(|id| order.contains(id));
+        for (place, id) in places.zip(&order) {
+            *place = *id;
+        }
+        Ok(listed)
+    }
+
+    /// The order in which the tab key goes through the annotations of the page at `index`.
+    /// `None` when the page leaves it to the viewer.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn page_tab_order(&mut self, index: usize) -> WriteResult<Option<TabOrder>> {
+        self.pages()?.tab_order(index)
+    }
+
+    /// Sets the order in which the tab key goes through the annotations of the page at
+    /// `index`, or leaves it to the viewer.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be read.
+    pub fn set_page_tab_order(&mut self, index: usize, order: Option<TabOrder>) -> WriteResult<()> {
+        self.pages()?.set_tab_order(index, order)
     }
 
     /// What the document says about itself in its information dictionary, as edited so far, and
@@ -873,6 +979,10 @@ impl DocumentEditor {
     /// Writes the changed page tree and named destinations, the added fonts and the structure
     /// into the object store, and returns what the trailer refers to.
     fn finish(&mut self) -> WriteResult<DocumentRoots> {
+        if !self.annotation_orders.is_empty() {
+            let baseline = AnnotationBaseline::read(&self.document.source, &[])?;
+            self.write_annotations(&baseline, baseline.data(), None)?;
+        }
         let DocumentAssets {
             objects,
             fonts,

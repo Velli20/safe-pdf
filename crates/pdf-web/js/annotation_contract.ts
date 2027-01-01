@@ -292,6 +292,14 @@ field: FieldId,
  * Every referencing widget ID, without duplicates, in annotation insertion order.
  * Includes all radio options and repeated views; empty for an unplaced field.
  */
+widgets: Array<AnnotationId>, } } | { "change": "fields_calculated", "data": {
+/**
+ * The fields whose values changed.
+ */
+fields: Array<FieldId>,
+/**
+ * The widgets that display them.
+ */
 widgets: Array<AnnotationId>, } };
 
 /**
@@ -417,6 +425,11 @@ field: ComboBoxField,
 text_inset: number, } } | { "kind": "button", "data": ButtonField };
 
 /**
+ * Where the currency of an amount is.
+ */
+export type CurrencyPosition = "before" | "after";
+
+/**
  * Dash pattern used for stroking paths.
  */
 export type DashPattern = {
@@ -428,6 +441,20 @@ intervals: Array<number>,
  * Distance into the dash pattern where stroking starts.
  */
 phase: number, };
+
+/**
+ * How a field shows a date, as a pattern such as `yyyy-mm-dd`.
+ *
+ * `d`, `dd`, `ddd` and `dddd` stand for the day of the month and its name, `m` to `mmmm` for the
+ * month, `yy` and `yyyy` for the year, `H`, `HH`, `h` and `hh` for the hour of the day or half
+ * day, `M` and `MM` for the minute, `s` and `ss` for the second, and `t` and `tt` for the half
+ * of the day. A backslash makes the next character stand for itself, as do all others.
+ */
+export type DateFormat = {
+/**
+ * The pattern.
+ */
+pattern: string, };
 
 /**
  * The font and color a `/DA` default appearance string selects.
@@ -582,6 +609,68 @@ page: DestinationTarget,
 left: number | null, } };
 
 /**
+ * Actions a field's `/AA` dictionary runs when its value is entered, shown or calculated.
+ */
+export type FieldActions = {
+/**
+ * `/K`: something is entered.
+ */
+keystroke: FieldScript | null,
+/**
+ * `/F`: the value is about to be shown.
+ */
+format: FieldScript | null,
+/**
+ * `/V`: the value was changed.
+ */
+validate: FieldScript | null,
+/**
+ * `/C`: the value of another field was changed.
+ */
+calculate: FieldScript | null, };
+
+/**
+ * What a field does with its value.
+ */
+export type FieldBehavior = {
+/**
+ * How the value is shown and what can be entered.
+ */
+format: FieldFormat,
+/**
+ * How the value follows from those of other fields.
+ */
+calculation: FieldCalculation,
+/**
+ * Whether a script of the document checks the value. It is kept, but not run.
+ */
+is_validated_by_script: boolean, };
+
+/**
+ * How the value of a field follows from those of others.
+ */
+export type FieldCalculation = { "kind": "none" } | { "kind": "function", "data": FieldFunction } | { "kind": "script" };
+
+/**
+ * How the value of a field is shown and what can be entered.
+ */
+export type FieldFormat = { "kind": "plain" } | { "kind": "number", "data": NumberFormat } | { "kind": "percent", "data": PercentFormat } | { "kind": "date", "data": DateFormat } | { "kind": "time", "data": TimeFormat } | { "kind": "script" };
+
+/**
+ * A function of the values of fields.
+ */
+export type FieldFunction = {
+/**
+ * What is calculated.
+ */
+kind: FunctionKind,
+/**
+ * The full names of the fields. The name of a group stands for all fields in it. A field
+ * that is no number counts as zero.
+ */
+fields: Array<string>, };
+
+/**
  * Core-allocated document-local identity, distinct from an annotation identity.
  */
 export type FieldId = number;
@@ -601,6 +690,11 @@ export type FieldMetadata = {
  * These values never overwrite subsequent Core value commands.
  */
 source: WidgetAnnotation | null, };
+
+/**
+ * An action that applies to the value of a field.
+ */
+export type FieldScript = { "Script": Array<number> } | "Other";
 
 /**
  * Owned FileSpecification data retained from the source PDF.
@@ -686,6 +780,11 @@ callout: Polyline | null,
  * Retained border effect.
  */
 border_effect: BorderEffect | null, };
+
+/**
+ * What a [`FieldFunction`] calculates.
+ */
+export type FunctionKind = "sum" | "product" | "average" | "minimum" | "maximum";
 
 /**
  * The entries of a go-to action.
@@ -906,6 +1005,11 @@ export type NativeAnnotation = { "Text": TextAnnotation } | { "Link": LinkAnnota
 subtype: Array<number>, } };
 
 /**
+ * How negative numbers are told apart.
+ */
+export type NegativeStyle = "minus" | "red" | "parentheses" | "red_parentheses";
+
+/**
  * Creation input without an identity, which only Core allocates.
  */
 export type NewAnnotation = {
@@ -931,7 +1035,8 @@ export type NewField = {
  */
 metadata: FieldMetadata,
 /**
- * Host-facing field name; names need not be unique and are not identities.
+ * The full name, whose parts are separated by periods. Those of imported fields need not
+ * be unique, so it is not an identity.
  */
 name: string,
 /**
@@ -949,7 +1054,41 @@ required: boolean,
 /**
  * Fixed configuration and initial value to validate at creation.
  */
-content: FieldKind, };
+content: FieldKind,
+/**
+ * How the field formats and calculates its value.
+ */
+behavior: FieldBehavior, };
+
+/**
+ * How a field shows a number.
+ */
+export type NumberFormat = {
+/**
+ * The number of decimals, at most [`MAX_DECIMALS`].
+ */
+decimals: number,
+/**
+ * The characters between the parts of the number.
+ */
+separators: NumberSeparators,
+/**
+ * How negative numbers are told apart.
+ */
+negative: NegativeStyle,
+/**
+ * The currency with any space between it and the number; empty for a plain number.
+ */
+currency: string,
+/**
+ * Where the currency is.
+ */
+currency_position: CurrencyPosition, };
+
+/**
+ * The characters between the parts of a number.
+ */
+export type NumberSeparators = "comma_point" | "point" | "point_comma" | "comma" | "apostrophe_point";
 
 /**
  * Optional content group operation of a `SetOCGState` `/State` array.
@@ -1053,7 +1192,15 @@ shown: Array<AnnotationId>, } | { "operation": "create_field",
 /**
  * Fixed configuration and initial value; incomplete required values are valid.
  */
-field: NewField, } | { "operation": "delete_field",
+field: NewField, } | { "operation": "replace_field",
+/**
+ * Existing field, which can be read-only.
+ */
+field: FieldId,
+/**
+ * The whole new definition, with the value.
+ */
+definition: NewField, } | { "operation": "calculate" } | { "operation": "delete_field",
 /**
  * Existing, unreferenced field to remove.
  */
@@ -1172,6 +1319,19 @@ vertices: Polyline,
  * Optional endpoint decorations, preserving unknown names.
  */
 endings: [LineEndingStyle, LineEndingStyle] | null, };
+
+/**
+ * How a field shows a number that is a part of one, as a percentage.
+ */
+export type PercentFormat = {
+/**
+ * The number of decimals, at most [`MAX_DECIMALS`].
+ */
+decimals: number,
+/**
+ * The characters between the parts of the number.
+ */
+separators: NumberSeparators, };
 
 /**
  * A 2D point.
@@ -1594,6 +1754,11 @@ quad_points: Array<Quad>, };
 export type TextMode = "single_line" | "multiline" | "password";
 
 /**
+ * How a field shows a time.
+ */
+export type TimeFormat = "hour_minute" | "half_day_minute" | "hour_second" | "half_day_second";
+
+/**
  * An affine transformation matrix.
  */
 export type Transform = { sx: number, kx: number, ky: number, sy: number, tx: number, ty: number, };
@@ -1894,7 +2059,12 @@ action: AnnotationAction | null,
  * The `/AA` pointer and focus trigger actions. Defaulted on load so older
  * sidecars still deserialize.
  */
-additional_actions?: WidgetAdditionalActions, };
+additional_actions?: WidgetAdditionalActions,
+/**
+ * The `/AA` actions of the field, which apply to its value. Defaulted on load so older
+ * sidecars still deserialize.
+ */
+field_actions?: FieldActions, };
 
 /**
  * Binding to shared state; a radio widget additionally names its option.

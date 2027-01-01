@@ -8,6 +8,10 @@ use pdf_object_reader::{
 /// The character between the parts of a field's full name.
 pub const NAME_SEPARATOR: char = '.';
 
+/// The entries that a field takes from the groups above it.
+pub const INHERITED_ENTRIES: [&[u8]; 8] =
+    [b"FT", b"Ff", b"V", b"DV", b"DA", b"Q", b"MaxLen", b"Opt"];
+
 /// A node of the hierarchy of a form: a field, a group of fields, or a widget.
 ///
 /// The entries that place a node in the hierarchy are read and written only here.

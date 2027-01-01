@@ -316,6 +316,13 @@ impl WebSavedDocument {
     pub fn keeps_removed_content(&self) -> bool {
         self.saved.keeps_removed_content
     }
+
+    /// The names that renamed fields had before and that scripts in the file still use. The
+    /// scripts stay as they are.
+    #[wasm_bindgen(getter)]
+    pub fn names_in_scripts(&self) -> Vec<String> {
+        self.saved.names_in_scripts.iter().cloned().collect()
+    }
 }
 
 /// A document written to memory without what was to be removed for good.

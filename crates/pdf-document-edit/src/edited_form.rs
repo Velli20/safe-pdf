@@ -170,23 +170,77 @@ impl EditedForm {
         id: ObjectId,
         document: &mut ObjectEditor<'_>,
     ) -> DocumentEditResult<()> {
-        let mut removed = id;
-        loop {
-            let reader = document.reader();
-            let node = StoredField::read(removed, &reader)?;
-            let group = FieldAncestry::above(&node.entries, &reader).next();
-            let group = group.and_then(|group| group.object);
-            drop(reader);
-            document.changed.replace(removed, ObjectVariant::Null);
-            let mut members = self.members(group, document.objects())?;
-            members.retain(|member| *member != ObjectVariant::Reference(removed));
-            let is_empty = members.is_empty();
-            self.set_members(group, members, document)?;
-            match group {
-                Some(group) if is_empty => removed = group,
-                _ => return Ok(()),
+        let group = self.unlist(id, document)?;
+        document.changed.replace(id, ObjectVariant::Null);
+        self.remove_if_empty(group, document)
+    }
+
+    /// Takes the field or group `id` out of the list it is in, and returns the group it was in.
+    ///
+    /// # Errors
+    /// Fails when it or the list cannot be read.
+    pub(crate) fn unlist(
+        &mut self,
+        id: ObjectId,
+        document: &mut ObjectEditor<'_>,
+    ) -> DocumentEditResult<Option<ObjectId>> {
+        let reader = document.reader();
+        let node = StoredField::read(id, &reader)?;
+        let group = FieldAncestry::above(&node.entries, &reader).next();
+        let group = group.and_then(|group| group.object);
+        drop(reader);
+        let mut members = self.members(group, document.objects())?;
+        members.retain(|member| *member != ObjectVariant::Reference(id));
+        self.set_members(group, members, document)?;
+        Ok(group)
+    }
+
+    /// Removes `group` when nothing is in it, and then those above that this leaves empty.
+    ///
+    /// # Errors
+    /// Fails when a group cannot be read.
+    pub(crate) fn remove_if_empty(
+        &mut self,
+        group: Option<ObjectId>,
+        document: &mut ObjectEditor<'_>,
+    ) -> DocumentEditResult<()> {
+        let mut next = group;
+        while let Some(group) = next {
+            // It can be gone already when several fields left it.
+            if !document.objects().has_object(group)
+                || !self.members(Some(group), document.objects())?.is_empty()
+            {
+                return Ok(());
             }
+            next = self.unlist(group, document)?;
+            document.changed.replace(group, ObjectVariant::Null);
         }
+        Ok(())
+    }
+
+    /// The objects of the calculated fields, in the order in which they are calculated. Those
+    /// that are gone are left out.
+    pub fn calculated_fields(&self, document: EditedObjects<'_>) -> Vec<ObjectId> {
+        let order: Option<PdfArray> = document.reader().lenient(&self.dictionary, b"CO");
+        let order = order.unwrap_or_default().into_iter();
+        order
+            .filter_map(|field| match field {
+                ObjectVariant::Reference(id) => Some(id),
+                _ => None,
+            })
+            .filter(|id| document.has_object(*id))
+            .collect()
+    }
+
+    /// Sets the calculated fields, in the order in which they are calculated.
+    pub fn set_calculated_fields(&mut self, order: Vec<ObjectId>) {
+        if order.is_empty() {
+            self.changed |= self.dictionary.take(b"CO").is_some();
+            return;
+        }
+        let order = order.into_iter().map(ObjectVariant::Reference).collect();
+        self.dictionary.insert(b"CO", ObjectVariant::Array(order));
+        self.changed = true;
     }
 
     /// The fields and groups in `group`, or those in none.

@@ -5,6 +5,7 @@
 //! option per distinct on-state, so each widget also learns which option it toggles.
 use crate::{
     error::SourceAdoptionError,
+    field_behavior::FieldBehavior,
     fields::{
         ButtonField, CheckboxGroupField, ChoiceOption, ComboBoxField, ComboValue, FieldId,
         FieldKind, ListBoxField, ListSelection, NewField, OptionId, RadioField, TextField,
@@ -78,20 +79,20 @@ impl TryFrom<&[&SourceAnnotation]> for SourceFieldGroup {
         } else {
             (first.field_kind()?, GroupBindings::Field)
         };
-        let name = decode_text(first.field_name.as_deref())?;
-        let label = match first.alternate_name.as_deref() {
-            Some(alternate_name) => decode_text(Some(alternate_name))?,
-            None => name.clone(),
-        };
+        let label = first
+            .alternate_name
+            .as_deref()
+            .or(first.field_name.as_deref());
         Ok(Self {
             field: NewField {
                 metadata: FieldMetadata {
                     source: Some(Box::new((*first).clone())),
                 },
-                name,
-                label,
+                name: first.full_name()?,
+                label: decode_text(label)?,
                 read_only: first.is_read_only(),
                 required: first.is_required(),
+                behavior: first.behavior(&content),
                 content,
             },
             bindings,
@@ -152,6 +153,25 @@ impl WidgetAnnotation {
             }
         }
         Ok(())
+    }
+
+    /// The names of the field and the groups above it, separated by periods.
+    fn full_name(&self) -> Result<String, SourceAdoptionError> {
+        decode_text(self.field_name.as_deref())?;
+        // Groups with an unreadable name do not keep their fields from being used.
+        let names = self.partial_names.iter();
+        let names: Vec<_> = names
+            .filter_map(|name| decode_text(Some(name)).ok())
+            .collect();
+        Ok(names.join("."))
+    }
+
+    /// How a field with the content `content` formats and calculates its value.
+    pub(crate) fn behavior(&self, content: &FieldKind) -> FieldBehavior {
+        let actions = self.field_actions.as_ref();
+        actions.map_or_else(FieldBehavior::default, |actions| {
+            FieldBehavior::of(actions, content)
+        })
     }
 
     /// Field content for every `/FT` but toggle buttons, which span the group's widgets.
