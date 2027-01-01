@@ -17,6 +17,7 @@ use crate::{
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
     form_command::{FormExport, FormImport},
     form_path::FormPath,
+    images_command::ImagesCommand,
     paragraph_command::{
         AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
     },
@@ -71,6 +72,9 @@ usage:
                   [--output-password P | --decrypt]
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
+
+  safe-pdf create-from-images <out.pdf> <image>... [--dpi D]
+                              [--page-size a4|letter|WIDTHxHEIGHT [--margin M]]
 
   safe-pdf export-form <file.pdf> <out.fdf|out.xfdf> [--format fdf|xfdf]
   safe-pdf import-form <file.pdf> <out.pdf> <data.fdf|data.xfdf> [--font FILE]
@@ -142,6 +146,11 @@ not searched, --keep-shared for content that is also drawn where no area covers
 it, --keep-unreadable for text with unknown characters, and --keep-names for names
 of layers or colors with one of the texts. Text that images show is not found.
 
+`create-from-images` makes a page of each JPEG, JPEG 2000 or PNG file. It is as large
+as the image at D pixels per inch (default 150), or has the size given, in points,
+turned to fit the image, with at least M points around it. The orientation that a
+camera states in the file is not applied.
+
 `export-form` writes the values of the form fields, without passwords. `import-form`
 fills such values in, and lists those that the form does not accept. Then sums and
 the like are calculated from them, but no scripts run.
@@ -188,13 +197,19 @@ pub(crate) enum Command {
     Compare(CompareCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
+    /// The input is the file to write.
+    CreateFromImages(ImagesCommand),
 }
 
 impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline | Self::ExportForm(_) | Self::Redact(_) | Self::Compare(_) => true,
+            Self::Outline
+            | Self::ExportForm(_)
+            | Self::Redact(_)
+            | Self::Compare(_)
+            | Self::CreateFromImages(_) => true,
             Self::Edit(command) => {
                 matches!(
                     command.edit,
@@ -236,6 +251,9 @@ impl Invocation {
         let command = arguments.command(&name)?;
         if page.is_some() && command.takes_no_page() {
             return Err(CliError::Usage(format!("{name} does not take --page")));
+        }
+        if password.is_some() && matches!(command, Command::CreateFromImages(_)) {
+            return Err(CliError::Usage(format!("{name} does not take --password")));
         }
         arguments.finish()?;
         Ok(Self {
@@ -381,6 +399,7 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
+            "create-from-images" => Command::CreateFromImages(ImagesCommand::parse(self)?),
             "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
                 query: self.query()?,

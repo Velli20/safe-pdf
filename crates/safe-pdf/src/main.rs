@@ -6,6 +6,7 @@ mod compare_command;
 mod edit_command;
 mod form_command;
 mod form_path;
+mod images_command;
 mod invocation;
 mod page_list;
 mod paragraph_command;

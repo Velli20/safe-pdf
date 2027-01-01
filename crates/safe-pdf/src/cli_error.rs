@@ -23,6 +23,11 @@ pub(crate) enum CliError {
     Pdf(#[from] safe_pdf::Error),
     #[error(transparent)]
     FormData(#[from] safe_pdf::FormDataError),
+    #[error("{path}: {source}")]
+    Image {
+        path: PathBuf,
+        source: safe_pdf::Error,
+    },
     #[error("page {} does not exist; the document has {count} pages", .index.saturating_add(1))]
     NoSuchPage {
         /// The zero-based index asked for.

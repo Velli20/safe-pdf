@@ -62,9 +62,13 @@ impl Invocation {
             writeln!(out, "{USAGE}")?;
             return Ok(Outcome::Done);
         }
+        if let Command::CreateFromImages(command) = &self.command {
+            command.run(&self.input, out)?;
+            return Ok(Outcome::Done);
+        }
         let document = open_document(&self.input, self.password.as_deref())?;
         match &self.command {
-            Command::Help => Ok(()),
+            Command::Help | Command::CreateFromImages(_) => Ok(()),
             Command::Info => self.info(&document, out),
             Command::Text => self.text(&document, out),
             Command::Render { output, scale } => self.render(&document, output, *scale, out),

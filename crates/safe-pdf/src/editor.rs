@@ -298,7 +298,7 @@ impl Editor {
 }
 
 /// The random number generator of the operating system.
-struct SystemEntropy;
+pub(crate) struct SystemEntropy;
 
 impl EntropySource for SystemEntropy {
     fn fill(&mut self, buffer: &mut [u8]) -> Result<(), BoxedError> {
