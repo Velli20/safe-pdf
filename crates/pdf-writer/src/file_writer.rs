@@ -8,9 +8,13 @@ use pdf_object_reader::object_id::ObjectId;
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteError};
 
 use crate::{
-    catalog::Catalog, error::WriteResult, file_body::FileBody, metadata::DocumentMetadata,
-    revision_trailer::RevisionTrailer, save_options::SaveOptions, signature::Signer,
-    signature_placeholder::SignaturePlaceholder,
+    catalog::Catalog,
+    error::WriteResult,
+    file_body::FileBody,
+    metadata::DocumentMetadata,
+    revision_trailer::RevisionTrailer,
+    save_options::SaveOptions,
+    signature_placeholder::{PreparedSignature, SignaturePlaceholder},
 };
 
 /// What a save produces.
@@ -35,13 +39,13 @@ pub(crate) struct DocumentRoots {
     pub(crate) information: Option<ObjectRef<DocumentMetadata>>,
 }
 
-/// The signature to write into a file.
+/// The signature to leave room for in a file.
 #[derive(Clone, Copy)]
-pub(crate) struct Signing<'a> {
+pub(crate) struct Signing {
     /// The object holding the signature dictionary.
     pub(crate) object: ObjectId,
-    /// Signs the file.
-    pub(crate) signer: &'a dyn Signer,
+    /// The most bytes the signature may take.
+    pub(crate) reserved_len: usize,
 }
 
 /// The bytes of a revision.
@@ -67,41 +71,50 @@ impl<'a> FileWriter<'a> {
         Self { revision, entropy }
     }
 
-    /// Writes the file to `output`, signed if there is a `signing`.
-    ///
-    /// A signature covers all of the file but itself, so a signed file is assembled in memory
-    /// first.
+    /// Writes the file to `output`.
     ///
     /// # Errors
-    /// Fails when an object cannot be written, the signer or `output` fails, or an updated
-    /// file has no intact cross-reference section to follow.
+    /// Fails when an object cannot be written, `output` fails, or an updated file has no intact
+    /// cross-reference section to follow.
     pub(crate) fn write(
         self,
         objects: ObjectStore,
         roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
         mut output: impl io::Write,
     ) -> WriteResult<()> {
-        let original: Option<&[u8]> = match self.revision {
-            FileRevision::Complete(_) => None,
-            FileRevision::Update(origin) => Some(origin.bytes()),
-        };
-        let AssembledRevision { bytes, placeholder } = self.assemble(objects, roots, signing)?;
-        let Some(Signing { object, signer }) = signing else {
-            output.write_all(original.unwrap_or_default())?;
-            output.write_all(&bytes)?;
-            output.flush()?;
-            return Ok(());
-        };
-        let placeholder = placeholder.ok_or(ObjectWriteError::UnfilledObject(object))?;
-        let mut file = match original {
-            Some(original) => [original, bytes.as_slice()].concat(),
-            None => bytes,
-        };
-        placeholder.fill(&mut file, signer)?;
-        output.write_all(&file)?;
+        let original = self.original();
+        let revision = self.assemble(objects, roots, None)?;
+        output.write_all(original)?;
+        output.write_all(&revision.bytes)?;
         output.flush()?;
         Ok(())
+    }
+
+    /// Assembles the file in memory, with room for the signature `signing`, which covers all of
+    /// the file but itself.
+    ///
+    /// # Errors
+    /// Fails when an object cannot be written, or an updated file has no intact cross-reference
+    /// section to follow.
+    pub(crate) fn prepare(
+        self,
+        objects: ObjectStore,
+        roots: DocumentRoots,
+        signing: Signing,
+    ) -> WriteResult<PreparedSignature> {
+        let original = self.original();
+        let AssembledRevision { bytes, placeholder } =
+            self.assemble(objects, roots, Some(signing))?;
+        let placeholder = placeholder.ok_or(ObjectWriteError::UnfilledObject(signing.object))?;
+        PreparedSignature::new([original, bytes.as_slice()].concat(), placeholder)
+    }
+
+    /// The source file that comes before what is written.
+    fn original(&self) -> &'a [u8] {
+        match self.revision {
+            FileRevision::Complete(_) => &[],
+            FileRevision::Update(origin) => origin.bytes(),
+        }
     }
 
     /// The bytes this save adds, with room for a signature if there is a `signing`.
@@ -109,7 +122,7 @@ impl<'a> FileWriter<'a> {
         self,
         objects: ObjectStore,
         roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
+        signing: Option<Signing>,
     ) -> WriteResult<AssembledRevision> {
         match self.revision {
             FileRevision::Complete(options) => {
@@ -125,7 +138,7 @@ impl<'a> FileWriter<'a> {
         options: &SaveOptions,
         objects: ObjectStore,
         roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
+        signing: Option<Signing>,
     ) -> WriteResult<AssembledRevision> {
         let mut trailer = RevisionTrailer::default();
         trailer.refresh_identifier(self.entropy)?;
@@ -149,7 +162,7 @@ impl<'a> FileWriter<'a> {
         origin: &DocumentOrigin,
         objects: ObjectStore,
         roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
+        signing: Option<Signing>,
     ) -> WriteResult<AssembledRevision> {
         let numbers = objects.numbers();
         let objects = objects.into_objects()?;

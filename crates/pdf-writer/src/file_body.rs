@@ -89,13 +89,15 @@ impl<'a> FileBody<'a> {
         &mut self,
         mut objects: BTreeMap<ObjectId, ObjectVariant>,
         roots: DocumentRoots,
-        signing: Option<Signing<'_>>,
+        signing: Option<Signing>,
     ) -> WriteResult<Option<SignaturePlaceholder>> {
         let mut placeholder = None;
-        if let Some(Signing { object, signer }) = signing
+        if let Some(Signing {
+            object,
+            reserved_len,
+        }) = signing
             && let Some(dictionary) = objects.remove(&object)
         {
-            let reserved_len = signer.max_signature_len();
             placeholder = Some(self.write_signature(object, dictionary, reserved_len)?);
         }
         self.write_objects(objects, roots.catalog.id())?;

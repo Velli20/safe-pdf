@@ -18,6 +18,8 @@ pub mod copied_content;
 pub mod copied_pages;
 /// The places that bookmarks and links lead to.
 pub mod document_navigation;
+/// Signing with keys that stay with the host.
+pub mod document_signing;
 /// Changes to a document that can be undone and saved.
 pub mod edit_session;
 /// Browser integration errors.
@@ -36,6 +38,8 @@ pub mod page_order;
 pub mod page_renderer;
 /// Paragraphs of text, and the places of carets in them.
 pub mod paragraph;
+/// What is found out about the signatures of a document.
+pub mod signature_report;
 /// Requests to mark the selected text, and what they create.
 pub mod text_markup_command;
 /// Requests to search pages, and what was found.
@@ -54,6 +58,7 @@ pub use content_target::WebContentTarget;
 pub use copied_content::WebCopiedContent;
 pub use copied_pages::{CopiedFieldName, CopiedPages};
 pub use document_navigation::{WebBookmark, WebDestination};
+pub use document_signing::{WebPreparedSignature, WebSignatureRequest};
 pub use edit_session::EditSession;
 pub use error::WebError;
 pub use form_command::{WebFormDataFormat, WebFormFillReport, WebRejectedValue, WebTabOrder};
@@ -62,6 +67,9 @@ pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
+pub use signature_report::{
+    WebRemovedSignature, WebSignature, WebSignatureImpact, WebSignatureValidation,
+};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;

@@ -108,6 +108,8 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-xref`: reading, repair and writing of cross-reference tables, streams and trailers.
 - `pdf-object-reader`: PDF object parsing, scoped decoding, and reader-owned typed resources.
 - `pdf-object-collection`: object storage collections.
+- `pdf-signature`: validation of signatures and of the changes made since, and CMS containers for
+  new signatures. Revocation is not checked.
 - `pdf-encryption`: password authentication, key derivation, decryption (RC4/AES) and encryption.
 - `pdf-document`: document loading, object streams, page tree, interactive
   forms.
