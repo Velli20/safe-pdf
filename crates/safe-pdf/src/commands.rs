@@ -117,7 +117,14 @@ impl Invocation {
             let page = page?;
             let number = page.index().saturating_add(1);
             for found in page.find(query)? {
-                Self::text_match(&found, number, out)?;
+                writeln!(
+                    out,
+                    "{}",
+                    ListedMatch {
+                        found: &found,
+                        number
+                    }
+                )?;
             }
         }
         Ok(())
@@ -137,17 +144,16 @@ impl Invocation {
             for ParagraphMatch { found, .. } in
                 editor.page_content(index)?.find_in_paragraphs(query)
             {
-                Self::text_match(&found, number, out)?;
+                writeln!(
+                    out,
+                    "{}",
+                    ListedMatch {
+                        found: &found,
+                        number
+                    }
+                )?;
             }
         }
-        Ok(())
-    }
-
-    /// Prints `found`, which is on the page with this `number`, with the text around it.
-    fn text_match(found: &TextMatch, number: usize, out: &mut impl Write) -> Result<(), CliError> {
-        let line = format!("{}[{}]{}", found.before, found.text, found.after);
-        let line = line.replace(char::is_control, " ");
-        writeln!(out, "page {number}: {line}")?;
         Ok(())
     }
 
@@ -298,5 +304,26 @@ impl Invocation {
             raster.height()
         )?;
         Ok(())
+    }
+}
+
+/// A match as `find` lists it, with the text around it.
+struct ListedMatch<'a> {
+    /// The match.
+    found: &'a TextMatch,
+    /// The number of its page.
+    number: usize,
+}
+
+impl fmt::Display for ListedMatch<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let TextMatch {
+            text,
+            before,
+            after,
+            ..
+        } = self.found;
+        let line = format!("{before}[{text}]{after}").replace(char::is_control, " ");
+        write!(formatter, "page {}: {line}", self.number)
     }
 }

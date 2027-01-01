@@ -229,7 +229,7 @@ impl EditSession {
             command,
             page_to_device: *page_to_device,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Replaces the characters of each of `spans` in the content `target` on `page` by `text`, and
@@ -251,18 +251,14 @@ impl EditSession {
             spans,
             text,
         };
-        let (order, edited) = (&self.order, &self.edited);
-        let replaced = self.history.apply(edit, |applied| {
-            let report = match applied.outcome {
-                EditOutcome::Replaced { report, .. } => report,
-                _ => ReplacementReport::default(),
-            };
-            let edited = EditedPages::read(applied.editor, applied.pages, order, edited)?;
-            WebResult::Ok(ReplacedText { edited, report })
-        })?;
-        let changed = replaced.edited.content.iter();
-        self.edited.extend(changed.map(|page| page.number));
-        Ok(replaced)
+        let ChangedContent { edited, outcome } = self.change_content(edit)?;
+        let report = match outcome {
+            EditOutcome::Replaced { report, .. } => report,
+            EditOutcome::Unchanged | EditOutcome::Changed | EditOutcome::Copied(_) => {
+                ReplacementReport::default()
+            }
+        };
+        Ok(ReplacedText { edited, report })
     }
 
     /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` in the content
@@ -283,7 +279,7 @@ impl EditSession {
             object,
             image,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Adds the JPEG, JPEG 2000 or PNG `file` above the content `target` on `page`, which
@@ -307,7 +303,7 @@ impl EditSession {
             bounds: page_to_device.inverse_map_rect(&Rect::from(bounds))?,
             image,
         };
-        self.change_content(edit)
+        Ok(self.change_content(edit)?.edited)
     }
 
     /// Copies the objects `objects` of the content `target` on `page`, which `page_to_device`
@@ -351,7 +347,7 @@ impl EditSession {
             copied: copied.clone(),
             matrix: copied.placement(offset, page_to_device)?,
         };
-        let pages = self.change_content(edit)?;
+        let pages = self.change_content(edit)?.edited;
         self.follow(&pages, overlay);
         Ok(pages)
     }
@@ -363,14 +359,18 @@ impl EditSession {
     }
 
     /// Makes `edit`, which changes what pages draw but not their order, and reads those pages.
-    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<EditedPages> {
+    fn change_content(&mut self, edit: DocumentEdit) -> WebResult<ChangedContent> {
         let (order, edited) = (&self.order, &self.edited);
-        let pages = self.history.apply(edit, |applied| {
-            EditedPages::read(applied.editor, applied.pages, order, edited)
+        let changed = self.history.apply(edit, |applied| {
+            let edited = EditedPages::read(applied.editor, applied.pages, order, edited)?;
+            WebResult::Ok(ChangedContent {
+                edited,
+                outcome: applied.outcome,
+            })
         })?;
-        self.edited
-            .extend(pages.content.iter().map(|page| page.number));
-        Ok(pages)
+        let pages = changed.edited.content.iter();
+        self.edited.extend(pages.map(|page| page.number));
+        Ok(changed)
     }
 
     /// Moves, turns, crops or removes pages. `page_to_device` places the page that a crop is
@@ -490,7 +490,9 @@ impl EditSession {
                 }
                 let report = match outcome {
                     EditOutcome::Copied(report) => report,
-                    _ => PageCopyReport::default(),
+                    EditOutcome::Unchanged
+                    | EditOutcome::Changed
+                    | EditOutcome::Replaced { .. } => PageCopyReport::default(),
                 };
                 let copies = CopiedPages::new(numbers.collect(), report);
                 Ok(AddedPages { edited, copies })
@@ -749,6 +751,14 @@ impl EditedPage {
     fn annotations(&self) -> &[SourceAnnotation] {
         self.page.page().annotations.as_deref().unwrap_or_default()
     }
+}
+
+/// The pages after a change to what they draw.
+struct ChangedContent {
+    /// The pages that the step affected.
+    edited: EditedPages,
+    /// What the change did.
+    outcome: EditOutcome,
 }
 
 /// What a [`DocumentEdit`] did.

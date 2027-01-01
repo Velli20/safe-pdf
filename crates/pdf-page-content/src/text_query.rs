@@ -86,7 +86,7 @@ impl Needle {
             let matched = self
                 .matched_length(rest)
                 .map(|length| start..start.saturating_add(length))
-                .filter(|range| !self.whole_words || Self::is_separate(text, range));
+                .filter(|range| self.accepts(text, range));
             start = match matched {
                 Some(range) => {
                     let end = range.end;
@@ -131,8 +131,12 @@ impl Needle {
         (length > 0).then_some(length)
     }
 
-    /// Whether no part of a word adjoins the characters `range` of `text`.
-    fn is_separate(text: &[impl SearchedCharacter], range: &Range<usize>) -> bool {
+    /// Whether the characters `range` of `text` can be a match: when only whole words are, no part
+    /// of a word adjoins them.
+    fn accepts(&self, text: &[impl SearchedCharacter], range: &Range<usize>) -> bool {
+        if !self.whole_words {
+            return true;
+        }
         let before = text.get(..range.start).unwrap_or_default();
         let after = text.get(range.end..).unwrap_or_default();
         let before = before.iter().rev().find(|next| !next.divides_word());
