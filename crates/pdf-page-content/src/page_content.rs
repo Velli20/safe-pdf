@@ -1,6 +1,7 @@
 //! The content of a page.
 
 use pdf_content_stream::ContentStream;
+use pdf_document::page::PdfPage;
 use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
@@ -8,6 +9,7 @@ use crate::{
     column_builder::DirectedRows,
     content_interpreter::ContentInterpreter,
     content_place::ContentPlace,
+    content_reader::{ContentPart, ContentReader},
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId},
     text_line::{TextLine, TextSpan},
@@ -53,6 +55,32 @@ impl PageContent {
         Self::read_at(place, form.content_stream, resources, fonts)
     }
 
+    /// Visits what can be seen of `stream`, the parsed content of `page`, and then the content of
+    /// each form on it, with the resources they use. There is nothing on a page without content or a
+    /// usable page box.
+    ///
+    /// Damaged forms are left out, as are forms within themselves and forms nested deeper or more
+    /// often than real documents do.
+    pub fn visit_page(
+        page: &PdfPage,
+        stream: Option<&ContentStream>,
+        fonts: &FontSystem,
+        mut visit: impl FnMut(Self, &Resources),
+    ) {
+        let visit_part = |part: ContentPart<'_>| {
+            let content = Self {
+                lines: LineBuilder::build(&part.objects),
+                objects: part.objects,
+                stream: ContentStream {
+                    operators: part.operators.to_vec(),
+                },
+                place: part.place,
+            };
+            visit(content, part.resources);
+        };
+        ContentReader::new(fonts, None, visit_part).read_page(page, stream);
+    }
+
     /// Finds the objects that `stream` paints at `place`.
     fn read_at(
         place: ContentPlace,
@@ -82,9 +110,10 @@ impl PageContent {
     /// text is drawn in, which can differ from the one they are read in.
     ///
     /// Pages only place glyphs, so this is a guess from positions and sizes. The cells of a table
-    /// can form columns, which [`Self::divide_into_layout`] avoids, and a line that is broken by wide gaps can end one. Columns less than two
-    /// font sizes apart are not divided when they are drawn row by row, as [`TextLine`]s then
-    /// continue across them. Lines without visible characters belong to no paragraph.
+    /// can form columns, which [`Self::into_layout`] avoids, and a line that is broken by wide gaps
+    /// can end one. Columns less than two font sizes apart are not divided when they are drawn row
+    /// by row, as [`TextLine`]s then continue across them. Lines without visible characters belong
+    /// to no paragraph.
     #[must_use]
     pub fn text_columns(&self) -> Vec<TextColumn> {
         DirectedRows::into_text_columns(DirectedRows::read(self))

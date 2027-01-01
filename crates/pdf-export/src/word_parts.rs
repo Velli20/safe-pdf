@@ -5,8 +5,8 @@ use std::fmt::Write;
 use num_traits::ToPrimitive;
 
 use crate::{
-    document_block::{DocumentProperties, Heading},
-    exported_image::{ExportedImage, ImageFormat},
+    document_block::{DocumentBlocks, DocumentProperties, Heading},
+    exported_image::ExportedImage,
     xml_text::XmlText,
 };
 
@@ -19,91 +19,57 @@ pub(crate) const NAMESPACES: &str = "xmlns:w=\"http://schemas.openxmlformats.org
      xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" \
      xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
      xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"";
-/// The start of the type of relationships between parts.
-const RELATIONSHIP: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-/// The start of the type of parts.
-const WORD_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
-/// The namespace of lists of relationships.
-const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-/// The type of the core properties.
-const CORE_PROPERTIES: &str =
-    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 /// The font size of text when the document does not tell, in points.
 const TEXT_SIZE: f32 = 11.0;
 
 /// The types of all parts.
-pub(crate) fn content_types() -> String {
-    let mut xml = format!(
-        "{XML_DECLARATION}<Types \
-         xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
-         <Default Extension=\"rels\" \
-         ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-         <Default Extension=\"xml\" ContentType=\"application/xml\"/>"
-    );
-    for format in [ImageFormat::Jpeg, ImageFormat::Png] {
-        let _ = write!(
-            xml,
-            "<Default Extension=\"{}\" ContentType=\"{}\"/>",
-            format.extension(),
-            format.content_type()
-        );
-    }
-    let parts = [
-        ("document", "document.main"),
-        ("styles", "styles"),
-        ("numbering", "numbering"),
-    ];
-    for (name, kind) in parts {
-        let _ = write!(
-            xml,
-            "<Override PartName=\"/word/{name}.xml\" ContentType=\"{WORD_TYPE}.{kind}+xml\"/>"
-        );
-    }
-    xml.push_str(
-        "<Override PartName=\"/docProps/core.xml\" \
-         ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>",
-    );
-    xml
-}
+pub(crate) const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="jpg" ContentType="image/jpeg"/>
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>"#;
 
 /// The parts that the file starts with.
-pub(crate) fn package_relationships() -> String {
-    format!(
-        "{XML_DECLARATION}<Relationships xmlns=\"{RELATIONSHIPS}\">\
-         <Relationship Id=\"rId1\" Type=\"{RELATIONSHIP}/officeDocument\" \
-         Target=\"word/document.xml\"/>\
-         <Relationship Id=\"rId2\" Type=\"{CORE_PROPERTIES}\" Target=\"docProps/core.xml\"/>\
-         </Relationships>"
-    )
-}
+pub(crate) const PACKAGE_RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+</Relationships>"#;
+
+/// The start of the relationships of the text, with those that all files have.
+const DOCUMENT_RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+<Relationship Id="numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+"#;
+
+/// The styles of list items and tables, which end the part with the styles.
+const LAST_STYLES: &str = r#"<w:style w:type="paragraph" w:styleId="ListParagraph">
+<w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/>
+<w:pPr><w:spacing w:after="60"/></w:pPr></w:style>
+<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/>
+<w:tblPr><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>
+</w:tblCellMar></w:tblPr></w:style></w:styles>"#;
 
 /// The parts that the text refers to, among them `images`.
 pub(crate) fn document_relationships(images: &[ExportedImage]) -> String {
-    let mut xml = format!(
-        "{XML_DECLARATION}<Relationships xmlns=\"{RELATIONSHIPS}\">\
-         <Relationship Id=\"styles\" Type=\"{RELATIONSHIP}/styles\" Target=\"styles.xml\"/>\
-         <Relationship Id=\"numbering\" Type=\"{RELATIONSHIP}/numbering\" \
-         Target=\"numbering.xml\"/>"
-    );
+    let mut xml = DOCUMENT_RELATIONSHIPS.to_owned();
     for (index, image) in images.iter().enumerate() {
         let _ = write!(
             xml,
-            "<Relationship Id=\"image{index}\" Type=\"{RELATIONSHIP}/image\" Target=\"media/{}\"/>",
+            "<Relationship Id=\"image{index}\" Target=\"media/{}\" \
+             Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\"/>",
             image.file_name(index)
         );
     }
     xml.push_str("</Relationships>");
     xml
-}
-
-impl ImageFormat {
-    /// The media type.
-    fn content_type(self) -> &'static str {
-        match self {
-            Self::Jpeg => "image/jpeg",
-            Self::Png => "image/png",
-        }
-    }
 }
 
 impl DocumentProperties {
@@ -127,12 +93,15 @@ impl DocumentProperties {
         xml.push_str("</cp:coreProperties>");
         xml
     }
+}
 
+impl DocumentBlocks {
     /// The part with the styles of text, headings, list items and tables.
     pub(crate) fn to_styles_xml(&self) -> String {
         let text = self.text_size.unwrap_or(TEXT_SIZE);
         let size = half_points(text);
-        let language = self.language.as_ref().map_or_else(String::new, |language| {
+        let language = self.properties.language.as_ref();
+        let language = language.map_or_else(String::new, |language| {
             format!("<w:lang w:val=\"{}\"/>", XmlText(language))
         });
         let mut xml = format!(
@@ -157,15 +126,7 @@ impl DocumentProperties {
                  </w:rPr></w:style>"
             );
         }
-        xml.push_str(
-            "<w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\">\
-             <w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr>\
-             <w:spacing w:after=\"60\"/></w:pPr></w:style>\
-             <w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\">\
-             <w:name w:val=\"Normal Table\"/><w:tblPr><w:tblCellMar>\
-             <w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/>\
-             </w:tblCellMar></w:tblPr></w:style></w:styles>",
-        );
+        xml.push_str(LAST_STYLES);
         xml
     }
 }

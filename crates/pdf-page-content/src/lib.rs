@@ -8,7 +8,7 @@
 //! [`PageContent::text_columns`] finds the paragraphs that the lines form, and
 //! [`PageContent::paragraph_text`] reads one of them as a single run of text, with the places of
 //! carets and selections in it. [`PageContent::corrected_columns`] joins and divides them where they
-//! were found wrongly. [`PageContent::divide_into_layout`] also finds tables, by the lines around
+//! were found wrongly. [`PageContent::into_layout`] also finds tables, by the lines around
 //! their cells or by how their text is aligned.
 //!
 //! Positions are in page space: the default user space of the page, before its `/Rotate`.
@@ -73,5 +73,5 @@ pub use text_match::TextMatch;
 pub use text_object::{TextFont, TextGlyph, TextObject};
 pub use text_paragraph::{TextColumn, TextParagraph};
 pub use text_query::TextQuery;
-pub use text_table::{TableCell, TextTable};
+pub use text_table::{CellPlace, TableCell, TextTable};
 pub use word_line::{PlacedWord, WordLine};

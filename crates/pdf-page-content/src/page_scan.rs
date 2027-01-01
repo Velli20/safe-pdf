@@ -128,11 +128,7 @@ impl ScanFindings {
                     });
                 }
                 PageObjectKind::Text(text) if !text.text().trim().is_empty() => {
-                    let middle = Point::new(
-                        (bounds.left + bounds.right) / 2.0,
-                        (bounds.top + bounds.bottom) / 2.0,
-                    );
-                    let is_covered = covers.iter().any(|cover| cover.contains(middle));
+                    let is_covered = covers.iter().any(|cover| cover.contains(bounds.center()));
                     let is_painted = object.kind.paint_mode().is_some();
                     if is_painted && !is_covered {
                         self.has_visible_text = true;

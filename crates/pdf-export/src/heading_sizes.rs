@@ -36,7 +36,7 @@ impl HeadingSizes {
             let length = lengths.entry(half_points(text.size)).or_default();
             *length = length.saturating_add(count);
             all = all.saturating_add(count);
-            if text.text.is_bold() {
+            if text.paragraph.text.is_bold() {
                 bold = bold.saturating_add(count);
             }
         }
@@ -99,8 +99,8 @@ impl HeadingSizes {
         if half_points(text.size) < self.text || !could_be_heading(text) {
             return false;
         }
-        let ends_sentence = text.text.text().ends_with(['.', ':', ',', ';']);
-        text.text.is_bold() && !ends_sentence
+        let ends_sentence = text.paragraph.text.text().ends_with(['.', ':', ',', ';']);
+        text.paragraph.text.is_bold() && !ends_sentence
     }
 }
 
@@ -110,7 +110,7 @@ fn could_be_heading(text: &TextItem) -> bool {
         .marker
         .as_ref()
         .is_some_and(|marker| matches!(marker.kind, ListMarkerKind::Bullet | ListMarkerKind::Dash));
-    let content = text.text.text();
+    let content = text.paragraph.text.text();
     let mut letters = content
         .chars()
         .filter(|character| character.is_alphabetic());

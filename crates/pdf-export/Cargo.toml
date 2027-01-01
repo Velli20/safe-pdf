@@ -11,6 +11,7 @@ workspace = true
 bytes = "1.10.1"
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 num-traits = "0.2.19"
+pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-document = { path = "../pdf-document" }
 pdf-font = { path = "../pdf-font" }

@@ -1,6 +1,7 @@
 //! The parts of a document, without where they are on its pages.
 
 use pdf_graphics::{TextAlignment, size::Size};
+use pdf_page_content::CellPlace;
 
 use crate::{exported_image::ExportedImage, list_label::ListLabel, rich_text::RichText};
 
@@ -9,6 +10,12 @@ use crate::{exported_image::ExportedImage, list_label::ListLabel, rich_text::Ric
 pub struct DocumentBlocks {
     /// What is known about the document as a whole.
     pub properties: DocumentProperties,
+    /// The size of the first page as displayed, in points.
+    pub page_size: Option<Size>,
+    /// The font size of most of the text, in points.
+    pub text_size: Option<f32>,
+    /// The font sizes of headings, from the first level on, in points.
+    pub heading_sizes: Vec<f32>,
     /// The blocks in the order they are read in.
     pub blocks: Vec<Block>,
     /// The images, which blocks refer to by their index.
@@ -18,7 +25,7 @@ pub struct DocumentBlocks {
 }
 
 /// What is known about a document as a whole.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentProperties {
     /// The title.
     pub title: Option<String>,
@@ -26,12 +33,6 @@ pub struct DocumentProperties {
     pub authors: Vec<String>,
     /// The natural language, such as `en-US`.
     pub language: Option<String>,
-    /// The size of the first page as displayed, in points.
-    pub page_size: Option<Size>,
-    /// The font size of most of the text, in points.
-    pub text_size: Option<f32>,
-    /// The font sizes of headings, from the first level on, in points.
-    pub heading_sizes: Vec<f32>,
 }
 
 /// Part of a document.
@@ -54,10 +55,8 @@ pub enum Block {
 pub struct Heading {
     /// The level, from 1 to [`Self::DEEPEST_LEVEL`].
     pub level: u8,
-    /// The text.
-    pub text: RichText,
-    /// Whether it is read from right to left.
-    pub is_right_to_left: bool,
+    /// The text. Word files do not keep its alignment.
+    pub paragraph: Paragraph,
 }
 
 impl Heading {
@@ -90,10 +89,10 @@ pub struct ListItem {
     pub level: usize,
     /// The bullet or number.
     pub label: ListLabel,
+    /// The same as it is written, such as `a)`.
+    pub marker: String,
     /// The text after it.
-    pub text: RichText,
-    /// Whether it is read from right to left.
-    pub is_right_to_left: bool,
+    pub paragraph: Paragraph,
 }
 
 /// A table.
@@ -118,9 +117,14 @@ impl Table {
     pub(crate) fn places(&self) -> Vec<Vec<Option<usize>>> {
         let mut places = vec![vec![None; self.columns]; self.rows];
         for (index, cell) in self.cells.iter().enumerate() {
-            let rows = places.iter_mut().skip(cell.row).take(cell.row_span);
-            for row in rows {
-                for place in row.iter_mut().skip(cell.column).take(cell.column_span) {
+            let CellPlace {
+                row,
+                column,
+                row_span,
+                column_span,
+            } = cell.place;
+            for row in places.iter_mut().skip(row).take(row_span) {
+                for place in row.iter_mut().skip(column).take(column_span) {
                     *place = Some(index);
                 }
             }
@@ -130,16 +134,10 @@ impl Table {
 }
 
 /// A cell of a table.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
-    /// The index of its first row.
-    pub row: usize,
-    /// The index of its first column.
-    pub column: usize,
-    /// How many rows it takes, at least one.
-    pub row_span: usize,
-    /// How many columns it takes, at least one.
-    pub column_span: usize,
+    /// Where it is. Columns are counted from the side that rows start on.
+    pub place: CellPlace,
     /// The text.
     pub paragraphs: Vec<Paragraph>,
 }

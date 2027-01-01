@@ -7,7 +7,6 @@ use pdf_graphics::{TextAlignment, size::Size};
 
 use crate::{
     document_block::{Block, DocumentBlocks, List, Paragraph, PlacedImage, Table, TableCell},
-    rich_text::RichText,
     word_numbering::WordNumbering,
     word_parts::{NAMESPACES, XML_DECLARATION},
     xml_text::XmlText,
@@ -44,7 +43,7 @@ pub(crate) struct WordWriter {
 impl WordWriter {
     /// Starts a document with pages like those of `document`.
     pub(crate) fn new(document: &DocumentBlocks) -> Self {
-        let page = document.properties.page_size.unwrap_or(PAGE_SIZE);
+        let page = document.page_size.unwrap_or(PAGE_SIZE);
         let page = Size {
             width: page.width.clamp(1.0, LARGEST_PAGE),
             height: page.height.clamp(1.0, LARGEST_PAGE),
@@ -76,35 +75,20 @@ impl WordWriter {
     pub(crate) fn write(&mut self, block: &Block) {
         match block {
             Block::Heading(heading) => {
-                let properties = ParagraphProperties {
-                    style: Some(format!("Heading{}", heading.level)),
-                    is_right_to_left: heading.is_right_to_left,
-                    ..ParagraphProperties::default()
-                };
-                self.write_paragraph(&properties, &heading.text);
+                self.write_paragraph(&heading.paragraph, ParagraphRole::Heading(heading.level));
             }
-            Block::Paragraph(paragraph) => self.write_plain(paragraph),
+            Block::Paragraph(paragraph) => self.write_paragraph(paragraph, ParagraphRole::Text),
             Block::List(list) => self.write_list(list),
             Block::Table(table) => self.write_table(table),
             Block::Image(image) => self.write_image(image),
         }
     }
 
-    /// Appends a paragraph without a style of its own.
-    fn write_plain(&mut self, paragraph: &Paragraph) {
-        let properties = ParagraphProperties {
-            alignment: paragraph.alignment,
-            is_right_to_left: paragraph.is_right_to_left,
-            ..ParagraphProperties::default()
-        };
-        self.write_paragraph(&properties, &paragraph.text);
-    }
-
-    /// Appends a paragraph.
-    fn write_paragraph(&mut self, properties: &ParagraphProperties, text: &RichText) {
+    /// Appends `paragraph`.
+    fn write_paragraph(&mut self, paragraph: &Paragraph, role: ParagraphRole) {
         self.xml.push_str("<w:p>");
-        properties.write(&mut self.xml);
-        for run in &text.runs {
+        self.write_properties(paragraph, role);
+        for run in &paragraph.text.runs {
             self.xml.push_str("<w:r><w:rPr>");
             if run.is_bold {
                 self.xml.push_str("<w:b/><w:bCs/>");
@@ -112,7 +96,7 @@ impl WordWriter {
             if run.is_italic {
                 self.xml.push_str("<w:i/><w:iCs/>");
             }
-            if properties.is_right_to_left {
+            if paragraph.is_right_to_left {
                 self.xml.push_str("<w:rtl/>");
             }
             let _ = write!(
@@ -124,20 +108,48 @@ impl WordWriter {
         self.xml.push_str("</w:p>");
     }
 
+    /// Appends how `paragraph` is set, in the order that the format requires.
+    fn write_properties(&mut self, paragraph: &Paragraph, role: ParagraphRole) {
+        self.xml.push_str("<w:pPr>");
+        let _ = match role {
+            ParagraphRole::Text => Ok(()),
+            ParagraphRole::Heading(level) => {
+                write!(self.xml, "<w:pStyle w:val=\"Heading{level}\"/>")
+            }
+            ParagraphRole::ListItem { list, level } => write!(
+                self.xml,
+                "<w:pStyle w:val=\"ListParagraph\"/>\
+                 <w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{list}\"/></w:numPr>"
+            ),
+        };
+        if paragraph.is_right_to_left {
+            self.xml.push_str("<w:bidi/>");
+        }
+        // The left is where a paragraph starts, also when that is on the right.
+        let alignment = match paragraph.alignment {
+            _ if role != ParagraphRole::Text => None,
+            TextAlignment::Start => None,
+            TextAlignment::Left => paragraph.is_right_to_left.then_some("right"),
+            TextAlignment::Right if paragraph.is_right_to_left => None,
+            TextAlignment::End | TextAlignment::Right => Some("right"),
+            TextAlignment::Center => Some("center"),
+            TextAlignment::Justify => Some("both"),
+        };
+        if let Some(alignment) = alignment {
+            let _ = write!(self.xml, "<w:jc w:val=\"{alignment}\"/>");
+        }
+        self.xml.push_str("</w:pPr>");
+    }
+
     /// Appends the items of a list.
     fn write_list(&mut self, list: &List) {
         self.numbering.start_list();
         for item in &list.items {
-            let properties = ParagraphProperties {
-                style: Some("ListParagraph".to_owned()),
-                list: Some(ListPlace {
-                    number: self.numbering.add(item),
-                    level: item.level,
-                }),
-                is_right_to_left: item.is_right_to_left,
-                ..ParagraphProperties::default()
+            let role = ParagraphRole::ListItem {
+                list: self.numbering.add(item),
+                level: item.level,
             };
-            self.write_paragraph(&properties, &item.text);
+            self.write_paragraph(&item.paragraph, role);
         }
     }
 
@@ -188,14 +200,18 @@ impl WordWriter {
         self.xml.push_str("<w:tc><w:tcPr>");
         let mut paragraphs: &[Paragraph] = &[];
         if let Some(cell) = cell {
-            if cell.column_span > 1 {
-                let _ = write!(self.xml, "<w:gridSpan w:val=\"{}\"/>", cell.column_span);
+            if cell.place.column_span > 1 {
+                let _ = write!(
+                    self.xml,
+                    "<w:gridSpan w:val=\"{}\"/>",
+                    cell.place.column_span
+                );
             }
-            if cell.row == row {
+            if cell.place.row == row {
                 paragraphs = &cell.paragraphs;
             }
-            if cell.row_span > 1 {
-                let merge = if cell.row == row {
+            if cell.place.row_span > 1 {
+                let merge = if cell.place.row == row {
                     "restart"
                 } else {
                     "continue"
@@ -205,7 +221,7 @@ impl WordWriter {
         }
         self.xml.push_str("</w:tcPr>");
         for paragraph in paragraphs {
-            self.write_plain(paragraph);
+            self.write_paragraph(paragraph, ParagraphRole::Text);
         }
         if paragraphs.is_empty() {
             self.xml.push_str("<w:p/>");
@@ -248,57 +264,20 @@ impl WordWriter {
     }
 }
 
-/// How a paragraph is set.
-#[derive(Default)]
-struct ParagraphProperties {
-    /// The name of its style.
-    style: Option<String>,
-    /// Where it is in a list.
-    list: Option<ListPlace>,
-    /// How its lines fill the width.
-    alignment: TextAlignment,
-    /// Whether it is read from right to left.
-    is_right_to_left: bool,
-}
-
-/// The place of an item in the lists of a document.
-struct ListPlace {
-    /// The number of the list, from 1.
-    number: usize,
-    /// The level, from 0.
-    level: usize,
-}
-
-impl ParagraphProperties {
-    /// Appends the properties to `xml`, in the order that the format requires.
-    fn write(&self, xml: &mut String) {
-        xml.push_str("<w:pPr>");
-        if let Some(style) = &self.style {
-            let _ = write!(xml, "<w:pStyle w:val=\"{style}\"/>");
-        }
-        if let Some(ListPlace { number, level }) = self.list {
-            let _ = write!(
-                xml,
-                "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{number}\"/></w:numPr>"
-            );
-        }
-        if self.is_right_to_left {
-            xml.push_str("<w:bidi/>");
-        }
-        // The left is where a paragraph starts, also when that is on the right.
-        let alignment = match self.alignment {
-            TextAlignment::Start => None,
-            TextAlignment::Left => self.is_right_to_left.then_some("right"),
-            TextAlignment::Right if self.is_right_to_left => None,
-            TextAlignment::End | TextAlignment::Right => Some("right"),
-            TextAlignment::Center => Some("center"),
-            TextAlignment::Justify => Some("both"),
-        };
-        if let Some(alignment) = alignment {
-            let _ = write!(xml, "<w:jc w:val=\"{alignment}\"/>");
-        }
-        xml.push_str("</w:pPr>");
-    }
+/// What a paragraph is in the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParagraphRole {
+    /// Text, which is the only one whose alignment is kept.
+    Text,
+    /// A heading of this level.
+    Heading(u8),
+    /// An item of a list.
+    ListItem {
+        /// The number of the list, from 1.
+        list: usize,
+        /// The level, from 0.
+        level: usize,
+    },
 }
 
 /// A length in points as a whole number of units, of which a point has `per_point`.

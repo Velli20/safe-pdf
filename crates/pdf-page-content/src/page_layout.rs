@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pdf_graphics::{Bounds, LineFrame, point::Point, rect::Rect};
+use pdf_graphics::{Bounds, LineFrame, rect::Rect};
 
 use crate::{
     column_builder::{DirectedRows, PlacedColumn},
@@ -17,8 +17,10 @@ use crate::{
 };
 
 /// The text of a page, divided into tables and columns.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct PageLayout {
+    /// The content, whose lines are divided at the borders of cells.
+    pub content: PageContent,
     /// The tables.
     pub tables: Vec<TextTable>,
     /// The columns of the other text, as [`PageContent::text_columns`] finds them.
@@ -29,25 +31,28 @@ impl PageContent {
     /// Finds the tables, and the columns that the other text forms. Text that cannot be seen
     /// because it is clipped is left out.
     ///
-    /// Lines that continue across cells are divided between them, so indices of lines that were
-    /// read before are not valid any more.
+    /// Lines that continue across cells are divided between them.
     ///
     /// Pages only place glyphs and draw lines, so this is a guess. Tables are found where lines
     /// around the cells are connected, or else where short text is aligned in several rows and
     /// drawn row by row. Without lines, a cell with several lines can become several rows, and
     /// columns less than two font sizes apart can become one. Only tables whose text runs in the
     /// direction of most of the page are found.
-    pub fn divide_into_layout(&mut self) -> PageLayout {
-        let main = DirectedRows::read(self).into_iter();
+    #[must_use]
+    pub fn into_layout(mut self) -> PageLayout {
+        let main = DirectedRows::read(&self).into_iter();
         let Some(frame) = main
             .max_by_key(|group| group.rows.len())
             .map(|group| group.frame)
         else {
-            return PageLayout::default();
+            return PageLayout {
+                content: self,
+                ..PageLayout::default()
+            };
         };
         let grids = self.divide_lines_at_cells(&frame);
 
-        let mut groups = DirectedRows::read(self);
+        let mut groups = DirectedRows::read(&self);
         let mut tables = Vec::new();
         for group in &mut groups {
             group.rows.retain(|row| self.is_visible(row));
@@ -58,6 +63,7 @@ impl PageContent {
             }
         }
         PageLayout {
+            content: self,
             tables,
             columns: DirectedRows::into_text_columns(groups),
         }
@@ -103,11 +109,8 @@ impl PageContent {
             .split_inclusive(|found| found.character.is_whitespace());
         for word in words {
             let end = start.saturating_add(word.len());
-            let middle = self.area_of(word).map(|area| {
-                let x = f32::midpoint(area.left, area.right);
-                let y = f32::midpoint(area.top, area.bottom);
-                frame.transform().map_point(Point::new(x, y))
-            });
+            let area = self.area_of(word);
+            let middle = area.map(|area| frame.transform().map_point(area.center()));
             let cell = middle.and_then(|middle| grid.cell_at(middle));
             match parts.last_mut() {
                 // Spaces belong to the word before them.
@@ -183,11 +186,7 @@ impl DirectedRows {
         let mut texts: Vec<Vec<PlacedRow>> = Vec::new();
         texts.resize_with(grid.cells.len(), Vec::new);
         for row in std::mem::take(&mut self.rows) {
-            let middle = Point::new(
-                f32::midpoint(row.extent.left, row.extent.right),
-                f32::midpoint(row.extent.top, row.extent.bottom),
-            );
-            let cell = grid.cell_at(middle);
+            let cell = grid.cell_at(row.extent.center());
             match cell.and_then(|cell| texts.get_mut(cell)) {
                 Some(text) => text.push(row),
                 None => self.rows.push(row),
@@ -204,10 +203,7 @@ impl DirectedRows {
             is_ruled: true,
             cells: cells
                 .map(|(cell, rows)| TableCell {
-                    row: cell.row,
-                    column: cell.column,
-                    row_span: cell.row_span,
-                    column_span: cell.column_span,
+                    place: cell.place,
                     paragraphs: PlacedColumn::paragraphs_of(rows),
                 })
                 .collect(),

@@ -1,11 +1,13 @@
 //! Tables that only show in how their text is aligned.
 
+use std::collections::BTreeMap;
+
 use pdf_graphics::Bounds;
 
 use crate::{
     column_builder::{DirectedRows, PlacedColumn, RowLevel},
     line_placement::PlacedRow,
-    text_table::{TableCell, TextTable},
+    text_table::{CellPlace, TableCell, TextTable},
 };
 
 /// The largest distance between the baselines of two rows, in fractions of the font size.
@@ -59,9 +61,39 @@ impl ColumnExtents {
 
     /// The index of the column that `row` is in.
     fn column_of(&self, row: &PlacedRow) -> Option<usize> {
-        let middle = f32::midpoint(row.extent.left, row.extent.right);
+        let middle = row.extent.center().x;
         let mut extents = self.0.iter();
         extents.position(|extent| (extent.left..=extent.right).contains(&middle))
+    }
+
+    /// Puts the text of `levels`, which come with the index of their row, in cells.
+    fn into_table(self, levels: impl Iterator<Item = (RowLevel, usize)>) -> Option<TextTable> {
+        let mut texts: BTreeMap<CellPlace, Vec<PlacedRow>> = BTreeMap::new();
+        for (level, row) in levels {
+            for text in level.rows {
+                let place = CellPlace {
+                    row,
+                    column: self.column_of(&text)?,
+                    row_span: 1,
+                    column_span: 1,
+                };
+                texts.entry(place).or_default().push(text);
+            }
+        }
+        let bounds = texts.values().filter_map(|rows| rows.bounds());
+        Some(TextTable {
+            bounds: bounds.reduce(|all, cell| all.union(&cell))?,
+            rows: texts.last_key_value()?.0.row.saturating_add(1),
+            columns: self.0.len(),
+            is_ruled: false,
+            cells: texts
+                .into_iter()
+                .map(|(place, rows)| TableCell {
+                    place,
+                    paragraphs: PlacedColumn::paragraphs_of(rows),
+                })
+                .collect(),
+        })
     }
 }
 
@@ -195,7 +227,7 @@ fn is_aligned(rows: &[&PlacedRow]) -> bool {
     let edges: [fn(&PlacedRow) -> f32; 3] = [
         |row| row.extent.left,
         |row| row.extent.right,
-        |row| f32::midpoint(row.extent.left, row.extent.right),
+        |row| row.extent.center().x,
     ];
     let size = rows.iter().map(|row| row.size).fold(0.0, f32::max);
     edges.iter().any(|edge| {
@@ -228,65 +260,11 @@ impl DirectedRows {
                     let (rows, columns, count) =
                         (found.table_rows(), found.columns, found.levels.len());
                     let levels = rest.drain(..count).zip(rows);
-                    tables.extend(into_table(levels, &columns));
+                    tables.extend(columns.into_table(levels));
                 }
                 None => self.rows.extend(rest.remove(0).rows),
             }
         }
         tables
     }
-}
-
-/// Puts the text of `levels`, which come with the index of their row, in cells.
-fn into_table(
-    levels: impl Iterator<Item = (RowLevel, usize)>,
-    columns: &ColumnExtents,
-) -> Option<TextTable> {
-    let mut texts: Vec<CellText> = Vec::new();
-    for (level, row) in levels {
-        for text in level.rows {
-            let column = columns.column_of(&text)?;
-            let same = texts
-                .iter_mut()
-                .rev()
-                .take_while(|cell| cell.row == row)
-                .find(|cell| cell.column == column);
-            match same {
-                Some(cell) => cell.rows.push(text),
-                None => texts.push(CellText {
-                    row,
-                    column,
-                    rows: vec![text],
-                }),
-            }
-        }
-    }
-    texts.sort_by_key(|cell| (cell.row, cell.column));
-    let bounds = texts.iter().filter_map(|cell| cell.rows.bounds());
-    Some(TextTable {
-        bounds: bounds.reduce(|all, cell| all.union(&cell))?,
-        rows: texts.last()?.row.saturating_add(1),
-        columns: columns.0.len(),
-        is_ruled: false,
-        cells: texts
-            .into_iter()
-            .map(|cell| TableCell {
-                row: cell.row,
-                column: cell.column,
-                row_span: 1,
-                column_span: 1,
-                paragraphs: PlacedColumn::paragraphs_of(cell.rows),
-            })
-            .collect(),
-    })
-}
-
-/// The text of a cell.
-struct CellText {
-    /// The index of its row.
-    row: usize,
-    /// The index of its column.
-    column: usize,
-    /// The text.
-    rows: Vec<PlacedRow>,
 }

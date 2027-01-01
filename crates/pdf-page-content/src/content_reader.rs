@@ -27,6 +27,8 @@ pub(crate) struct ContentPart<'a> {
     pub(crate) operators: &'a [Operator],
     /// What names in the operators refer to.
     pub(crate) resources: &'a Resources,
+    /// Where it is on the page.
+    pub(crate) place: ContentPlace,
 }
 
 /// Visits what a page paints, followed by what each of its forms does.
@@ -90,6 +92,7 @@ impl<'a, V: FnMut(ContentPart<'_>)> ContentReader<'a, V> {
             objects,
             operators,
             resources,
+            place: *place,
         });
         for object in &forms {
             self.read_form(object, operators, resources, place);

@@ -10,6 +10,7 @@ use pdf_page_content::{
 };
 
 use crate::{
+    document_block::Paragraph,
     page_item::{ItemMarker, TextItem},
     rich_text::{RichText, TextRun},
 };
@@ -49,14 +50,13 @@ impl<'a> RichTextReader<'a> {
             }),
             size: sizes.reduce(f32::max)?,
             rows: text.rows.len(),
-            alignment: match paragraph.alignment {
-                Some(alignment) => alignment,
-                None => TextAlignment::Start,
+            paragraph: Paragraph {
+                text: self.rich_text(&text),
+                alignment: paragraph.alignment.unwrap_or(TextAlignment::Start),
+                is_right_to_left: text.is_right_to_left,
             },
-            is_right_to_left: text.is_right_to_left,
-            text: self.rich_text(&text),
         };
-        (!item.text.is_empty() || item.marker.is_some()).then_some(item)
+        (!item.paragraph.text.is_empty() || item.marker.is_some()).then_some(item)
     }
 
     /// The characters of `paragraph` after its list marker, with their styles. Words divided at the

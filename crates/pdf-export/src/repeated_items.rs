@@ -1,6 +1,6 @@
 //! Page headers and footers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use num_traits::ToPrimitive;
 
@@ -55,12 +55,12 @@ impl ReadPage {
         }
         let content = match &item.content {
             ItemContent::Text(text) if text.rows <= MOST_ROWS => {
-                HeaderContent::Text(without_numbers(&text.clone().into_whole_text().text()))
+                HeaderContent::Text(without_numbers(&text.clone().into_paragraph().text.text()))
             }
             ItemContent::Image(image) => HeaderContent::Image(image.image),
             _ => return None,
         };
-        let middle = f32::midpoint(item.bounds.top, item.bounds.bottom);
+        let middle = item.bounds.center().y;
         Some(HeaderKey {
             content,
             step: (middle / LARGEST_SHIFT).round().to_i64()?,
@@ -72,14 +72,8 @@ impl ReadPage {
 pub(crate) fn leave_out_headers(pages: &mut [ReadPage]) {
     let mut counts: HashMap<HeaderKey, usize> = HashMap::new();
     for page in &*pages {
-        let mut keys: Vec<_> = page
-            .items
-            .iter()
-            .filter_map(|item| page.header_key(item))
-            .collect();
-        keys.sort_by_key(|key| key.step);
-        keys.dedup();
-        for key in keys {
+        let keys = page.items.iter().filter_map(|item| page.header_key(item));
+        for key in keys.collect::<HashSet<_>>() {
             let count = counts.entry(key).or_default();
             *count = count.saturating_add(1);
         }

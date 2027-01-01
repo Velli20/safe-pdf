@@ -1,5 +1,8 @@
 //! Reading of documents into blocks.
 
+use std::collections::HashMap;
+
+use pdf_content_stream::ContentStream;
 use pdf_document::page::PdfPage;
 use pdf_page_content::PageContent;
 use pdf_text_engine::FontSystem;
@@ -9,7 +12,7 @@ use crate::{
     heading_sizes::HeadingSizes,
     image_collection::ImageCollection,
     list_builder::{ListBuilder, MarkedText},
-    page_item::{ItemContent, PageItem, TextItem},
+    page_item::{ItemContent, PageItem},
     page_reader::PageReader,
     page_space::PageSpace,
     repeated_items::{ReadPage, leave_out_headers},
@@ -27,21 +30,24 @@ pub struct DocumentReader {
 }
 
 impl DocumentReader {
-    /// Reads `page`, whose objects are `content`. A page without a usable page box has none.
-    pub fn add_page(&mut self, page: &PdfPage, content: PageContent, fonts: &FontSystem) {
+    /// Reads what can be seen of `page`, whose parsed content is `stream`. There is nothing on a page
+    /// without content or a usable page box.
+    pub fn add_page(&mut self, page: &PdfPage, stream: Option<&ContentStream>, fonts: &FontSystem) {
         let Some(space) = PageSpace::of(page) else {
             return;
         };
-        let resources = page.resources.clone().unwrap_or_default();
-        let reader = PageReader::new(fonts, space, &mut self.images);
+        let mut reader = PageReader::new(space, &mut self.images);
+        PageContent::visit_page(page, stream, fonts, |content, resources| {
+            reader.add(content, resources);
+        });
         self.pages.push(ReadPage {
             space,
-            items: reader.read(content, &resources),
+            items: reader.finish(),
         });
     }
 
     /// Finds what the texts of all pages are, and returns them as blocks. `properties` has what
-    /// the pages do not tell; sizes in it are replaced.
+    /// the pages do not tell.
     #[must_use]
     pub fn finish(mut self, properties: DocumentProperties) -> DocumentBlocks {
         let page_size = self.pages.first().map(|page| page.space.size);
@@ -50,28 +56,16 @@ impl DocumentReader {
         let items = joined_columns(items);
         let sizes = HeadingSizes::find(items.iter().filter_map(PageItem::text));
         let mut blocks = DocumentBlocks {
-            properties: DocumentProperties {
-                page_size,
-                text_size: sizes.text_size(),
-                heading_sizes: sizes.level_sizes(),
-                ..properties
-            },
+            properties,
+            page_size,
+            text_size: sizes.text_size(),
+            heading_sizes: sizes.level_sizes(),
             blocks: into_blocks(items, &sizes),
             images: self.images.files,
             unreadable_images: self.images.unreadable,
         };
         blocks.leave_out_unused_images();
         blocks
-    }
-}
-
-impl PageItem {
-    /// The text, if it is one.
-    fn text(&self) -> Option<&TextItem> {
-        match &self.content {
-            ItemContent::Text(text) => Some(text),
-            _ => None,
-        }
     }
 }
 
@@ -86,7 +80,7 @@ fn joined_columns(items: impl Iterator<Item = PageItem>) -> Vec<PageItem> {
         });
         match (before, item.content) {
             (Some(before), ItemContent::Text(text)) if before.continues_in(&text) => {
-                before.text.append_rest(text.text);
+                before.paragraph.text.append_rest(text.paragraph.text);
                 before.rows = before.rows.saturating_add(text.rows);
             }
             (_, content) => joined.push(PageItem { content, ..item }),
@@ -116,7 +110,7 @@ fn into_blocks(items: Vec<PageItem>, sizes: &HeadingSizes) -> Vec<Block> {
         let level = sizes.level(&text);
         if level.is_none() && text.marker.is_some() {
             list.push(MarkedText {
-                start: if text.is_right_to_left {
+                start: if text.paragraph.is_right_to_left {
                     -item.bounds.right
                 } else {
                     item.bounds.left
@@ -130,8 +124,7 @@ fn into_blocks(items: Vec<PageItem>, sizes: &HeadingSizes) -> Vec<Block> {
         blocks.push(match level {
             Some(level) => Block::Heading(Heading {
                 level,
-                is_right_to_left: text.is_right_to_left,
-                text: text.into_whole_text(),
+                paragraph: text.into_paragraph(),
             }),
             None => Block::Paragraph(text.into_paragraph()),
         });
@@ -143,21 +136,19 @@ fn into_blocks(items: Vec<PageItem>, sizes: &HeadingSizes) -> Vec<Block> {
 impl DocumentBlocks {
     /// Leaves out the files of images that no block shows, as those of page headers.
     fn leave_out_unused_images(&mut self) {
-        let mut files: Vec<_> = self.images.drain(..).map(Some).collect();
-        let mut places = vec![None; files.len()];
+        let files = std::mem::take(&mut self.images);
+        let mut places = HashMap::new();
         for block in &mut self.blocks {
             let Block::Image(shown) = block else {
                 continue;
             };
-            if let Some(file) = files.get_mut(shown.image).and_then(Option::take) {
-                if let Some(place) = places.get_mut(shown.image) {
-                    *place = Some(self.images.len());
-                }
-                self.images.push(file);
-            }
-            if let Some(place) = places.get(shown.image).copied().flatten() {
-                shown.image = place;
-            }
+            let Some(file) = files.get(shown.image) else {
+                continue;
+            };
+            shown.image = *places.entry(shown.image).or_insert_with(|| {
+                self.images.push(file.clone());
+                self.images.len().saturating_sub(1)
+            });
         }
     }
 }

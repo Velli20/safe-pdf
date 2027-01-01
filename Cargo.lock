@@ -2418,6 +2418,7 @@ dependencies = [
  "bytes",
  "flate2",
  "num-traits",
+ "pdf-content-stream",
  "pdf-content-stream-operators",
  "pdf-document",
  "pdf-font",

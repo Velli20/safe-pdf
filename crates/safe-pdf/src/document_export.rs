@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use pdf_export::{DocumentBlocks, DocumentProperties, DocumentReader};
-use pdf_page_content::PageContent;
 use pdf_writer::DocumentEditor;
 
 use crate::{Document, Error};
@@ -32,10 +31,8 @@ impl Document {
         let mut reader = DocumentReader::default();
         for index in pages {
             let page = renderer.page(index)?;
-            let stream = renderer.content_stream(index)?.unwrap_or_default();
-            let resources = page.resources.clone().unwrap_or_default();
-            let content = PageContent::read(stream, &resources, fonts);
-            reader.add_page(page, content, fonts);
+            let stream = renderer.content_stream(index)?;
+            reader.add_page(page, stream.as_ref(), fonts);
         }
         // Damaged metadata does not make the pages unreadable.
         let editor = DocumentEditor::new(Arc::clone(renderer.document()));
@@ -44,7 +41,6 @@ impl Document {
             title: metadata.title,
             authors: metadata.authors,
             language: metadata.language,
-            ..DocumentProperties::default()
         }))
     }
 }

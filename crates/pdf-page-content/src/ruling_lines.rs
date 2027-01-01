@@ -3,9 +3,8 @@
 use pdf_graphics::{
     Bounds, LineFrame,
     pdf_path::{PathVerb, PdfPath},
-    point::Point,
+    polyline::Polyline,
     rect::Rect,
-    transform::Transform,
 };
 
 use crate::{
@@ -69,11 +68,14 @@ impl RulingLines {
                 continue;
             }
             let to_frame = frame.transform().post_concatenated(&object.transform);
-            for subpath in Subpath::read(&content.path_of(object), &to_frame) {
+            for subpath in content.straight_path_of(object).flattened(&to_frame) {
+                let Some(area) = subpath.bounds() else {
+                    continue;
+                };
                 if painted.paint_mode.strokes() {
-                    lines.add_outline(&subpath);
+                    lines.add_outline(subpath);
                 } else {
-                    lines.add_area(&subpath);
+                    lines.add_area(&area);
                 }
             }
         }
@@ -86,7 +88,10 @@ impl RulingLines {
     }
 
     /// Adds the straight parts of a stroked path.
-    fn add_outline(&mut self, subpath: &Subpath) {
+    fn add_outline(&mut self, mut subpath: Polyline) {
+        if subpath.closed {
+            subpath.points.extend(subpath.points.first().copied());
+        }
         for [start, end] in subpath.points.array_windows() {
             let (width, height) = ((end.x - start.x).abs(), (end.y - start.y).abs());
             if height <= LARGEST_SLANT && width >= SHORTEST_LINE {
@@ -97,76 +102,36 @@ impl RulingLines {
         }
     }
 
-    /// Adds a filled path that is so thin that it looks like a line.
-    fn add_area(&mut self, subpath: &Subpath) {
-        let corners = subpath.points.iter().map(|point| Rect {
-            left: point.x,
-            top: point.y,
-            right: point.x,
-            bottom: point.y,
-        });
-        let Some(area) = corners.reduce(|area, corner| area.union(&corner)) else {
-            return;
-        };
+    /// Adds a filled path with the extent `area`, if it is so thin that it looks like a line.
+    fn add_area(&mut self, area: &Rect) {
         let (width, height) = (area.width(), area.height());
         if height <= THICKEST_LINE && width >= SHORTEST_LINE {
-            let middle = f32::midpoint(area.top, area.bottom);
             self.along
-                .push(RulingLine::new(middle, area.left, area.right));
+                .push(RulingLine::new(area.center().y, area.left, area.right));
         } else if width <= THICKEST_LINE && height >= SHORTEST_LINE {
-            let middle = f32::midpoint(area.left, area.right);
             self.across
-                .push(RulingLine::new(middle, area.top, area.bottom));
+                .push(RulingLine::new(area.center().x, area.top, area.bottom));
         }
     }
 }
 
 impl PageContent {
-    /// The path that `object` paints, in the user space it is painted in.
-    fn path_of(&self, object: &PageObject) -> PdfPath {
+    /// The straight parts of the path that `object` paints, in the user space it is painted in.
+    /// Borders with round corners still have their straight sides.
+    fn straight_path_of(&self, object: &PageObject) -> PdfPath {
         let mut path = PdfPath::default();
         let operators = self.stream.operators.get(object.operators.clone());
         for operator in operators.unwrap_or_default() {
             operator.extend_path(&mut path);
         }
-        path
-    }
-}
-
-/// The corners of a part of a path that is drawn without lifting the pen.
-#[derive(Default)]
-struct Subpath {
-    /// The corners, which start again with the first one when it is closed.
-    points: Vec<Point>,
-}
-
-impl Subpath {
-    /// Divides `path`, mapped by `transform`. Parts with curves are left out, as borders with round
-    /// corners still have their straight sides.
-    fn read(path: &PdfPath, transform: &Transform) -> Vec<Self> {
-        let mut subpaths = vec![Self::default()];
-        let mut start = |points: Vec<Point>| subpaths.push(Self { points });
-        let mut points: Vec<Point> = Vec::new();
-        for verb in &path.verbs {
-            match *verb {
-                PathVerb::MoveTo { x, y } => {
-                    start(std::mem::take(&mut points));
-                    points.push(transform.map_point(Point::new(x, y)));
-                }
-                PathVerb::LineTo { x, y } => points.push(transform.map_point(Point::new(x, y))),
-                PathVerb::CubicTo { x3: x, y3: y, .. } | PathVerb::QuadTo { x2: x, y2: y, .. } => {
-                    start(std::mem::take(&mut points));
-                    points.push(transform.map_point(Point::new(x, y)));
-                }
-                PathVerb::Close => points.extend(points.first().copied()),
+        for verb in &mut path.verbs {
+            if let PathVerb::CubicTo { x3: x, y3: y, .. } | PathVerb::QuadTo { x2: x, y2: y, .. } =
+                *verb
+            {
+                *verb = PathVerb::MoveTo { x, y };
             }
         }
-        start(points);
-        subpaths.retain(|subpath| {
-            let mut points = subpath.points.iter();
-            points.len() > 1 && points.all(|point| point.x.is_finite() && point.y.is_finite())
-        });
-        subpaths
+        path
     }
 }
 

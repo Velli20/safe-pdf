@@ -47,18 +47,18 @@ pub(crate) fn reading_order(bounds: &[Rect], is_right_to_left: bool) -> Vec<usiz
 /// Whether `first` is read before `second`, two of the areas in `all`.
 fn is_read_before(first: &Rect, second: &Rect, all: &[Rect]) -> bool {
     if is_in_one_column(first, second) {
-        return middle(first) < middle(second);
+        return first.center().y < second.center().y;
     }
     if first.left > second.left {
         return false;
     }
     let (top, bottom) = (
-        middle(first).min(middle(second)),
-        middle(first).max(middle(second)),
+        first.center().y.min(second.center().y),
+        first.center().y.max(second.center().y),
     );
     // What spans both columns between them ends the first one.
     !all.iter().any(|between| {
-        let place = middle(between);
+        let place = between.center().y;
         let is_between = top < place && place < bottom;
         is_between && is_in_one_column(between, first) && is_in_one_column(between, second)
     })
@@ -68,9 +68,4 @@ fn is_read_before(first: &Rect, second: &Rect, all: &[Rect]) -> bool {
 fn is_in_one_column(a: &Rect, b: &Rect) -> bool {
     let overlap = a.right.min(b.right) - a.left.max(b.left);
     overlap > LEAST_OVERLAP * a.width().min(b.width())
-}
-
-/// How far down the middle of `area` is.
-fn middle(area: &Rect) -> f32 {
-    f32::midpoint(area.top, area.bottom)
 }

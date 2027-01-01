@@ -13,8 +13,8 @@ impl DocumentBlocks {
     /// empty. The caller stores them there.
     ///
     /// Markdown has no alignment, no letters as list numbers and no cells that span others. These
-    /// become plain paragraphs, bullets before the letters and empty cells. Its tables need a header, which is
-    /// the first row when none is known.
+    /// become plain paragraphs, bullets before the letters and empty cells. Its tables need a
+    /// header, which is the first row when none is known.
     ///
     /// [`ExportedImage::file_name`]: crate::ExportedImage::file_name
     #[must_use]
@@ -49,7 +49,7 @@ impl DocumentBlocks {
                 // Headings are bold anyway.
                 let mut text = "#".repeat(usize::from(heading.level));
                 text.push(' ');
-                Inline::default().append(&mut text, &heading.text.text());
+                Inline::default().append(&mut text, &heading.paragraph.text.text());
                 text
             }
             Block::Paragraph(paragraph) => paragraph.text.to_markdown(Inline::default()),
@@ -201,10 +201,11 @@ impl List {
             let indent: usize = indents.iter().sum();
             let marker = item.label.to_markdown();
             indents.push(marker.len().saturating_add(1));
+            let text = item.paragraph.text.clone();
             let text = match item.label.style {
-                LabelStyle::Bullet | LabelStyle::Decimal => item.text.clone(),
+                LabelStyle::Bullet | LabelStyle::Decimal => text,
                 // Other text can refer to the letter.
-                _ => item.text.clone().after_label(&item.label.to_string()),
+                _ => text.after_label(&item.marker),
             };
             let text = text.to_markdown(Inline::default());
             lines.push(format!("{}{marker} {text}", " ".repeat(indent)));
@@ -232,7 +233,7 @@ impl Table {
             let cells = places.into_iter().enumerate().map(|(column, place)| {
                 let cell = self.cells.get(place?)?;
                 // The other places that a cell takes are empty.
-                let is_start = cell.row == row && cell.column == column;
+                let is_start = cell.place.row == row && cell.place.column == column;
                 is_start.then(|| cell.to_markdown())
             });
             let cells: Vec<_> = cells.map(Option::unwrap_or_default).collect();

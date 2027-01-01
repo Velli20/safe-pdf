@@ -2,7 +2,10 @@
 
 use pdf_graphics::{Bounds, point::Point, rect::Rect};
 
-use crate::ruling_lines::{RulingLine, RulingLines};
+use crate::{
+    ruling_lines::{RulingLine, RulingLines},
+    text_table::CellPlace,
+};
 
 /// How far lines that meet can be apart, in points.
 const LARGEST_GAP: f32 = 2.0;
@@ -31,14 +34,8 @@ pub(crate) struct RuledGrid {
 /// A cell, which can take the place of several ones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GridCell {
-    /// The index of its first row.
-    pub(crate) row: usize,
-    /// The index of its first column.
-    pub(crate) column: usize,
-    /// How many rows it takes.
-    pub(crate) row_span: usize,
-    /// How many columns it takes.
-    pub(crate) column_span: usize,
+    /// Where it is among the others.
+    pub(crate) place: CellPlace,
     /// The extent in the frame of the text.
     pub(crate) area: Rect,
 }
@@ -176,9 +173,9 @@ impl GridBorders {
                     continue;
                 }
                 let cell = self.cell(row, column)?;
-                for row in row..row.checked_add(cell.row_span)? {
+                for row in row..row.checked_add(cell.place.row_span)? {
                     let start = row.checked_mul(columns)?.checked_add(column)?;
-                    let end = start.checked_add(cell.column_span)?;
+                    let end = start.checked_add(cell.place.column_span)?;
                     is_taken.get_mut(start..end)?.fill(true);
                 }
                 cells.push(cell);
@@ -207,10 +204,12 @@ impl GridBorders {
         let [top, _] = self.row(row)?;
         let [_, bottom] = self.row(last_row)?;
         Some(GridCell {
-            row,
-            column,
-            row_span: last_row.checked_sub(row)?.checked_add(1)?,
-            column_span: last_column.checked_sub(column)?.checked_add(1)?,
+            place: CellPlace {
+                row,
+                column,
+                row_span: last_row.checked_sub(row)?.checked_add(1)?,
+                column_span: last_column.checked_sub(column)?.checked_add(1)?,
+            },
             area: Rect {
                 left,
                 top,

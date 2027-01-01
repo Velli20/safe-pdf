@@ -20,14 +20,11 @@ impl Table {
                 .iter()
                 .filter_map(|paragraph| reader.read(paragraph))
                 .collect();
-            let is_right_to_left = text.iter().filter(|text| text.is_right_to_left);
+            let is_right_to_left = text.iter().filter(|text| text.paragraph.is_right_to_left);
             right_to_left = right_to_left.saturating_add(is_right_to_left.count());
             paragraphs = paragraphs.saturating_add(text.len());
             cells.push(TableCell {
-                row: cell.row,
-                column: cell.column,
-                row_span: cell.row_span,
-                column_span: cell.column_span,
+                place: cell.place,
                 paragraphs: text.into_iter().map(TextItem::into_paragraph).collect(),
             });
         }
@@ -49,16 +46,17 @@ impl Table {
     /// Counts the columns from the other side.
     fn reverse_columns(&mut self) {
         for cell in &mut self.cells {
-            let end = cell.column.saturating_add(cell.column_span);
-            cell.column = self.columns.saturating_sub(end);
+            let place = &mut cell.place;
+            let end = place.column.saturating_add(place.column_span);
+            place.column = self.columns.saturating_sub(end);
         }
-        self.cells.sort_by_key(|cell| (cell.row, cell.column));
+        self.cells.sort_by_key(|cell| cell.place);
     }
 
     /// Whether the first row is a header, which is bold while the next one is not.
     fn has_header(&self) -> bool {
         let is_bold = |row: usize| {
-            let cells = self.cells.iter().filter(move |cell| cell.row == row);
+            let cells = self.cells.iter().filter(move |cell| cell.place.row == row);
             let mut paragraphs = cells.flat_map(|cell| &cell.paragraphs).peekable();
             paragraphs.peek().is_some() && paragraphs.all(|paragraph| paragraph.text.is_bold())
         };

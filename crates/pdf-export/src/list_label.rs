@@ -1,7 +1,5 @@
 //! Bullets and numbers of list items.
 
-use std::fmt::{self, Display, Formatter};
-
 /// What a list item starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ListLabel {
@@ -117,67 +115,6 @@ impl LabelStyle {
         };
         roman.into_iter().chain(letter).collect()
     }
-}
-
-impl Display for ListLabel {
-    /// Writes the label as it is in the text.
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        let number = match self.style {
-            LabelStyle::Bullet => return formatter.write_str("\u{2022}"),
-            LabelStyle::Decimal => self.number.to_string(),
-            LabelStyle::LowerLetter => letter(self.number),
-            LabelStyle::UpperLetter => letter(self.number).to_uppercase(),
-            LabelStyle::LowerRoman => roman_text(self.number),
-            LabelStyle::UpperRoman => roman_text(self.number).to_uppercase(),
-        };
-        match self.punctuation {
-            LabelPunctuation::Period => write!(formatter, "{number}."),
-            LabelPunctuation::Parenthesis => write!(formatter, "{number})"),
-            LabelPunctuation::Parentheses => write!(formatter, "({number})"),
-        }
-    }
-}
-
-/// The small letter with this number. After `z` comes `aa`, then `bb`.
-fn letter(number: u32) -> String {
-    let index = number.saturating_sub(1);
-    let letter = char::from_u32(u32::from(b'a').saturating_add(index % 26));
-    let count = usize::try_from(index / 26).unwrap_or_default();
-    letter.map_or_else(String::new, |letter| {
-        // No list has so many items, but a caller can state any number.
-        std::iter::repeat_n(letter, count.saturating_add(1).min(8)).collect()
-    })
-}
-
-/// A number as a Roman one in small letters, or as it is when there is none.
-fn roman_text(number: u32) -> String {
-    const VALUES: [(u32, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    if !(1..4000).contains(&number) {
-        return number.to_string();
-    }
-    let mut rest = number;
-    let mut text = String::new();
-    for (value, letters) in VALUES {
-        while let Some(less) = rest.checked_sub(value) {
-            text.push_str(letters);
-            rest = less;
-        }
-    }
-    text
 }
 
 /// The value of a Roman number in small letters up to `xxxix`; `None` when it is not written as

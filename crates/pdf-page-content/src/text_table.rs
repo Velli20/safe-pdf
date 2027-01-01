@@ -20,17 +20,24 @@ pub struct TextTable {
     pub is_ruled: bool,
 }
 
+/// The place of a cell in a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CellPlace {
+    /// The index of its first row.
+    pub row: usize,
+    /// The index of its first column.
+    pub column: usize,
+    /// How many rows it takes, at least one.
+    pub row_span: usize,
+    /// How many columns it takes, at least one.
+    pub column_span: usize,
+}
+
 /// A cell of a table.
 #[derive(Debug, Clone)]
 pub struct TableCell {
-    /// The index of its first row.
-    pub row: usize,
-    /// The index of its first column, from the left.
-    pub column: usize,
-    /// How many rows it takes.
-    pub row_span: usize,
-    /// How many columns it takes.
-    pub column_span: usize,
+    /// Where it is. Columns are counted from the left.
+    pub place: CellPlace,
     /// The text, from the first paragraph to the last.
     pub paragraphs: Vec<TextParagraph>,
 }

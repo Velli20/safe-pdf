@@ -16,7 +16,7 @@
 //! - A list consists of paragraphs that start with a bullet, or with numbers or letters that follow
 //!   each other. Numbers such as `3.1.` stay in the text.
 //! - Tables are found as
-//!   [`PageContent::divide_into_layout`](pdf_page_content::PageContent::divide_into_layout) describes.
+//!   [`PageContent::into_layout`](pdf_page_content::PageContent::into_layout) describes.
 //! - Text at the top or bottom of pages that repeats on a third of them, and at least on three, is a
 //!   page header or footer and left out. Numbers in it can differ.
 //! - A paragraph that ends in the middle of a sentence continues in the next column or page.
@@ -61,4 +61,5 @@ pub use document_reader::DocumentReader;
 pub use error::ExportError;
 pub use exported_image::{ExportedImage, ImageFormat};
 pub use list_label::{LabelPunctuation, LabelStyle, ListLabel};
+pub use pdf_page_content::CellPlace;
 pub use rich_text::{RichText, TextRun};

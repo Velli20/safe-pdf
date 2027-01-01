@@ -66,9 +66,8 @@ impl ListBuilder {
             starts_column,
         } in texts
         {
-            let marker = text.marker.as_ref();
-            let label = marker.and_then(|marker| Some((marker.label(&known)?, marker)));
-            let Some((label, marker)) = label else {
+            let label = text.marker.as_ref().and_then(|marker| marker.label(&known));
+            let (Some(label), Some(marker)) = (label, &text.marker) else {
                 blocks.extend(list.take_block());
                 levels.0.clear();
                 blocks.push(Block::Paragraph(text.into_paragraph()));
@@ -82,8 +81,8 @@ impl ListBuilder {
             list.items.push(ListItem {
                 level,
                 label,
-                text: text.text,
-                is_right_to_left: text.is_right_to_left,
+                marker: marker.text.clone(),
+                paragraph: text.paragraph,
             });
         }
         blocks.extend(list.take_block());

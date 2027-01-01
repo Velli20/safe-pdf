@@ -3,9 +3,9 @@
 use crate::{
     document_block::DocumentBlocks,
     error::ExportError,
-    word_parts::{content_types, document_relationships, package_relationships},
+    word_parts::{CONTENT_TYPES, PACKAGE_RELATIONSHIPS, document_relationships},
     word_writer::WordWriter,
-    zip_archive::{Storage, ZipArchive},
+    zip_archive::ZipArchive,
 };
 
 impl DocumentBlocks {
@@ -21,25 +21,20 @@ impl DocumentBlocks {
         for block in &self.blocks {
             writer.write(block);
         }
-        let parts = [
-            ("[Content_Types].xml", content_types()),
-            ("_rels/.rels", package_relationships()),
-            ("word/document.xml", writer.finish()),
-            ("word/styles.xml", self.properties.to_styles_xml()),
-            ("word/numbering.xml", writer.numbering.to_xml()),
-            (
-                "word/_rels/document.xml.rels",
-                document_relationships(&self.images),
-            ),
-            ("docProps/core.xml", self.properties.to_core_xml()),
-        ];
         let mut archive = ZipArchive::default();
-        for (name, part) in parts {
-            archive.add(name, part.as_bytes(), Storage::Deflated)?;
-        }
+        archive.add("[Content_Types].xml", CONTENT_TYPES)?;
+        archive.add("_rels/.rels", PACKAGE_RELATIONSHIPS)?;
+        archive.add("word/document.xml", writer.finish())?;
+        archive.add("word/styles.xml", self.to_styles_xml())?;
+        archive.add("word/numbering.xml", writer.numbering.to_xml())?;
+        archive.add(
+            "word/_rels/document.xml.rels",
+            document_relationships(&self.images),
+        )?;
+        archive.add("docProps/core.xml", self.properties.to_core_xml())?;
         for (index, image) in self.images.iter().enumerate() {
             let name = format!("word/media/{}", image.file_name(index));
-            archive.add(&name, &image.data, Storage::Plain)?;
+            archive.add(&name, &image.data)?;
         }
         archive.finish()
     }
