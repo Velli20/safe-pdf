@@ -1,8 +1,10 @@
 //! Paths without what areas cover.
 
-use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
+use pdf_content_stream_operators::{
+    path_operators::PathPainting, variants::PdfOperatorVariant as Operator,
+};
 use pdf_graphics::{
-    ConvexArea, PaintMode, pdf_path::PdfPath, point::Point, polyline::Polyline,
+    ConvexArea, PathFillType, pdf_path::PdfPath, point::Point, polyline::Polyline,
     transform::Transform,
 };
 
@@ -13,9 +15,7 @@ pub(crate) struct PaintedPath<'a> {
     /// Maps user space to page space.
     pub(crate) transform: Transform,
     /// How it is painted, unless it is not.
-    pub(crate) paint: Option<PaintMode>,
-    /// Whether the even-odd rule tells what is inside when it is filled.
-    pub(crate) fills_even_odd: bool,
+    pub(crate) painting: Option<PathPainting>,
     /// The operator that makes it the clip, if there is one.
     pub(crate) clip: Option<Operator>,
     /// How far lines reach from the path, on the page.
@@ -38,15 +38,17 @@ impl PaintedPath<'_> {
         };
         let mut operators = Vec::new();
         let outlines = cut_outlines(&subpaths, areas);
-        if self.paint.is_some_and(PaintMode::fills) && !outlines.is_empty() {
+        if let Some(painting) = self.painting
+            && painting.mode.fills()
+            && !outlines.is_empty()
+        {
             append(&mut operators, &outlines, true, &to_user);
-            operators.push(if self.fills_even_odd {
-                Operator::FillPathEvenOdd
-            } else {
-                Operator::FillPathNonZero
+            operators.push(match painting.fill_rule {
+                PathFillType::EvenOdd => Operator::FillPathEvenOdd,
+                PathFillType::Winding => Operator::FillPathNonZero,
             });
         }
-        if self.paint.is_some_and(PaintMode::strokes) {
+        if self.is_stroked() {
             let lines = self.cut_lines(&subpaths, areas);
             if !lines.is_empty() {
                 append(&mut operators, &lines, false, &to_user);
@@ -74,9 +76,15 @@ impl PaintedPath<'_> {
         })
     }
 
+    /// Whether lines are drawn along it.
+    fn is_stroked(&self) -> bool {
+        self.painting
+            .is_some_and(|painting| painting.mode.strokes())
+    }
+
     /// How far from the path something is drawn.
     fn reach(&self) -> f32 {
-        if self.paint.is_some_and(PaintMode::strokes) {
+        if self.is_stroked() {
             self.line_reach
         } else {
             0.0

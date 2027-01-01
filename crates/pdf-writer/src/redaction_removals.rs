@@ -14,7 +14,7 @@ use crate::{
     redaction_report::RedactionProblem,
     redaction_request::{ContentTargets, covered_quad},
     redaction_sequences::{MarkedPlace, MarkedSequence},
-    redaction_tree::DrawnNode,
+    redaction_tree::{DrawnNode, PartKind},
 };
 
 /// Why a glyph is removed.
@@ -27,7 +27,9 @@ pub(crate) enum RemovalCause {
 }
 
 /// What is removed from a content stream, apart from paths and images that are cut.
-pub(crate) struct NodeRemovals {
+pub(crate) struct NodeRemovals<'a> {
+    /// The stream.
+    pub(crate) node: &'a DrawnNode,
     /// The glyphs.
     pub(crate) glyphs: BTreeMap<GlyphPosition, RemovalCause>,
     /// The objects that are removed as a whole, since what they belong to stands for a text.
@@ -36,24 +38,42 @@ pub(crate) struct NodeRemovals {
     pub(crate) sequences: Vec<MarkedSequence>,
     /// What cannot be removed.
     pub(crate) problems: Vec<RedactionProblem>,
+    /// What is removed from the streams that it draws, by the operator that does so.
+    pub(crate) parts: BTreeMap<usize, PartRemovals<'a>>,
 }
 
-impl NodeRemovals {
-    /// Finds what `targets` remove from `node`. `stated` is the marked content for which a
+/// What is removed from a content stream that another one draws.
+pub(crate) struct PartRemovals<'a> {
+    /// How it is drawn.
+    pub(crate) kind: PartKind,
+    /// What is removed.
+    pub(crate) removals: NodeRemovals<'a>,
+}
+
+impl<'a> NodeRemovals<'a> {
+    /// Finds what `targets` remove from `node` and all that it draws. `stated` is the marked content for which a
     /// structure element states a text to remove.
     pub(crate) fn find(
-        node: &DrawnNode,
-        targets: &ContentTargets<'_>,
+        node: &'a DrawnNode,
+        targets: ContentTargets<'_>,
         stated: &BTreeSet<MarkedPlace>,
         reader: &ObjectReader<EditedObjects<'_>>,
     ) -> Self {
+        let parts = node.parts.iter().map(|(index, part)| {
+            let removals =
+                NodeRemovals::find(&part.node, targets.within(part.kind), stated, reader);
+            let kind = part.kind;
+            (*index, PartRemovals { kind, removals })
+        });
         let mut removals = Self {
+            node,
             glyphs: BTreeMap::new(),
             objects: BTreeSet::new(),
             sequences: MarkedSequence::read_all(node, reader),
             problems: Vec::new(),
+            parts: parts.collect(),
         };
-        removals.add_stated(node, targets, stated);
+        removals.add_stated(&targets, stated);
         for query in targets.texts {
             let shown = node.content.glyphs_showing(query).into_iter();
             let shown = shown.map(|glyph| (glyph, RemovalCause::Text));
@@ -62,7 +82,7 @@ impl NodeRemovals {
         for object in &node.content.objects {
             if let Some(text) = object.text() {
                 removals.add_covered(object, text, targets.areas);
-                removals.check_text(node, object, text, targets);
+                removals.check_text(object, text, &targets);
             }
         }
         removals
@@ -81,12 +101,8 @@ impl NodeRemovals {
     }
 
     /// Adds the objects in marked content that stands for a text to remove.
-    fn add_stated(
-        &mut self,
-        node: &DrawnNode,
-        targets: &ContentTargets<'_>,
-        stated: &BTreeSet<MarkedPlace>,
-    ) {
+    fn add_stated(&mut self, targets: &ContentTargets<'_>, stated: &BTreeSet<MarkedPlace>) {
+        let node = self.node;
         for sequence in &self.sequences {
             let place = sequence.place(node.object);
             let is_stated = place.is_some_and(|place| stated.contains(&place))
@@ -127,19 +143,13 @@ impl NodeRemovals {
     }
 
     /// Reports what is not known about `text`, which `object` is.
-    fn check_text(
-        &mut self,
-        node: &DrawnNode,
-        object: &PageObject,
-        text: &TextObject,
-        targets: &ContentTargets<'_>,
-    ) {
+    fn check_text(&mut self, object: &PageObject, text: &TextObject, targets: &ContentTargets<'_>) {
         if self.objects.contains(&object.id) {
             return;
         }
         if text.glyphs.is_empty() && !targets.areas.is_empty() {
             self.problems
-                .push(RedactionProblem::UnplacedText(node.object));
+                .push(RedactionProblem::UnplacedText(self.node.object));
         }
         let mut glyphs = (0..text.glyphs.len()).map(|glyph| GlyphPosition {
             object: object.id,
@@ -148,28 +158,30 @@ impl NodeRemovals {
         let is_touched = glyphs.any(|glyph| self.glyphs.contains_key(&glyph));
         if is_touched && draws_content(text) {
             self.problems
-                .push(RedactionProblem::ComposedGlyphs(node.object));
+                .push(RedactionProblem::ComposedGlyphs(self.node.object));
         }
     }
 
-    /// Whether text of `node` in an area is painted with a picture, which text that stays can keep
+    /// Whether text in an area is painted with a picture, which text that stays can keep
     /// in the document.
-    pub(crate) fn divides_picture(&self, node: &DrawnNode, paint: &PaintCheck<'_>) -> bool {
+    pub(crate) fn divides_picture(&self, paint: &PaintCheck<'_>) -> bool {
         let covered = self
             .glyphs
             .iter()
             .filter(|(_, cause)| **cause == RemovalCause::Area);
         let objects: BTreeSet<PageObjectId> = covered.map(|(glyph, _)| glyph.object).collect();
-        let mut objects = objects.into_iter().filter_map(|id| node.content.object(id));
+        let mut objects = objects
+            .into_iter()
+            .filter_map(|id| self.node.content.object(id));
         objects.any(|object| paint.is_indivisible(object))
     }
 
-    /// The areas of the page where glyphs of `node` are removed for the text they show, by the
+    /// The areas of the page where glyphs are removed for the text they show, by the
     /// object that shows them.
-    pub(crate) fn text_quads(&self, node: &DrawnNode) -> BTreeMap<PageObjectId, Vec<Quad>> {
+    pub(crate) fn text_quads(&self) -> BTreeMap<PageObjectId, Vec<Quad>> {
         let mut quads: BTreeMap<PageObjectId, Vec<Quad>> = BTreeMap::new();
         for (position, cause) in &self.glyphs {
-            let object = node.content.object(position.object);
+            let object = self.node.content.object(position.object);
             let glyph = object
                 .and_then(PageObject::text)
                 .and_then(|text| text.glyphs.get(position.glyph));

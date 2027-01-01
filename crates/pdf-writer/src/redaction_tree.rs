@@ -20,6 +20,7 @@ use pdf_text_engine::FontSystem;
 use crate::{
     error::WriteResult,
     page_editor::PageEntries,
+    redaction_findings::RedactionFindings,
     redaction_report::RedactionProblem,
     resource_builder::{ResourceBuilder, ResourceCategory},
 };
@@ -73,6 +74,14 @@ pub(crate) enum PartKind {
     Pattern,
 }
 
+/// A content stream that an operator draws or selects.
+struct FoundPart {
+    /// How it is drawn.
+    kind: PartKind,
+    /// The stream.
+    object: ObjectId,
+}
+
 /// A content stream to read, with where it is drawn.
 struct PartSource<'a> {
     /// How it is drawn.
@@ -91,18 +100,22 @@ pub(crate) struct TreeReader<'a> {
     fonts: &'a FontSystem,
     /// How many streams have been read.
     count: usize,
-    /// Those that are nested too deeply, or drawn too often.
-    pub(crate) problems: Vec<RedactionProblem>,
+    /// What was found, which gets those that are nested too deeply, or drawn too often.
+    findings: &'a mut RedactionFindings,
 }
 
 impl<'a> TreeReader<'a> {
     /// Reads from `objects`.
-    pub(crate) fn new(objects: EditedObjects<'a>, fonts: &'a FontSystem) -> Self {
+    pub(crate) fn new(
+        objects: EditedObjects<'a>,
+        fonts: &'a FontSystem,
+        findings: &'a mut RedactionFindings,
+    ) -> Self {
         Self {
             reader: objects.reader(),
             fonts,
             count: 0,
-            problems: Vec::new(),
+            findings,
         }
     }
 
@@ -110,7 +123,7 @@ impl<'a> TreeReader<'a> {
     ///
     /// # Errors
     /// Fails when something it draws cannot be read.
-    pub(crate) fn read_page(&mut self, page: PageEntries) -> WriteResult<DrawnNode> {
+    pub(crate) fn read_page(mut self, page: PageEntries) -> WriteResult<DrawnNode> {
         let stream: Option<ContentStream> = self.reader.optional(&page.entries, b"Contents")?;
         let resources: Resources = self.reader.read(&page.resources.dictionary())?;
         let content = PageContent::read(stream.unwrap_or_default(), &resources, self.fonts);
@@ -145,7 +158,7 @@ impl<'a> TreeReader<'a> {
     ///
     /// # Errors
     /// Fails when it is not a form, or something it draws cannot be read.
-    pub(crate) fn read_appearance(&mut self, object: ObjectId) -> WriteResult<DrawnNode> {
+    pub(crate) fn read_appearance(mut self, object: ObjectId) -> WriteResult<DrawnNode> {
         let around = DrawnNode {
             object,
             entries: Dictionary::default(),
@@ -188,7 +201,8 @@ impl<'a> TreeReader<'a> {
                 _ => {}
             }
             let placed = placed_object(index, current);
-            let Some((kind, object)) = self.part_of(node, index, operator, &painted) else {
+            let Some(FoundPart { kind, object }) = self.part_of(node, index, operator, &painted)
+            else {
                 continue;
             };
             let source = PartSource {
@@ -198,7 +212,8 @@ impl<'a> TreeReader<'a> {
             };
             self.count = self.count.saturating_add(1);
             if depth >= DEEPEST || self.count > MOST_DRAWN {
-                self.problems.push(RedactionProblem::NestedContent(object));
+                let problem = RedactionProblem::NestedContent(object);
+                self.findings.add_problem(problem);
                 continue;
             }
             let part = self.read_part(node, &source, depth.saturating_add(1))?;
@@ -215,27 +230,30 @@ impl<'a> TreeReader<'a> {
         index: usize,
         operator: &Operator,
         painted: &BTreeMap<usize, &PageObject>,
-    ) -> Option<(PartKind, ObjectId)> {
+    ) -> Option<FoundPart> {
         let named = |category, name| node.resources.get(category, name);
-        match operator {
+        let (kind, object) = match operator {
             Operator::InvokeXObject { name } => {
-                let is_form = matches!(painted.get(&index)?.kind, PageObjectKind::Form);
+                let PageObjectKind::Form = painted.get(&index)?.kind else {
+                    return None;
+                };
                 let ObjectVariant::Reference(form) = named(ResourceCategory::XObject, name)? else {
                     return None;
                 };
-                is_form.then_some((PartKind::Form, *form))
+                (PartKind::Form, *form)
             }
             Operator::SetGraphicsStateFromDict { dict_name } => {
                 let state = named(ResourceCategory::GraphicsState, dict_name)?;
                 let state: Dictionary = self.reader.read(state).ok()?;
                 let mask: Dictionary = self.reader.lenient(&state, b"SMask")?;
-                Some((PartKind::SoftMask, mask.reference(b"G")?))
+                (PartKind::SoftMask, mask.reference(b"G")?)
             }
             Operator::SetStrokingColor(color) | Operator::SetNonStrokingColor(color) => {
-                Some((PartKind::Pattern, self.tiling_pattern(node, color)?))
+                (PartKind::Pattern, self.tiling_pattern(node, color)?)
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        Some(FoundPart { kind, object })
     }
 
     /// The tiling pattern that `color` selects, if it does.

@@ -10,7 +10,8 @@ use pdf_object_reader::{
 };
 
 use crate::{
-    edited_document::EditedDocument, error::WriteResult, redaction_findings::RedactionFindings,
+    edited_annotation_list::EditedAnnotationList, edited_document::EditedDocument,
+    error::WriteResult, redaction_findings::RedactionFindings,
 };
 
 /// The annotations that mark text, whose extent tells how wide it is.
@@ -55,43 +56,35 @@ impl AnnotationRedactor<'_> {
     /// Fails when something cannot be read or written.
     pub(crate) fn remove(&mut self) -> WriteResult<()> {
         let mut removed = BTreeSet::new();
+        let mut lists = Vec::with_capacity(self.pages.len());
         for page in self.pages {
-            let annotations = self.annotations(page.page)?;
-            let mut kept = Vec::new();
+            let mut list = EditedAnnotationList::load(page.page, true, self.document);
             let reader = self.document.reader();
-            for annotation in annotations.iter() {
+            list.retain(|annotation| {
                 let entries: Dictionary = reader.read(annotation).unwrap_or_default();
                 if !page.covers(&entries, &reader) {
-                    kept.push(annotation.clone());
-                    continue;
+                    return true;
                 }
-                if let Some(id) = reference(annotation) {
-                    removed.insert(id);
-                } else {
-                    let count = &mut self.findings.report.annotations;
-                    *count = count.saturating_add(1);
+                match reference(annotation) {
+                    Some(id) => {
+                        removed.insert(id);
+                    }
+                    None => {
+                        let count = &mut self.findings.report.annotations;
+                        *count = count.saturating_add(1);
+                    }
                 }
-            }
-            drop(reader);
-            if kept.len() != annotations.len() {
-                self.set_annotations(page.page, kept)?;
-            }
+                false
+            });
+            lists.push(list);
         }
-        if removed.is_empty() {
-            return Ok(());
+        if !removed.is_empty() {
+            self.remove_fields(&mut removed)?;
+            self.add_dependents(&lists, &mut removed);
         }
-        self.remove_fields(&mut removed)?;
-        self.remove_dependents(&mut removed)?;
-        for page in self.pages {
-            let annotations = self.annotations(page.page)?;
-            let is_kept = |annotation: &&ObjectVariant| match annotation {
-                ObjectVariant::Reference(id) => !removed.contains(id),
-                _ => true,
-            };
-            let kept: Vec<_> = annotations.iter().filter(is_kept).cloned().collect();
-            if kept.len() != annotations.len() {
-                self.set_annotations(page.page, kept)?;
-            }
+        for mut list in lists {
+            list.retain(|annotation| reference(annotation).is_none_or(|id| !removed.contains(&id)));
+            list.write(self.document)?;
         }
         let count = &mut self.findings.report.annotations;
         *count = count.saturating_add(removed.len());
@@ -100,25 +93,6 @@ impl AnnotationRedactor<'_> {
             objects.replace(annotation, ObjectVariant::Null);
         }
         Ok(())
-    }
-
-    /// The annotations that `page` lists.
-    fn annotations(&self, page: ObjectId) -> WriteResult<PdfArray> {
-        let reader = self.document.reader();
-        let entries: Dictionary = reader.read_indirect(page)?;
-        let annotations: Option<PdfArray> = reader.optional(&entries, b"Annots")?;
-        Ok(annotations.unwrap_or_else(|| PdfArray::new(Vec::new())))
-    }
-
-    /// Makes `page` list `annotations`.
-    fn set_annotations(
-        &mut self,
-        page: ObjectId,
-        annotations: Vec<ObjectVariant>,
-    ) -> WriteResult<()> {
-        self.document.edit_dictionary(page, |entries| {
-            entries.insert(b"Annots", ObjectVariant::Array(annotations.into()));
-        })
     }
 
     /// Removes the fields that `removed` display, and adds their other widgets, which show the
@@ -146,24 +120,21 @@ impl AnnotationRedactor<'_> {
         Ok(form.write(&mut self.document.editor())?)
     }
 
-    /// Adds the popups and replies of `removed`, and those of these.
-    fn remove_dependents(&self, removed: &mut BTreeSet<ObjectId>) -> WriteResult<()> {
+    /// Adds the popups and replies of `removed` in `lists`, and those of these.
+    fn add_dependents(&self, lists: &[EditedAnnotationList], removed: &mut BTreeSet<ObjectId>) {
         let reader = self.document.reader();
-        let mut others = Vec::new();
-        for page in self.pages {
-            for annotation in self.annotations(page.page)?.iter() {
-                if let ObjectVariant::Reference(id) = annotation {
-                    let entries: Dictionary = reader.read_indirect(*id).unwrap_or_default();
-                    others.push(OwnedAnnotation {
-                        object: *id,
-                        owners: OWNERS
-                            .into_iter()
-                            .filter_map(|key| entries.reference(key))
-                            .collect(),
-                    });
+        let annotations = lists.iter().flat_map(EditedAnnotationList::elements);
+        let others: Vec<OwnedAnnotation> = annotations
+            .filter_map(reference)
+            .map(|object| {
+                let entries: Dictionary = reader.read_indirect(object).unwrap_or_default();
+                let owners = OWNERS.into_iter();
+                OwnedAnnotation {
+                    object,
+                    owners: owners.filter_map(|key| entries.reference(key)).collect(),
                 }
-            }
-        }
+            })
+            .collect();
         loop {
             let count = removed.len();
             for other in &others {
@@ -172,7 +143,7 @@ impl AnnotationRedactor<'_> {
                 }
             }
             if removed.len() == count {
-                return Ok(());
+                return;
             }
         }
     }

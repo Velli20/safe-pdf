@@ -5,7 +5,7 @@ use crate::{
     edit_session::SavedDocument,
     error::{WebError, WebResult},
     page_renderer::FieldFont,
-    redaction::{RedactedDocument, WebRedactionReport},
+    redaction::RedactedDocument,
 };
 use pdf_annotation_core::AnnotationCommandRequest;
 use pdf_graphics::size::Size;
@@ -340,8 +340,7 @@ impl WebRedactedDocument {
 
     /// What was removed and checked, as JSON.
     pub fn report(&self) -> Result<String, JsValue> {
-        let report = WebRedactionReport::from(self.redacted.report.clone());
-        serde_json::to_string(&report).map_err(|error| js_error(error.into()))
+        serde_json::to_string(&self.redacted.report).map_err(|error| js_error(error.into()))
     }
 }
 

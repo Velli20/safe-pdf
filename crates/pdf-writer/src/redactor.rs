@@ -11,15 +11,16 @@ use crate::{
     edited_document::EditedDocument,
     error::WriteResult,
     page_editor::{PageEditor, PageEntries},
-    redaction::{Redaction, RepeatedText, SharedContent},
+    redaction::{Redaction, Retention},
     redaction_annotations::{AnnotatedPage, AnnotationRedactor, appearances},
-    redaction_content::{ContentRedactor, encode},
+    redaction_content::ContentRedactor,
     redaction_findings::RedactionFindings,
     redaction_image_areas::ImageAreas,
+    redaction_removals::NodeRemovals,
     redaction_report::RedactionProblem,
     redaction_request::ContentTargets,
     redaction_sequences::MarkedPlace,
-    redaction_strings::StringRedactor,
+    redaction_strings::{ChangedObject, StringRedactor},
     redaction_tags::TaggedElements,
     redaction_tree::TreeReader,
 };
@@ -92,7 +93,7 @@ impl<'a> Redactor<'a> {
             self.redact_appearances(page.page, &stated, document)?;
         }
         tags.remove_texts(document, &mut self.findings)?;
-        if self.redaction.shared_content == SharedContent::Refuse {
+        if !self.redaction.keeps_shared_content {
             for object in self.findings.uses.divided() {
                 self.findings
                     .add_problem(RedactionProblem::DividedContent(object));
@@ -100,15 +101,19 @@ impl<'a> Redactor<'a> {
         }
 
         let mut texts: Vec<TextQuery> = self.redaction.texts.clone();
-        if self.redaction.repeated_text == RepeatedText::Remove {
+        if self.redaction.repeated_text == Some(Retention::Remove) {
             texts.extend(self.findings.covered_queries());
         }
-        StringRedactor {
+        let changed = StringRedactor {
             texts: &texts,
             attachments: self.redaction.attachments,
+            reader: &document.reader(),
             report: &mut self.findings.report,
         }
         .run(document);
+        for ChangedObject { id, object } in changed {
+            document.assets.objects.replace(id, object);
+        }
         Ok(())
     }
 
@@ -120,25 +125,17 @@ impl<'a> Redactor<'a> {
         stated: &BTreeSet<MarkedPlace>,
         document: &mut EditedDocument,
     ) -> WriteResult<AnnotatedPage> {
+        let redaction = self.redaction;
         let areas = self.areas.get(&index).cloned().unwrap_or_default();
-        let mut tree = TreeReader::new(document.objects(), self.fonts);
-        let node = tree.read_page(page)?;
-        let problems = std::mem::take(&mut tree.problems);
-        drop(tree);
-        for problem in problems {
-            self.findings.add_problem(problem);
-        }
-
+        let node =
+            TreeReader::new(document.objects(), self.fonts, &mut self.findings).read_page(page)?;
         let targets = ContentTargets {
             areas: &areas,
             image_areas: &[],
-            texts: &self.redaction.texts,
+            texts: &redaction.texts,
         };
-        let image_areas = if targets.texts.is_empty() {
-            Vec::new()
-        } else {
-            ImageAreas::find(&node, targets, stated, &document.reader())
-        };
+        let removals = NodeRemovals::find(&node, targets, stated, &document.reader());
+        let image_areas = ImageAreas::find(&removals);
         self.findings.changed_rows.clear();
         let mut redactor = ContentRedactor {
             document,
@@ -146,37 +143,29 @@ impl<'a> Redactor<'a> {
                 image_areas: &image_areas,
                 ..targets
             },
-            stated,
-            mark: self.redaction.mark.as_ref(),
+            mark: redaction.mark.as_ref(),
             findings: &mut self.findings,
         };
-        let redacted = redactor.redact(&node)?;
+        let redacted = redactor.redact(&removals)?;
 
-        let quads: Vec<Quad> = self
-            .redaction
-            .areas
-            .iter()
-            .filter(|area| area.page == index)
-            .map(|area| area.quad.clone())
-            .collect();
-        let mut resources = redacted.resources;
+        let quads = redaction.areas.iter().filter(|area| area.page == index);
+        let quads: Vec<Quad> = quads.map(|area| area.quad.clone()).collect();
+        let mut resources = redacted.resources.clone();
         let marks = redactor.marks(&node, &quads, &mut resources);
         let mut entries = node.entries.clone();
-        if redacted.is_changed || !marks.is_empty() {
-            let mut operators = redacted.operators;
-            operators.extend(marks);
+        if let Some(content) = redacted.with_marks(&marks)? {
             if redacted.has_removals {
                 redactor.keep_original(&node);
             }
-            document.rewrite_contents(node.object, &mut entries, encode(&operators)?.into())?;
+            document.rewrite_contents(node.object, &mut entries, content)?;
         }
         entries.insert(b"Resources", resources.dictionary());
         let entries = ObjectVariant::Dictionary(entries);
         document.assets.objects.replace(node.object, entries);
         Ok(AnnotatedPage {
             page: node.object,
-            areas,
             rows: std::mem::take(&mut self.findings.changed_rows),
+            areas,
         })
     }
 
@@ -187,26 +176,22 @@ impl<'a> Redactor<'a> {
         stated: &BTreeSet<MarkedPlace>,
         document: &mut EditedDocument,
     ) -> WriteResult<()> {
+        let targets = ContentTargets {
+            areas: &[],
+            image_areas: &[],
+            texts: &self.redaction.texts,
+        };
         for form in appearances(page, &document.reader())? {
-            let mut tree = TreeReader::new(document.objects(), self.fonts);
-            let node = tree.read_appearance(form)?;
-            let problems = std::mem::take(&mut tree.problems);
-            drop(tree);
-            for problem in problems {
-                self.findings.add_problem(problem);
-            }
+            let node = TreeReader::new(document.objects(), self.fonts, &mut self.findings)
+                .read_appearance(form)?;
+            let removals = NodeRemovals::find(&node, targets, stated, &document.reader());
             let mut redactor = ContentRedactor {
                 document,
-                targets: ContentTargets {
-                    areas: &[],
-                    image_areas: &[],
-                    texts: &self.redaction.texts,
-                },
-                stated,
+                targets,
                 mark: self.redaction.mark.as_ref(),
                 findings: &mut self.findings,
             };
-            let redacted = redactor.redact(&node)?;
+            let redacted = redactor.redact(&removals)?;
             redactor.write_stream(form, &node, &redacted)?;
         }
         Ok(())

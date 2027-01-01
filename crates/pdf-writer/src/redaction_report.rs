@@ -5,6 +5,7 @@ use thiserror::Error;
 
 /// What was removed from a document and what the check of the written file covered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct RedactionReport {
     /// The glyphs removed from pages, forms, patterns and annotations.
     pub glyphs: usize,
@@ -47,8 +48,12 @@ pub enum RedactionProblem {
     /// A text to remove is empty.
     #[error("text {0} is empty")]
     EmptyText(usize),
+    /// The document is encrypted, and the new file would not be.
+    /// [`Redaction::decrypts`](crate::Redaction::decrypts) decides.
+    #[error("the document is encrypted, and the new file would not be")]
+    LostEncryption,
     /// A font does not tell what its glyphs stand for, so text cannot be searched for.
-    /// [`Redaction::unreadable_text`](crate::Redaction::unreadable_text) decides.
+    /// [`Redaction::keeps_unreadable_text`](crate::Redaction::keeps_unreadable_text) decides.
     #[error("object {} shows {glyphs} glyphs that cannot be read as text", .object.number)]
     UnreadableText {
         /// The object holding the content.
@@ -84,11 +89,11 @@ pub enum RedactionProblem {
     #[error("object {} of the new file repeats text from an area", .0.number)]
     RepeatedText(ObjectId),
     /// Content that was redacted in one place is still drawn in another.
-    /// [`Redaction::shared_content`](crate::Redaction::shared_content) decides.
+    /// [`Redaction::keeps_shared_content`](crate::Redaction::keeps_shared_content) decides.
     #[error("object {} of the new file still has the original of redacted content", .0.number)]
     SharedContent(ObjectId),
     /// Content of the original file is drawn in several places, and is not redacted in the same way
-    /// in all of them. [`Redaction::shared_content`](crate::Redaction::shared_content) decides.
+    /// in all of them. [`Redaction::keeps_shared_content`](crate::Redaction::keeps_shared_content) decides.
     #[error("object {} is drawn in several places that are not all redacted alike", .0.number)]
     DividedContent(ObjectId),
     /// Files are attached.

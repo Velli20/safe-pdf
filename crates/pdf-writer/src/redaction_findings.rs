@@ -44,8 +44,13 @@ impl RedactionFindings {
         }
     }
 
+    /// Records why the new file cannot be checked.
+    pub(crate) fn add_unchecked(&mut self, reason: String) {
+        self.add_problem(RedactionProblem::Unchecked(reason));
+    }
+
     /// Records the texts of `content` that `removals` take because of areas.
-    pub(crate) fn add_covered_texts(&mut self, content: &PageContent, removals: &NodeRemovals) {
+    pub(crate) fn add_covered_texts(&mut self, content: &PageContent, removals: &NodeRemovals<'_>) {
         for line in &content.lines {
             let texts = covered_texts(line, removals);
             self.covered_texts.extend(texts);
@@ -64,7 +69,7 @@ impl RedactionFindings {
 }
 
 /// The connected parts of `line` that are removed because of areas.
-fn covered_texts(line: &TextLine, removals: &NodeRemovals) -> Vec<String> {
+fn covered_texts(line: &TextLine, removals: &NodeRemovals<'_>) -> Vec<String> {
     let mut texts = vec![String::new()];
     for found in &line.characters {
         let is_covered = found

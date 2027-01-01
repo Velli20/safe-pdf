@@ -44,7 +44,7 @@ use crate::{
     page_editor::PageEditor,
     redaction::Redaction,
     redaction_check::RedactionCheck,
-    redaction_report::RedactionReport,
+    redaction_report::{RedactionProblem, RedactionReport},
     redactor::Redactor,
     replacement_report::ReplacementReport,
     save_options::SaveOptions,
@@ -772,12 +772,18 @@ impl DocumentEditor {
         if !options.conformance.is_empty() {
             return Err(WriteError::UnverifiableConformance);
         }
+        let is_unprotected = self.is_encrypted() && options.encryption.is_none();
         let roots = self.finish_detached()?;
         // What was edited is in the objects now.
         self.page_tree = None;
         let fonts = Arc::clone(&self.font_system);
         let pages = self.pages()?;
         let mut redactor = Redactor::new(redaction, pages.tree.pages().len(), &fonts);
+        if is_unprotected && !redaction.decrypts {
+            redactor
+                .findings
+                .add_problem(RedactionProblem::LostEncryption);
+        }
         if !redactor.findings.problems.is_empty() {
             return Err(WriteError::Redaction(redactor.findings.problems));
         }

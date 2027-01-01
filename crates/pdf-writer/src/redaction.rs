@@ -19,16 +19,20 @@ pub struct Redaction {
     pub texts: Vec<TextQuery>,
     /// The color of the boxes drawn where something was removed; `None` for no boxes.
     pub mark: Option<ColorSpec>,
-    /// What happens to text from [`Self::areas`] that tags, bookmarks, metadata, form fields or
-    /// annotations repeat.
-    pub repeated_text: RepeatedText,
-    /// What happens when content that an area covers part of is also drawn elsewhere.
-    pub shared_content: SharedContent,
-    /// What happens to attached files.
-    pub attachments: AttachedFiles,
-    /// What happens when text cannot be searched, because its font does not tell what its glyphs
-    /// stand for.
-    pub unreadable_text: UnreadableText,
+    /// What becomes of text from [`Self::areas`] that tags, bookmarks, metadata, form fields or
+    /// annotations repeat. Saving fails when there is some and this is `None`.
+    pub repeated_text: Option<Retention>,
+    /// What becomes of attached files, which are not searched. Saving fails when there are some
+    /// and this is `None`.
+    pub attachments: Option<Retention>,
+    /// Whether content that an area covers part of can stay where it is also drawn elsewhere, and
+    /// with it what was removed in the area.
+    pub keeps_shared_content: bool,
+    /// Whether text can stay that cannot be searched, because its font does not tell what its
+    /// glyphs stand for. The report counts it.
+    pub keeps_unreadable_text: bool,
+    /// Whether the new file of an encrypted document can do without encryption.
+    pub decrypts: bool,
     /// Names in the file, such as those of layers and spot colors, that may contain one of
     /// [`Self::texts`]. Others that do are a problem, since replacing them could change what the
     /// document shows.
@@ -42,10 +46,11 @@ impl Default for Redaction {
             areas: Vec::new(),
             texts: Vec::new(),
             mark: Some(ColorSpec::Gray(0.0)),
-            repeated_text: RepeatedText::default(),
-            shared_content: SharedContent::default(),
-            attachments: AttachedFiles::default(),
-            unreadable_text: UnreadableText::default(),
+            repeated_text: None,
+            attachments: None,
+            keeps_shared_content: false,
+            keeps_unreadable_text: false,
+            decrypts: false,
             kept_names: BTreeSet::new(),
         }
     }
@@ -61,46 +66,13 @@ pub struct RedactionArea {
     pub quad: Quad,
 }
 
-/// What happens to text from areas that is repeated where no page shows it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RepeatedText {
-    /// Saving fails.
-    #[default]
-    Refuse,
+/// What becomes of something that a redaction has to decide about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Retention {
     /// It stays.
     Keep,
-    /// It is removed there too.
+    /// It is removed.
     Remove,
-}
-
-/// What happens when the original of redacted content is still used elsewhere.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SharedContent {
-    /// Saving fails.
-    #[default]
-    Refuse,
-    /// The other uses stay as they are, and with them what was removed from this one.
-    Keep,
-}
-
-/// What happens to attached files, which are not searched.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum AttachedFiles {
-    /// Saving a document that has some fails.
-    #[default]
-    Refuse,
-    /// They are removed.
-    Remove,
-    /// They stay.
-    Keep,
-}
-
-/// What happens when there is text that cannot be searched.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum UnreadableText {
-    /// Saving fails.
-    #[default]
-    Refuse,
-    /// It stays, and the report counts it.
-    Keep,
 }

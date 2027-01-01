@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
+use pdf_content_stream_operators::{
+    path_operators::PathPainting, variants::PdfOperatorVariant as Operator,
+};
 
 /// Finds the operators that select a pattern for nothing. The picture of a pattern can be all that
 /// was in an area, and stays in the document while something selects it.
@@ -54,16 +56,7 @@ impl PatternUses {
                 stroke: Some(index),
                 ..current
             }),
-            Operator::FillPathNonZero | Operator::FillPathEvenOdd => {
-                self.used.extend(current.fill);
-            }
-            Operator::StrokePath | Operator::CloseStrokePath => self.used.extend(current.stroke),
-            Operator::FillAndStrokePathNonZero
-            | Operator::FillAndStrokePathEvenOdd
-            | Operator::CloseFillAndStrokePathNonZero
-            | Operator::CloseFillAndStrokePathEvenOdd
-            | Operator::InvokeXObject { .. }
-            | Operator::InlineImage(_) => {
+            Operator::InvokeXObject { .. } | Operator::InlineImage(_) => {
                 self.used.extend(current.fill);
                 self.used.extend(current.stroke);
             }
@@ -71,7 +64,12 @@ impl PatternUses {
                 self.used.extend(current.fill);
                 self.used.extend(current.stroke);
             }
-            _ => {}
+            _ => {
+                if let Some(PathPainting { mode, .. }) = operator.path_painting() {
+                    self.used.extend(current.fill.filter(|_| mode.fills()));
+                    self.used.extend(current.stroke.filter(|_| mode.strokes()));
+                }
+            }
         }
     }
 

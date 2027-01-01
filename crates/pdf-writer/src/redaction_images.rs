@@ -115,7 +115,8 @@ impl ImageOverwriter<'_> {
         self.findings.uses.add(ContentUse {
             object: id,
             data: vec![stream.data.clone()],
-            output: overwritten.samples.clone(),
+            output: vec![overwritten.samples.clone()],
+            is_image: true,
             is_covered: true,
         });
         self.findings.originals.push(stream.data);

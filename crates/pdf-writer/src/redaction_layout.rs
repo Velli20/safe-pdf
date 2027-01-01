@@ -176,7 +176,7 @@ impl RedactedRows {
     /// Sets the rows of `content` anew from which `removals` take glyphs, clear of `areas`.
     pub(crate) fn new(
         content: &PageContent,
-        removals: &NodeRemovals,
+        removals: &NodeRemovals<'_>,
         areas: &[ConvexArea],
     ) -> Self {
         let touched: BTreeSet<PageObjectId> =
@@ -210,7 +210,7 @@ impl RedactedRows {
         &mut self,
         mut row: Vec<RowText<'_>>,
         operators: &[PdfOperatorVariant],
-        removals: &NodeRemovals,
+        removals: &NodeRemovals<'_>,
         areas: &[ConvexArea],
     ) {
         row.sort_by(|first, second| first.distances.start.total_cmp(&second.distances.start));
@@ -277,7 +277,7 @@ impl<'a> RowSetter<'a> {
     }
 
     /// Places the glyphs of `row_text` that stay.
-    fn place(&mut self, row_text: &RowText<'_>, removals: &NodeRemovals) -> Vec<PlacedCodes> {
+    fn place(&mut self, row_text: &RowText<'_>, removals: &NodeRemovals<'_>) -> Vec<PlacedCodes> {
         let RowText {
             object,
             text,

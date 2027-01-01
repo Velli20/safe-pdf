@@ -686,7 +686,7 @@ impl EditSession {
         overlay: &WebAnnotationOverlay,
     ) -> WebResult<RedactedDocument> {
         let editor = self.finished_editor(overlay)?;
-        let options = redaction.save_options(editor.is_encrypted())?;
+        let options = redaction.save_options();
         let redaction = redaction.to_redaction(&self.order)?;
         let mut file = Vec::new();
         let report = editor.save_redacted(&redaction, &options, &mut BrowserEntropy, &mut file)?;

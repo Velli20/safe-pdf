@@ -3,10 +3,7 @@
 use std::{io::Write, path::PathBuf, str::FromStr};
 
 use pdf_graphics::quad::Quad;
-use pdf_writer::{
-    AttachedFiles, EncryptionSettings, Permissions, Redaction, RedactionArea, RedactionReport,
-    RepeatedText, SaveOptions, SharedContent, UnreadableText,
-};
+use pdf_writer::{EncryptionSettings, Redaction, RedactionArea, RedactionReport, SaveOptions};
 use safe_pdf::{Document, TextQuery};
 
 use crate::{
@@ -22,8 +19,6 @@ pub(crate) struct RedactCommand {
     redaction: Redaction,
     /// The password of the new file.
     password: Option<String>,
-    /// Whether the new file of an encrypted document can do without a password.
-    is_decrypted: bool,
 }
 
 impl RedactCommand {
@@ -46,26 +41,15 @@ impl RedactCommand {
         let mut redaction = Redaction {
             areas: areas.map(|AreaList(areas)| areas).unwrap_or_default(),
             texts,
+            repeated_text: arguments.retention("--repeated-text")?,
+            attachments: arguments.retention("--attachments")?,
+            keeps_shared_content: arguments.switch("--keep-shared"),
+            keeps_unreadable_text: arguments.switch("--keep-unreadable"),
+            decrypts: arguments.switch("--decrypt"),
             ..Redaction::default()
         };
         if let Some(Mark(mark)) = arguments.option("--mark")? {
             redaction.mark = mark.map(HexColor::into_spec);
-        }
-        match arguments.decision("--repeated-text")? {
-            Some(Decision::Keep) => redaction.repeated_text = RepeatedText::Keep,
-            Some(Decision::Remove) => redaction.repeated_text = RepeatedText::Remove,
-            None => {}
-        }
-        match arguments.decision("--attachments")? {
-            Some(Decision::Keep) => redaction.attachments = AttachedFiles::Keep,
-            Some(Decision::Remove) => redaction.attachments = AttachedFiles::Remove,
-            None => {}
-        }
-        if arguments.switch("--keep-shared") {
-            redaction.shared_content = SharedContent::Keep;
-        }
-        if arguments.switch("--keep-unreadable") {
-            redaction.unreadable_text = UnreadableText::Keep;
         }
         if let Some(names) = arguments.option::<String>("--keep-names")? {
             redaction.kept_names = names.split(',').map(str::to_owned).collect();
@@ -74,7 +58,6 @@ impl RedactCommand {
             output,
             redaction,
             password: arguments.option("--output-password")?,
-            is_decrypted: arguments.switch("--decrypt"),
         })
     }
 
@@ -88,18 +71,10 @@ impl RedactCommand {
                 count,
             });
         }
-        let mut editor = document.edit();
-        let is_unprotected = self.password.is_none() && !self.is_decrypted;
-        if is_unprotected && editor.document_editor().is_encrypted() {
-            return Err(CliError::UnprotectedOutput);
-        }
+        let editor = document.edit();
+        let password = self.password.as_deref();
         let options = SaveOptions {
-            encryption: self.password.as_ref().map(|password| EncryptionSettings {
-                user_password: password.clone(),
-                owner_password: password.clone(),
-                permissions: Permissions::all(),
-                encrypt_metadata: true,
-            }),
+            encryption: password.map(EncryptionSettings::with_password),
             ..SaveOptions::default()
         };
         let mut bytes = Vec::new();
@@ -164,25 +139,6 @@ fn print_report(report: &RedactionReport, out: &mut impl Write) -> Result<(), Cl
         }
     }
     Ok(())
-}
-
-/// What to do with something that needs a decision.
-#[derive(Clone, Copy)]
-pub(crate) enum Decision {
-    Keep,
-    Remove,
-}
-
-impl FromStr for Decision {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text {
-            "keep" => Ok(Self::Keep),
-            "remove" => Ok(Self::Remove),
-            _ => Err(format!("{text} is neither keep nor remove")),
-        }
-    }
 }
 
 /// The color of the boxes for removed content, or `none`.

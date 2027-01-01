@@ -2,10 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_document_edit::edited_objects::EditedObjects;
 use pdf_object_reader::{
-    ObjectAccess, ObjectReader, dictionary::Dictionary, object_id::ObjectId,
-    object_kind::ObjectKind, object_variant::ObjectVariant,
+    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
 
 use crate::{
@@ -15,6 +13,7 @@ use crate::{
     redaction_report::RedactionProblem,
     redaction_request::ContentTargets,
     redaction_sequences::{MarkedPlace, STATED_TEXTS, stated_texts},
+    structure_kid::{ContentKid, StructureKid},
     structure_root::StructureNode,
 };
 
@@ -54,21 +53,28 @@ impl TaggedElements {
     /// # Errors
     /// Fails when the catalog cannot be read.
     pub(crate) fn read(
-        document: &EditedDocument,
+        document: &mut EditedDocument,
         targets: &ContentTargets<'_>,
         findings: &mut RedactionFindings,
     ) -> WriteResult<Self> {
         let mut tags = Self::default();
-        let catalog = document.catalog()?;
-        let Some(root) = catalog.reference(b"StructTreeRoot") else {
-            if catalog.get(b"StructTreeRoot").is_some() {
+        let Some(root) = document.structure_node()? else {
+            if document.catalog()?.get(b"StructTreeRoot").is_some() {
                 findings.add_problem(RedactionProblem::DamagedTags);
             }
             return Ok(tags);
         };
+        let object = root.object;
+        document
+            .assets
+            .objects
+            .replace(object, ObjectVariant::Dictionary(root.entries));
+        document.edit_catalog(|catalog| {
+            catalog.insert(b"StructTreeRoot", ObjectVariant::Reference(object));
+        })?;
         let reader = document.reader();
         let mut pending = vec![PendingElement {
-            object: root,
+            object,
             parent: None,
             page: None,
         }];
@@ -93,24 +99,24 @@ impl TaggedElements {
                 entries,
             };
             for kid in node.kids(&reader) {
-                match kid {
-                    ObjectVariant::Integer(identifier) => {
-                        let place = page.map(|content| MarkedPlace {
-                            content,
-                            identifier,
-                        });
-                        element.places.extend(place);
-                    }
-                    kid => match TaggedKid::read(&kid, page, &reader) {
-                        TaggedKid::Content(place) => element.places.push(place),
-                        TaggedKid::Element(object) => pending.push(PendingElement {
+                match reader.read::<StructureKid>(&kid) {
+                    Ok(StructureKid::Content(content)) => match place_of(&content, page) {
+                        Some(place) => element.places.push(place),
+                        // No page can be told to show it.
+                        None if matches!(kid, ObjectVariant::Integer(_)) => {}
+                        None => findings.add_problem(RedactionProblem::DamagedTags),
+                    },
+                    Ok(StructureKid::Element) if let ObjectVariant::Reference(object) = kid => {
+                        pending.push(PendingElement {
                             object,
                             parent: Some(node.object),
                             page,
-                        }),
-                        TaggedKid::Object => {}
-                        TaggedKid::Damaged => findings.add_problem(RedactionProblem::DamagedTags),
-                    },
+                        });
+                    }
+                    Ok(StructureKid::Object { .. } | StructureKid::Missing) => {}
+                    Ok(StructureKid::Element | StructureKid::Unknown) | Err(_) => {
+                        findings.add_problem(RedactionProblem::DamagedTags);
+                    }
                 }
             }
             tags.elements.insert(node.object, element);
@@ -172,50 +178,10 @@ impl TaggedElements {
     }
 }
 
-/// Something in a structure element, other than a plain identifier.
-enum TaggedKid {
-    /// Marked content.
-    Content(MarkedPlace),
-    /// Another element.
-    Element(ObjectId),
-    /// An annotation or external object.
-    Object,
-    /// Something else, or content of an unknown page.
-    Damaged,
-}
-
-impl TaggedKid {
-    /// Reads `kid` of an element whose content is on `page`.
-    fn read(
-        kid: &ObjectVariant,
-        page: Option<ObjectId>,
-        reader: &ObjectReader<EditedObjects<'_>>,
-    ) -> Self {
-        let resolved = reader.session().resolve(kid);
-        if resolved.is_ok_and(|kid| kid.kind() == ObjectKind::Null) {
-            // It was removed.
-            return Self::Object;
-        }
-        let Ok(entries) = reader.read::<Dictionary>(kid) else {
-            return Self::Damaged;
-        };
-        if entries.get(b"S").is_some() {
-            return match kid {
-                ObjectVariant::Reference(element) => Self::Element(*element),
-                _ => Self::Damaged,
-            };
-        }
-        if entries.get(b"Obj").is_some() {
-            return Self::Object;
-        }
-        let content = entries.reference(b"Stm");
-        let content = content.or_else(|| entries.reference(b"Pg")).or(page);
-        match (content, reader.lenient(&entries, b"MCID")) {
-            (Some(content), Some(identifier)) => Self::Content(MarkedPlace {
-                content,
-                identifier,
-            }),
-            _ => Self::Damaged,
-        }
-    }
+/// Where `content` is, which `page` shows unless it says otherwise.
+fn place_of(content: &ContentKid, page: Option<ObjectId>) -> Option<MarkedPlace> {
+    Some(MarkedPlace {
+        content: content.stream.or(content.page).or(page)?,
+        identifier: content.identifier?,
+    })
 }

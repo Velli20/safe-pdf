@@ -69,6 +69,19 @@ pub struct EncryptionSettings {
     pub encrypt_metadata: bool,
 }
 
+impl EncryptionSettings {
+    /// Encrypts everything with `password`, which opens the document with every permission.
+    #[must_use]
+    pub fn with_password(password: &str) -> Self {
+        Self {
+            user_password: password.to_owned(),
+            owner_password: password.to_owned(),
+            permissions: Permissions::all(),
+            encrypt_metadata: true,
+        }
+    }
+}
+
 /// Encrypts the indirect objects of one document.
 ///
 /// Cross-reference streams, the encryption dictionary itself and the `/Contents` of a

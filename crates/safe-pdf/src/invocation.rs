@@ -8,14 +8,14 @@ use std::{
 
 use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
 use pdf_page_content::PageObjectId;
-use pdf_writer::{ColorSpec, DrawingOrder, FormUses};
+use pdf_writer::{ColorSpec, DrawingOrder, FormUses, Retention};
 use safe_pdf::TextQuery;
 
 use crate::{
     cli_error::CliError,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
     form_path::FormPath,
-    redact_command::{Decision, RedactCommand},
+    redact_command::RedactCommand,
 };
 
 pub(crate) const USAGE: &str = "\
@@ -257,8 +257,13 @@ impl Arguments {
     }
 
     /// Takes what to do with something, which follows `flag`, if it is given.
-    pub(crate) fn decision(&mut self, flag: &str) -> Result<Option<Decision>, CliError> {
-        self.option(flag)
+    pub(crate) fn retention(&mut self, flag: &str) -> Result<Option<Retention>, CliError> {
+        match self.option::<String>(flag)?.as_deref() {
+            None => Ok(None),
+            Some("keep") => Ok(Some(Retention::Keep)),
+            Some("remove") => Ok(Some(Retention::Remove)),
+            Some(_) => Err(CliError::Usage(format!("{flag} needs keep or remove"))),
+        }
     }
 
     /// Takes the value of `flag`, if it is given.

@@ -3,6 +3,8 @@
 use pdf_graphics::{ConvexArea, quad::Quad, transform::Transform};
 use pdf_page_content::{TextGlyph, TextQuery};
 
+use crate::redaction_tree::PartKind;
+
 /// What is removed from the content of a page, or from content without a page.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ContentTargets<'a> {
@@ -18,6 +20,19 @@ impl ContentTargets<'_> {
     /// Whether what is removed depends on where the content is.
     pub(crate) fn depends_on_place(&self) -> bool {
         !self.areas.is_empty() || !self.image_areas.is_empty()
+    }
+
+    /// What of it is removed from a stream drawn as `kind`. Nothing is known about where the cells
+    /// of patterns are.
+    pub(crate) fn within(self, kind: PartKind) -> Self {
+        match kind {
+            PartKind::Form | PartKind::SoftMask => self,
+            PartKind::Pattern => Self {
+                areas: &[],
+                image_areas: &[],
+                texts: self.texts,
+            },
+        }
     }
 
     /// Whether one of the texts occurs in `text`.

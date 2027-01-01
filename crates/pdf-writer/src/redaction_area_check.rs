@@ -17,7 +17,6 @@ use pdf_resources::{form::FormXObject, resources::Resources};
 use pdf_text_engine::FontSystem;
 
 use crate::{
-    redaction::RedactionArea,
     redaction_images::{areas_in_image, areas_in_pixels},
     resource_builder::{ResourceBuilder, ResourceCategory},
 };
@@ -29,18 +28,26 @@ const MARK_TOLERANCE: f32 = 0.1;
 /// How deeply forms are followed.
 const DEEPEST: usize = 30;
 
-/// Looks for content in an area of a page.
-pub(crate) struct AreaCheck<'a> {
+/// Looks for content in the areas of a page.
+pub(crate) struct PageCheck<'a> {
     /// The document.
     document: &'a PdfDocument,
     /// The entries of the page.
     page: Dictionary,
-    /// Most of the area, which not even the edge of anything can be in.
-    inside: ConvexArea,
-    /// The areas of the page, where boxes can be.
-    marks: Vec<Quad>,
+    /// What the page draws.
+    content: CheckedContent,
+    /// The areas, where boxes can be.
+    areas: &'a [&'a Quad],
     /// Loads fonts.
     fonts: &'a FontSystem,
+}
+
+/// Looks for content in one of them.
+struct AreaCheck<'a> {
+    /// The page.
+    page: &'a PageCheck<'a>,
+    /// Most of the area, which not even the edge of anything can be in.
+    inside: ConvexArea,
 }
 
 /// Content with the resources it uses.
@@ -51,58 +58,57 @@ struct CheckedContent {
     resources: ResourceBuilder,
 }
 
-impl<'a> AreaCheck<'a> {
-    /// Checks `area`, one of `areas`, of `document`; `None` when it has no such page.
-    pub(crate) fn new(
+impl<'a> PageCheck<'a> {
+    /// Reads the page at `index` of `document` to check `areas` of it; `None` when that cannot be
+    /// read.
+    pub(crate) fn read(
         document: &'a PdfDocument,
-        area: &RedactionArea,
-        areas: &[RedactionArea],
+        index: usize,
+        areas: &'a [&'a Quad],
         fonts: &'a FontSystem,
     ) -> Option<Self> {
-        let page = document.get_page(area.page)?.object_id?;
-        let corners = area.quad.corners;
-        let center = Point::weighted_sum(corners.map(|corner| (corner, 0.25)));
-        let inside = Quad {
-            corners: corners.map(|corner| corner.lerp(center, TOLERANCE)),
-        };
+        let reader = document.objects();
+        let page: Dictionary = reader
+            .read_indirect(document.get_page(index)?.object_id?)
+            .ok()?;
+        let stream: Option<ContentStream> = reader.optional(&page, b"Contents").ok()?;
+        let resources: Option<ResourceBuilder> = reader.optional(&page, b"Resources").ok()?;
+        let resources = resources.unwrap_or_default();
+        let used: Resources = reader.read(&resources.dictionary()).ok()?;
         Some(Self {
             document,
-            page: document.objects().read_indirect(page).ok()?,
-            inside: ConvexArea::new(&inside)?,
-            marks: areas
-                .iter()
-                .filter(|other| other.page == area.page)
-                .map(|other| other.quad.clone())
-                .collect(),
+            page,
+            content: CheckedContent {
+                content: PageContent::read(stream.unwrap_or_default(), &used, fonts),
+                resources,
+            },
+            areas,
             fonts,
         })
     }
 
-    /// Whether nothing is in the area but the box that marks it.
+    /// Whether nothing is in the areas but the boxes that mark them.
     pub(crate) fn is_clear(&self) -> bool {
-        self.are_annotations_clear()
-            && self
-                .page_content()
-                .is_some_and(|content| self.is_content_clear(&content, 0))
-    }
-
-    /// What the page draws.
-    fn page_content(&self) -> Option<CheckedContent> {
-        let reader = self.document.objects();
-        let stream: Option<ContentStream> = reader.optional(&self.page, b"Contents").ok()?;
-        let resources: Option<ResourceBuilder> = reader.optional(&self.page, b"Resources").ok()?;
-        let resources = resources.unwrap_or_default();
-        let used: Resources = reader.read(&resources.dictionary()).ok()?;
-        Some(CheckedContent {
-            content: PageContent::read(stream.unwrap_or_default(), &used, self.fonts),
-            resources,
+        self.areas.iter().all(|area| {
+            let center = Point::weighted_sum(area.corners.map(|corner| (corner, 0.25)));
+            let inside = ConvexArea::new(&Quad {
+                corners: area.corners.map(|corner| corner.lerp(center, TOLERANCE)),
+            });
+            inside.is_some_and(|inside| AreaCheck { page: self, inside }.is_clear())
         })
+    }
+}
+
+impl AreaCheck<'_> {
+    /// Whether nothing is in the area but boxes.
+    fn is_clear(&self) -> bool {
+        self.are_annotations_clear() && self.is_content_clear(&self.page.content, 0)
     }
 
     /// Whether no annotation reaches into the area.
     fn are_annotations_clear(&self) -> bool {
-        let reader = self.document.objects();
-        let annotations = reader.optional::<Vec<Dictionary>>(&self.page, b"Annots");
+        let reader = self.page.document.objects();
+        let annotations = reader.optional::<Vec<Dictionary>>(&self.page.page, b"Annots");
         annotations.is_ok_and(|annotations| {
             annotations.into_iter().flatten().all(|annotation| {
                 let rect: Option<Rect> = reader.lenient(&annotation, b"Rect");
@@ -174,7 +180,7 @@ impl<'a> AreaCheck<'a> {
                 && (point.y - corner.y).abs() < MARK_TOLERANCE
         };
         outline.points.len() == 4
-            && self.marks.iter().any(|mark| {
+            && self.page.areas.iter().any(|mark| {
                 let mut corners = outline.points.iter().zip(&mark.corners);
                 corners.all(|(point, corner)| is_near(point, corner))
             })
@@ -192,7 +198,7 @@ impl<'a> AreaCheck<'a> {
             return Some(false);
         };
         let image = checked.resources.get(ResourceCategory::XObject, name)?;
-        let image: PdfImage = self.document.objects().read(image).ok()?;
+        let image: PdfImage = self.page.document.objects().read(image).ok()?;
         let inside = std::slice::from_ref(&self.inside);
         let areas = areas_in_image(inside, &object.transform)?;
         let areas = areas_in_pixels(&areas, &image.size())?;
@@ -221,14 +227,16 @@ impl<'a> AreaCheck<'a> {
         object: &PageObject,
         around: &CheckedContent,
     ) -> Option<CheckedContent> {
-        let reader = self.document.objects();
+        let reader = self.page.document.objects();
         let stream: StreamObject = reader.read_indirect(form).ok()?;
         let own: Option<ResourceBuilder> =
             reader.optional(&stream.dictionary, b"Resources").ok()?;
         let resources = own.unwrap_or_else(|| around.resources.clone());
         let used: Resources = reader.read(&resources.dictionary()).ok()?;
         let form: FormXObject = reader.read_indirect(form).ok()?;
-        let content = around.content.read_form(object, form, &used, self.fonts);
+        let content = around
+            .content
+            .read_form(object, form, &used, self.page.fonts);
         Some(CheckedContent { content, resources })
     }
 }

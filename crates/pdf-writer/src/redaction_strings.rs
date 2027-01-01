@@ -1,15 +1,15 @@
 //! Redaction of the objects of a document that pages do not draw.
 
-use std::sync::Arc;
-
+use pdf_document_edit::edited_objects::EditedObjects;
 use pdf_object_reader::{
-    dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_array::PdfArray, pdf_string::PdfString, stream::StreamObject, text_string,
+    ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
+    pdf_array::PdfArray, pdf_name::PdfName, pdf_string::PdfString, stream::StreamObject,
+    text_string,
 };
 use pdf_page_content::TextQuery;
 
 use crate::{
-    edited_document::EditedDocument, redaction::AttachedFiles, redaction_markup::MarkupText,
+    edited_document::EditedDocument, redaction::Retention, redaction_markup::MarkupText,
     redaction_report::RedactionReport,
 };
 
@@ -33,34 +33,28 @@ pub(crate) struct StringRedactor<'a> {
     /// The texts to remove.
     pub(crate) texts: &'a [TextQuery],
     /// What becomes of attached files.
-    pub(crate) attachments: AttachedFiles,
+    pub(crate) attachments: Option<Retention>,
+    /// Reads objects.
+    pub(crate) reader: &'a ObjectReader<EditedObjects<'a>>,
     /// What was removed.
     pub(crate) report: &'a mut RedactionReport,
 }
 
 impl StringRedactor<'_> {
-    /// Changes the objects of `document`.
-    pub(crate) fn run(&mut self, document: &mut EditedDocument) {
-        let source = Arc::clone(&document.source);
-        let original = source.objects().source().map.iter();
-        let mut changed = Vec::new();
-        for (number, object) in original {
-            if document.assets.objects.get(*number).is_none() {
-                changed.extend(self.changed(ObjectId::new(*number, 0), object));
-            }
-        }
-        for (id, object) in document.assets.objects.iter() {
-            changed.extend(self.changed(id, object));
-        }
-        for ChangedObject { id, object } in changed {
-            document.assets.objects.replace(id, object);
-        }
-    }
-
-    /// The object `id` as it is afterwards, if it changes.
-    fn changed(&mut self, id: ObjectId, object: &ObjectVariant) -> Option<ChangedObject> {
-        let object = self.redact(object)?;
-        Some(ChangedObject { id, object })
+    /// The objects of `document` that change.
+    pub(crate) fn run(&mut self, document: &EditedDocument) -> Vec<ChangedObject> {
+        let edited = &document.assets.objects;
+        let original = document.source.objects().source().map.iter();
+        let original = original
+            .filter(|(number, _)| edited.get(**number).is_none())
+            .map(|(number, object)| (ObjectId::new(*number, 0), object));
+        original
+            .chain(edited.iter())
+            .filter_map(|(id, object)| {
+                let object = self.redact(object)?;
+                Some(ChangedObject { id, object })
+            })
+            .collect()
     }
 
     /// `object` without the texts; `None` when it has none.
@@ -100,8 +94,8 @@ impl StringRedactor<'_> {
     /// `array` without the texts.
     fn redact_array(&mut self, array: &PdfArray) -> Option<PdfArray> {
         // The colors of a palette are no text.
-        let first = array.first();
-        if first.is_some_and(|first| *first == ObjectVariant::name_from_bytes(b"Indexed")) {
+        let family: Option<PdfName> = array.first().and_then(|first| self.reader.read(first).ok());
+        if family.is_some_and(|family| family.as_bytes() == b"Indexed") {
             return None;
         }
         let mut is_changed = false;
@@ -151,7 +145,7 @@ impl StringRedactor<'_> {
         if key == b"Resources" && entries.get(b"Kids").is_some() {
             return true;
         }
-        if ATTACHMENTS.contains(&key) && self.attachments == AttachedFiles::Remove {
+        if ATTACHMENTS.contains(&key) && self.attachments == Some(Retention::Remove) {
             if key == b"EF" {
                 let count = &mut self.report.removed_attachments;
                 *count = count.saturating_add(1);
@@ -173,8 +167,8 @@ impl StringRedactor<'_> {
     /// `stream` without the texts. Metadata with one of them is removed as a whole, since it can
     /// have it in several places and forms.
     fn redact_stream(&mut self, stream: &StreamObject) -> Option<ObjectVariant> {
-        let kind = stream.dictionary.get(b"Type");
-        if kind.is_some_and(|kind| *kind == ObjectVariant::name_from_bytes(b"Metadata")) {
+        let kind: Option<PdfName> = self.reader.lenient(&stream.dictionary, b"Type");
+        if kind.is_some_and(|kind| kind.as_bytes() == b"Metadata") {
             let text = MarkupText::decode(&stream.data).filter(|_| stream.filters_applied());
             let has_text = |text: MarkupText| self.texts.iter().any(|query| text.has(query));
             if text.is_none_or(has_text) {
@@ -190,9 +184,9 @@ impl StringRedactor<'_> {
 }
 
 /// An object with another value.
-struct ChangedObject {
+pub(crate) struct ChangedObject {
     /// Its identity.
-    id: ObjectId,
+    pub(crate) id: ObjectId,
     /// The value.
-    object: ObjectVariant,
+    pub(crate) object: ObjectVariant,
 }

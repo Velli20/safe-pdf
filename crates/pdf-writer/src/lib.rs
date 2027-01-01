@@ -102,7 +102,7 @@
 //! when a text remains in a place it cannot be removed from, such as a script or the data of an
 //! image. It also fails until [`Redaction`] decides about text of areas that is repeated
 //! elsewhere, content that is also drawn where no area covers it, attached files, text with
-//! unknown characters, and names with one of the texts.
+//! unknown characters, names with one of the texts, and the loss of encryption.
 //!
 //! ## What the widths of removed text tell
 //!
@@ -405,6 +405,7 @@ mod redaction_patterns;
 mod redaction_removals;
 mod redaction_report;
 mod redaction_request;
+mod redaction_search;
 mod redaction_sequences;
 mod redaction_spacing;
 mod redaction_strings;
@@ -412,6 +413,9 @@ mod redaction_tags;
 mod redaction_tree;
 mod redaction_uses;
 mod redaction_walk;
+mod redaction_walk_images;
+mod redaction_walk_paths;
+mod redaction_walk_text;
 mod redactor;
 mod replacement_fonts;
 mod replacement_report;
@@ -424,6 +428,7 @@ mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod state_trail;
+mod structure_kid;
 mod structure_pruner;
 mod structure_root;
 mod structure_writer;
@@ -465,9 +470,7 @@ pub use paragraph_edit::ParagraphReplacement;
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
 // Redaction.
-pub use redaction::{
-    AttachedFiles, Redaction, RedactionArea, RepeatedText, SharedContent, UnreadableText,
-};
+pub use redaction::{Redaction, RedactionArea, Retention};
 pub use redaction_report::{RedactionProblem, RedactionReport};
 
 // Resources.

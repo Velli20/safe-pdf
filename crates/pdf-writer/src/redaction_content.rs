@@ -1,9 +1,9 @@
 //! Redaction of content streams with all that they draw.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use pdf_content_stream::{ContentStream, OperatorEncoder};
+use pdf_content_stream::OperatorEncoder;
 use pdf_content_stream_operators::variants::PdfOperatorVariant as Operator;
 use pdf_graphics::{PaintTarget, quad::Quad};
 use pdf_object_reader::object_id::ObjectId;
@@ -19,12 +19,11 @@ use crate::{
     redaction_findings::RedactionFindings,
     redaction_layout::RedactedRows,
     redaction_paint::PaintCheck,
-    redaction_removals::NodeRemovals,
+    redaction_removals::{NodeRemovals, PartRemovals},
     redaction_report::RedactionProblem,
     redaction_request::ContentTargets,
-    redaction_sequences::MarkedPlace,
-    redaction_tree::{DrawnNode, DrawnPart, PartKind},
-    redaction_uses::ContentUse,
+    redaction_tree::{DrawnNode, PartKind},
+    redaction_uses::{ContentUse, draws_something},
     redaction_walk::ContentWalk,
     resource_builder::{ResourceBuilder, UsedResources},
 };
@@ -38,8 +37,6 @@ pub(crate) struct ContentRedactor<'a> {
     pub(crate) document: &'a mut EditedDocument,
     /// What is removed.
     pub(crate) targets: ContentTargets<'a>,
-    /// The marked content for which a structure element states a text to remove.
-    pub(crate) stated: &'a BTreeSet<MarkedPlace>,
     /// The color of what stands for removed content, if anything does.
     pub(crate) mark: Option<&'a ColorSpec>,
     /// What was found.
@@ -49,13 +46,31 @@ pub(crate) struct ContentRedactor<'a> {
 /// What becomes of a content stream.
 pub(crate) struct RedactedNode {
     /// The operators, which end in the state they start in.
-    pub(crate) operators: Vec<Operator>,
-    /// Whether they are others than before.
-    pub(crate) is_changed: bool,
-    /// The resources they use, and no others.
+    operators: Vec<Operator>,
+    /// The new content; `None` when it is the same as before.
+    changed: Option<Bytes>,
+    /// The resources it uses, and no others.
     pub(crate) resources: ResourceBuilder,
     /// Whether something was removed from it, or from what it draws.
     pub(crate) has_removals: bool,
+}
+
+impl RedactedNode {
+    /// The content with `marks` after it; `None` when it is the same as before.
+    ///
+    /// # Errors
+    /// Fails when an operand cannot be written.
+    pub(crate) fn with_marks(&self, marks: &[Operator]) -> WriteResult<Option<Bytes>> {
+        if marks.is_empty() {
+            return Ok(self.changed.clone());
+        }
+        let mut content = match &self.changed {
+            Some(changed) => changed.to_vec(),
+            None => encode(&self.operators)?,
+        };
+        content.extend(encode(marks)?);
+        Ok(Some(content.into()))
+    }
 }
 
 /// What a stream drawn by another one became.
@@ -70,35 +85,31 @@ pub(crate) struct RedactedPart {
 }
 
 impl ContentRedactor<'_> {
-    /// Removes content from `node` and what it draws. What it draws is written, but not `node`
-    /// itself.
+    /// Removes content from a stream and what it draws. What it draws is written, but not the
+    /// stream itself.
     ///
     /// # Errors
     /// Fails when something cannot be read or written.
-    pub(crate) fn redact(&mut self, node: &DrawnNode) -> WriteResult<RedactedNode> {
+    pub(crate) fn redact(&mut self, removals: &NodeRemovals<'_>) -> WriteResult<RedactedNode> {
+        let node = removals.node;
         let mut parts = BTreeMap::new();
-        for (index, part) in &node.parts {
+        for (index, part) in &removals.parts {
             parts.insert(*index, self.redact_part(part)?);
         }
-        let reader = self.document.reader();
-        let removals = NodeRemovals::find(node, &self.targets, self.stated, &reader);
-        let paint = PaintCheck {
-            node,
-            reader: &reader,
-        };
-        if removals.divides_picture(node, &paint) {
-            let problem = RedactionProblem::IndivisiblePaint(node.object);
-            self.findings.add_problem(problem);
-        }
-        drop(reader);
-        self.record(node, &removals);
-        let rows = RedactedRows::new(&node.content, &removals, self.targets.areas);
-
+        self.record(removals);
+        let rows = RedactedRows::new(&node.content, removals, self.targets.areas);
         let extents = rows.extents.iter().cloned();
         self.findings.changed_rows.extend(extents);
 
-        let walk = ContentWalk::new(node, self.targets, &removals, &rows, &parts);
-        let mut walked = walk.run(self.document, self.findings)?;
+        let walk = ContentWalk::new(
+            self.document,
+            self.findings,
+            self.targets,
+            removals,
+            &rows,
+            &parts,
+        );
+        let mut walked = walk.run()?;
         let is_drawn_changed = walked.is_changed || !rows.marks.is_empty();
         let has_removals = is_drawn_changed || parts.values().any(|part| part.has_removals);
         // Comments and damaged syntax can have the texts as well. They are not written again.
@@ -110,32 +121,46 @@ impl ContentRedactor<'_> {
             let place = sequence.place(node.object);
             self.findings.touched.extend(place);
         }
-        if is_changed {
+        let changed = if is_changed {
             let marks = self.marks(node, &rows.marks, &mut walked.resources);
             walked.operators.extend(marks);
-        }
-        let used = if is_changed {
-            &walked.operators
+            let used = UsedResources::of(&walked.operators);
+            walked.resources.retain(&used);
+            Some(Bytes::from(encode(&walked.operators)?))
         } else {
-            &node.content.stream.operators
+            let used = UsedResources::of(&node.content.stream.operators);
+            walked.resources.retain(&used);
+            None
         };
-        walked.resources.retain(&UsedResources::of(used));
         self.findings.uses.add(ContentUse {
             object: node.object,
-            data: drawn_data(node).cloned().collect(),
-            output: encode(used)?.into(),
+            data: node.data.clone(),
+            output: changed
+                .as_ref()
+                .map_or_else(|| node.data.clone(), |content| vec![content.clone()]),
+            is_image: false,
             is_covered: walked.is_covered || removals.has_covered_glyphs(),
         });
         Ok(RedactedNode {
             operators: walked.operators,
-            is_changed,
+            changed,
             resources: walked.resources,
             has_removals,
         })
     }
 
-    /// Records what `removals` take from `node`, and what they cannot.
-    fn record(&mut self, node: &DrawnNode, removals: &NodeRemovals) {
+    /// Records what `removals` take from a stream, and what they cannot.
+    fn record(&mut self, removals: &NodeRemovals<'_>) {
+        let node = removals.node;
+        let reader = self.document.reader();
+        let paint = PaintCheck {
+            node,
+            reader: &reader,
+        };
+        if removals.divides_picture(&paint) {
+            let problem = RedactionProblem::IndivisiblePaint(node.object);
+            self.findings.add_problem(problem);
+        }
         for problem in &removals.problems {
             self.findings.add_problem(problem.clone());
         }
@@ -145,23 +170,16 @@ impl ContentRedactor<'_> {
     }
 
     /// Redacts a stream that is drawn by another one, and writes it.
-    fn redact_part(&mut self, part: &DrawnPart) -> WriteResult<RedactedPart> {
-        let node = &part.node;
+    fn redact_part(&mut self, part: &PartRemovals<'_>) -> WriteResult<RedactedPart> {
+        let node = part.removals.node;
         let targets = self.targets;
-        if part.kind == PartKind::Pattern {
-            // Nothing is known about where its cells are.
-            self.targets = ContentTargets {
-                areas: &[],
-                image_areas: &[],
-                ..targets
-            };
-        }
-        let redacted = self.redact(node);
+        self.targets = targets.within(part.kind);
+        let redacted = self.redact(&part.removals);
         let depends_on_place = self.targets.depends_on_place();
         self.targets = targets;
         let redacted = redacted?;
 
-        let is_copied = (depends_on_place && redacted.is_changed) || !node.has_own_resources;
+        let is_copied = (depends_on_place && redacted.changed.is_some()) || !node.has_own_resources;
         let copy = if is_copied {
             if redacted.has_removals {
                 self.keep_original(node);
@@ -188,16 +206,15 @@ impl ContentRedactor<'_> {
         node: &DrawnNode,
         redacted: &RedactedNode,
     ) -> WriteResult<()> {
-        let is_same =
-            object == node.object && !redacted.is_changed && redacted.resources == node.resources;
-        if is_same {
+        let is_same = redacted.changed.is_none() && redacted.resources == node.resources;
+        if object == node.object && is_same {
             return Ok(());
         }
         // The same data shows that the original stays.
-        let original = node.data.first().filter(|_| !redacted.is_changed);
-        let operators = match original {
-            Some(original) => original.clone(),
-            None => encode(&redacted.operators)?.into(),
+        let operators = match (&redacted.changed, node.data.first()) {
+            (Some(changed), _) => changed.clone(),
+            (None, Some(original)) => original.clone(),
+            (None, None) => encode(&redacted.operators)?.into(),
         };
         let content = DrawnContent {
             operators,
@@ -216,7 +233,8 @@ impl ContentRedactor<'_> {
     /// Records the data of `node`, which must not stay in the file for another use. Streams that
     /// draw nothing, which many pages have in common, do not matter.
     pub(crate) fn keep_original(&mut self, node: &DrawnNode) {
-        self.findings.originals.extend(drawn_data(node).cloned());
+        let data = node.data.iter().filter(|data| draws_something(data));
+        self.findings.originals.extend(data.cloned());
     }
 
     /// The operators that draw boxes for removed content in `quads`, which are in page space, at
@@ -254,31 +272,11 @@ impl ContentRedactor<'_> {
     }
 }
 
-/// The data of the streams of `node` that draw something.
-fn drawn_data(node: &DrawnNode) -> impl Iterator<Item = &Bytes> {
-    node.data.iter().filter(|data| {
-        let operators = ContentStream::parse(data).operators;
-        operators.iter().any(draws)
-    })
-}
-
-/// Whether `operator` paints something.
-fn draws(operator: &Operator) -> bool {
-    operator.shown_text().is_some()
-        || (operator.ends_path() && !matches!(operator, Operator::EndPath))
-        || matches!(
-            operator,
-            Operator::InvokeXObject { .. }
-                | Operator::InlineImage(_)
-                | Operator::PaintShading { .. }
-        )
-}
-
 /// Writes `operators` as content-stream bytes.
 ///
 /// # Errors
 /// Fails when an operand cannot be written.
-pub(crate) fn encode(operators: &[Operator]) -> WriteResult<Vec<u8>> {
+fn encode(operators: &[Operator]) -> WriteResult<Vec<u8>> {
     let mut output = Vec::new();
     OperatorEncoder::new(&mut output).write_all(operators)?;
     Ok(output)

@@ -63,9 +63,7 @@ pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
 pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
-pub use redaction::{
-    RedactedDocument, WebDecision, WebRedaction, WebRedactionArea, WebRedactionReport,
-};
+pub use redaction::{RedactedDocument, WebRedaction, WebRedactionArea};
 pub use text_markup_command::{CreatedMarkup, PageTextArea, WebPageTextArea, WebTextMarkup};
 pub use text_replacement::{
     WebParagraphMatch, WebParagraphSpan, WebRefusedReplacement, WebReplacementReport,
