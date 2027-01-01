@@ -137,6 +137,19 @@ impl EditedAnnotationList {
         }
     }
 
+    /// The elements that are listed.
+    pub(crate) fn elements(&self) -> impl Iterator<Item = &ObjectVariant> {
+        self.elements.iter().flatten()
+    }
+
+    /// Unlists the elements that `keeps` does not keep, and those that are gone from the document.
+    pub(crate) fn retain(&mut self, mut keeps: impl FnMut(&ObjectVariant) -> bool) {
+        for listed in &mut self.elements {
+            *listed = listed.take().filter(&mut keeps);
+            self.changed |= listed.is_none();
+        }
+    }
+
     /// Puts the annotations `order` in that order, in the places they have together. The others
     /// stay where they are.
     pub(crate) fn reorder(&mut self, order: &[ObjectId]) {

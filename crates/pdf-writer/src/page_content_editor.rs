@@ -3,13 +3,16 @@
 use std::ops::Range;
 
 use pdf_font_embedding::EmbeddedFont;
-use pdf_graphics::{DisplayedBox, QuarterTurn, Size, rect::Rect, transform::Transform};
+use pdf_graphics::{
+    DisplayedBox, PaintTarget, QuarterTurn, Size, rect::Rect, transform::Transform,
+};
 use pdf_image::ImageXObject;
 use pdf_object_writer::ObjectRef;
 use pdf_page_content::{
     ColorSource, GlyphPosition, LineCharacter, PageContent, PageObject, PageObjectId,
-    PageObjectKind, TextColumn, TextLine, TextObject, TextSpan,
+    PageObjectKind, ParagraphSpan, TextColumn, TextLine, TextObject, TextSpan,
 };
+use pdf_text_engine::FontSystem;
 use unicode_bidi::BidiInfo;
 
 use crate::{
@@ -25,8 +28,13 @@ use crate::{
     object_changes::{ObjectChanges, ObjectCopy},
     object_edit::{ImageFit, ImageReplacement, ObjectEdit, ObjectStyle, TextEdit},
     paragraph_edit::{EditableParagraph, ParagraphEdit, ParagraphReplacement},
+    paragraph_reflow::ParagraphReflow,
+    paragraph_style::{CharacterStyle, ParagraphChanges, StyledCharacters},
     pasted_objects::PastedObjects,
+    placed_text::TextColorTarget,
+    replacement_report::{RefusedReplacement, ReplacementReport},
     resource_builder::ResourceBuilder,
+    text_rewriter::RewriteContext,
 };
 
 /// Changes the objects that a page or form XObject draws, and adds others above them.
@@ -42,6 +50,8 @@ pub struct PageContentEditor<'a> {
     sections: &'a ContentSections,
     /// The document.
     assets: &'a mut DocumentAssets,
+    /// Loads the fonts of existing text.
+    fonts: &'a FontSystem,
     /// The clockwise turn the page is displayed with.
     rotation: QuarterTurn,
     /// The changes.
@@ -65,6 +75,39 @@ impl PageChanges {
     }
 }
 
+/// A change to parts of paragraphs.
+enum SpanChange<'a> {
+    /// They get this text.
+    Replace(&'a str),
+    /// They get this look.
+    Restyle(&'a CharacterStyle),
+}
+
+impl SpanChange<'_> {
+    /// The change to `spans`, which are parts of the same paragraph.
+    fn to(&self, spans: &[ParagraphSpan]) -> ParagraphChanges {
+        let characters = spans.iter().map(|span| span.characters.clone());
+        let mut changes = ParagraphChanges::default();
+        match self {
+            Self::Replace(text) => {
+                let new = characters.map(|characters| ParagraphReplacement {
+                    characters,
+                    text: (*text).to_owned(),
+                });
+                changes.replacements = new.collect();
+            }
+            Self::Restyle(style) => {
+                let new = characters.map(|characters| StyledCharacters {
+                    characters,
+                    style: (*style).clone(),
+                });
+                changes.styles = new.collect();
+            }
+        }
+        changes
+    }
+}
+
 /// Glyphs of one object that are replaced.
 struct GlyphRun {
     /// The object.
@@ -75,11 +118,13 @@ struct GlyphRun {
 
 impl<'a> PageContentEditor<'a> {
     /// Starts without changes to `content`, which has these `sections` and uses `resources`. It is
-    /// that of `page`, or of a form without one, and displayed turned by `rotation`.
+    /// that of `page`, or of a form without one, and displayed turned by `rotation`. `fonts` loads
+    /// the fonts of its text.
     pub(crate) fn new(
         content: &'a PageContent,
         sections: &'a ContentSections,
         assets: &'a mut DocumentAssets,
+        fonts: &'a FontSystem,
         page: Option<MarkedPage>,
         resources: ResourceBuilder,
         rotation: QuarterTurn,
@@ -88,6 +133,7 @@ impl<'a> PageContentEditor<'a> {
             content,
             sections,
             assets,
+            fonts,
             rotation,
             changes: PageChanges {
                 objects: ObjectChanges::default(),
@@ -480,15 +526,18 @@ impl<'a> PageContentEditor<'a> {
     /// Lines are added below the paragraph, over anything that is there: other paragraphs, and
     /// lines and areas drawn around the text, such as those of links, stay where they are.
     ///
+    /// Text that is read from right to left, also as part of other text, is given in the order it is
+    /// read in. Words whose letters are joined, as in Arabic, are replaced as a whole and need a font
+    /// that is embedded while editing or a fallback font. Text from top to bottom stays upright.
+    ///
     /// A hyphen between small letters that ended a line is removed when the word is whole again,
     /// also from words that always have one.
     ///
     /// # Errors
     /// Fails without changing anything when there is no such text, replacements overlap, the
-    /// paragraph is changed already, or it is text that cannot be laid out again: text that runs
-    /// from right to left or top to bottom or is drawn twice, and list markers. The edit of the
-    /// page fails when no font has some of the characters, or text would leave the clip it is
-    /// drawn in.
+    /// paragraph is changed already, or it is text that cannot be laid out again: text that is
+    /// drawn twice, and list markers. The edit of the page fails when no font has some of the
+    /// characters, or text would leave the clip it is drawn in.
     pub fn replace_in_paragraph(
         &mut self,
         column: &TextColumn,
@@ -496,19 +545,50 @@ impl<'a> PageContentEditor<'a> {
         replacements: &[ParagraphReplacement],
         fallback: Option<ObjectRef<EmbeddedFont>>,
     ) -> WriteResult<()> {
+        let changes = ParagraphChanges {
+            replacements: replacements.to_vec(),
+            ..ParagraphChanges::default()
+        };
+        self.change_paragraph(column, index, &changes, fallback)
+    }
+
+    /// Changes the text and look of the paragraph of `column` with this `index`. `column` is one of
+    /// the [`text_columns`](PageContent::text_columns) of [`Self::content`], or of its
+    /// [`corrected_columns`](PageContent::corrected_columns).
+    ///
+    /// Text is replaced as [`Self::replace_in_paragraph`] does. Lines are broken again from the
+    /// first one with other text or characters of another size or font. When only colors, the
+    /// alignment or the spacing change, each line keeps its text. Lines with larger or smaller text
+    /// get that much more or less space.
+    ///
+    /// `fallback` also draws text in another weight that the fonts for it lack.
+    ///
+    /// # Errors
+    /// Fails as [`Self::replace_in_paragraph`] does, and for a font size or line spacing that is not
+    /// positive, list markers that would need more space, and new colors of text in a form that
+    /// inherits its color from the content around the form.
+    pub fn change_paragraph(
+        &mut self,
+        column: &TextColumn,
+        index: usize,
+        changes: &ParagraphChanges,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<()> {
         let paragraph = column.paragraphs.get(index);
         let paragraph = paragraph.ok_or(WriteError::UnknownText)?;
         let paragraph = EditableParagraph::read(self.content, column, paragraph)?;
-        let edit = paragraph.replace(replacements, fallback)?;
-        self.check_paragraph_edits(edit.as_slice())?;
+        let edit = paragraph.change(changes, fallback)?;
+        if let Some(edit) = &edit {
+            self.check_paragraph_edit(edit)?;
+        }
         self.changes.objects.paragraphs.extend(edit);
         Ok(())
     }
 
-    /// Fails when text that `edits` change is changed already.
-    fn check_paragraph_edits(&self, edits: &[ParagraphEdit]) -> WriteResult<()> {
+    /// Fails when text that `edit` changes is changed already.
+    fn check_paragraph_edit(&self, edit: &ParagraphEdit) -> WriteResult<()> {
         let changes = &self.changes.objects;
-        for id in edits.iter().flat_map(|edit| edit.text.objects()) {
+        for id in edit.text.objects() {
             let edited = changes.edits.get(&id);
             if changes.changes_paragraph_of(id)
                 || edited.is_some_and(|edited| !edited.text.is_empty())
@@ -518,57 +598,139 @@ impl<'a> PageContentEditor<'a> {
             if edited.is_some_and(|edited| edited.style.font_size.is_some()) {
                 return Err(WriteError::UneditableObject("its size is changed as well"));
             }
+            if edit.recolors() {
+                let object = self.object(id)?;
+                let source = match object.color_target() {
+                    PaintTarget::Fill => object.fill,
+                    PaintTarget::Stroke => object.stroke,
+                };
+                self.check_restorable(true, source)?;
+            }
         }
         Ok(())
     }
 
-    /// Replaces the characters of each of `spans` by `replacement`, and breaks the lines of the
-    /// paragraphs they are in again, as [`Self::replace_in_paragraph`] does.
+    /// Replaces the characters of each of `spans`, such as those that
+    /// [`PageContent::find_in_paragraphs`] found, by `replacement`. The lines of the paragraphs they
+    /// are in are broken again, as [`Self::replace_in_paragraph`] does.
     ///
-    /// # Errors
-    /// Fails as [`Self::replace_in_paragraph`] does, without changing any of the paragraphs.
+    /// Those that cannot be replaced stay as they are, without affecting the others, and are
+    /// returned with the reason. That includes new text that no font can draw or that would leave
+    /// the clip it is drawn in.
     pub fn replace_text_reflowed(
         &mut self,
-        spans: &[TextSpan],
+        spans: &[ParagraphSpan],
         replacement: &str,
         fallback: Option<ObjectRef<EmbeddedFont>>,
-    ) -> WriteResult<()> {
+    ) -> ReplacementReport {
+        self.change_spans(spans, &SpanChange::Replace(replacement), fallback)
+    }
+
+    /// Changes the look of the characters of each of `spans`, such as those that
+    /// [`PageContent::find_in_paragraphs`] found, as [`Self::change_paragraph`] does.
+    ///
+    /// Those that cannot be changed stay as they are, without affecting the others, and are
+    /// returned with the reason.
+    pub fn restyle_text_reflowed(
+        &mut self,
+        spans: &[ParagraphSpan],
+        style: &CharacterStyle,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> ReplacementReport {
+        self.change_spans(spans, &SpanChange::Restyle(style), fallback)
+    }
+
+    /// Makes `change` to each of `spans` for which that is possible.
+    fn change_spans(
+        &mut self,
+        spans: &[ParagraphSpan],
+        change: &SpanChange<'_>,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> ReplacementReport {
+        let mut report = ReplacementReport::default();
         if spans.is_empty() {
-            return Ok(());
+            return report;
         }
-        let mut found = 0_usize;
-        let mut edits = Vec::new();
-        for column in self.content.text_columns() {
-            for paragraph in &column.paragraphs {
-                let is_inside = |span: &&TextSpan| {
-                    let mut lines = paragraph.rows.iter().flatten();
-                    lines.any(|line| *line == span.line)
-                };
-                let inside: Vec<_> = spans.iter().filter(is_inside).collect();
-                if inside.is_empty() {
-                    continue;
+        let columns = self.content.text_columns();
+        let mut spans = spans.to_vec();
+        spans.sort_by(|span, other| {
+            let by_paragraph = span.paragraph.cmp(&other.paragraph);
+            by_paragraph.then(span.characters.start.cmp(&other.characters.start))
+        });
+        for spans in spans.chunk_by(|span, next| span.paragraph == next.paragraph) {
+            let Some(ParagraphSpan { paragraph, .. }) = spans.first() else {
+                continue;
+            };
+            match EditableParagraph::find(self.content, &columns, *paragraph) {
+                Ok(paragraph) => {
+                    self.change_paragraph_spans(&paragraph, spans, change, fallback, &mut report);
                 }
-                let paragraph = EditableParagraph::read(self.content, &column, paragraph)?;
-                let replacements = inside
-                    .iter()
-                    .map(|span| {
-                        let characters = paragraph.text.characters_of(span);
-                        Ok(ParagraphReplacement {
-                            characters: characters.ok_or(WriteError::UnknownText)?,
-                            text: replacement.to_owned(),
-                        })
-                    })
-                    .collect::<WriteResult<Vec<_>>>()?;
-                found = found.saturating_add(inside.len());
-                edits.extend(paragraph.replace(&replacements, fallback)?);
+                Err(reason) => report.refused.push(RefusedReplacement {
+                    spans: spans.to_vec(),
+                    reason,
+                }),
             }
         }
-        if found < spans.len() {
-            return Err(WriteError::UnknownText);
-        }
-        self.check_paragraph_edits(&edits)?;
-        self.changes.objects.paragraphs.extend(edits);
-        Ok(())
+        report
+    }
+
+    /// Makes `change` to those of `spans`, which are parts of `paragraph`, that it can be made to,
+    /// and adds what became of them to `report`.
+    fn change_paragraph_spans(
+        &mut self,
+        paragraph: &EditableParagraph<'_>,
+        spans: &[ParagraphSpan],
+        change: &SpanChange<'_>,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+        report: &mut ReplacementReport,
+    ) {
+        let mut accepted = spans.to_vec();
+        let edit = match self.try_changes(paragraph, &change.to(&accepted), fallback) {
+            Ok(edit) => edit,
+            Err(_) => {
+                // Adding them one by one tells which are refused.
+                accepted.clear();
+                let mut last = None;
+                for span in spans {
+                    accepted.push(span.clone());
+                    match self.try_changes(paragraph, &change.to(&accepted), fallback) {
+                        Ok(edit) => last = edit,
+                        Err(reason) => {
+                            report.refused.push(RefusedReplacement {
+                                spans: accepted.pop().into_iter().collect(),
+                                reason,
+                            });
+                        }
+                    }
+                }
+                last
+            }
+        };
+        report.replaced = report.replaced.saturating_add(accepted.len());
+        self.changes.objects.paragraphs.extend(edit);
+    }
+
+    /// Prepares to make `changes` to `paragraph`; `None` when they change nothing.
+    ///
+    /// # Errors
+    /// Fails when the paragraph cannot be laid out with them, or is changed already.
+    fn try_changes(
+        &mut self,
+        paragraph: &EditableParagraph<'_>,
+        changes: &ParagraphChanges,
+        fallback: Option<ObjectRef<EmbeddedFont>>,
+    ) -> WriteResult<Option<ParagraphEdit>> {
+        let Some(edit) = paragraph.change(changes, fallback)? else {
+            return Ok(None);
+        };
+        self.check_paragraph_edit(&edit)?;
+        let mut context = RewriteContext {
+            assets: self.assets,
+            resources: &mut self.changes.resources,
+            fonts: self.fonts,
+        };
+        ParagraphReflow::new(self.content, &edit)?.lay_out(&mut context)?;
+        Ok(Some(edit))
     }
 
     /// Fails when the glyphs of `run` cannot be replaced, or already are.

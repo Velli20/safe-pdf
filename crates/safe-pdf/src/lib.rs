@@ -21,7 +21,7 @@
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut editor = safe_pdf::Document::open(std::fs::read("file.pdf")?)?.edit();
-//! editor.replace_text(0, "Draft", "Final", None)?;
+//! editor.replace_text(0, &safe_pdf::TextQuery::exact("Draft"), "Final", None)?;
 //! let mode = editor.default_save_mode();
 //! editor.save(mode, std::fs::File::create("edited.pdf")?)?;
 //! # Ok(())

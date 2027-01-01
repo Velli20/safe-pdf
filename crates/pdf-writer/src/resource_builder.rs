@@ -1,8 +1,14 @@
 //! Names for the resources a content stream uses.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 use pdf_color_space::{icc_profile::IccProfile, spot_color::SpotColor};
+use pdf_content_stream_operators::{
+    marked_content_operators::MarkedContentProperties, variants::PdfOperatorVariant,
+};
 use pdf_font_embedding::{EmbeddedFont, StandardFont};
 use pdf_image::ImageXObject;
 use pdf_object_reader::{
@@ -108,6 +114,51 @@ impl Resource for StandardFont {
 
 impl Resource for Layer {
     const CATEGORY: ResourceCategory = ResourceCategory::Properties;
+}
+
+/// The names of resources that a content stream uses.
+#[derive(Debug, Default)]
+pub(crate) struct UsedResources {
+    /// The names of each category.
+    names: BTreeMap<ResourceCategory, BTreeSet<PdfName>>,
+}
+
+impl UsedResources {
+    /// Finds what `operators` name.
+    pub(crate) fn of(operators: &[PdfOperatorVariant]) -> Self {
+        let mut used = Self::default();
+        for operator in operators {
+            match operator {
+                PdfOperatorVariant::InvokeXObject { name } => {
+                    used.add(ResourceCategory::XObject, name);
+                }
+                PdfOperatorVariant::SetGraphicsStateFromDict { dict_name } => {
+                    used.add(ResourceCategory::GraphicsState, dict_name);
+                }
+                PdfOperatorVariant::PaintShading { name } => {
+                    used.add(ResourceCategory::Shading, name);
+                }
+                PdfOperatorVariant::SetStrokingColor(color)
+                | PdfOperatorVariant::SetNonStrokingColor(color) => {
+                    if let Some(name) = &color.pattern {
+                        used.add(ResourceCategory::Pattern, name);
+                    }
+                }
+                PdfOperatorVariant::BeginMarkedContentWithProps(begin) => {
+                    if let Some(MarkedContentProperties::Named(name)) = begin.property_list() {
+                        used.add(ResourceCategory::Properties, name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        used
+    }
+
+    /// Adds `name` of `category`.
+    fn add(&mut self, category: ResourceCategory, name: &PdfName) {
+        self.names.entry(category).or_default().insert(name.clone());
+    }
 }
 
 /// The resource dictionary of one content stream, new or read from an existing page.
@@ -222,6 +273,27 @@ impl ResourceBuilder {
             }
         }
         Ok(mapped)
+    }
+
+    /// Leaves out what content that uses only `used` does not need, except for color spaces and
+    /// fonts, which can apply without being named.
+    pub(crate) fn retain(&mut self, used: &UsedResources) {
+        for (category, named) in &mut self.categories {
+            if matches!(
+                category,
+                ResourceCategory::ColorSpace | ResourceCategory::Font
+            ) {
+                continue;
+            }
+            let names = used.names.get(category);
+            let is_used =
+                |name: &[u8]| names.is_some_and(|names| names.contains(&PdfName::from_bytes(name)));
+            *named = mem::take(named)
+                .into_iter()
+                .filter(|(name, _)| is_used(name.as_ref()))
+                .collect();
+        }
+        self.categories.retain(|_, named| !named.is_empty());
     }
 
     /// Adds the resources of `ancestor`, a node above the page in the page tree, under the

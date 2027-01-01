@@ -3,7 +3,7 @@
 use std::mem;
 
 use pdf_content_stream_operators::{PdfTextItem, variants::PdfOperatorVariant};
-use pdf_font_embedding::EmbeddedFont;
+use pdf_font_embedding::{Direction, EmbeddedFont};
 use pdf_graphics::{PaintTarget, point::Point, transform::Transform};
 use pdf_object_reader::{
     inline_bytes::InlineBytes, object_variant::ObjectVariant, pdf_name::PdfName,
@@ -13,11 +13,12 @@ use pdf_page_content::{PageObject, TextFont, TextObject};
 use pdf_text_engine::{FontSystem, text_parameters::TextParameters};
 
 use crate::{
+    color::ColorSpec,
     content_patch::ContentPatch,
     document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     object_edit::{CodeBoundary, CutEnd, ObjectEdit, TextEdit},
-    placed_text::{ObjectLayout, PlacedContent},
+    placed_text::{ObjectLayout, PlacedContent, PlacedText, TextColorTarget},
     replacement_fonts::{PreparedContent, ReplacementFonts},
     resource_builder::{ResourceBuilder, ResourceCategory},
     text_operators::TextOperators,
@@ -55,15 +56,17 @@ impl<'a> RewriteContext<'a> {
     {
         let own = text.font.as_ref().ok_or(WriteError::UnknownText)?;
         let embedded = self.embedded_font(operators, own);
-        Ok(ReplacementFonts {
-            fonts: self.fonts,
-            own: &own.handle,
-            embedded: embedded.into_iter().chain(fallback).collect(),
-            parameters: TextParameters {
-                font_size,
-                ..text.parameters
-            },
-        })
+        let parameters = TextParameters {
+            font_size,
+            ..text.parameters
+        };
+        let embedded = embedded.into_iter().chain(fallback);
+        Ok(ReplacementFonts::new(
+            self.fonts,
+            &own.handle,
+            embedded,
+            parameters,
+        ))
     }
 
     /// The font that was selected as `font`, if it was embedded while editing. Unlike the font as
@@ -101,6 +104,8 @@ pub(crate) struct TextRewriter<'a, 'patch, 'context> {
     items: Vec<PdfTextItem>,
     /// Whether the font of the text is selected, instead of one for new text.
     is_own_font: bool,
+    /// The color that was selected for a part of the text.
+    part_color: Option<ColorSpec>,
 }
 
 impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
@@ -120,6 +125,7 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             edit,
             items: Vec::new(),
             is_own_font: true,
+            part_color: None,
         }
     }
 
@@ -280,12 +286,8 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
         let from_page = from_page.map_err(|_| WriteError::UnusableTransform)?;
         let mut pen: Option<Transform> = None;
         for part in &layout.parts {
-            let start = from_page.map_point(part.start);
-            let mut matrix = Transform {
-                tx: start.x,
-                ty: start.y,
-                ..self.text.start.matrix
-            };
+            let mut matrix = part.text_matrix(&self.text.start.matrix, &from_page);
+            self.select_part_color(part);
             // A gap at the end of what an operator shows would not count as a space between words,
             // so text in another font is placed by itself.
             let is_own = match &part.content {
@@ -307,34 +309,95 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
                         .push(PdfOperatorVariant::SetTextMatrix { matrix });
                 }
             }
-            let width = match &part.content {
+            let distance = match &part.content {
                 PlacedContent::Kept { glyphs, .. } => {
                     let start = CutEnd::before(self.text, glyphs.start);
                     let end = CutEnd::after_previous(self.text, glyphs.end);
                     let (start, end) = start.zip(end).ok_or(WriteError::UnknownText)?;
                     self.return_to_own_font()?;
                     self.keep(items, start.boundary, end.boundary);
-                    end.offset.x - start.offset.x
+                    self.along_line(end.offset.x - start.offset.x, end.offset.y - start.offset.y)
                 }
                 PlacedContent::New(new) => {
                     self.show_prepared(new.content.clone())?;
-                    new.width
+                    self.along_line(new.width, -new.width)
                 }
             };
-            matrix.post_translate(width, 0.0);
+            matrix.post_translate(distance.x, distance.y);
             pen = Some(matrix);
         }
         self.return_to_own_font()?;
         self.flush();
+        self.return_to_own_color();
         Ok(())
     }
 
+    /// The distance `x` for text that runs from left to right, or `y` for text from top to bottom.
+    fn along_line(&self, x: f32, y: f32) -> Point {
+        if self.text.is_horizontal() {
+            Point::new(x, 0.0)
+        } else {
+            Point::new(0.0, y)
+        }
+    }
+
+    /// Selects the color of `part`, or that of the object if it has none.
+    fn select_part_color(&mut self, part: &PlacedText) {
+        if part.color == self.part_color {
+            return;
+        }
+        self.flush();
+        match &part.color {
+            Some(color) => {
+                let target = self.color_target();
+                self.patch
+                    .content
+                    .select_color(color, target, self.context.resources);
+                self.part_color = part.color.clone();
+            }
+            None => self.return_to_own_color(),
+        }
+    }
+
+    /// Selects the color of the object again after a part in another one.
+    fn return_to_own_color(&mut self) {
+        if self.part_color.take().is_none() {
+            return;
+        }
+        let target = self.color_target();
+        let style = &self.edit.style;
+        let (new, before) = match target {
+            PaintTarget::Fill => (&style.fill, self.object.fill),
+            PaintTarget::Stroke => (&style.stroke, self.object.stroke),
+        };
+        match new {
+            Some(color) => self
+                .patch
+                .content
+                .select_color(color, target, self.context.resources),
+            None => self.patch.restore_color(before, target),
+        }
+    }
+
+    /// What the color of the text is for: its outline, if it only has that.
+    fn color_target(&self) -> PaintTarget {
+        self.object.color_target()
+    }
+
     /// How far `next` is from `pen` along the line, in text space, or `None` when it is on another
-    /// line. Both map text space, with its origin where text is shown, to user space.
+    /// line or has another size. Both map text space, with its origin where text is shown, to user space.
     fn distance_on_line(&self, pen: &Transform, next: &Transform) -> Option<Point> {
         let relative = pen.try_inverse().ok()?.post_concatenated(next);
-        let is_level = relative.ty.abs() <= LARGEST_SHIFT * self.font_size().abs();
-        is_level.then(|| Point::new(relative.tx, 0.0))
+        if (relative.sx - 1.0).abs() > LARGEST_SHIFT {
+            return None;
+        }
+        let across = if self.text.is_horizontal() {
+            relative.ty
+        } else {
+            relative.tx
+        };
+        let is_level = across.abs() <= LARGEST_SHIFT * self.font_size().abs();
+        is_level.then(|| self.along_line(relative.tx, relative.ty))
     }
 
     /// Keeps the part of `items` from `start` to `end`.
@@ -385,7 +448,12 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
             edit.fallback,
         )?;
         for run in fonts.choose(&text, self.context.assets)? {
-            let prepared = fonts.prepare(&run.font, &run.text, self.context.assets)?;
+            let prepared = fonts.prepare(
+                &run.font,
+                &run.text,
+                Direction::LeftToRight,
+                self.context.assets,
+            )?;
             self.show_prepared(prepared.content)?;
         }
         self.return_to_own_font()
@@ -411,17 +479,23 @@ impl<'a, 'patch, 'context> TextRewriter<'a, 'patch, 'context> {
                 self.is_own_font = false;
             }
             PreparedContent::Standard { font, items } => {
-                self.flush();
                 let assets = &mut *self.context.assets;
                 let font = assets.fonts.standard(font, &mut assets.objects)?;
                 let name = self.context.resources.name(font);
-                self.select_font(name);
-                self.items.extend(items);
-                self.flush();
-                self.is_own_font = false;
+                self.show_in_font(name, items);
             }
+            PreparedContent::Page { name, items } => self.show_in_font(name, items),
         }
         Ok(())
+    }
+
+    /// Shows `items` in the font resource `name`, and leaves that selected.
+    fn show_in_font(&mut self, name: PdfName, items: Vec<PdfTextItem>) {
+        self.flush();
+        self.select_font(name);
+        self.items.extend(items);
+        self.flush();
+        self.is_own_font = false;
     }
 
     /// Selects the font of the text again after new text in another one.

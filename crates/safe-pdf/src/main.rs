@@ -8,6 +8,8 @@ mod form_command;
 mod form_path;
 mod invocation;
 mod page_list;
+mod paragraph_command;
+mod redact_command;
 
 use std::process::ExitCode;
 

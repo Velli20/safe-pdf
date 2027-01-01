@@ -54,11 +54,15 @@
 //! [`PageContentEditor::replace_text`] does not lay text out again: what the same operator shows
 //! after replaced text moves along, and everything else stays.
 //! [`PageContentEditor::replace_in_paragraph`] breaks the lines of the paragraph again, but moves
-//! nothing else, so a paragraph with more lines can cover what is below it. Lines and areas drawn
-//! around text, such as underlines and links, do not follow it.
+//! nothing else, so a paragraph with more lines can cover what is below it.
+//! [`PageContentEditor::change_paragraph`] also changes the look of parts of a paragraph, its
+//! alignment and line spacing. [`PageContentEditor::replace_text_reflowed`] and
+//! [`PageContentEditor::restyle_text_reflowed`] change many places at once, and tell which of them
+//! could not be changed. Lines and areas drawn around text, such as underlines and links, do not
+//! follow it.
 //!
-//! Text that runs from right to left or top to bottom can be moved, deleted and restyled, but not
-//! replaced. Patterns and soft masks do not move with an object, and an object that shares a clip
+//! Text that runs from right to left or top to bottom is only replaced as part of a paragraph.
+//! Patterns and soft masks do not move with an object, and an object that shares a clip
 //! with others stays clipped by it. Replacing the recognized text of a scanned page does not
 //! change the scan.
 //!
@@ -70,10 +74,73 @@
 //! together with others can only be reordered with them, copies are not tagged, and what text
 //! clips cannot be copied or reordered.
 //!
-//! This is not redaction. A cropped image keeps the pixels that are hidden. An incremental
+//! None of this is redaction. A cropped image keeps the pixels that are hidden. An incremental
 //! update keeps the original content in the file, and even in a rewritten one the removed text
-//! can remain in metadata, attachments, structure elements, annotations and other pages. Changes
-//! also break existing signatures, or are shown as made after signing.
+//! can remain in metadata, attachments, structure elements, annotations and other pages. Only
+//! [`DocumentEditor::save_redacted`] removes content for good. Changes also break existing
+//! signatures, or are shown as made after signing.
+//!
+//! # Redaction
+//!
+//! [`DocumentEditor::save_redacted`] writes a new file without the areas and texts of a
+//! [`Redaction`]. It has no earlier revisions and no objects that nothing refers to. The written
+//! bytes are read again like any other file, every object is decoded and searched, and nothing is
+//! output when something is left. [`WriteError::Redaction`] then has each [`RedactionProblem`].
+//!
+//! ## What is removed
+//!
+//! - From areas: glyphs that are covered even in part, the covered parts of paths and clips, the
+//!   covered pixels of images and their masks, which become zero, and annotations and fields that
+//!   reach into them. This includes forms, soft masks, and text that is clipped or invisible.
+//!   Images are stored without loss afterwards, those in JPEG 2000 with other colors. An inline
+//!   image is removed as a whole.
+//! - Texts, wherever the document has them: in what pages, forms, patterns, soft masks and
+//!   annotations draw, also where a line ends in between, and in tags, marked content, bookmarks,
+//!   metadata, fields, actions and other strings. Metadata streams and rich text are removed as a
+//!   whole. Where the text is drawn together with an image, as in the recognized text of a scan,
+//!   the pixels there are overwritten too.
+//! - Alternative texts of tagged content from which something is removed, thumbnails, alternate
+//!   images, private data of applications and XFA forms.
+//!
+//! Saving fails when something in an area is painted with a tiling pattern, a mesh or a function
+//! that cannot be cut, when an image cannot be decoded, when glyphs are composed of other text, and
+//! when a text remains in a place it cannot be removed from, such as a script or the data of an
+//! image. It also fails until [`Redaction`] decides about text of areas that is repeated
+//! elsewhere, content that is also drawn where no area covers it, attached files, text with
+//! unknown characters, names with one of the texts, and the loss of encryption.
+//!
+//! ## What the widths of removed text tell
+//!
+//! A row from which text is removed is set anew: glyphs follow each other at the advance of the
+//! font, without kerning and justification, a space is as wide as in the font, and other gaps
+//! between words are a quarter of the font size. A removed text becomes a gap of three times the
+//! font size, however long it was. After an area, text continues at a fixed distance from the
+//! area. Underlines, backgrounds, links and markup of the row are removed.
+//!
+//! So names of any length leave the same row. What can still be seen is:
+//!
+//! - where the row starts, which depends on its length when it is centered or set to the right,
+//!   and where lines are broken;
+//! - where text continues after a gap of more than twice the font size, such as in another column,
+//!   and rows that another content stream continues;
+//! - the size of the boxes on images, which is that of the text, and the size of areas, which is
+//!   up to the caller;
+//! - which glyphs, widths and characters embedded fonts have. A subset for a single word tells its
+//!   letters.
+//!
+//! ## What is not found
+//!
+//! - Text that images show, or that is drawn as paths. [`RedactionReport`] counts the images. Areas
+//!   have to be used for them.
+//! - Text that is encoded in ways the file does not tell: with escapes of a script, with decomposed
+//!   characters, or in the data of a format that is not known. Texts of fewer than four bytes, or
+//!   six in binary data, are not searched for in raw data, where they occur by chance.
+//! - Copies of the text of an area that other pages show, and those shorter than four characters
+//!   elsewhere. They have to be removed as texts.
+//! - Whether a text was found at all. A misspelled one changes nothing, and only the counts of
+//!   [`RedactionReport`] tell.
+//! - Traces that lossy compression left in pixels around a box.
+//! - Anything else about removed content that the rest of the document tells.
 //!
 //! # Limits of layout
 //!
@@ -151,12 +218,12 @@
 //! use pdf_document::document::PdfDocument;
 //! use pdf_encryption::EntropySource;
 //! use pdf_graphics::transform::Transform;
-//! use pdf_page_content::PageObjectKind;
+//! use pdf_page_content::{PageObjectKind, TextQuery};
 //! use pdf_writer::{ColorSpec, DocumentEditor, ObjectStyle, SaveOptions, WriteResult};
 //!
 //! fn correct(document: PdfDocument, entropy: &mut dyn EntropySource) -> WriteResult<Vec<u8>> {
 //!     let mut editor = DocumentEditor::new(document);
-//!     editor.replace_text(0, "Draft", "Final", None)?;
+//!     editor.replace_text(0, &TextQuery::exact("Draft"), "Final", None)?;
 //!     editor.edit_page_content(0, |page| {
 //!         for object in &page.content().objects {
 //!             match object.kind {
@@ -272,12 +339,14 @@ mod field_value_entries;
 mod file_body;
 mod file_output;
 mod file_writer;
+mod font_choice;
 mod form_editor;
 mod form_font;
 mod form_uses;
 mod free_text_entries;
 mod graphics_state;
 mod interactive_form;
+mod joined_script;
 mod layout_area;
 mod layout_block;
 mod layout_character;
@@ -314,28 +383,65 @@ mod page;
 mod page_content_editor;
 mod page_copier;
 mod page_editor;
+mod page_fonts;
 mod page_retainer;
 mod page_tree;
 mod paragraph_edit;
 mod paragraph_flow;
 mod paragraph_reflow;
 mod paragraph_row;
+mod paragraph_style;
 mod parent_tree;
 mod pasted_objects;
 mod path_paint;
 mod pattern;
 mod pdf_date;
 mod placed_text;
+mod redaction;
+mod redaction_annotations;
+mod redaction_area_check;
+mod redaction_bytes;
+mod redaction_check;
+mod redaction_content;
+mod redaction_findings;
+mod redaction_image_areas;
+mod redaction_images;
+mod redaction_layout;
+mod redaction_markup;
+mod redaction_names;
+mod redaction_paint;
+mod redaction_paths;
+mod redaction_patterns;
+mod redaction_removals;
+mod redaction_report;
+mod redaction_request;
+mod redaction_search;
+mod redaction_sequences;
+mod redaction_spacing;
+mod redaction_strings;
+mod redaction_tags;
+mod redaction_tree;
+mod redaction_uses;
+mod redaction_walk;
+mod redaction_walk_images;
+mod redaction_walk_paths;
+mod redaction_walk_text;
+mod redactor;
+mod refaced_text;
 mod replacement_fonts;
+mod replacement_report;
 mod resource_builder;
 mod revision_trailer;
 mod role_map;
+mod row_baselines;
+mod row_spaces;
 mod save_options;
 mod signature;
 mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod state_trail;
+mod structure_kid;
 mod structure_pruner;
 mod structure_root;
 mod structure_writer;
@@ -375,6 +481,13 @@ pub use new_text::NewText;
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 pub use paragraph_edit::ParagraphReplacement;
+pub use paragraph_style::{CharacterStyle, ParagraphChanges, StyledCharacters, TextFace};
+pub use pdf_font::FontWeight;
+pub use replacement_report::{RefusedReplacement, ReplacementReport};
+
+// Redaction.
+pub use redaction::{Redaction, RedactionArea, Retention};
+pub use redaction_report::{RedactionProblem, RedactionReport};
 
 // Resources.
 pub use graphics_state::{GraphicsState, SoftMask};
@@ -420,7 +533,7 @@ pub use tab_order::TabOrder;
 
 // Saving.
 pub use output_intent::OutputIntent;
-pub use pdf_encryption::{EncryptionSettings, EntropySource};
+pub use pdf_encryption::{EncryptionSettings, EntropySource, Permissions};
 pub use pdf_object_writer::PdfVersion;
 pub use pdf_standards::{Conformance, ConformanceIssue, ConformanceViolation};
 pub use save_options::{FileLayout, SaveOptions};

@@ -26,6 +26,7 @@ safe-pdf compare before.pdf after.pdf --appearance  # what differs; exit status 
 
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final"          # on all pages
 safe-pdf replace-text  file.pdf out.pdf "Draft" "Final version" --reflow  # break lines again
+safe-pdf find          file.pdf "draft version" --ignore-case --across-lines
 safe-pdf objects       file.pdf --page 1                         # what can be edited
 safe-pdf paragraphs    file.pdf --page 1                         # detected paragraphs
 safe-pdf move-object   file.pdf out.pdf --object 12 --by 10,-5 --rotate 15
@@ -37,6 +38,9 @@ safe-pdf replace-image file.pdf out.pdf new.jpg --object 7
 safe-pdf crop-image    file.pdf out.pdf --object 7 --box 0,0,1,0.5
 safe-pdf delete-object file.pdf out.pdf --object 12
 safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form XObject
+
+safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
+safe-pdf redact        file.pdf out.pdf "Jane Doe" --areas 1:72,600,300,640   # removes for good
 
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
@@ -60,14 +64,21 @@ std::fs::write("page.png", raster.png()?)?;
 ```
 
 Pages can be edited and saved. Text is replaced in place, without laying the page out again.
-`replace_text_reflowed` breaks the lines of the paragraph again, but does not move other paragraphs:
+`replace_text_reflowed` also finds text that continues on the next line and breaks the lines of the
+paragraph again, but does not move other paragraphs. `restyle_text_reflowed` changes the font, size or
+color of text the same way, and `PageContentEditor::change_paragraph` also the alignment and line
+spacing of a paragraph:
 
 ```rust
 let mut editor = document.edit();
-editor.replace_text(0, "Draft", "Final", None)?;
+editor.replace_text(0, &TextQuery::exact("Draft"), "Final", None)?;
 let mode = editor.default_save_mode();
 editor.save(mode, std::fs::File::create("edited.pdf")?)?;
 ```
+
+Edited files can still have what was removed. `Editor::save_redacted` removes areas and texts for
+good, searches the new file, and fails when something is left. The documentation of `pdf-writer`
+describes its limits.
 
 `Page::render` draws onto any `CanvasBackend`, and `Document::renderer` exposes the lower-level
 crates when you need more control.

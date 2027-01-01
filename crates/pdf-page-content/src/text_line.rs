@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use pdf_graphics::rect::Rect;
 
-use crate::{ligature::Ligature, page_object::PageObjectId};
+use crate::{ligature::Ligature, page_object::PageObjectId, text_query::SearchedCharacter};
 
 /// Text on one baseline without wide gaps, which may be divided between several text objects.
 #[derive(Debug, Clone, Default)]
@@ -27,7 +27,7 @@ pub struct LineCharacter {
 }
 
 /// The place of a glyph among the objects of a page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GlyphPosition {
     /// The text object.
     pub object: PageObjectId,
@@ -61,15 +61,6 @@ impl TextLine {
         Some(characters.iter().map(|found| found.character).collect())
     }
 
-    /// Whether no part of a word adjoins the characters `range`.
-    pub(crate) fn is_separate(&self, range: &Range<usize>) -> bool {
-        let before = range.start.checked_sub(1);
-        let before = before.and_then(|index| self.characters.get(index));
-        let after = self.characters.get(range.end);
-        let mut neighbors = before.into_iter().chain(after);
-        neighbors.all(|next| !next.character.is_alphanumeric() && next.character != '_')
-    }
-
     /// The same line with the letters that its ligatures stand for.
     pub(crate) fn without_ligatures(mut self) -> Self {
         let letters = |found: LineCharacter| {
@@ -85,6 +76,12 @@ impl TextLine {
     #[must_use]
     pub fn whole_glyphs(&self, range: &Range<usize>) -> Range<usize> {
         GlyphPosition::extend(range, |index| self.characters.get(index)?.glyph)
+    }
+}
+
+impl SearchedCharacter for LineCharacter {
+    fn character(&self) -> char {
+        self.character
     }
 }
 

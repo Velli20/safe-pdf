@@ -55,6 +55,7 @@ impl ContentEdit<'_> {
             self.content,
             &sections,
             &mut document.assets,
+            self.fonts,
             marked_page,
             self.resources,
             self.rotation,

@@ -88,12 +88,19 @@ pub trait PdfCMap: Send + Sync {
     /// Reports whether the map uses horizontal or vertical writing.
     fn writing_mode(&self) -> WritingMode;
 
+    /// Whether `code` is within a codespace of this map, whatever it stands for. Other bytes are
+    /// skipped one by one, without being codes.
+    fn has_code(&self, code: PdfCode) -> bool;
+
     /// The shortest code of numeric `value` that this map reads back as exactly that
     /// code, the inverse of [`Self::decode_next`]; `None` when no length of `value` is
     /// a code of this map.
     fn encode(&self, value: u32) -> Option<PdfCode> {
         (1..=4).find_map(|byte_len| {
             let code = PdfCode::new(value, byte_len).ok()?;
+            if !self.has_code(code) {
+                return None;
+            }
             let mut buffer = [0; 4];
             for (slot, byte) in buffer.iter_mut().zip(code.bytes()) {
                 *slot = byte;

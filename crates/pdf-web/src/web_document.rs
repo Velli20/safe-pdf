@@ -10,14 +10,17 @@ use crate::{
     edit_session::{AddedPages, EditSession, EditedPage, EditedPages},
     form_command::{WebFormDataFormat, WebTabOrder},
     interop::{
-        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebSavedDocument,
-        WebSelectionBatch, WebSelectionController,
+        WebAnnotationEvent, WebAnnotationSnapshot, WebFieldFont, WebRedactedDocument,
+        WebSavedDocument, WebSelectionBatch, WebSelectionController,
     },
     page_command::WebPageCommand,
     page_order::PageOrder,
     page_renderer::WebPageRenderer,
     paragraph::{WebParagraph, WebParagraphId, WebParagraphText},
+    paragraph_change::WebParagraphCorrections,
+    redaction::WebRedaction,
     text_markup_command::{PageTextArea, WebPageTextArea, WebTextMarkup},
+    text_replacement::{ReplacedText, WebParagraphMatch, WebParagraphSpan, WebReplacementReport},
     text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
 };
@@ -271,7 +274,8 @@ impl WebDocument {
     /// be mounted. To search the document, call it for each number in `page_order`, which lets the
     /// host show progress or stop in between.
     ///
-    /// Text that continues on another line is not found, nor is that of annotations and fields.
+    /// Text that continues on another line is not found, but `find_in_paragraphs` finds it. That of
+    /// annotations and fields is not found either.
     /// The positions are valid until the page changes.
     pub fn find_text(&self, page: u32, query: &str) -> Result<String, JsValue> {
         let query = WebTextQuery::from_json(query).map_err(error)?;
@@ -282,6 +286,54 @@ impl WebDocument {
             .map_err(error)?;
         let found: Vec<WebTextMatch> = found.into_iter().map(WebTextMatch::from).collect();
         serde_json::to_string(&found).map_err(error)
+    }
+
+    /// Searches the paragraphs of a page, as edited so far, for a JSON `WebTextQuery`, also for text
+    /// that continues on the next line. Returns a JSON array of `WebParagraphMatch` values, which
+    /// `replace_text` takes. The page does not have to be mounted.
+    ///
+    /// Text in forms is not found, unless `target` leads to the form, as in `content_items`. The
+    /// matches are valid until the page changes.
+    pub fn find_in_paragraphs(
+        &self,
+        page: u32,
+        query: &str,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let query = WebTextQuery::from_json(query).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        self.page(page)?;
+        let content = self.content(page, &target)?;
+        let found = content.find_in_paragraphs(&query.into()).into_iter();
+        let found: Vec<_> = found.map(WebParagraphMatch::from).collect();
+        serde_json::to_string(&found).map_err(error)
+    }
+
+    /// Replaces the text of `matches`, a JSON array of those that `find_in_paragraphs` returned for
+    /// the page and `target`, or of `WebParagraphSpan` values, by `text`. The lines of their
+    /// paragraphs are broken again. Lines that are added are drawn over what is below. The page does
+    /// not have to be mounted.
+    ///
+    /// Returns a `WebReplacementReport` as JSON, with the pages that the host renders again. Matches
+    /// that cannot be replaced stay as they are and are in it with the reason. When this fails, it
+    /// has no effect.
+    ///
+    /// To replace matches on several pages in one step to undo, call it for each page between
+    /// `begin_change_group` and `end_change_group`.
+    pub fn replace_text(
+        &mut self,
+        page: u32,
+        matches: &str,
+        text: String,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let spans: Vec<WebParagraphSpan> = serde_json::from_str(matches).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let spans = spans.into_iter().map(Into::into).collect();
+        let replaced = self.edits.replace_text(page, &target, spans, text);
+        let ReplacedText { edited, report } = replaced.map_err(error)?;
+        let pages = self.show_all(edited)?;
+        serde_json::to_string(&WebReplacementReport::new(report, pages)).map_err(error)
     }
 
     /// Adds the font at `face_index`, or else the first, of the TrueType or OpenType file or
@@ -470,29 +522,43 @@ impl WebDocument {
     /// Returns the paragraphs found on a mounted page as a JSON array of `WebParagraph` values,
     /// placed in device coordinates. They are valid until the page changes. `target` is as in
     /// `content_items`.
-    pub fn paragraphs(&self, page_index: u32, target: Option<String>) -> Result<String, JsValue> {
+    ///
+    /// Where paragraphs are found wrongly, `corrections` joins and divides them: a JSON array of
+    /// `WebParagraphCorrection` values, which are made in order. `paragraph_text` and the
+    /// `change_paragraph` command then need the same ones.
+    pub fn paragraphs(
+        &self,
+        page_index: u32,
+        target: Option<String>,
+        corrections: Option<String>,
+    ) -> Result<String, JsValue> {
+        let corrections = WebParagraphCorrections::from_json(corrections.as_deref());
+        let corrections = corrections.map_err(error)?;
         let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let page_to_device = self.viewport(page_index)?.page().page_to_device();
         let content = self.content(page_index, &target)?;
-        let paragraphs = WebParagraph::list(&content, page_to_device);
-        serde_json::to_string(&paragraphs).map_err(error)
+        let paragraphs = WebParagraph::list(&content, &corrections, page_to_device);
+        serde_json::to_string(&paragraphs.map_err(error)?).map_err(error)
     }
 
     /// Reads one of the `paragraphs` of a mounted page, given by its `column` and `index`, for
-    /// placing carets and selections in it. `target` is as in `content_items`. The
-    /// `replace_in_paragraph` command changes its text.
+    /// placing carets and selections in it. `target` and `corrections` are as in `paragraphs`. The
+    /// `replace_in_paragraph` command changes its text, and `change_paragraph` also its look.
     pub fn paragraph_text(
         &self,
         page_index: u32,
         column: usize,
         index: usize,
         target: Option<String>,
+        corrections: Option<String>,
     ) -> Result<WebParagraphText, JsValue> {
+        let corrections = WebParagraphCorrections::from_json(corrections.as_deref());
+        let corrections = corrections.map_err(error)?;
         let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
         let page_to_device = self.viewport(page_index)?.page().page_to_device();
         let content = self.content(page_index, &target)?;
         let id = WebParagraphId { column, index };
-        WebParagraphText::read(&content, id, page_to_device).map_err(error)
+        WebParagraphText::read(&content, &corrections, id, page_to_device).map_err(error)
     }
 
     /// Changes the content of a mounted page, or adds to it, as the JSON `WebContentCommand` says.
@@ -757,6 +823,18 @@ impl WebDocument {
         self.edits
             .save(&self.overlay)
             .map(WebSavedDocument::from_saved)
+            .map_err(error)
+    }
+
+    /// Writes the document with all changes as a new file, without what `redaction` asks to remove
+    /// for good, a `WebRedaction` in JSON. The new file is searched before it is returned. This
+    /// fails with every reason when something cannot be removed or checked, or needs a decision.
+    /// The open document stays as it is.
+    pub fn save_redacted(&self, redaction: &str) -> Result<WebRedactedDocument, JsValue> {
+        let redaction = WebRedaction::from_json(redaction).map_err(error)?;
+        self.edits
+            .save_redacted(&redaction, &self.overlay)
+            .map(WebRedactedDocument::from_redacted)
             .map_err(error)
     }
 
