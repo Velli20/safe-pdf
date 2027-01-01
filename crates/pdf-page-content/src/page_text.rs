@@ -32,7 +32,7 @@ const CONTEXT_LENGTH: usize = 40;
 #[derive(Clone, Default)]
 pub struct PageText {
     /// The text of the page itself, followed by that of the forms on it.
-    parts: Vec<TextPart>,
+    pub(crate) parts: Vec<TextPart>,
 }
 
 impl PageText {
@@ -97,11 +97,11 @@ impl PageText {
 
 /// The text of one content stream.
 #[derive(Clone)]
-struct TextPart {
+pub(crate) struct TextPart {
     /// What the content stream paints.
     objects: Vec<PageObject>,
     /// The lines its text forms.
-    lines: Vec<TextLine>,
+    pub(crate) lines: Vec<TextLine>,
 }
 
 impl TextPart {
@@ -138,7 +138,7 @@ impl TextPart {
     }
 
     /// The areas of `characters`, one for each text object that shows some of them.
-    fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
+    pub(crate) fn areas(&self, characters: &[LineCharacter]) -> Vec<MatchArea> {
         let glyphs: Vec<_> = characters.iter().filter_map(|found| found.glyph).collect();
         let runs = glyphs.chunk_by(|glyph, next| glyph.object == next.object);
         runs.filter_map(|run| {
@@ -167,12 +167,12 @@ impl TextPart {
     }
 }
 
-/// The area of the part of a match that one text object shows.
-struct MatchArea {
+/// The area of the part of a match or word that one text object shows.
+pub(crate) struct MatchArea {
     /// The area in page space.
-    quad: Quad,
+    pub(crate) quad: Quad,
     /// Whether some of it can be seen.
-    is_visible: bool,
+    pub(crate) is_visible: bool,
 }
 
 /// Collects the text of a page and its forms.

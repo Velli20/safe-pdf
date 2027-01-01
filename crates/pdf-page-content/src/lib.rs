@@ -13,7 +13,7 @@
 //!
 //! A form XObject is one object of the content that paints it. [`PageContent::read_form`] lists
 //! what the form itself paints. [`PageText`] searches the text of a page together with that of
-//! its forms.
+//! its forms, and divides it into words.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
@@ -36,6 +36,7 @@ mod text_match;
 mod text_object;
 mod text_paragraph;
 mod text_query;
+mod word_line;
 
 pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
@@ -50,3 +51,4 @@ pub use text_match::TextMatch;
 pub use text_object::{TextFont, TextGlyph, TextObject};
 pub use text_paragraph::{TextColumn, TextParagraph};
 pub use text_query::TextQuery;
+pub use word_line::{PlacedWord, WordLine};

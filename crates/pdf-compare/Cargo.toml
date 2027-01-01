@@ -1,0 +1,14 @@
+[package]
+name = "pdf-compare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pdf-graphics = { path = "../pdf-graphics" }
+pdf-page-content = { path = "../pdf-page-content" }
+thiserror = "2.0.12"
+unicode-normalization = "0.1.25"
