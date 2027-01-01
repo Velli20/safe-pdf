@@ -5,6 +5,7 @@ use pdf_color_space::{color_space::ColorSpace, device_color::DeviceColor};
 use pdf_filter::{
     filter::{Filter, Filters},
     image_payload::{EncodedPayload, ImagePayload},
+    jpeg_frame::JpegFrameHeader,
 };
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReadError, ReadResult,
@@ -98,6 +99,28 @@ impl PdfImage {
     /// still encoded for an image XObject.
     pub fn shared_data(&self) -> Bytes {
         self.payload.shared_data()
+    }
+
+    /// Returns the JPEG file the image is stored as, if showing that file gives the image that
+    /// [`Self::decode`] does without a soft mask. That is not so when the image dictionary changes
+    /// its colors, or when they are CMYK.
+    pub fn jpeg_file(&self) -> Option<Bytes> {
+        let metadata = &self.metadata;
+        if metadata.decode.is_some() || metadata.color_key.is_some() {
+            return None;
+        }
+        let components = match metadata.color_space.as_ref()?.image_device_equivalent()? {
+            ColorSpace::DeviceGray => 1,
+            ColorSpace::DeviceRGB => 3,
+            _ => return None,
+        };
+        let file = self.payload.jpeg_file()?;
+        let frame = JpegFrameHeader::find(file)?;
+        let size = [usize::from(frame.width), usize::from(frame.height)];
+        let is_as_declared = frame.components == components
+            && frame.precision == 8
+            && size == [metadata.size.width(), metadata.size.height()];
+        is_as_declared.then(|| file.clone())
     }
 }
 

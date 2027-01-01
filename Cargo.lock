@@ -2412,6 +2412,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-export"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "num-traits",
+ "pdf-content-stream-operators",
+ "pdf-document",
+ "pdf-font",
+ "pdf-graphics",
+ "pdf-image",
+ "pdf-page-content",
+ "pdf-resources",
+ "pdf-text-engine",
+ "png",
+ "thiserror 2.0.12",
+]
+
+[[package]]
 name = "pdf-filter"
 version = "0.1.0"
 dependencies = [
@@ -2717,6 +2736,7 @@ dependencies = [
 name = "pdf-resources"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "num-derive",
  "num-traits",
  "pdf-color-space",
@@ -3389,6 +3409,7 @@ dependencies = [
  "pdf-compare",
  "pdf-content-stream-operators",
  "pdf-document",
+ "pdf-export",
  "pdf-font",
  "pdf-form-data",
  "pdf-graphics",

@@ -71,7 +71,7 @@ Key architectural traits:
 
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
 `Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
-`objects`, `compare`, and commands that edit pages).
+`objects`, `compare`, `export`, and commands that edit pages).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
 created, edited (including the content of pages) and saved, with annotations, forms, tags,
@@ -90,8 +90,9 @@ Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
-- `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs), which `pdf-writer` and `pdf-web` edit through, and search of its text
+- `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs, tables), which `pdf-writer` and `pdf-web` edit through, and search of its text
 - `pdf-compare`: Differences between the text of two documents and between the pixels of rendered pages, as data; it only reads page text and pixels from the caller, and knows no files or graphics backends
+- `pdf-export`: Headings, paragraphs, lists, tables and images of a document as blocks (`DocumentReader`, `DocumentBlocks`), found from `pdf-page-content`, and their Markdown and Word files; it returns strings and bytes, and knows no files
 - `pdf-font-embedding`: Embedded fonts and text shaped with them, for `pdf-writer`
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-font-embedding`
 - `pdf-graphics`: Common graphics types (color, transforms)

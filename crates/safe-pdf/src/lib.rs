@@ -69,6 +69,8 @@
 //! ```
 //!
 //! [`Document::compare`] finds what differs between the text of two documents.
+//! [`Document::blocks`] reads headings, paragraphs, lists, tables and images, to export them to
+//! Markdown or Word.
 //!
 //! With the `skia` feature, [`Page::rasterize`] draws a page into an RGBA bitmap
 //! that encodes to PNG. Any other [`CanvasBackend`] can be driven with
@@ -76,6 +78,7 @@
 
 mod document;
 mod document_comparison;
+mod document_export;
 mod editor;
 mod editor_forms;
 mod error;
@@ -100,6 +103,7 @@ pub use pdf_document::{
     document_destinations::ResolvedDestination,
     document_outline::{Bookmark, BookmarkStyle, BookmarkTarget, DocumentOutline},
 };
+pub use pdf_export as export;
 pub use pdf_form_data::{
     FormData, FormDataError, FormDataField, FormDataFormat, FormDataValue, FormFillReport,
     RejectedValue, RejectionReason,
