@@ -75,7 +75,11 @@ pub(crate) struct StructureRules<'a> {
 impl StructureRules<'_> {
     /// Adds what is wrong with the structure to `report`.
     pub(crate) fn check(&self, report: &mut ConformanceReport) {
-        for (element, object) in self.tree.elements().iter().zip(self.elements) {
+        for id in self.tree.reading_order() {
+            let (Ok(element), Some(object)) = (self.tree.element(id), id.select(self.elements))
+            else {
+                continue;
+            };
             let mut checked = CheckedElement {
                 element,
                 report: report.of(*object),
@@ -160,36 +164,24 @@ impl StructureRules<'_> {
     /// Checks that each heading is at most one level below the one before it.
     fn check_headings(&self, report: &mut ConformanceReport) {
         let mut previous = 0_u8;
-        // The next element in reading order is on top.
-        let mut pending: Vec<StructureElementId> =
-            self.tree.roots().iter().rev().copied().collect();
-        while let Some(id) = pending.pop() {
-            let Ok(element) = self.tree.element(id) else {
+        for id in self.tree.reading_order() {
+            let Some(role) = self.standard_role(id) else {
                 continue;
             };
-            let role = element.role.standard();
             // Deeper headings than PDF 1.7 knows are paragraphs.
-            if let StructureRole::Heading(level) = role
-                && role.mapped_to().is_none()
-            {
-                if let Some(object) = id.select(self.elements) {
-                    report.of(*object).require(
-                        *level <= previous.saturating_add(1),
-                        ConformanceViolation::SkippedHeadingLevel,
-                    );
-                }
-                previous = *level;
+            let StructureRole::Heading(level) = role else {
+                continue;
+            };
+            if role.mapped_to().is_some() {
+                continue;
             }
-            pending.extend(
-                element
-                    .content()
-                    .iter()
-                    .rev()
-                    .filter_map(|content| match content {
-                        StructureContent::Element(child) => Some(*child),
-                        _ => None,
-                    }),
-            );
+            if let Some(object) = id.select(self.elements) {
+                report.of(*object).require(
+                    *level <= previous.saturating_add(1),
+                    ConformanceViolation::SkippedHeadingLevel,
+                );
+            }
+            previous = *level;
         }
     }
 
@@ -240,6 +232,9 @@ impl CheckedElement<'_> {
     /// Checks that a type of the document's own does not replace a standard one.
     fn check_name(&mut self) {
         let mut role = &self.element.role;
+        let is_unknown = matches!(role.standard(), StructureRole::Unknown(_));
+        self.report
+            .require(!is_unknown, ConformanceViolation::UnmappedType);
         while let StructureRole::Custom { name, standard } = role {
             self.report.require(
                 !STANDARD_TYPES.contains(&name.as_bytes()),

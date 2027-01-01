@@ -99,6 +99,30 @@ pub enum ConformanceViolation {
     /// An array that defines a color space is malformed, so the space cannot be checked.
     #[error("a color space is malformed")]
     MalformedColorSpace,
+    /// The metadata of the document does not say that it meets the standard.
+    #[error("the metadata does not declare the standard")]
+    MissingIdentification,
+    /// The document does not declare that its tags can be relied on.
+    #[error("the document is not declared to be tagged")]
+    NotDeclaredTagged,
+    /// The document declares that its tags may be wrong.
+    #[error("the document declares that its tags may be wrong")]
+    SuspectTags,
+    /// Viewers show the name of the file instead of the title.
+    #[error("viewers must be told to show the title")]
+    HiddenTitle,
+    /// The tab key does not go through the annotations of a page in the order of the tags.
+    #[error("the tab order of a page with annotations must follow the tags")]
+    WrongTabOrder,
+    /// A type of structure element is neither standard nor mapped to a standard one.
+    #[error("a structure type is not mapped to a standard one")]
+    UnmappedType,
+    /// The header cells of a table do not say which cells they describe.
+    #[error("the header cells of a table need a scope")]
+    MissingHeaderScope,
+    /// The font of visible text is not in the document.
+    #[error("fonts must be embedded")]
+    UnembeddedFont,
     /// The document has no title.
     #[error("a title is required")]
     MissingTitle,

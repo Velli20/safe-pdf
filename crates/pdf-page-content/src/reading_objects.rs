@@ -89,7 +89,7 @@ impl ReadingObjects {
 }
 
 /// What an object belongs to.
-enum Membership {
+pub(crate) enum Membership {
     /// The content of an element.
     Element(TaggedContent),
     /// The decoration of the page.
@@ -108,7 +108,7 @@ struct FormPlace {
 }
 
 /// Finds out what the objects of a page belong to.
-struct ObjectCollector<'a> {
+pub(crate) struct ObjectCollector<'a> {
     /// The content streams.
     parts: Vec<ContentPart>,
     /// The indices of those of forms, by where they are painted.
@@ -127,7 +127,7 @@ struct ObjectCollector<'a> {
 
 impl<'a> ObjectCollector<'a> {
     /// Starts without any objects.
-    fn new(
+    pub(crate) fn new(
         parts: Vec<ContentPart>,
         page: Option<ObjectId>,
         structure: &'a DocumentStructure,
@@ -155,6 +155,21 @@ impl<'a> ObjectCollector<'a> {
             found: ReadingObjects::default(),
             parts,
         }
+    }
+
+    /// Every object that is painted, with the index of its content stream. A form that was read is
+    /// not among them, but what is in it is.
+    pub(crate) fn painted_objects(&self) -> impl Iterator<Item = (usize, &PageObject)> {
+        let parts = self.parts.iter().enumerate();
+        let objects = parts
+            .flat_map(|(part, content)| content.objects.iter().map(move |object| (part, object)));
+        objects.filter(|(part, object)| {
+            let place = FormPlace {
+                part: *part,
+                object: object.id,
+            };
+            !object.is_form() || !self.forms.contains_key(&place)
+        })
     }
 
     /// Adds the objects of the content stream with this `index`, and those of a form where it is
@@ -213,14 +228,18 @@ impl<'a> ObjectCollector<'a> {
 
     /// The marks around the marked content `mark` of the content stream `part`, and that itself,
     /// from the inside out.
-    fn marks(&self, part: usize, mark: Option<usize>) -> impl Iterator<Item = &ContentMark> {
+    pub(crate) fn marks(
+        &self,
+        part: usize,
+        mark: Option<usize>,
+    ) -> impl Iterator<Item = &ContentMark> {
         let marks = self.parts.get(part).map_or(&[][..], |part| &part.marks);
         ContentMark::around(marks, mark)
     }
 
     /// What content in the marked content `mark` of the content stream `part` belongs to: what the
     /// innermost mark that says so states.
-    fn membership(&self, part: usize, mark: Option<usize>) -> Membership {
+    pub(crate) fn membership(&self, part: usize, mark: Option<usize>) -> Membership {
         let mut place = Some(MarkedPlace { part, mark });
         while let Some(MarkedPlace { part, mark }) = place {
             for mark in self.marks(part, mark) {
@@ -251,7 +270,7 @@ impl<'a> ObjectCollector<'a> {
     }
 
     /// The element of the content `identifier` of the content stream `part`.
-    fn tagged(&self, part: usize, identifier: u32) -> Option<TaggedContent> {
+    pub(crate) fn tagged(&self, part: usize, identifier: u32) -> Option<TaggedContent> {
         let form = self.parts.get(part)?.form.as_ref();
         let content = StructureContent::Marked(MarkedContent {
             page: self.page?,

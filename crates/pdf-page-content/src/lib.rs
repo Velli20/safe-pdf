@@ -33,6 +33,7 @@ mod ligature;
 mod line_builder;
 mod line_placement;
 mod list_marker;
+mod page_audit;
 mod page_content;
 mod page_object;
 mod page_reading;
@@ -60,6 +61,7 @@ pub use content_mark::ContentMark;
 pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
 pub use list_marker::{ListMarker, ListMarkerKind};
+pub use page_audit::{ContentFlaw, ContentFlawKind, PageAudit, TaggedArea};
 pub use page_content::PageContent;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
 pub use page_reading::{

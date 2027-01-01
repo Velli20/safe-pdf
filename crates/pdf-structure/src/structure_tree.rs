@@ -12,7 +12,7 @@ use crate::{
 
 /// Identifies an element of a [`StructureTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct StructureElementId(usize);
+pub struct StructureElementId(pub(crate) usize);
 
 /// What belongs to a structure element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,7 +84,7 @@ pub struct StructureElement {
     /// The rows and columns covered, for the cells of a table.
     pub cell_span: CellSpan,
     /// The content, in reading order.
-    content: Vec<StructureContent>,
+    pub(crate) content: Vec<StructureContent>,
 }
 
 impl StructureElement {
@@ -133,9 +133,9 @@ impl StructureElement {
 #[derive(Debug, Clone, Default)]
 pub struct StructureTree {
     /// Every element, indexed by its identity.
-    elements: Vec<StructureElement>,
+    pub(crate) elements: Vec<StructureElement>,
     /// The top-level elements.
-    roots: Vec<StructureElementId>,
+    pub(crate) roots: Vec<StructureElementId>,
     /// An element that was used but is not in the tree, which is reported on saving.
     unknown: Option<StructureElementId>,
 }
@@ -196,7 +196,8 @@ impl StructureTree {
             .ok_or(StructureError::UnknownElement(id))
     }
 
-    /// Every element, in the order they were added, so that parents precede their children.
+    /// Every element, in the order they were added. That is not the order they are read in, and
+    /// dissolved elements stay among them without content. [`Self::reading_order`] has neither.
     #[must_use]
     pub fn elements(&self) -> &[StructureElement] {
         &self.elements

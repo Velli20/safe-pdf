@@ -27,14 +27,16 @@ pub(crate) struct ParentTree {
     pub(crate) next_key: i64,
     /// The keys of pages that have elements already, whose entries are arrays.
     page_keys: BTreeMap<ObjectId, i64>,
+    /// The keys of annotations that have an element already.
+    annotation_keys: BTreeMap<ObjectId, i64>,
 }
 
 impl ParentTree {
-    /// Reads the parent tree of the structure root `root`, with the elements of `pages`.
-    /// What is damaged is left out.
+    /// Reads the parent tree of the structure root `root`, with the elements of
+    /// `tagged`, which are pages, forms and annotations. What is damaged is left out.
     pub(crate) fn read(
         root: &Dictionary,
-        pages: impl Iterator<Item = ObjectId>,
+        tagged: impl Iterator<Item = ObjectId>,
         reader: &ObjectReader<EditedObjects<'_>>,
     ) -> Self {
         let mut tree = Self::default();
@@ -49,23 +51,35 @@ impl ParentTree {
             .last_key_value()
             .map_or(0, |(greatest, _)| greatest.saturating_add(1));
         tree.next_key = declared.unwrap_or_default().max(unused).max(0);
-        for page in pages {
-            tree.read_page(page, reader);
+        for object in tagged {
+            tree.read_tagged(object, reader);
         }
         tree
     }
 
-    /// Reads the elements of `page`, if it has a key.
-    fn read_page(&mut self, page: ObjectId, reader: &ObjectReader<EditedObjects<'_>>) {
-        let page_entries: Dictionary = reader.read_indirect(page).unwrap_or_default();
-        let Some(key) = reader.lenient(&page_entries, b"StructParents") else {
+    /// Reads the elements of `object`, if it has a key.
+    fn read_tagged(&mut self, object: ObjectId, reader: &ObjectReader<EditedObjects<'_>>) {
+        let entries: Dictionary = match reader.source().get(object.number) {
+            Some(ObjectVariant::Stream(stream)) => stream.dictionary.clone(),
+            _ => reader.read_indirect(object).unwrap_or_default(),
+        };
+        let own: Option<i64> = reader.lenient(&entries, b"StructParent");
+        if let Some(key) = own.filter(|key| self.annotation_element(*key).is_some()) {
+            self.annotation_keys.insert(object, key);
+        }
+        let Some(key) = reader.lenient(&entries, b"StructParents") else {
             return;
         };
         let Some(entry) = self.entries.get_mut(&key) else {
             return;
         };
         *entry = ObjectVariant::Array(reader.read(entry).unwrap_or_default());
-        self.page_keys.insert(page, key);
+        self.page_keys.insert(object, key);
+    }
+
+    /// Whether `object`, one of those the tree was read with, has a key in it.
+    pub(crate) fn knows(&self, object: ObjectId) -> bool {
+        self.page_keys.contains_key(&object) || self.annotation_keys.contains_key(&object)
     }
 
     /// Keeps the entries for which `keep` returns `true`.
@@ -104,6 +118,11 @@ impl ParentTree {
                 .map_err(|_| WriteError::UnknownTaggedObject(*page))?;
         }
         for (annotation, element) in &parents.annotations {
+            if let Some(key) = self.annotation_keys.get(annotation) {
+                self.entries
+                    .insert(*key, ObjectVariant::Reference(*element));
+                continue;
+            }
             let key = self.add(ObjectVariant::Reference(*element))?;
             objects
                 .insert_entry(*annotation, b"StructParent", ObjectVariant::Integer(key))
@@ -176,23 +195,60 @@ pub(crate) struct StructureParents {
     annotations: BTreeMap<ObjectId, ObjectId>,
 }
 
+/// Content with the element it belongs to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TaggedOwner {
+    /// The content, which is not an element.
+    pub(crate) content: StructureContent,
+    /// The object of the element.
+    pub(crate) element: ObjectId,
+}
+
+impl TaggedOwner {
+    /// The object that states the key of the content in the parent tree.
+    pub(crate) fn container(&self) -> ObjectId {
+        match self.content {
+            StructureContent::Marked(marked) => marked.container(),
+            StructureContent::Annotation { annotation, .. } => annotation,
+            StructureContent::ExternalObject { object, .. } => object,
+            StructureContent::Element(_) => self.element,
+        }
+    }
+}
+
 impl StructureParents {
     /// Collects the content of the elements of `tree`, which are written as `elements`.
     pub(crate) fn new(tree: &StructureTree, elements: &[ObjectId]) -> Self {
-        let mut pages: BTreeMap<ObjectId, PageParents> = BTreeMap::new();
+        let mut owners = Vec::new();
         for (element, object) in tree.elements().iter().zip(elements) {
-            for content in element.content() {
-                if let StructureContent::Marked(marked) = content {
-                    let page = pages.entry(marked.container()).or_default();
-                    page.elements.insert(marked.identifier, *object);
+            let content = element.content().iter();
+            let content = content.filter(|content| content.element().is_none());
+            owners.extend(content.map(|content| TaggedOwner {
+                content: *content,
+                element: *object,
+            }));
+        }
+        Self::collect(&owners)
+    }
+
+    /// Collects the pages and annotations in `owners`.
+    pub(crate) fn collect(owners: &[TaggedOwner]) -> Self {
+        let mut parents = Self {
+            pages: BTreeMap::new(),
+            annotations: BTreeMap::new(),
+        };
+        for owner in owners {
+            match owner.content {
+                StructureContent::Marked(marked) => {
+                    let page = parents.pages.entry(marked.container()).or_default();
+                    page.elements.insert(marked.identifier, owner.element);
                 }
+                StructureContent::Annotation { .. } | StructureContent::ExternalObject { .. } => {
+                    parents.annotations.insert(owner.container(), owner.element);
+                }
+                StructureContent::Element(_) => {}
             }
         }
-        let annotations = tree
-            .object_elements()
-            .into_iter()
-            .filter_map(|(annotation, element)| Some((annotation, *element.select(elements)?)))
-            .collect();
-        Self { pages, annotations }
+        parents
     }
 }

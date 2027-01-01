@@ -28,10 +28,12 @@ use pdf_object_writer::{ObjectRef, TextString, ToPdfObject};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId, PageReading, PageText, TextQuery};
 use pdf_signature::{DocumentState, PendingChanges, SignatureImpact};
+use pdf_standards::{AccessibilityFinding, Conformance};
 use pdf_structure::DocumentStructure;
 use pdf_text_engine::FontSystem;
 
 use crate::{
+    accessibility_check::AccessibilityCheck,
     annotation_baseline::AnnotationBaseline,
     annotation_editor::{AnnotationEditor, AppliedAnnotations},
     annotation_object::AnnotationObject,
@@ -58,7 +60,9 @@ use crate::{
     signature::{SignatureRequest, Signer},
     signature_editor::SignatureEditor,
     signature_placeholder::PreparedSignature,
+    structure_editor::StructureEditor,
     tab_order::TabOrder,
+    xmp_document::{DUBLIN_CORE, PDF_UA},
     xmp_packet::XmpPacket,
 };
 
@@ -263,6 +267,44 @@ impl DocumentEditor {
         let catalog = self.document.catalog()?;
         let reader = self.document.reader();
         Ok(DocumentStructure::read(&catalog, &pages, &reader))
+    }
+
+    /// Changes the logical structure of the document, and returns what `edit` does: tags content and
+    /// annotations, and changes what the elements are and say, and their order.
+    ///
+    /// What was tagged while drawing since the document was read is part of the structure then. The
+    /// identities of its elements in [`Self::assets`] are not valid afterwards.
+    ///
+    /// # Errors
+    /// Fails without changing the document when the structure or a page cannot be read, `edit`
+    /// fails, or an element is invalid.
+    pub fn edit_structure<T>(
+        &mut self,
+        edit: impl FnOnce(&mut StructureEditor<'_>) -> WriteResult<T>,
+    ) -> WriteResult<T> {
+        let before = self.clone();
+        let result = self.change_structure(edit);
+        if result.is_err() {
+            *self = before;
+        }
+        result
+    }
+
+    /// Does what [`Self::edit_structure`] does, but can fail halfway.
+    fn change_structure<T>(
+        &mut self,
+        edit: impl FnOnce(&mut StructureEditor<'_>) -> WriteResult<T>,
+    ) -> WriteResult<T> {
+        let added = mem::take(&mut self.document.assets.structure);
+        if !added.is_empty() {
+            self.document.add_structure(&added)?;
+        }
+        let structure = self.structure()?;
+        let fonts = Arc::clone(&self.font_system);
+        let mut editor = StructureEditor::new(self.pages()?, structure, &fonts);
+        let result = edit(&mut editor)?;
+        editor.finish()?;
+        Ok(result)
     }
 
     /// What the page at `index` says as edited so far, in the order it is read by `structure`,
@@ -781,26 +823,104 @@ impl DocumentEditor {
     /// # Errors
     /// Fails when the catalog cannot be read or the document has no object numbers left.
     pub fn set_metadata(&mut self, metadata: &DocumentMetadata) -> WriteResult<()> {
+        self.replace_metadata_stream(&XmpPacket::new(metadata, &[]))?;
         let objects = &mut self.document.assets.objects;
-        let packet = XmpPacket::new(metadata, &[]);
-        let stream = match self.metadata_stream {
-            Some(stream) => {
-                objects.fill(stream, &packet)?;
-                stream
-            }
-            None => *self.metadata_stream.insert(objects.add(&packet)?),
-        };
         let language = metadata.language.as_deref().map(TextString);
         let language = language
             .map(|language| language.to_pdf_object(objects))
             .transpose()?;
         self.document.edit_catalog(|catalog| {
-            catalog.insert(b"Metadata", ObjectVariant::Reference(stream.id()));
             if let Some(language) = language {
                 catalog.insert(b"Lang", language);
             }
         })?;
         self.update_information(metadata)
+    }
+
+    /// Changes the title and makes viewers show it instead of the name of the file. The other
+    /// metadata stays.
+    ///
+    /// # Errors
+    /// Fails as [`Self::set_metadata`] does.
+    pub fn set_title(&mut self, title: &str) -> WriteResult<()> {
+        let metadata = DocumentMetadata {
+            title: Some(title.to_owned()),
+            ..self.metadata()?.unwrap_or_default()
+        };
+        let packet = self.document.metadata_stream()?.and_then(|stream| {
+            stream.with_properties(DUBLIN_CORE, &["dc:title"], |properties| {
+                properties.localized("dc:title", title);
+            })
+        });
+        match packet {
+            Some(packet) => {
+                self.replace_metadata_stream(&packet)?;
+                self.update_information(&metadata)?;
+            }
+            None => self.set_metadata(&metadata)?,
+        }
+        self.document.show_title()
+    }
+
+    /// Declares in the metadata that the document meets `standard`, which is one about
+    /// accessibility.
+    ///
+    /// This is a claim of the caller. It does not check anything:
+    /// [`Self::check_accessibility`] finds what a program can, and a person has to judge the rest.
+    ///
+    /// # Errors
+    /// Fails when `standard` is not about accessibility, and as [`Self::set_metadata`] does.
+    pub fn declare_accessibility(&mut self, standard: Conformance) -> WriteResult<()> {
+        if !standard.is_accessible() {
+            return Err(WriteError::NotAnAccessibilityStandard);
+        }
+        let known = self.document.metadata_stream()?;
+        let packet = known.and_then(|stream| {
+            let names = ["pdfuaid:part", "pdfuaid:rev"];
+            stream.with_properties(PDF_UA, &names, |properties| properties.standard(standard))
+        });
+        let packet = match packet {
+            Some(packet) => packet,
+            None => XmpPacket::new(&self.metadata()?.unwrap_or_default(), &[standard]),
+        };
+        self.replace_metadata_stream(&packet)
+    }
+
+    /// Finds what keeps people from reading the document as edited so far, by the rules of
+    /// `standard`, and what a person has to look at to tell.
+    ///
+    /// That nothing breaks the standard here does not prove that the document meets it.
+    ///
+    /// # Errors
+    /// Fails when `standard` is not about accessibility, or the document cannot be read.
+    pub fn check_accessibility(
+        &mut self,
+        standard: Conformance,
+    ) -> WriteResult<Vec<AccessibilityFinding>> {
+        if !standard.is_accessible() {
+            return Err(WriteError::NotAnAccessibilityStandard);
+        }
+        // Writes what is only written at the end into a copy.
+        let mut written = self.clone();
+        written.finish()?;
+        let structure = written.structure()?;
+        let fonts = Arc::clone(&self.font_system);
+        AccessibilityCheck::new(standard, structure, written.pages()?, &fonts).run()
+    }
+
+    /// Makes `packet` the metadata stream of the document.
+    fn replace_metadata_stream(&mut self, packet: &XmpPacket) -> WriteResult<()> {
+        let objects = &mut self.document.assets.objects;
+        let stream = match self.metadata_stream {
+            Some(stream) => {
+                objects.fill(stream, packet)?;
+                stream
+            }
+            None => *self.metadata_stream.insert(objects.add(packet)?),
+        };
+        self.document.edit_catalog(|catalog| {
+            catalog.insert(b"Metadata", ObjectVariant::Reference(stream.id()));
+        })
     }
 
     /// Makes the information dictionary say what `metadata` does, if the document has one.
