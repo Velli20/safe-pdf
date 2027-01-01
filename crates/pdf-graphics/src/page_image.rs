@@ -60,14 +60,16 @@ impl<'a> PageImage<'a> {
     }
 
     /// The pixels of the row `y`; none below the image.
-    pub(crate) fn row(&self, y: usize) -> &'a [[u8; 4]] {
+    #[must_use]
+    pub fn row(&self, y: usize) -> &'a [[u8; 4]] {
         let start = y.saturating_mul(self.width);
         let row = self.pixels.get(start..start.saturating_add(self.width));
         row.unwrap_or_default()
     }
 
     /// The red, green and blue of `pixel` in front of white.
-    pub(crate) fn on_white(pixel: [u8; 4]) -> [u8; 3] {
+    #[must_use]
+    pub fn on_white(pixel: [u8; 4]) -> [u8; 3] {
         let [red, green, blue, alpha] = pixel;
         let color = [red, green, blue];
         if alpha == u8::MAX {
@@ -81,7 +83,8 @@ impl<'a> PageImage<'a> {
     }
 
     /// The color at `x` and `y`. Outside the image it is white.
-    pub(crate) fn color(&self, x: usize, y: usize) -> [u8; 3] {
+    #[must_use]
+    pub fn color(&self, x: usize, y: usize) -> [u8; 3] {
         let pixel = self.row(y).get(x).copied();
         pixel.map_or([u8::MAX; 3], Self::on_white)
     }

@@ -10,6 +10,8 @@ mod invocation;
 mod page_list;
 mod paragraph_command;
 mod redact_command;
+mod scan_command;
+mod word_table;
 
 use std::process::ExitCode;
 

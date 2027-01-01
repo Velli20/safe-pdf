@@ -68,6 +68,10 @@
 //! # }
 //! ```
 //!
+//! [`Editor::add_recognized_text`] makes a scanned page searchable with the words that an OCR engine
+//! found. [`Page::scan`] tells which pages need it. With the `skia` feature,
+//! `Page::rasterize_for_recognition` draws the image for the engine.
+//!
 //! [`Document::compare`] finds what differs between the text of two documents.
 //!
 //! With the `skia` feature, [`Page::rasterize`] draws a page into an RGBA bitmap
@@ -106,7 +110,9 @@ pub use pdf_form_data::{
 };
 pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
-pub use pdf_page_content::{TextMatch, TextQuery};
+pub use pdf_page_content::{PageScan, TextMatch, TextQuery};
+#[cfg(feature = "skia")]
+pub use pdf_scan::Skew;
 pub use pdf_text_engine::MissingCharacters;
 pub use pdf_writer as writer;
 #[cfg(feature = "skia")]

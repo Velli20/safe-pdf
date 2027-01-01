@@ -30,8 +30,8 @@ const ASCENT: i16 = 800;
 /// How far lines reach below the baseline.
 const DESCENT: i16 = -200;
 
-/// The advances of the missing glyph and of the glyphs for narrow and wide characters.
-const ADVANCES: [u16; 3] = [500, 500, 1000];
+/// The advances of the missing glyph and of the glyphs for narrow characters, wide ones and spaces.
+const ADVANCES: [u16; 4] = [500, 500, 1000, 250];
 
 /// The blocks whose characters take a full em, as in East Asian fonts.
 const WIDE_BLOCKS: [std::ops::RangeInclusive<char>; 9] = [
@@ -53,11 +53,16 @@ enum BlankGlyph {
     Narrow,
     /// An em wide.
     Wide,
+    /// A quarter of an em wide.
+    Space,
 }
 
 impl BlankGlyph {
     /// The glyph for text that starts with `character`.
     fn of(character: char) -> Self {
+        if character == ' ' {
+            return Self::Space;
+        }
         let mut blocks = WIDE_BLOCKS.iter();
         if blocks.any(|block| block.contains(&character)) {
             Self::Wide
@@ -71,6 +76,7 @@ impl BlankGlyph {
         match self {
             Self::Narrow => 1,
             Self::Wide => 2,
+            Self::Space => 3,
         }
     }
 
@@ -79,6 +85,7 @@ impl BlankGlyph {
         match self {
             Self::Narrow => 500.0,
             Self::Wide => 1000.0,
+            Self::Space => 250.0,
         }
     }
 }

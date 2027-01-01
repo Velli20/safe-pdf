@@ -2,7 +2,9 @@
 
 use crate::{Error, Page, PageSize};
 use num_traits::ToPrimitive;
+use pdf_graphics::{PageImage, Size};
 use pdf_graphics_skia::skia_canvas_backend::SkiaCanvasBackend;
+use pdf_scan::Skew;
 use skia_safe::{AlphaType, Color, ColorType, EncodedImageFormat, Image, ImageInfo, surfaces};
 
 /// The largest raster edge, in pixels.
@@ -81,6 +83,19 @@ impl Raster {
         Ok(pixels)
     }
 
+    /// Measures how far the lines of text are turned, for
+    /// [`Editor::straighten_page`](crate::Editor::straighten_page). `None` when that cannot be
+    /// told, as for a page without text.
+    pub fn skew(&self) -> Result<Option<Skew>, Error> {
+        Ok(Skew::measure(&self.image(&self.rgba()?)?))
+    }
+
+    /// Wraps `pixels`, which are those of the raster.
+    pub(crate) fn image<'a>(&self, pixels: &'a [u8]) -> Result<PageImage<'a>, Error> {
+        let (width, height) = (usize::from(self.size.width), usize::from(self.size.height));
+        PageImage::new(width, height, pixels).map_err(|_| Error::PixelReadback)
+    }
+
     /// Encodes the pixels as a PNG file.
     pub fn png(&self) -> Result<Vec<u8>, Error> {
         let data = self
@@ -92,6 +107,16 @@ impl Raster {
 }
 
 impl Page<'_> {
+    /// Draws the page content (without annotations) for an OCR engine, with the pixels of its scan
+    /// but between 300 and 600 DPI, and fewer on very large pages.
+    ///
+    /// [`Editor::add_recognized_text`](crate::Editor::add_recognized_text) takes the words that
+    /// are found, with their places on this image.
+    pub fn rasterize_for_recognition(&self) -> Result<Raster, Error> {
+        let PageSize { width, height } = self.size();
+        self.rasterize(self.scan()?.recognition_scale(Size::new(width, height)))
+    }
+
     /// Draws the page content (without annotations) at `scale` pixels per point.
     ///
     /// A scale of 1 gives 72 DPI; 2 gives 144 DPI. Each edge is rounded up to whole

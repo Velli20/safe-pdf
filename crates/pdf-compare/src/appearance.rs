@@ -2,9 +2,9 @@
 
 use std::ops::RangeInclusive;
 
-use pdf_graphics::rect::Rect;
+use pdf_graphics::{PageImage, rect::Rect};
 
-use crate::{differing_tiles::DifferingTiles, page_image::PageImage};
+use crate::differing_tiles::DifferingTiles;
 
 /// How much the pixels of two pages can differ without a difference being returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

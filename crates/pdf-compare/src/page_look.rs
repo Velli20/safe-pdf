@@ -1,6 +1,8 @@
 //! Matching pages by how they look.
 
-use crate::{anchors::WordPair, page_image::PageImage};
+use pdf_graphics::PageImage;
+
+use crate::anchors::WordPair;
 
 /// The number of cells along each edge.
 const EDGE_CELLS: usize = 32;

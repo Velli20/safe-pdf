@@ -92,6 +92,7 @@ Supporting crates:
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
 - `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs), which `pdf-writer` and `pdf-web` edit through, and search of its text
 - `pdf-compare`: Differences between the text of two documents and between the pixels of rendered pages, as data; it only reads page text and pixels from the caller, and knows no files or graphics backends
+- `pdf-scan`: What the pixels of a scanned page tell, such as how far its lines are turned; it reads pixels from the caller and recognizes no text, which is up to the host
 - `pdf-font-embedding`: Embedded fonts and text shaped with them, for `pdf-writer`
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-font-embedding`
 - `pdf-graphics`: Common graphics types (color, transforms)
