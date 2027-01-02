@@ -1,4 +1,5 @@
 mod color_key_mask;
+mod compact_image;
 mod decoded_samples;
 pub mod error;
 mod image_decoder;
@@ -13,8 +14,10 @@ mod png_image;
 pub mod raster;
 mod reduced_image;
 mod sample_format;
+mod sample_raster;
 mod smask_in_data;
 
+pub use compact_image::{CompactImage, CompactSamples, ImageCompaction};
 pub use error::{ImageFileError, ImageRasterError, PdfImageError};
 pub use image_decoder::SoftMask;
 pub use image_metadata::ImageEntries;

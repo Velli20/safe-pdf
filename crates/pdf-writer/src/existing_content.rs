@@ -1,5 +1,6 @@
 //! Content added after that of an existing page.
 
+use bytes::Bytes;
 use pdf_content_stream::ContentStream;
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
 use pdf_document_edit::edited_objects::EditedObjects;
@@ -96,6 +97,22 @@ impl ExistingContent {
         data.extend_from_slice(added);
         let added = objects.add_stream(data)?;
         streams.push(ObjectVariant::Reference(added.id()));
+        Ok(ObjectVariant::Array(streams.into()))
+    }
+
+    /// The `/Contents` that draws `added`, which restores the graphics state, and then the
+    /// existing content.
+    ///
+    /// # Errors
+    /// Fails when the document has no object numbers left.
+    pub(crate) fn preceded_by(
+        self,
+        added: Bytes,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<ObjectVariant> {
+        let added = objects.add_stream(added)?;
+        let mut streams = vec![ObjectVariant::Reference(added.id())];
+        streams.extend(self.streams);
         Ok(ObjectVariant::Array(streams.into()))
     }
 }

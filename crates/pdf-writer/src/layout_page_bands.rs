@@ -3,13 +3,15 @@
 use pdf_graphics::point::Point;
 
 use crate::{
-    content_canvas::PageArtifact,
+    content_canvas::ContentCanvas,
     error::{WriteError, WriteResult},
     layout_area::ContentArea,
     layout_area::TOLERANCE,
     layout_block::{BlockMeasurer, MeasuredContent},
     layout_drawing::{ContentDrawing, PageCanvas, Tagging},
     layout_flow::Block,
+    layout_link::PageMarks,
+    stamp::{Stamp, StampKind},
 };
 
 /// The place of a page among those of a flow.
@@ -36,11 +38,22 @@ pub struct PageBands {
 /// A header or footer with known dimensions.
 struct MeasuredBand<'a> {
     /// Which of them it is.
-    kind: PageArtifact,
+    kind: StampKind,
     /// The content.
     content: MeasuredContent<'a>,
     /// The distance of its top from the bottom edge of the displayed page.
     top: f32,
+}
+
+impl MeasuredBand<'_> {
+    /// Draws the band on a page with the content area `area`.
+    ///
+    /// # Errors
+    /// Fails when a font is not one of the document.
+    fn draw(&self, area: &ContentArea, page: &mut PageCanvas<'_, '_>) -> WriteResult<()> {
+        let origin = Point::new(area.left, self.top);
+        ContentDrawing::new(&self.content, Tagging::Artifact).draw_whole(origin, page)
+    }
 }
 
 /// The header and footer of a page with known dimensions.
@@ -64,7 +77,7 @@ impl BlockMeasurer<'_> {
         if !bands.header.is_empty() {
             let content = self.measure_band(&bands.header, area, area.margins.top - distance)?;
             measured.push(MeasuredBand {
-                kind: PageArtifact::Header,
+                kind: StampKind::Header,
                 content,
                 top: area.top + area.margins.top - distance,
             });
@@ -72,7 +85,7 @@ impl BlockMeasurer<'_> {
         if !bands.footer.is_empty() {
             let content = self.measure_band(&bands.footer, area, area.margins.bottom - distance)?;
             measured.push(MeasuredBand {
-                kind: PageArtifact::Footer,
+                kind: StampKind::Footer,
                 top: distance + content.height(),
                 content,
             });
@@ -112,10 +125,36 @@ impl MeasuredBands<'_> {
     ) -> WriteResult<()> {
         for band in &self.bands {
             let marks = &mut *page.marks;
-            page.canvas.page_artifact(band.kind, |canvas| {
-                let origin = Point::new(area.left, band.top);
-                ContentDrawing::new(&band.content, Tagging::Artifact)
-                    .draw_whole(origin, &mut PageCanvas { canvas, marks })
+            let stamp = Stamp {
+                kind: band.kind,
+                name: None,
+            };
+            page.canvas.stamped(&stamp, |canvas| {
+                band.draw(area, &mut PageCanvas { canvas, marks })
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Draws the bands on an existing page, in its user space, as stamps called `name`.
+    ///
+    /// # Errors
+    /// Fails when a font is not one of the document.
+    pub(crate) fn draw_named(
+        &self,
+        name: &str,
+        area: &ContentArea,
+        canvas: &mut ContentCanvas<'_>,
+    ) -> WriteResult<()> {
+        for band in &self.bands {
+            let stamp = Stamp {
+                kind: band.kind,
+                name: Some(name.to_owned()),
+            };
+            canvas.stamped(&stamp, |canvas| {
+                canvas.transform(&area.matrix);
+                let marks = &mut PageMarks::default();
+                band.draw(area, &mut PageCanvas { canvas, marks })
             })?;
         }
         Ok(())

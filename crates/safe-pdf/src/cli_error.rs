@@ -23,6 +23,11 @@ pub(crate) enum CliError {
     Pdf(#[from] safe_pdf::Error),
     #[error(transparent)]
     FormData(#[from] safe_pdf::FormDataError),
+    #[error("{path}: {source}")]
+    Image {
+        path: PathBuf,
+        source: safe_pdf::Error,
+    },
     #[error(transparent)]
     Export(#[from] safe_pdf::export::ExportError),
     #[error("page {} does not exist; the document has {count} pages", .index.saturating_add(1))]
@@ -51,6 +56,10 @@ pub(crate) enum CliError {
     NotSkewed,
     #[error("no text to remove was found, so nothing was written")]
     NothingToRedact,
+    #[error("no header, footer or watermark to remove was found, so nothing was written")]
+    NoStamps,
+    #[error("the file is encrypted, so the new one needs --output-password or --decrypt")]
+    UnprotectedOutput,
     #[error("object {0} is not visible, so it cannot be scaled or turned")]
     InvisibleObject(usize),
 }
@@ -61,6 +70,15 @@ pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, CliError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// The number of bytes in the file at `path`.
+pub(crate) fn file_length(path: &Path) -> Result<u64, CliError> {
+    let metadata = std::fs::metadata(path).map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(metadata.len())
 }
 
 /// Opens the document in the file at `path`.

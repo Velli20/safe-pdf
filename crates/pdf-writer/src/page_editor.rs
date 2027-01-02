@@ -12,7 +12,7 @@ use pdf_document_edit::{
     page_copy_report::PageCopyReport,
     resource_usage::ResourceUsage,
 };
-use pdf_graphics::{QuarterTurn, Size, rect::Rect, transform::Transform};
+use pdf_graphics::{DisplayedBox, QuarterTurn, Size, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -52,10 +52,12 @@ pub(crate) struct PageEditor<'a> {
 }
 
 impl PageEditor<'_> {
-    /// Draws over the page at `index`.
-    pub(crate) fn draw_over(
+    /// Draws over or below the content of the page at `index`. What is drawn below has to restore
+    /// the graphics state.
+    pub(crate) fn draw_layer(
         self,
         index: usize,
+        layer: PageLayer,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
         let PageEntries {
@@ -71,7 +73,10 @@ impl PageEditor<'_> {
         let assets = &mut self.document.assets;
         let drawn = assets.draw_content(content, resources, draw)?;
         let objects = &mut assets.objects;
-        let contents = existing.followed_by(&drawn.operators, objects)?;
+        let contents = match layer {
+            PageLayer::Above => existing.followed_by(&drawn.operators, objects)?,
+            PageLayer::Below => existing.preceded_by(drawn.operators, objects)?,
+        };
         page.insert(b"Contents", contents);
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
         objects.replace(object, ObjectVariant::Dictionary(page));
@@ -498,6 +503,21 @@ impl PageEditor<'_> {
         Ok(rotation.unwrap_or_default())
     }
 
+    /// The box that the page at `index` is displayed with.
+    ///
+    /// # Errors
+    /// Fails when there is no such page, it cannot be read, or its box is not finite.
+    pub(crate) fn displayed_box(&self, index: usize) -> WriteResult<DisplayedBox> {
+        let entries = self.geometry(&self.find(index)?)?;
+        let reader = self.document.reader();
+        let geometry = PageGeometry {
+            media_box: reader.lenient(&entries, b"MediaBox"),
+            crop_box: reader.lenient(&entries, b"CropBox"),
+            rotation: reader.lenient(&entries, b"Rotate"),
+        };
+        geometry.displayed_box().ok_or(WriteError::InvalidPlacement)
+    }
+
     /// Reads the entries of `page`, with the geometry it inherits.
     fn geometry(&self, page: &ListedPage) -> WriteResult<Dictionary> {
         let mut entries = self.document.reader().read_indirect(page.object)?;
@@ -555,6 +575,15 @@ impl PageEditor<'_> {
             .ok_or(WriteError::PageOutOfRange(index))?;
         Ok(ListedPage { position, object })
     }
+}
+
+/// Where something is drawn on an existing page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageLayer {
+    /// Above the existing content.
+    Above,
+    /// Below the existing content.
+    Below,
 }
 
 /// What the object of a page holds.

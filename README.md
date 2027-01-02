@@ -43,6 +43,12 @@ safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form
 safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
 safe-pdf redact        file.pdf out.pdf "Jane Doe" --areas 1:72,600,300,640   # removes for good
 
+safe-pdf add-watermark file.pdf out.pdf "DRAFT" --pages 1-3
+safe-pdf add-header-footer file.pdf out.pdf --footer "Page {page} of {pages}"
+safe-pdf remove-stamps file.pdf out.pdf                          # takes them off again
+safe-pdf compress      file.pdf out.pdf --dpi 150                # smaller images, nothing unused
+safe-pdf create-from-images out.pdf scan1.jpg scan2.png --page-size a4
+
 safe-pdf scans         file.pdf                                  # which pages need text recognition
 safe-pdf render        file.pdf page.png --for-recognition
 safe-pdf add-recognized-text file.pdf out.pdf words.tsv          # invisible, as `tesseract ... tsv` found it

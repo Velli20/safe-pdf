@@ -3,15 +3,18 @@
 mod cli_error;
 mod commands;
 mod compare_command;
+mod compress_command;
 mod edit_command;
 mod export_command;
 mod form_command;
 mod form_path;
+mod images_command;
 mod invocation;
 mod page_list;
 mod paragraph_command;
 mod redact_command;
 mod scan_command;
+mod stamp_command;
 mod word_table;
 
 use std::process::ExitCode;

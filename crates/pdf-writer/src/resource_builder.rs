@@ -13,7 +13,7 @@ use pdf_font_embedding::{EmbeddedFont, GlyphlessFont, StandardFont};
 use pdf_image::ImageXObject;
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ReadResult, dictionary::Dictionary,
-    object_variant::ObjectVariant, pdf_name::PdfName,
+    object_id::ObjectId, object_variant::ObjectVariant, pdf_name::PdfName,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject};
 use pdf_optional_content::Layer;
@@ -131,32 +131,52 @@ impl UsedResources {
     /// Finds what `operators` name.
     pub(crate) fn of(operators: &[PdfOperatorVariant]) -> Self {
         let mut used = Self::default();
+        used.extend(operators);
+        used
+    }
+
+    /// Adds what `operators` name.
+    pub(crate) fn extend(&mut self, operators: &[PdfOperatorVariant]) {
         for operator in operators {
             match operator {
                 PdfOperatorVariant::InvokeXObject { name } => {
-                    used.add(ResourceCategory::XObject, name);
+                    self.add(ResourceCategory::XObject, name);
                 }
                 PdfOperatorVariant::SetGraphicsStateFromDict { dict_name } => {
-                    used.add(ResourceCategory::GraphicsState, dict_name);
+                    self.add(ResourceCategory::GraphicsState, dict_name);
                 }
                 PdfOperatorVariant::PaintShading { name } => {
-                    used.add(ResourceCategory::Shading, name);
+                    self.add(ResourceCategory::Shading, name);
                 }
                 PdfOperatorVariant::SetStrokingColor(color)
                 | PdfOperatorVariant::SetNonStrokingColor(color) => {
                     if let Some(name) = &color.pattern {
-                        used.add(ResourceCategory::Pattern, name);
+                        self.add(ResourceCategory::Pattern, name);
                     }
                 }
                 PdfOperatorVariant::BeginMarkedContentWithProps(begin) => {
                     if let Some(MarkedContentProperties::Named(name)) = begin.property_list() {
-                        used.add(ResourceCategory::Properties, name);
+                        self.add(ResourceCategory::Properties, name);
                     }
+                }
+                PdfOperatorVariant::SetFont { name, .. } => {
+                    self.add(ResourceCategory::Font, name);
                 }
                 _ => {}
             }
         }
-        used
+    }
+
+    /// The category and name of each.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ResourceCategory, &PdfName)> {
+        let names = self.names.iter();
+        names.flat_map(|(category, names)| names.iter().map(|name| (*category, name)))
+    }
+
+    /// Whether `name` of `category` is used.
+    fn contains(&self, category: ResourceCategory, name: &[u8]) -> bool {
+        let names = self.names.get(&category);
+        names.is_some_and(|names| names.contains(&PdfName::from_bytes(name)))
     }
 
     /// Adds `name` of `category`.
@@ -289,15 +309,49 @@ impl ResourceBuilder {
             ) {
                 continue;
             }
-            let names = used.names.get(category);
-            let is_used =
-                |name: &[u8]| names.is_some_and(|names| names.contains(&PdfName::from_bytes(name)));
             *named = mem::take(named)
                 .into_iter()
-                .filter(|(name, _)| is_used(name.as_ref()))
+                .filter(|(name, _)| used.contains(*category, name.as_ref()))
                 .collect();
         }
         self.categories.retain(|_, named| !named.is_empty());
+    }
+
+    /// Leaves out what only content that was removed needed: that used `released`, and what is left
+    /// uses `kept`.
+    pub(crate) fn release(&mut self, released: &UsedResources, kept: &UsedResources) {
+        for (category, named) in &mut self.categories {
+            *named = mem::take(named)
+                .into_iter()
+                .filter(|(name, _)| {
+                    let name = name.as_ref();
+                    !released.contains(*category, name) || kept.contains(*category, name)
+                })
+                .collect();
+        }
+        self.categories.retain(|_, named| !named.is_empty());
+    }
+
+    /// Leaves out the resources that are objects for which `is_used` returns `false`, and returns
+    /// how many there were. Color spaces are kept, since they can apply without being named.
+    pub(crate) fn retain_objects(&mut self, is_used: impl Fn(ObjectId) -> bool) -> usize {
+        let count =
+            |builder: &Self| -> usize { builder.categories.values().map(Dictionary::len).sum() };
+        let before = count(self);
+        for (category, named) in &mut self.categories {
+            if *category == ResourceCategory::ColorSpace {
+                continue;
+            }
+            *named = mem::take(named)
+                .into_iter()
+                .filter(|(_, resource)| match resource {
+                    ObjectVariant::Reference(id) => is_used(*id),
+                    _ => true,
+                })
+                .collect();
+        }
+        self.categories.retain(|_, named| !named.is_empty());
+        before.saturating_sub(count(self))
     }
 
     /// Adds the resources of `ancestor`, a node above the page in the page tree, under the

@@ -68,6 +68,19 @@
 //! # }
 //! ```
 //!
+//! [`ImageDocument`] creates a document from images:
+//!
+//! ```no_run
+//! use safe_pdf::{ImageDocument, writer::ImagePage};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut document = ImageDocument::default();
+//! document.add_page(std::fs::read("scan.jpg")?, &ImagePage::Resolution(300.0))?;
+//! document.save(std::fs::File::create("scan.pdf")?)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! [`Editor::add_recognized_text`] makes a scanned page searchable with the words that an OCR engine
 //! found. [`Page::scan`] tells which pages need it. With the `skia` feature,
 //! `Page::rasterize_for_recognition` draws the image for the engine.
@@ -85,7 +98,9 @@ mod document_comparison;
 mod document_export;
 mod editor;
 mod editor_forms;
+mod editor_stamps;
 mod error;
+mod image_document;
 mod page;
 #[cfg(feature = "skia")]
 mod page_comparison;
@@ -96,6 +111,7 @@ pub use document::Document;
 pub use document_comparison::DocumentComparison;
 pub use editor::{Editor, SaveMode};
 pub use error::Error;
+pub use image_document::ImageDocument;
 pub use page::{Page, PageSize};
 #[cfg(feature = "skia")]
 pub use page_comparison::{DifferingArea, PageDifference};

@@ -84,7 +84,9 @@ The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Pag
 created, edited (including the content of pages) and saved, with annotations, forms, tags,
 encryption and signatures. Pages of new and existing documents can be laid out from paragraphs,
 lists, tables and images with links, page headers and footers (`layout_*`). New documents can have
-bookmarks and attachments, and be saved as PDF/A and PDF/UA. Its crate documentation describes the
+bookmarks and attachments, and be saved as PDF/A and PDF/UA. Pages can be made from images.
+Headers, footers and watermarks of existing pages are marked content (`stamp.rs`), which finds them
+again to remove them, and `reduce_size` shrinks images and drops unused resources. Its crate documentation describes the
 structure.
 
 Supporting crates:

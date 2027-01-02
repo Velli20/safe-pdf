@@ -270,6 +270,21 @@ impl EditedPageTree {
         Ok(())
     }
 
+    /// Changes the entries of the nodes, which pages inherit some of. `edit` returns whether it
+    /// changed something.
+    ///
+    /// # Errors
+    /// Fails halfway when `edit` does.
+    pub fn edit_nodes<E>(
+        &mut self,
+        mut edit: impl FnMut(&mut Dictionary) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        for node in &mut self.nodes {
+            node.changed |= edit(&mut node.dictionary)?;
+        }
+        Ok(())
+    }
+
     /// The node `index` identifies.
     pub fn node(&self, index: NodeIndex) -> Option<&TreeNode> {
         self.nodes.get(index.0)
