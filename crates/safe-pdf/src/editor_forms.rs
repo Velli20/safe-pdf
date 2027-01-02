@@ -1,9 +1,7 @@
 //! Changing the forms of documents.
 
-use std::sync::Arc;
-
 use pdf_annotation_core::AnnotationOverlay;
-use pdf_font::{FontProgramFormat, FontSource, PdfFontSpec, SimpleFontSpec, Standard14Font};
+use pdf_font::Standard14Font;
 use pdf_form_data::{FormData, FormFillReport};
 use pdf_writer::{AppliedAnnotations, EmbeddedFont, ObjectRef, TabOrder, WriteError};
 
@@ -79,20 +77,13 @@ impl Editor {
 
     /// Embeds the standard font for text; `None` when there is no such font.
     pub(crate) fn standard_font(&mut self) -> Result<Option<ObjectRef<EmbeddedFont>>, Error> {
-        let font = Standard14Font::Helvetica;
-        let spec = Arc::new(PdfFontSpec::Simple(SimpleFontSpec::win_ansi(font)));
         let editor = self.document_editor();
         let program = editor
             .font_system()
-            .host_font_program(spec, &font.to_string(), None)
+            .standard_font_program(Standard14Font::Helvetica)
             .map_err(WriteError::from)?;
-        let Some(program) = program else {
+        let Some(source) = program else {
             return Ok(None);
-        };
-        let source = FontSource::Memory {
-            data: program.into_data().into(),
-            format: FontProgramFormat::OpenTypeCff,
-            face_index: 0,
         };
         Ok(Some(editor.assets().embed_font(source)?))
     }

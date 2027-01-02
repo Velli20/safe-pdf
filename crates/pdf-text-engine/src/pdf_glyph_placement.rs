@@ -40,6 +40,11 @@ impl FaceMetrics {
         }
     }
 
+    /// The distance `units`, in design units of the face, in fractions of the font size.
+    pub(crate) fn in_em(&self, units: f32) -> f32 {
+        units / self.units_per_em
+    }
+
     /// Builds the glyph-to-layout transform at `origin`.
     ///
     /// Type 3 glyphs begin in the PDF-provided font matrix. Other faces begin with a

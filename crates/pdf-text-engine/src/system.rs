@@ -41,16 +41,16 @@ use std::sync::{Arc, RwLock};
 use bytes::Bytes;
 
 use crate::error::TextError;
-use crate::script_font::ScriptFonts;
+use crate::fallback_fonts::WholeFontSubstitute;
+use crate::loaded_font::LoadedFont;
+use crate::offered_fonts::OfferedFonts;
 use crate::text::{PdfTextItem, PdfTextRun, PositionedGlyph};
 use crate::text_parameters::TextParameters;
-use pdf_font::fallback::WholeFontFallbackRequest;
 use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_font::{
-    FallbackCandidate, FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource,
-    GlyphFallbackRequest, PdfFontSpec, Standard14FallbackProvider, Type3FontSpec,
-    cff::CffFontDriver, true_type::TrueTypeFontDriver, type0::Type0FontDriver,
-    type1::Type1FontDriver, type3::Type3FontDriver,
+    FallbackProvider, FontFace, FontProgramFormat, FontRegistry, FontSource, PdfFontSpec,
+    Standard14FallbackProvider, Type3FontSpec, cff::CffFontDriver, true_type::TrueTypeFontDriver,
+    type0::Type0FontDriver, type1::Type1FontDriver, type3::Type3FontDriver,
 };
 use pdf_graphics::point::Point;
 
@@ -59,7 +59,7 @@ use pdf_graphics::point::Point;
 /// Keying by address avoids hashing large bundled programs. Each cache entry retains its source,
 /// so the buffer stays alive and its address cannot be reused by another program.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct FallbackSourceKey {
+pub(crate) struct FallbackSourceKey {
     address: usize,
     length: usize,
     format: FontProgramFormat,
@@ -68,7 +68,7 @@ struct FallbackSourceKey {
 
 impl FallbackSourceKey {
     /// Returns the key of an in-memory source, or `None` for sources that are not cached.
-    fn from_source(source: &FontSource) -> Option<Self> {
+    pub(crate) fn from_source(source: &FontSource) -> Option<Self> {
         let FontSource::Memory {
             data,
             format,
@@ -86,24 +86,17 @@ impl FallbackSourceKey {
     }
 }
 
-/// A loaded glyph-fallback face with the source that keeps its buffer alive.
-struct FallbackFace {
-    /// The in-memory program the face was loaded from; retained so its address stays unique.
-    _source: FontSource,
-    /// The face loaded from `_source`.
-    face: Arc<dyn FontFace>,
-}
-
 /// Thread-safe façade for loading PDF fonts and producing positioned glyph layouts.
 pub struct FontSystem {
     /// Ordered set of drivers used to turn owned font sources into faces.
-    registry: FontRegistry,
+    pub(crate) registry: FontRegistry,
     /// Application policy for whole-font and per-glyph substitution.
-    fallback: Arc<dyn FallbackProvider>,
-    /// Fonts for scripts that `fallback` does not cover.
-    script_fonts: ScriptFonts,
+    pub(crate) fallback: Arc<dyn FallbackProvider>,
+    /// Fonts that are closer to those of documents than the ones of `fallback`, or have other
+    /// characters.
+    pub(crate) offered: OfferedFonts,
     /// Glyph-fallback faces, loaded once so runs and pages share faces and their glyph caches.
-    fallback_faces: RwLock<HashMap<FallbackSourceKey, FallbackFace>>,
+    pub(crate) fallback_faces: RwLock<HashMap<FallbackSourceKey, Arc<LoadedFont>>>,
 }
 
 impl FontSystem {
@@ -116,7 +109,7 @@ impl FontSystem {
         Self {
             registry,
             fallback,
-            script_fonts: ScriptFonts::default(),
+            offered: OfferedFonts::default(),
             fallback_faces: RwLock::new(HashMap::new()),
         }
     }
@@ -140,67 +133,9 @@ impl FontSystem {
             pdf_font_script_fallback::NOTO_SANS_CJK,
         ] {
             // Without them the system still works, as it does without the feature.
-            let _ = system.add_fallback_font(Bytes::from_static(file), 0);
+            let _ = system.offer(Bytes::from_static(file), 0, true);
         }
         Arc::new(system)
-    }
-
-    /// Adds the face at `face_index` of the TrueType or OpenType font or collection `file`, for
-    /// characters that the other fonts lack. If it is made for Chinese, Japanese or Korean, it
-    /// also stands in for such fonts that a document does not embed. The font added last is
-    /// tried first, but one that only has the characters of a language comes after those made for
-    /// it. A font that was added before is not kept twice.
-    ///
-    /// Text drawn or read from now on uses it. Fonts loaded before keep the face that stands in
-    /// for them, and recordings of pages keep their glyphs.
-    ///
-    /// # Errors
-    /// Fails without changing anything when the file cannot be loaded, as with WOFF files.
-    pub fn add_fallback_font(
-        &self,
-        file: impl Into<Bytes>,
-        face_index: u32,
-    ) -> Result<(), pdf_font::FontError> {
-        let source = FontSource::from_file(file.into(), face_index);
-        if self.script_fonts.promote(&source) {
-            return Ok(());
-        }
-        let face = self.load_fallback_face(FallbackCandidate {
-            source: source.clone(),
-        })?;
-        self.script_fonts.add(source, face.as_ref());
-        Ok(())
-    }
-
-    /// The fallback fonts that have at least one of the characters of `text`, not counting
-    /// spaces, in the order they are tried.
-    #[must_use]
-    pub fn fallback_fonts_for(&self, text: &str) -> Vec<FontSource> {
-        let shown = text.chars().filter(|character| !character.is_whitespace());
-        let candidates = self.script_fonts.all().into_iter();
-        candidates
-            .filter(|candidate| {
-                let face = self.load_fallback_face(candidate.clone());
-                face.is_ok_and(|face| shown.clone().any(|c| face.glyph_for_char(c).is_some()))
-            })
-            .map(|candidate| candidate.source)
-            .collect()
-    }
-
-    /// The faces to try for a character that the primary face of a font lacks, in order.
-    pub(crate) fn glyph_candidates(
-        &self,
-        request: &GlyphFallbackRequest<'_>,
-    ) -> Result<Vec<FallbackCandidate>, pdf_font::FontError> {
-        let mut provided = self.fallback.glyph_candidates(request)?;
-        let Some(collection) = request.pdf_font.and_then(PdfFontSpec::cjk_collection) else {
-            provided.extend(self.script_fonts.all());
-            return Ok(provided);
-        };
-        // Fonts for these languages draw them better than the Latin ones of the provider.
-        let mut candidates = self.script_fonts.all_for(collection);
-        candidates.extend(provided);
-        Ok(candidates)
     }
 
     /// Loads a normalized PDF font, applying whole-font substitution if necessary.
@@ -228,8 +163,15 @@ impl FontSystem {
         match primary.transpose() {
             Ok(Some((face, source))) => Ok(PdfFontHandle::new(spec, face, source)),
             Ok(None) | Err(_) => {
-                let (face, source) = self.load_whole_font_fallback(spec.as_ref())?;
-                Ok(PdfFontHandle::new_with_substitute(spec, face, source))
+                let WholeFontSubstitute { font, description } =
+                    self.whole_font_substitute(&spec)?;
+                let (face, source) = (Arc::clone(&font.face), font.source.clone());
+                Ok(PdfFontHandle::new_with_substitute(
+                    spec,
+                    face,
+                    source,
+                    description,
+                ))
             }
         }
     }
@@ -264,67 +206,6 @@ impl FontSystem {
         E: From<TextError>,
     {
         crate::pdf_text_layout::visit_pdf(self, run, visitor)
-    }
-
-    /// Loads a glyph-fallback candidate, reusing the face loaded earlier for the same program.
-    ///
-    /// In-memory candidates are cached for the lifetime of the system; other sources load anew.
-    /// A loaded face carries no per-request state, so one face serves every request.
-    pub(crate) fn load_fallback_face(
-        &self,
-        candidate: FallbackCandidate,
-    ) -> Result<Arc<dyn FontFace>, pdf_font::FontError> {
-        let Some(key) = FallbackSourceKey::from_source(&candidate.source) else {
-            return self.registry.load(candidate.source);
-        };
-        // Entries are inserted only after their face has loaded, so a poisoned map is still valid.
-        let cached = match self.fallback_faces.read() {
-            Ok(faces) => faces.get(&key).map(|entry| Arc::clone(&entry.face)),
-            Err(poisoned) => poisoned
-                .into_inner()
-                .get(&key)
-                .map(|entry| Arc::clone(&entry.face)),
-        };
-        if let Some(face) = cached {
-            return Ok(face);
-        }
-        let face = self.registry.load(candidate.source.clone())?;
-        let entry = FallbackFace {
-            _source: candidate.source,
-            face: Arc::clone(&face),
-        };
-        match self.fallback_faces.write() {
-            Ok(mut faces) => faces.insert(key, entry),
-            Err(poisoned) => poisoned.into_inner().insert(key, entry),
-        };
-        Ok(face)
-    }
-
-    /// Returns the first loadable whole-font fallback candidate, with the source it was loaded
-    /// from. Script fonts for the CJK collection of the font come before those of the provider.
-    ///
-    /// A candidate-specific load error does not stop the search because later candidates may use a
-    /// different format or driver. If the provider supplies no loadable face, the error is
-    /// normalized to [`FontError::FallbackExhausted`].
-    fn load_whole_font_fallback(
-        &self,
-        spec: &PdfFontSpec,
-    ) -> Result<(Arc<dyn FontFace>, FontSource), pdf_font::FontError> {
-        let script = spec
-            .cjk_collection()
-            .map(|collection| self.script_fonts.for_collection(collection));
-        let provided = self
-            .fallback
-            .whole_font_candidates(&WholeFontFallbackRequest {
-                pdf_font: spec,
-                excluded_faces: &[],
-            })?;
-        for candidate in script.into_iter().flatten().chain(provided) {
-            if let Ok(face) = self.registry.load(candidate.source.clone()) {
-                return Ok((face, candidate.source));
-            }
-        }
-        Err(pdf_font::FontError::FallbackExhausted)
     }
 }
 

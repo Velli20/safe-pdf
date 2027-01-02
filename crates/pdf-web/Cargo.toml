@@ -25,7 +25,7 @@ pdf-graphics-web = { path = "../pdf-graphics-web" }
 pdf-document = { path = "../pdf-document", features = ["serde"] }
 pdf-renderer = { path = "../pdf-renderer", default-features = false }
 pdf-object-reader = { path = "../pdf-object-reader" }
-pdf-page-content = { path = "../pdf-page-content" }
+pdf-page-content = { path = "../pdf-page-content", features = ["serde"] }
 pdf-scan = { path = "../pdf-scan" }
 pdf-structure = { path = "../pdf-structure" }
 pdf-signature = { path = "../pdf-signature" }

@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 
 use num_traits::ToPrimitive;
-use pdf_font::FontWeight;
 use pdf_graphics::TextAlignment;
 use pdf_page_content::{
     PageContent, PageObjectId, ParagraphCharacter, ParagraphText, TextParagraph,
@@ -98,11 +97,11 @@ impl<'a> RichTextReader<'a> {
             let Some(font) = text.and_then(|text| text.font.as_ref()) else {
                 return TextRun::default();
             };
-            let style = font.handle.spec().style();
+            let traits = font.handle.traits();
             TextRun {
                 text: String::new(),
-                is_bold: style.weight == FontWeight::Bold,
-                is_italic: style.is_italic,
+                is_bold: traits.is_bold(),
+                is_italic: traits.is_italic(),
             }
         });
         style.clone()

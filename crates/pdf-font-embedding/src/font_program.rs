@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use num_traits::ToPrimitive;
-use pdf_font::{FontProgramFormat, FontSource, GlyphId};
+use pdf_font::{FontProgramFormat, FontSource, FontTraits, GlyphId};
 use pdf_font_subset::{FontOutlines, FontSubset, FontSubsetError, SubsetSource};
 use pdf_graphics::point::Point;
 use read_fonts::{
@@ -180,6 +180,13 @@ impl FontProgram {
             cell,
             face_index,
         })
+    }
+
+    /// The look of the font.
+    #[must_use]
+    pub fn traits(&self) -> Option<FontTraits> {
+        let data = self.cell.borrow_owner().clone();
+        FontTraits::of_program(&FontSource::from_file(data, self.face_index))
     }
 
     /// Whether this is the program of `source`.

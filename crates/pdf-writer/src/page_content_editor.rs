@@ -724,12 +724,17 @@ impl<'a> PageContentEditor<'a> {
             return Ok(None);
         };
         self.check_paragraph_edit(&edit)?;
+        // The fonts are chosen again when the change is made.
+        let log = self.assets.font_log.take();
         let mut context = RewriteContext {
             assets: self.assets,
             resources: &mut self.changes.resources,
             fonts: self.fonts,
         };
-        ParagraphReflow::new(self.content, &edit)?.lay_out(&mut context)?;
+        let laid_out = ParagraphReflow::new(self.content, &edit)
+            .and_then(|reflow| reflow.lay_out(&mut context));
+        self.assets.font_log = log;
+        laid_out?;
         Ok(Some(edit))
     }
 

@@ -10,9 +10,9 @@ use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     AccessibilityFinding, CharacterStyle, Conformance, CopiedObjects, DocumentEditor, EmbeddedFont,
-    EntropySource, FormUses, ImageXObject, ObjectRef, PageContentEditor, PageCopyReport,
-    RecognizedText, Redaction, RedactionReport, ReplacementReport, SaveOptions, SizeReduction,
-    SizeReport, StructureEditor, WriteError, WriteResult,
+    EntropySource, FormUses, ImageXObject, NewTextFont, ObjectRef, PageContentEditor,
+    PageCopyReport, RecognizedText, Redaction, RedactionReport, ReplacementReport, SaveOptions,
+    SizeReduction, SizeReport, StructureEditor, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -264,7 +264,23 @@ impl Editor {
         Ok(self.editor.retain_pages(pages)?)
     }
 
-    /// Adds a font for characters that the other ones lack, as
+    /// Returns the fonts that `edit` would show new text in, without changing the document. `edit`
+    /// is made to a copy. A font is also listed when it is the one the text should look like.
+    pub fn preview_fonts<T>(
+        &self,
+        edit: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<Vec<NewTextFont>, Error> {
+        self.editor.preview_fonts(|editor| {
+            let mut preview = Self {
+                editor: editor.clone(),
+            };
+            let edited = edit(&mut preview);
+            *editor = preview.editor;
+            edited
+        })
+    }
+
+    /// Adds a font for text that the other ones cannot draw, as
     /// [`Document::add_fallback_font`] does.
     pub fn add_fallback_font(&self, file: Vec<u8>, face_index: u32) -> Result<(), Error> {
         Ok(self

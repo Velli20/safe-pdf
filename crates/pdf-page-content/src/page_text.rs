@@ -11,6 +11,7 @@ use pdf_text_engine::{FontSystem, MissingCharacters};
 use crate::{
     content_place::ContentPlace,
     content_reader::{ContentPart, ContentReader},
+    font_substitution::SubstitutedFonts,
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId, PageObjectKind},
     text_line::{LineCharacter, TextLine},
@@ -79,6 +80,20 @@ impl PageText {
             }
         }
         missing
+    }
+
+    /// The fonts that are drawn instead of those the document asks for, when it does not embed them
+    /// or they lack characters. `fonts` is what the text was read with. Invisible text does not
+    /// count.
+    #[must_use]
+    pub fn substituted_fonts(&self, fonts: &FontSystem) -> SubstitutedFonts {
+        let mut substituted = SubstitutedFonts::default();
+        for object in self.parts.iter().flat_map(|part| &part.objects) {
+            if let PageObjectKind::Text(text) = &object.kind {
+                substituted.add_text(text, fonts);
+            }
+        }
+        substituted
     }
 
     /// Where `query` occurs, without overlaps, in drawing order; what is in forms comes after the

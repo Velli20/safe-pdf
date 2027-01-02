@@ -2,12 +2,9 @@
 
 use std::sync::Arc;
 
-use pdf_font::{
-    FontSource, PdfFontSpec, Standard14Font, font::FontProgramFormat,
-    simple_font_spec::SimpleFontSpec,
-};
+use pdf_font::{FontSource, PdfFontSpec, Standard14Font, simple_font_spec::SimpleFontSpec};
 use pdf_graphics::{LineStyle, pdf_path::PdfPath, point::Point, rect::Rect, transform::Transform};
-use pdf_text_engine::{FontSystem, MissingCharacters, PdfTextEncoder};
+use pdf_text_engine::{FontSystem, MissingCharacters, PdfTextEncoder, WantedFont};
 use pdf_writer::{
     ColorSpec, DocumentAssets, NewText, ParagraphStyle, PathFill, PathPaint, PathStroke,
     WriteResult,
@@ -199,15 +196,7 @@ impl NewTextFonts {
     /// # Errors
     /// Fails when it cannot be prepared.
     pub(crate) fn bundled(&self, font: Standard14Font) -> WebResult<Option<FontSource>> {
-        let spec = Arc::new(PdfFontSpec::Simple(SimpleFontSpec::win_ansi(font)));
-        let program = self
-            .system
-            .host_font_program(spec, &font.to_string(), None)?;
-        Ok(program.map(|program| FontSource::Memory {
-            data: program.into_data().into(),
-            format: FontProgramFormat::OpenTypeCff,
-            face_index: 0,
-        }))
+        Ok(self.system.standard_font_program(font)?)
     }
 
     /// The program of `font`, or `None` when it is a bundled one that is left out.
@@ -243,13 +232,15 @@ impl NewTextFonts {
     /// The fallback fonts for the characters of `text` that the standard fonts lack. Those that
     /// may not be embedded are left out.
     fn beyond_standard(&self, text: &str) -> WebResult<Vec<FontSource>> {
-        let spec = SimpleFontSpec::win_ansi(Standard14Font::Helvetica);
-        let standard = PdfTextEncoder::new(&PdfFontSpec::Simple(spec))?;
+        let like = PdfFontSpec::Simple(SimpleFontSpec::win_ansi(Standard14Font::Helvetica));
+        let standard = PdfTextEncoder::new(&like)?;
         let is_beyond = |character: &char| standard.code(*character).is_none();
         let beyond: String = text.chars().filter(is_beyond).collect();
-        let mut fonts = self.system.fallback_fonts_for(&beyond);
-        fonts.retain(Self::can_embed);
-        Ok(fonts)
+        let fonts = self
+            .system
+            .fallback_fonts_for(&WantedFont::like(&like), &beyond);
+        let sources = fonts.into_iter().map(|font| font.source);
+        Ok(sources.filter(Self::can_embed).collect())
     }
 
     /// The characters of `text` that cannot be added in the bundled sans serif font: neither it

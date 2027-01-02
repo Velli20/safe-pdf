@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pdf_content_stream_operators::variants::PdfOperatorVariant;
-use pdf_font::{FontStyle, pdf_font_handle::PdfFontHandle};
+use pdf_font::pdf_font_handle::PdfFontHandle;
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_page_content::PageContent;
 
@@ -14,8 +14,6 @@ pub(crate) struct PageFont<'a> {
     pub(crate) handle: &'a Arc<PdfFontHandle>,
     /// The name it has in the resources of the page.
     pub(crate) name: &'a PdfName,
-    /// Its family and style.
-    pub(crate) style: FontStyle,
 }
 
 impl<'a> PageFont<'a> {
@@ -34,7 +32,6 @@ impl<'a> PageFont<'a> {
                 fonts.push(Self {
                     handle: &font.handle,
                     name,
-                    style: font.handle.spec().style(),
                 });
             }
         }

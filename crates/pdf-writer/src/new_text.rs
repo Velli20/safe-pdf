@@ -9,11 +9,13 @@ use crate::{
     color::ColorSpec,
     content_canvas::ContentCanvas,
     divided_text::{FontRun, TextClusters},
+    document_assets::DocumentAssets,
     error::{WriteError, WriteResult},
     layout_character::LayoutCharacter,
     layout_line_breaking::LineBreaker,
     layout_paragraph::{Paragraph, TextRun},
     layout_style::{ParagraphStyle, TextStyle},
+    new_text_font::NewTextFont,
 };
 
 /// Text to add to a page.
@@ -41,6 +43,7 @@ impl NewText {
         if !self.size.is_finite() || self.size <= 0.0 {
             return Err(WriteError::InvalidFontSize(self.size));
         }
+        self.log_fonts(canvas.assets())?;
         let fonts = &canvas.assets().fonts;
         let paragraph = self.to_paragraph(fonts)?;
         let lines = LineBreaker::new(fonts, size.width).break_lines(&paragraph)?;
@@ -93,6 +96,30 @@ impl NewText {
             }
         }
         Ok(undrawable)
+    }
+
+    /// Notes the fonts of the text if the document of `assets` is only changed to find out which
+    /// ones are used.
+    fn log_fonts(&self, assets: &mut DocumentAssets) -> WriteResult<()> {
+        let Some(wanted) = self.fonts.first() else {
+            return Ok(());
+        };
+        if assets.font_log.is_none() {
+            return Ok(());
+        }
+        let fonts = &assets.fonts;
+        let Some(wanted) = fonts.get(*wanted)?.program().traits() else {
+            return Ok(());
+        };
+        let runs = self.runs(fonts)?;
+        let shown = runs.iter().filter(|run| !run.text.trim().is_empty());
+        let chosen = shown.map(|run| {
+            let font = fonts.get(run.style.font)?;
+            Ok(NewTextFont::embedded(&run.text, &wanted, font))
+        });
+        let chosen = chosen.collect::<WriteResult<Vec<_>>>()?;
+        assets.font_log.get_or_insert_default().extend(chosen);
+        Ok(())
     }
 
     /// Divides the text by the font that draws it.

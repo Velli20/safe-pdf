@@ -33,7 +33,7 @@ impl<'a> RefacedText<'a> {
     ) -> Option<Self> {
         let model = found.glyph?;
         if let TextFace::Weight(weight) = style.face?
-            && like.font.as_ref()?.handle.spec().style().weight == weight
+            && like.font.as_ref()?.handle.traits().has_weight(weight)
         {
             return None;
         }

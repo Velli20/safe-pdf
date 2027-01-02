@@ -193,7 +193,7 @@ impl CidToUnicode {
             )));
         }
         from_base_font_name(base_font)
-            .is_some_and(Standard14Font::has_standard_glyph_order)
+            .is_some_and(Standard14Font::has_letters)
             .then_some(Self(CidToUnicodeSource::CoreFont(
                 CoreFontGlyphOrder::Standard,
             )))

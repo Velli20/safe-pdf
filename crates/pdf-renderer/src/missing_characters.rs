@@ -1,7 +1,8 @@
-//! Reports the characters of a page that no available font can draw.
+//! Reports the characters of a page that no available font can draw, and the fonts that are drawn
+//! instead of others.
 
 use pdf_annotation_core::PaintedAppearance;
-use pdf_page_content::PageText;
+use pdf_page_content::{PageText, SubstitutedFonts};
 use pdf_resources::{font_selection::FontSelection, resources::Resources};
 use pdf_text_engine::MissingCharacters;
 
@@ -30,6 +31,27 @@ impl PdfRenderer {
             }
         }
         Ok(missing)
+    }
+
+    /// The fonts that are drawn instead of those that the page at zero-based `page_index`, and the
+    /// annotation `appearances` painted over it, ask for. Nothing is drawn for it. Text in hidden
+    /// layers counts too.
+    ///
+    /// # Errors
+    /// As [`Self::missing_characters`].
+    pub fn substituted_fonts(
+        &self,
+        page_index: usize,
+        appearances: &[PaintedAppearance],
+    ) -> Result<SubstitutedFonts, PdfRendererError> {
+        let fonts = self.font_system();
+        let mut substituted = self.page_text(page_index)?.substituted_fonts(fonts);
+        for appearance in appearances {
+            if let Some(text) = self.appearance_text(page_index, appearance)? {
+                substituted.extend(text.substituted_fonts(fonts));
+            }
+        }
+        Ok(substituted)
     }
 
     /// The text that `appearance` on the page `page_index` shows, or `None` when its stream

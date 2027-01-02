@@ -10,9 +10,10 @@ use std::sync::Arc;
 use pdf_cmap::{Cid, PdfCode, WritingMode};
 use pdf_font::glyph_name_to_unicode::glyph_name_to_unicode;
 use pdf_font::pdf_font_handle::PdfFontHandle;
-use pdf_font::{FontFace, GlyphFallbackRequest, GlyphId};
+use pdf_font::{FontFace, GlyphId};
 
 use crate::error::TextError;
+use crate::fallback_fonts::FallbackGlyph;
 use crate::pdf_text_decoder::{DecodedGlyph, GlyphSelector};
 use crate::system::FontSystem;
 
@@ -157,27 +158,17 @@ impl<'a> GlyphResolver<'a> {
         if let Some(cached) = self.by_character.get(&character) {
             return Ok(cached.clone());
         }
-        let excluded = [self.font.primary().id()];
-        let candidates = self.system.glyph_candidates(&GlyphFallbackRequest {
-            character,
-            pdf_font: Some(self.font.spec()),
-            excluded_faces: &excluded,
-        })?;
-        let resolved = candidates
-            .into_iter()
-            .filter_map(|candidate| self.system.load_fallback_face(candidate).ok())
-            .find_map(|face| {
-                let glyph_id = face.glyph_for_char(character)?;
-                Some(ResolvedGlyph {
-                    face: ResolvedFace::Fallback(face),
-                    glyph_id,
-                    is_missing: false,
-                })
-            })
-            .unwrap_or(ResolvedGlyph {
+        let resolved = match self.system.fallback_glyph(self.font, character)? {
+            Some(FallbackGlyph { face, glyph_id }) => ResolvedGlyph {
+                face: ResolvedFace::Fallback(face),
+                glyph_id,
+                is_missing: false,
+            },
+            None => ResolvedGlyph {
                 is_missing: true,
                 ..ResolvedGlyph::NOTDEF
-            });
+            },
+        };
         self.by_character.insert(character, resolved.clone());
         Ok(resolved)
     }

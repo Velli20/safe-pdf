@@ -348,11 +348,29 @@ impl WebDocument {
         serde_json::to_string(&WebReplacementReport::new(report, pages)).map_err(error)
     }
 
+    /// The fonts that `replace_text` would show `text` in, without changing anything. Returns a JSON
+    /// array of `NewTextFont` values. Matches that cannot be replaced are left out.
+    pub fn preview_replacement_fonts(
+        &self,
+        page: u32,
+        matches: &str,
+        text: String,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let spans: Vec<WebParagraphSpan> = serde_json::from_str(matches).map_err(error)?;
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let spans = spans.into_iter().map(Into::into).collect();
+        let fonts = self
+            .edits
+            .preview_replacement_fonts(page, &target, spans, text);
+        serde_json::to_string(&fonts.map_err(error)?).map_err(error)
+    }
+
     /// Adds the font at `face_index`, or else the first, of the TrueType or OpenType file or
     /// collection `file`, for characters that the fonts of the document and the bundled ones
-    /// lack. Fonts for Chinese, Japanese and Korean also stand in for such fonts that the
-    /// document does not embed. New text uses it too, if it may be embedded. The font added last
-    /// is tried first.
+    /// lack, and for fonts that the document does not embed. Of all fonts added, the one closest
+    /// to the font of the text is used, in whatever order they are added. New text uses it too, if
+    /// it may be embedded. `substituted_fonts` tells which fonts a page uses.
     ///
     /// Mounted pages show it after `repaint`. WOFF files have to be unpacked first.
     pub fn add_fallback_font(&self, file: Vec<u8>, face_index: Option<u32>) -> Result<(), JsValue> {
@@ -370,6 +388,15 @@ impl WebDocument {
         self.page(page)?;
         let missing = self.renderer.missing_characters(page, &self.overlay);
         serde_json::to_string(&missing.map_err(error)?.by_script()).map_err(error)
+    }
+
+    /// The fonts that are drawn on a page, with its annotations and fields, instead of those the
+    /// document asks for, because it does not embed them or they lack characters. Returns a JSON
+    /// array of `FontSubstitution` values. The page does not have to be mounted.
+    pub fn substituted_fonts(&self, page: u32) -> Result<String, JsValue> {
+        self.page(page)?;
+        let fonts = self.renderer.substituted_fonts(page, &self.overlay);
+        serde_json::to_string(&fonts.map_err(error)?).map_err(error)
     }
 
     /// The characters of `text`, which is not in the document yet, that no available font can
@@ -595,6 +622,24 @@ impl WebDocument {
             .apply(page_index, &target, command, &page_to_device)
             .map_err(error)?;
         self.show_all(edited)
+    }
+
+    /// The fonts that `change_content` would show the new text of `command` in, without changing
+    /// anything. Returns a JSON array of `NewTextFont` values, which is empty for commands
+    /// without new text. Fails when the change is not possible.
+    pub fn preview_content_fonts(
+        &self,
+        page_index: u32,
+        command: &str,
+        target: Option<String>,
+    ) -> Result<String, JsValue> {
+        let target = WebContentTarget::from_json(target.as_deref()).map_err(error)?;
+        let command = WebContentCommand::from_json(command).map_err(error)?;
+        let page_to_device = self.viewport(page_index)?.page().page_to_device();
+        let fonts = self
+            .edits
+            .preview_fonts(page_index, &target, command, page_to_device);
+        serde_json::to_string(&fonts.map_err(error)?).map_err(error)
     }
 
     /// Copies objects of a mounted page, given by their identities, for `paste_content` of this or

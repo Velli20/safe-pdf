@@ -285,4 +285,7 @@ Font License 1.1. See `crates/pdf-font-script-fallback/assets/NotoSansHebrew-OFL
 `crates/pdf-font-script-fallback/assets/NotoSansHebrew-NOTICE.txt`.
 
 Applications can add other fallback fonts at run time with `Document::add_fallback_font`, also
-without this feature. `Page::missing_characters` tells which characters still have no font.
+without this feature. The font closest to the one the document asks for is used, in whatever order
+they are added. `Page::missing_characters` tells which characters still have no font,
+`Page::substituted_fonts` which fonts are drawn instead of others, and `Editor::preview_fonts` which
+fonts a change would use.

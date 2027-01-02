@@ -2,7 +2,7 @@
 
 use crate::{CanvasBackend, DocumentStructure, Error, MissingCharacters};
 use pdf_document::page::PdfPage;
-use pdf_page_content::{PageReading, PageScan, TextMatch, TextQuery};
+use pdf_page_content::{PageReading, PageScan, SubstitutedFonts, TextMatch, TextQuery};
 use pdf_renderer::{PdfRenderer, RecordedPage};
 
 /// A page's displayed size in PDF points (1/72 inch), after its `/Rotate`.
@@ -63,6 +63,14 @@ impl<'a> Page<'a> {
     /// [`Document::add_fallback_font`](crate::Document::add_fallback_font) adds a font for them.
     pub fn missing_characters(&self) -> Result<MissingCharacters, Error> {
         Ok(self.renderer.missing_characters(self.index, &[])?)
+    }
+
+    /// Returns the fonts that are drawn instead of those the page, without annotations, asks for,
+    /// because the document does not embed them or they lack characters. Fonts added with
+    /// [`Document::add_fallback_font`](crate::Document::add_fallback_font) are used where they are
+    /// closer than the bundled ones.
+    pub fn substituted_fonts(&self) -> Result<SubstitutedFonts, Error> {
+        Ok(self.renderer.substituted_fonts(self.index, &[])?)
     }
 
     /// Finds out whether the page consists of a scan, and whether it has text to search.

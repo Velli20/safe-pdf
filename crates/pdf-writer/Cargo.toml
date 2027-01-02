@@ -8,8 +8,8 @@ publish = false
 workspace = true
 
 [features]
-# Redaction decisions and reports as serde data.
-serde = ["dep:serde"]
+# Redaction decisions and reports, and the fonts of new text, as serde data.
+serde = ["dep:serde", "pdf-font/serde"]
 
 [dependencies]
 pdf-annotation-core = { path = "../pdf-annotation-core" }
