@@ -57,6 +57,12 @@ pub enum WebError {
     /// A renderer-owned text-selection operation failed.
     #[error(transparent)]
     TextSelection(#[from] pdf_renderer::TextSelectionError),
+    /// Document export failed.
+    #[error(transparent)]
+    Export(#[from] pdf_export::ExportError),
+    /// Pixel dimensions did not match the RGBA buffer length.
+    #[error(transparent)]
+    ImageSize(#[from] pdf_graphics::ImageSizeError),
 }
 
 /// Result for browser orchestration and interaction APIs.

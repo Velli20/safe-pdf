@@ -20,3 +20,8 @@ how versions are chosen. Entries under "Breaking" say what to change in an appli
 - Types for the annotation layer and the content editor.
 - `WebDocument.substituted_fonts` tells which fonts a page is drawn with instead of its own, and
   `preview_content_fonts` and `preview_replacement_fonts` which fonts a change would use.
+- Power-tool WebAssembly APIs on `WebDocument` (`save_compressed`, `export_markdown`,
+  `export_word`, `page_text`, `compare_text`, `add_watermark`, `add_header_footer`, `stamps`,
+  `remove_stamps`, `check_accessibility`, `metadata`, `set_metadata`, `save_with_options`,
+  `insert_blank_page`), `WebCompressedDocument` and `WebMarkdownExport` wrappers, and top-level
+  helpers `compare_page_images`, `create_pdf_from_images`, and `create_pdf_from_markdown`.
