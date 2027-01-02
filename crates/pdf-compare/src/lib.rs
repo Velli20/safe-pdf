@@ -42,7 +42,6 @@ mod document_text;
 mod edit_path;
 mod letters;
 mod moved_text;
-mod page_image;
 mod page_look;
 mod page_matching;
 mod repeated_lines;
@@ -54,9 +53,9 @@ mod word_sequence;
 
 pub use appearance::{AppearanceDifference, AppearanceTolerance};
 pub use document_text::DocumentText;
-pub use page_image::{ImageSizeError, PageImage};
 pub use page_look::PageLook;
 pub use page_matching::{PageMatching, PagePair};
+pub use pdf_graphics::{ImageSizeError, PageImage};
 pub use text_comparison::TextComparison;
 pub use text_difference::{DifferenceKind, DocumentDifferences, MovedText, TextDifference};
 pub use text_range::{TextArea, TextRange};

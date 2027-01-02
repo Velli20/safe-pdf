@@ -1,6 +1,6 @@
 // Opens, renders and saves a document away from the main thread. Each request carries an `id`,
 // which the answer to it repeats, with a `result` or an `error`.
-import init, { WebDocument } from './pkg/web_canvas_example.js';
+import init, { WebDocument } from './pkg/pdf_web.js';
 
 const ready = init();
 /** The document, once one was opened. */

@@ -8,7 +8,7 @@ Safe-PDF is a PDF reader and renderer. It's a modular monorepo organized as Carg
 cargo test                                  # Run all tests
 cargo test -p pdf-parser                    # Run tests for a single crate
 cargo test -p pdf-parser -- test_name       # Run a single test
-cargo check                                 # Type-check crates/ and examples/ (not xtask or examples/web-canvas)
+cargo check                                 # Type-check crates/ and examples/ (not xtask)
 cargo clippy --workspace --all-targets      # Run lints (CI adds --all-features -D warnings)
 cargo fmt                                   # Format code
 cargo build --example skia --features skia  # Build Skia example
@@ -21,27 +21,34 @@ cargo xtask emscripten --features skia-wasm # Build WASM target
 cargo xtask web-canvas --profile debug      # Fast build for the Canvas 2D web example
 cargo xtask web-canvas --profile debug --serve --port 8080 # Build and serve at http://127.0.0.1:8080
 cargo xtask web-canvas --no-script-fallback # Without the bundled CJK and Hebrew fonts, about 16 MB
+cargo xtask web-package                     # Build the pdf-web package into target/pdf-web
 cargo fuzz run parse_object                 # Fuzz the parser
 ```
 
 ## Web Canvas Development
 
-`pdf-graphics-web` runs through the `web-canvas-example` WASM application in
-`examples/web-canvas`; it is not a native executable. The fast development loop is:
+`pdf-graphics-web` runs in the browser through the package of `pdf-web`, which the application in
+`examples/web-canvas` uses; it is not a native executable. The fast development loop is:
 
 ```sh
 cargo xtask web-canvas --profile debug
 cargo xtask web-canvas --profile debug --serve --port 8080
 ```
 
-The build compiles for `wasm32-unknown-unknown`, writes browser bindings to
-`examples/web-canvas/pkg/`, and copies the JS and CSS of the annotation layer and content editor from
-`crates/pdf-web/js/` there. The server serves `examples/web-canvas/` at
+The build compiles for `wasm32-unknown-unknown` and writes the package to
+`examples/web-canvas/pkg/`. The server serves `examples/web-canvas/` at
 `http://127.0.0.1:8080`; rerun the command after Rust changes to rebuild. It requires
 the `wasm-bindgen-cli` version pinned by the workspace (`wasm-bindgen --version`).
 
 `index.html` is the viewer with editing, on the main thread. `worker.html` opens, renders and saves
 documents in a Web Worker (`render_worker.js`) with an `OffscreenCanvas` for each page.
+
+The package has the browser bindings and every file of `crates/pdf-web/js/` and
+`crates/pdf-web/types/`. The types are generated: after changing a JavaScript file, run
+`npx --package=typescript@5.9.3 tsc --project crates/pdf-web/tsconfig.types.json`.
+`crates/pdf-web/README.md` lists the stable parts of the API and describes its versions. A breaking
+change to one of them needs an entry in `crates/pdf-web/CHANGELOG.md` and a new version in
+`crates/pdf-web/package.json`. `crates/pdf-web/package-check/` uses all stable parts.
 
 ## Workspace Lint Rules (Critical)
 
@@ -71,7 +78,7 @@ Key architectural traits:
 
 The `safe-pdf` crate is the public entry point: a small facade (`Document`, `Page`, `Editor`,
 `Raster`) over these crates, plus the `safe-pdf` command-line tool (`info`, `text`, `render`,
-`objects`, `compare`, and commands that edit pages).
+`objects`, `compare`, `export`, and commands that edit pages).
 
 `pdf-writer` goes the other way, from new or edited documents to PDF bytes. Documents can be
 created, edited (including the content of pages) and saved, with annotations, forms, tags,
@@ -92,8 +99,10 @@ Supporting crates:
 - `pdf-encryption`: Standard security handler (key derivation, ciphers), shared by `pdf-document` and `pdf-writer`
 - `pdf-font`: Font decoding (Type1/TrueType/Type3), isolated from rendering
 - `pdf-font-script-fallback`: Bundled Noto CJK/Hebrew fallback faces, behind the default `script-fallback` feature
-- `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs), which `pdf-writer` and `pdf-web` edit through, and search of its text
+- `pdf-page-content`: Read-only model of what a page draws (objects, text lines, paragraphs, tables), which `pdf-writer` and `pdf-web` edit through, and search of its text
 - `pdf-compare`: Differences between the text of two documents and between the pixels of rendered pages, as data; it only reads page text and pixels from the caller, and knows no files or graphics backends
+- `pdf-export`: Headings, paragraphs, lists, tables and images of a document as blocks (`DocumentReader`, `DocumentBlocks`), found from `pdf-page-content`, and their Markdown and Word files; it returns strings and bytes, and knows no files
+- `pdf-scan`: What the pixels of a scanned page tell, such as how far its lines are turned; it reads pixels from the caller and recognizes no text, which is up to the host
 - `pdf-font-embedding`: Embedded fonts and text shaped with them, for `pdf-writer`
 - `pdf-font-subset`: Reduction of TrueType and CFF programs to the glyphs used, for `pdf-font-embedding`
 - `pdf-graphics`: Common graphics types (color, transforms)
@@ -115,9 +124,9 @@ Supporting crates:
 ## CI
 
 CI runs on push/PR to main (`.github/workflows/ci.yml`):
-1. `cargo check` + `cargo xtask annotation-types --check` + TypeScript check of `crates/pdf-web` + `cargo test` + `cargo clippy` + `cargo fmt --check`
+1. `cargo check` + `cargo xtask annotation-types --check` + TypeScript check of `crates/pdf-web` and of its generated types + `cargo test` + `cargo clippy` + `cargo fmt --check`
 2. Default-feature build of the whole workspace (`cargo build --workspace`)
-3. Web Canvas (wasm-bindgen) build of `examples/web-canvas`, deployed to GitHub Pages on push to `main`
+3. Build of the `pdf-web` package with a check of its types, and of `examples/web-canvas` with it, deployed to GitHub Pages on push to `main`
 
 Conformance runs in a separate repository, [pdf-conformance](https://github.com/Velli20/pdf-conformance),
 which builds Safe-PDF's crates from a checkout and compares Safe-PDF with PDFium, showing pdf.js

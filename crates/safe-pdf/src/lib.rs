@@ -81,7 +81,13 @@
 //! # }
 //! ```
 //!
+//! [`Editor::add_recognized_text`] makes a scanned page searchable with the words that an OCR engine
+//! found. [`Page::scan`] tells which pages need it. With the `skia` feature,
+//! `Page::rasterize_for_recognition` draws the image for the engine.
+//!
 //! [`Document::compare`] finds what differs between the text of two documents.
+//! [`Document::blocks`] reads headings, paragraphs, lists, tables and images, to export them to
+//! Markdown or Word.
 //!
 //! With the `skia` feature, [`Page::rasterize`] draws a page into an RGBA bitmap
 //! that encodes to PNG. Any other [`CanvasBackend`] can be driven with
@@ -89,6 +95,7 @@
 
 mod document;
 mod document_comparison;
+mod document_export;
 mod editor;
 mod editor_forms;
 mod editor_stamps;
@@ -116,13 +123,16 @@ pub use pdf_document::{
     document_destinations::ResolvedDestination,
     document_outline::{Bookmark, BookmarkStyle, BookmarkTarget, DocumentOutline},
 };
+pub use pdf_export as export;
 pub use pdf_form_data::{
     FormData, FormDataError, FormDataField, FormDataFormat, FormDataValue, FormFillReport,
     RejectedValue, RejectionReason,
 };
 pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
-pub use pdf_page_content::{TextMatch, TextQuery};
+pub use pdf_page_content::{PageScan, TextMatch, TextQuery};
+#[cfg(feature = "skia")]
+pub use pdf_scan::Skew;
 pub use pdf_text_engine::MissingCharacters;
 pub use pdf_writer as writer;
 #[cfg(feature = "skia")]

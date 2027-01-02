@@ -48,6 +48,8 @@ use crate::{
     page_content_editor::PageContentEditor,
     page_editor::{PageEditor, PageLayer},
     paragraph_style::CharacterStyle,
+    recognized_text::RecognizedText,
+    recognized_text_layer::RecognizedTextLayer,
     redaction::Redaction,
     redaction_check::RedactionCheck,
     redaction_report::{RedactionProblem, RedactionReport},
@@ -548,6 +550,46 @@ impl DocumentEditor {
     /// Fails without changing anything when there is no such page or it cannot be read.
     pub fn rotate_page(&mut self, index: usize, turn: QuarterTurn) -> WriteResult<()> {
         self.pages()?.rotate(index, turn)
+    }
+
+    /// Turns what the page at `index` draws by `skew`, the clockwise angle in degrees by which its
+    /// lines are turned as displayed, back around the middle of the page.
+    ///
+    /// The page keeps its size, so its corners can be cut off, and others are empty. What is cut off
+    /// is hidden, not removed. Images are drawn turned and keep their pixels. Annotations and
+    /// patterns stay where they are.
+    ///
+    /// # Errors
+    /// Fails without changing anything when the angle is not less than 45 degrees to either side,
+    /// there is no such page, or it cannot be read.
+    pub fn straighten_page(&mut self, index: usize, skew: f32) -> WriteResult<()> {
+        self.pages()?.straighten(index, skew)
+    }
+
+    /// Adds `text`, which was recognized on an image of the page at `index`, as invisible text above
+    /// its content, and returns the number of words. The page looks the same. Words without text or
+    /// an area are left out.
+    ///
+    /// The image shows the page as it is displayed now, with its rotation and crop box, at any
+    /// size. Text that was added before stays.
+    ///
+    /// # Errors
+    /// Fails without changing the page when there is no such page, its content cannot be read, the
+    /// size of the image is not positive, a position is not finite, or the document has more than
+    /// 65535 distinct characters of recognized text.
+    pub fn add_recognized_text(
+        &mut self,
+        index: usize,
+        text: &RecognizedText,
+    ) -> WriteResult<usize> {
+        let displayed = self.revised_page(index)?.page().page_bounds(None);
+        let displayed = displayed.ok_or(WriteError::InvalidPlacement)?;
+        let layer = RecognizedTextLayer::new(text, &displayed)?;
+        let count = layer.word_count();
+        if count > 0 {
+            self.draw_over_page(index, |canvas| canvas.draw_recognized_text(&layer))?;
+        }
+        Ok(count)
     }
 
     /// Shows only the part of the page at `index` within `bounds`, in its unrotated coordinates.

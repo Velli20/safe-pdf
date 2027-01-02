@@ -16,6 +16,7 @@ use crate::{
     compare_command::CompareCommand,
     compress_command::CompressCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
+    export_command::ExportCommand,
     form_command::{FormExport, FormImport},
     form_path::FormPath,
     images_command::ImagesCommand,
@@ -23,6 +24,7 @@ use crate::{
         AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
     },
     redact_command::RedactCommand,
+    scan_command::ScanCommand,
     stamp_command::{PageBandsCommand, StampRemoval, WatermarkCommand},
 };
 
@@ -30,7 +32,7 @@ pub(crate) const USAGE: &str = "\
 usage:
   safe-pdf info    <file.pdf> [--page N]
   safe-pdf text    <file.pdf> [--page N]
-  safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
+  safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S | --for-recognition]
   safe-pdf objects <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
@@ -39,6 +41,11 @@ usage:
                    [--across-lines]
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
                    [--other-password P]
+  safe-pdf export  <file.pdf> <out.md|out.docx> [--pages LIST] [--format md|docx]
+
+  safe-pdf scans   <file.pdf> [--page N]
+  safe-pdf add-recognized-text <file.pdf> <out.pdf> <words.tsv> [--page N]
+  safe-pdf straighten-page <file.pdf> <out.pdf> [--page N] [--degrees D]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
                          [--ignore-case] [--whole-words] [--reflow]
@@ -97,6 +104,13 @@ Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 144 DPI).
 
+`scans` lists which pages consist of a scan, and whether those have text. With
+--for-recognition, `render` keeps the pixels of a scan, between 300 and 600 DPI.
+`add-recognized-text` adds the words found on such an image as invisible text. They
+come from a table as `tesseract page.png words tsv` writes it, whose page numbers
+count unless --page is given. `straighten-page` turns the page back whose lines are
+turned clockwise by D degrees, or by an angle that it measures.
+
 `outline` lists the bookmarks with the pages they lead to.
 
 `find` lists where the text occurs within a line, between the text around it.
@@ -110,6 +124,10 @@ belong together are also drawn, at S pixels per point (default 2), and the areas
 that look different are listed. Pages that only one document has are listed too,
 but are no difference when just the same text takes more pages. The exit status is 0 when nothing differs, 1 when
 something does, and 2 when the documents could not be compared.
+
+`export` writes headings, paragraphs, lists, tables and images as Markdown or a Word
+file. What is which is a guess from how it looks. Page headers, page numbers and
+drawings are left out. The images of out.md are written to the folder out_images.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
 those are set. Distances are in points. Each has the number of its column and its
@@ -194,13 +212,14 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 16] = [
+const SWITCHES: [&str; 17] = [
     "--across-lines",
     "--all",
     "--all-uses",
     "--appearance",
     "--behind",
     "--decrypt",
+    "--for-recognition",
     "--ignore-case",
     "--incremental",
     "--keep-images",
@@ -220,12 +239,14 @@ pub(crate) enum Command {
     Text,
     Render {
         output: PathBuf,
-        scale: f32,
+        scale: RenderScale,
     },
+    Scan(ScanCommand),
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
     Stamps,
+    Export(ExportCommand),
     Find {
         /// What to find.
         query: TextQuery,
@@ -241,11 +262,21 @@ pub(crate) enum Command {
     CreateFromImages(ImagesCommand),
 }
 
+/// How many pixels a page is drawn with.
+#[derive(Clone, Copy)]
+pub(crate) enum RenderScale {
+    /// This many for each point.
+    Fixed(f32),
+    /// Those of its scan, as far as recognizing text needs them.
+    ForRecognition,
+}
+
 impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
             Self::Outline
+            | Self::Export(_)
             | Self::ExportForm(_)
             | Self::Redact(_)
             | Self::Compress(_)
@@ -448,6 +479,7 @@ impl Arguments {
             "stamps" => Command::Stamps,
             "create-from-images" => Command::CreateFromImages(ImagesCommand::parse(self)?),
             "compress" => Command::Compress(CompressCommand::parse(self)?),
+            "export" => Command::Export(ExportCommand::parse(self)?),
             "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
                 query: self.query()?,
@@ -468,9 +500,16 @@ impl Arguments {
             }
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
-                scale: self.option("--scale")?.unwrap_or(2.0),
+                scale: if self.switch("--for-recognition") {
+                    RenderScale::ForRecognition
+                } else {
+                    RenderScale::Fixed(self.option("--scale")?.unwrap_or(2.0))
+                },
             },
             _ => {
+                if let Some(command) = ScanCommand::parse(name, self)? {
+                    return Ok(Command::Scan(command));
+                }
                 let Some(kind) = EditKind::named(name) else {
                     return Err(CliError::Usage(format!("unknown command {name}")));
                 };

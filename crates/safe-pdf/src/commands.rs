@@ -11,7 +11,7 @@ use safe_pdf::{
 use crate::{
     cli_error::{CliError, file_length, open_document, write_file},
     form_path::FormPath,
-    invocation::{Command, Invocation, USAGE},
+    invocation::{Command, Invocation, RenderScale, USAGE},
     stamp_command::list_stamps,
 };
 
@@ -73,6 +73,10 @@ impl Invocation {
             Command::Info => self.info(&document, out),
             Command::Text => self.text(&document, out),
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
+            Command::Scan(command) => {
+                self.check_page(&document)?;
+                command.run(document, self.page, out)
+            }
             Command::Objects(form) => self.objects(document, form, out),
             Command::Paragraphs(form) => self.paragraphs(document, form, out),
             Command::Stamps => {
@@ -92,6 +96,7 @@ impl Invocation {
                 let length = file_length(&self.input)?;
                 command.run(document, length, out)
             }
+            Command::Export(command) => command.run(&document, out),
             Command::ExportForm(export) => export.run(document.edit(), out),
             Command::Compare(command) => return command.run(&document, out),
             Command::Edit(command) => {
@@ -315,7 +320,7 @@ impl Invocation {
         &self,
         document: &Document,
         output: &Path,
-        scale: f32,
+        scale: RenderScale,
         out: &mut impl Write,
     ) -> Result<(), CliError> {
         let page = self
@@ -323,7 +328,10 @@ impl Invocation {
             .into_iter()
             .next()
             .ok_or_else(|| CliError::Usage("the document has no pages".into()))??;
-        let raster = page.rasterize(scale)?;
+        let raster = match scale {
+            RenderScale::Fixed(scale) => page.rasterize(scale)?,
+            RenderScale::ForRecognition => page.rasterize_for_recognition()?,
+        };
         write_file(output, &raster.png()?)?;
         writeln!(
             out,

@@ -26,6 +26,7 @@ use crate::{
     pasted_objects::PastedObjects,
     path_paint::PathPaint,
     pattern::Gradient,
+    recognized_text_layer::RecognizedTextLayer,
     resource_builder::{Resource, ResourceBuilder},
     stamp::{ARTIFACT, Stamp},
     text_operators::TextOperators,
@@ -191,6 +192,20 @@ impl<'a> ContentCanvas<'a> {
         let font = self.assets.fonts.get(text.font)?;
         let result = TextOperators::new(self.content, font, text.size).show(text);
         self.content.push(PdfOperatorVariant::EndText);
+        self.content.push(PdfOperatorVariant::RestoreGraphicsState);
+        result
+    }
+
+    /// Draws `layer` invisibly.
+    ///
+    /// # Errors
+    /// Fails when there are too many distinct characters or no object numbers are left.
+    pub(crate) fn draw_recognized_text(&mut self, layer: &RecognizedTextLayer) -> WriteResult<()> {
+        let DocumentAssets { objects, fonts, .. } = &mut *self.assets;
+        let font = fonts.glyphless(objects)?;
+        let name = self.resources.name(font.reference());
+        self.content.push(PdfOperatorVariant::SaveGraphicsState);
+        let result = layer.draw(&name, font, self.content);
         self.content.push(PdfOperatorVariant::RestoreGraphicsState);
         result
     }

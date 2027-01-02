@@ -1,0 +1,14 @@
+{
+  "name": "pdf-web-package-check",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc"
+  },
+  "dependencies": {
+    "pdf-web": "file:../../../target/pdf-web"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

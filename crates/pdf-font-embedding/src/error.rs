@@ -28,6 +28,9 @@ pub enum FontEmbeddingError {
     /// Positions in the text do not fit in memory.
     #[error("the text is too long to shape")]
     TextTooLong,
+    /// Text that is not seen has more distinct characters than a font has codes.
+    #[error("the invisible text has too many distinct characters for one font")]
+    TooManyCodes,
     /// A reference names no font of this document.
     #[error("object {0:?} is not a font of this document")]
     UnknownFont(ObjectId),

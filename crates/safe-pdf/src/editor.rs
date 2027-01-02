@@ -10,8 +10,9 @@ use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     CharacterStyle, CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses,
-    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, Redaction, RedactionReport,
-    ReplacementReport, SaveOptions, SizeReduction, SizeReport, WriteError, WriteResult,
+    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, RecognizedText, Redaction,
+    RedactionReport, ReplacementReport, SaveOptions, SizeReduction, SizeReport, WriteError,
+    WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -208,6 +209,22 @@ impl Editor {
     /// Turns the page at `index` clockwise by `turn` from how it is displayed now.
     pub fn rotate_page(&mut self, index: usize, turn: QuarterTurn) -> Result<(), Error> {
         Ok(self.editor.rotate_page(index, turn)?)
+    }
+
+    /// Turns what the page at `index` draws back by `skew`, the clockwise angle in degrees by which
+    /// its lines are turned as displayed. Annotations stay where they are.
+    pub fn straighten_page(&mut self, index: usize, skew: f32) -> Result<(), Error> {
+        Ok(self.editor.straighten_page(index, skew)?)
+    }
+
+    /// Adds `text`, which was recognized on an image of the page at `index` as it is displayed, as
+    /// invisible text that can be found, selected and copied. Returns the number of words.
+    pub fn add_recognized_text(
+        &mut self,
+        index: usize,
+        text: &RecognizedText,
+    ) -> Result<usize, Error> {
+        Ok(self.editor.add_recognized_text(index, text)?)
     }
 
     /// Shows only the part of the page at `index` within `bounds`, in its unrotated coordinates.
