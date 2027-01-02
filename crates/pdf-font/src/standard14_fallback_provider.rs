@@ -39,12 +39,12 @@ impl FallbackProvider for Standard14FallbackProvider {
 impl PdfFontSpec {
     /// Returns the bundled Standard 14 face that substitutes for this whole font.
     fn standard14_candidate(&self) -> FallbackCandidate {
-        FallbackCandidate::memory(
-            Bytes::from_static(standard14::fallback_font_bytes(
-                self.substitute_standard14(),
-            )),
-            FontProgramFormat::Cff,
-        )
+        let font = self.substitute_standard14();
+        let program = Bytes::from_static(standard14::fallback_font_bytes(font));
+        FallbackCandidate {
+            standard: Some(font),
+            ..FallbackCandidate::memory(program, FontProgramFormat::Cff)
+        }
     }
 }
 
@@ -58,6 +58,7 @@ impl FallbackCandidate {
                 format,
                 face_index: 0,
             },
+            standard: None,
         }
     }
 }

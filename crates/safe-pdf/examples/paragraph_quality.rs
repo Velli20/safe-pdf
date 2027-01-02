@@ -376,7 +376,7 @@ impl ParagraphPlace {
             .text()?
             .font
             .as_ref()?;
-        Some(font.handle.spec().style().family)
+        Some(font.handle.traits().family.clone())
     }
 }
 

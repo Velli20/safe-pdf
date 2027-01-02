@@ -2468,6 +2468,7 @@ dependencies = [
  "pdf-parser",
  "read-fonts",
  "self_cell",
+ "serde",
  "skrifa",
  "thiserror 2.0.12",
  "write-fonts",
@@ -2696,6 +2697,7 @@ dependencies = [
  "pdf-resources",
  "pdf-structure",
  "pdf-text-engine",
+ "serde",
  "unicode-bidi",
  "unicode-script",
 ]
@@ -2843,6 +2845,7 @@ name = "pdf-text-engine"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "num-traits",
  "pdf-cmap",
  "pdf-content-stream-operators",
  "pdf-font",

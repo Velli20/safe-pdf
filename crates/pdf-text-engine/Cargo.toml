@@ -17,6 +17,7 @@ pdf-font = { path = "../pdf-font" }
 pdf-font-script-fallback = { path = "../pdf-font-script-fallback", optional = true }
 pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-graphics = { path = "../pdf-graphics" }
+num-traits = "0.2.19"
 thiserror = "2.0.12"
 bytes = "1.10.1"
 unicode-script = "0.5.7"

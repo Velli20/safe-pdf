@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use pdf_font::{PdfFontSpec, Standard14Font};
 use pdf_graphics::rect::Rect;
+use pdf_text_engine::WantedFont;
 use pdf_writer::{
     ColorSpec, EmbeddedFont, NewText, ObjectRef, PageBands, PageNumber, ParagraphStyle, Stamp,
     Watermark, WriteResult,
@@ -12,7 +14,7 @@ use crate::{Editor, Error};
 
 impl Editor {
     /// Embeds the fonts that new text with the characters of `text` needs: the standard font, and
-    /// fallback fonts when it lacks some of them.
+    /// fallback fonts that may be embedded when it lacks some of them.
     pub fn embed_fonts_for(&mut self, text: &str) -> Result<Vec<ObjectRef<EmbeddedFont>>, Error> {
         let mut new = NewText {
             text: text.to_owned(),
@@ -23,8 +25,15 @@ impl Editor {
         };
         let editor = self.document_editor();
         let lacking = new.undrawable_characters(&editor.assets().fonts)?;
-        for source in editor.font_system().fallback_fonts_for(&lacking) {
-            new.fonts.push(editor.assets().embed_font(source)?);
+        let like = PdfFontSpec::from(Standard14Font::Helvetica);
+        let fallback = editor
+            .font_system()
+            .fallback_fonts_for(&WantedFont::like(&like), &lacking);
+        for font in fallback {
+            // The license of some fonts forbids to embed them.
+            if let Ok(font) = editor.assets().embed_font(font.source) {
+                new.fonts.push(font);
+            }
         }
         Ok(new.fonts)
     }

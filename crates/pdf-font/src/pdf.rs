@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::flags::FontFlags;
 use crate::font::{GlyphName, LineMetrics};
+use crate::font_traits::FontStretch;
 use crate::glyph_widths_map::GlyphWidthsMap;
 pub use crate::pdf_font_spec::PdfFontSpec;
 pub use crate::simple_font_spec::SimpleFontSpec;
@@ -71,6 +72,10 @@ pub struct PdfFontDescriptor {
     /// The line extent `/Ascent` and `/Descent` declare; `None` when the descriptor
     /// declares neither, or both as zero.
     pub line: Option<LineMetrics>,
+    /// The `/FontWeight`, from 100 for the thinnest to 900; `None` when absent or malformed.
+    pub weight: Option<u16>,
+    /// The `/FontStretch`, as the class that font files state their width as.
+    pub stretch: Option<FontStretch>,
 }
 
 /// Registry and ordering information from a CID font dictionary.

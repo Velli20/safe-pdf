@@ -272,10 +272,10 @@ impl Standard14Font {
         }
     }
 
-    /// Returns whether the TrueType core font behind this identity, such as Arial for Helvetica,
-    /// keeps the standard Macintosh glyph order. The symbol fonts do not.
+    /// Whether this font has letters, not only symbols. The TrueType core font behind one that has
+    /// them, such as Arial for Helvetica, keeps the standard Macintosh glyph order.
     #[must_use]
-    pub fn has_standard_glyph_order(self) -> bool {
+    pub fn has_letters(self) -> bool {
         !matches!(self, Self::Symbol | Self::ZapfDingbats)
     }
 

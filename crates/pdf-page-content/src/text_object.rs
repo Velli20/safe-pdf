@@ -3,7 +3,7 @@
 use std::{ops::Range, sync::Arc};
 
 use pdf_cmap::{UnicodeSequence, WritingMode};
-use pdf_font::pdf_font_handle::PdfFontHandle;
+use pdf_font::{FontFaceId, pdf_font_handle::PdfFontHandle};
 use pdf_graphics::{TextRenderingMode, point::Point, rect::Rect};
 use pdf_text_engine::{text_parameters::TextParameters, text_position::TextPosition};
 
@@ -47,6 +47,13 @@ impl TextObject {
             .flat_map(|glyph| glyph.unicode.as_slice().iter().copied())
     }
 
+    /// The glyphs that are painted in some font. Invisible text has none.
+    pub(crate) fn painted_glyphs(&self) -> impl Iterator<Item = &TextGlyph> {
+        let is_painted = self.rendering_mode.paint_mode().is_some();
+        let glyphs = self.glyphs.iter();
+        glyphs.filter(move |glyph| is_painted && !glyph.is_missing)
+    }
+
     /// The direction the text runs in, in its own coordinate system.
     #[must_use]
     pub fn writing_mode(&self) -> WritingMode {
@@ -79,6 +86,8 @@ pub struct TextGlyph {
     pub unicode: UnicodeSequence,
     /// Whether no available font can draw it.
     pub is_missing: bool,
+    /// The face it is drawn from when the font, or what substitutes all of it, lacks it.
+    pub fallback: Option<FontFaceId>,
     /// The index of the string that holds its code among the strings and adjustments the
     /// operator shows.
     pub item: usize,

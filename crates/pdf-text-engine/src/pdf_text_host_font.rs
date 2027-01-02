@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use pdf_cmap::PdfCode;
 use pdf_font::{
-    PDF_GLYPH_SPACE_UNITS_PER_EM, PdfFontSpec,
+    FontProgramFormat, FontSource, PDF_GLYPH_SPACE_UNITS_PER_EM, PdfFontSpec, SimpleFontSpec,
+    Standard14Font,
     host_font_program::{HostFontProgram, HostGlyph},
+    pdf_font_handle::PdfFontHandle,
 };
 
 use crate::{
@@ -39,9 +41,46 @@ impl FontSystem {
         if matches!(spec.as_ref(), PdfFontSpec::Type0(_) | PdfFontSpec::Type3(_)) {
             return Ok(None);
         }
-        let encoder = PdfTextEncoder::new(&spec)?;
         let handle = self.load_pdf_font(spec)?;
-        let mut resolver = GlyphResolver::new(self, &handle);
+        self.program_of(&handle, family, comb_cell)
+    }
+
+    /// The bundled program for the standard font `font`, with the Western European characters, for
+    /// embedding it. Fonts of the host are not used, which may not allow that. `None` when it
+    /// cannot be built.
+    ///
+    /// # Errors
+    /// As [`Self::host_font_program`].
+    pub fn standard_font_program(
+        &self,
+        font: Standard14Font,
+    ) -> Result<Option<FontSource>, TextError> {
+        let substitute = self.standard_substitute(font)?;
+        let spec = PdfFontSpec::Simple(SimpleFontSpec::win_ansi(font));
+        let description = substitute.as_substitute(&spec.traits(), None);
+        let handle = PdfFontHandle::new_with_substitute(
+            Arc::new(spec),
+            Arc::clone(&substitute.face),
+            substitute.source.clone(),
+            description,
+        );
+        let program = self.program_of(&handle, &font.to_string(), None)?;
+        Ok(program.map(|program| FontSource::Memory {
+            data: program.into_data().into(),
+            format: FontProgramFormat::OpenTypeCff,
+            face_index: 0,
+        }))
+    }
+
+    /// The host program of the simple font `handle`.
+    fn program_of(
+        &self,
+        handle: &PdfFontHandle,
+        family: &str,
+        comb_cell: Option<f32>,
+    ) -> Result<Option<HostFontProgram>, TextError> {
+        let encoder = PdfTextEncoder::new(handle.spec())?;
+        let mut resolver = GlyphResolver::new(self, handle);
         let glyphs: Vec<HostGlyph> = encoder
             .codes()
             .filter_map(|(character, code)| resolver.drawn_glyph(character, code))

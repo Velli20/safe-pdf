@@ -7,6 +7,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Reports about fonts as serde data.
+serde = ["dep:serde", "pdf-font/serde"]
+
 [dependencies]
 pdf-cmap = { path = "../pdf-cmap" }
 pdf-content-stream = { path = "../pdf-content-stream" }
@@ -19,5 +23,6 @@ pdf-resources = { path = "../pdf-resources" }
 pdf-structure = { path = "../pdf-structure" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 num-traits = "0.2"
+serde = { version = "1", features = ["derive"], optional = true }
 unicode-bidi = "0.3.18"
 unicode-script = "0.5.7"

@@ -3,6 +3,7 @@
 use crate::error::FontError;
 use crate::font::{FontFaceId, FontSource};
 use crate::pdf_font_spec::PdfFontSpec;
+use crate::standard14::Standard14Font;
 
 /// Request for a complete substitute before PDF text decoding begins.
 pub struct WholeFontFallbackRequest<'a> {
@@ -27,6 +28,8 @@ pub struct GlyphFallbackRequest<'a> {
 pub struct FallbackCandidate {
     /// Font program source to attempt.
     pub source: FontSource,
+    /// The standard font that `source` is the bundled substitute of, if it is one.
+    pub standard: Option<Standard14Font>,
 }
 
 /// Application-supplied policy for runtime font substitution.

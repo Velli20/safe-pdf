@@ -47,6 +47,7 @@ use crate::{
     file_writer::{DocumentRoots, FileRevision, FileWriter, Signing},
     form_uses::FormUses,
     metadata::DocumentMetadata,
+    new_text_font::NewTextFont,
     page::{Page, PageSetup},
     page_content_editor::PageContentEditor,
     page_editor::{PageEditor, PageLayer},
@@ -130,6 +131,24 @@ impl DocumentEditor {
             font_system,
             ..self
         }
+    }
+
+    /// The fonts that `edit` would show new text in, in the order it shows the text. This editor
+    /// does not change: `edit` is made to a clone of it.
+    ///
+    /// A font is listed for each part of the text, also when it is the one that the text should
+    /// look like. Spaces alone are left out, and text of annotations and fields is not listed.
+    ///
+    /// # Errors
+    /// Fails when `edit` does.
+    pub fn preview_fonts<T, E>(
+        &self,
+        edit: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<Vec<NewTextFont>, E> {
+        let mut preview = self.clone();
+        preview.document.assets.font_log = Some(Vec::new());
+        edit(&mut preview)?;
+        Ok(preview.document.assets.font_log.unwrap_or_default())
     }
 
     /// The document as it was read, without the changes made since.
@@ -1214,6 +1233,7 @@ impl DocumentEditor {
             objects,
             fonts,
             structure,
+            ..
         } = &mut self.document.assets;
         if let Some(tree) = &self.page_tree {
             tree.write(objects)?;

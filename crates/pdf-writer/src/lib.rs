@@ -386,6 +386,7 @@ mod layout_text_drawing;
 mod marked_page;
 mod metadata;
 mod new_text;
+mod new_text_font;
 mod object_changes;
 mod object_edit;
 mod object_relocation;
@@ -510,11 +511,12 @@ pub use copied_objects::CopiedObjects;
 pub use drawing_order::DrawingOrder;
 pub use form_uses::FormUses;
 pub use new_text::NewText;
+pub use new_text_font::{NewTextFont, NewTextFontOrigin};
 pub use object_edit::{ImageFit, ObjectStyle};
 pub use page_content_editor::PageContentEditor;
 pub use paragraph_edit::ParagraphReplacement;
 pub use paragraph_style::{CharacterStyle, ParagraphChanges, StyledCharacters, TextFace};
-pub use pdf_font::FontWeight;
+pub use pdf_font::{FontMatch, FontWeight, SubstituteFont};
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
 // Page headers, footers and watermarks of existing pages.

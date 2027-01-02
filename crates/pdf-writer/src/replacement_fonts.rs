@@ -8,7 +8,9 @@ use pdf_font::{FontWeight, Standard14Font, pdf_font_handle::PdfFontHandle};
 use pdf_font_embedding::{Direction, EmbeddedFont, ShapedText, StandardFont};
 use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_writer::ObjectRef;
-use pdf_text_engine::{FontSystem, TextError, text::PdfTextRun, text_parameters::TextParameters};
+use pdf_text_engine::{
+    FontSystem, TextError, WantedFont, text::PdfTextRun, text_parameters::TextParameters,
+};
 use unicode_bidi_mirroring::get_mirrored;
 
 use crate::{
@@ -34,8 +36,9 @@ pub(crate) struct ReplacementFonts<'a> {
     pub(crate) own: &'a PdfFontHandle,
     /// The fonts to use, in the order they are tried.
     pub(crate) candidates: Vec<Candidate<'a>>,
-    /// Whether fallback fonts of the font system are tried after them.
-    pub(crate) uses_fallback_fonts: bool,
+    /// What fallback fonts of the font system should look like. Those that are closer than the
+    /// standard font are tried before it, and the others after all candidates.
+    pub(crate) wanted: WantedFont<'a>,
     /// The weight of the standard font, if it is not that of the existing text.
     weight: Option<FontWeight>,
     /// The size and spacing of the new text.
@@ -134,7 +137,7 @@ impl<'a> ReplacementFonts<'a> {
             fonts,
             own,
             candidates,
-            uses_fallback_fonts: true,
+            wanted: WantedFont::like(own.spec()),
             weight: None,
             parameters,
         }
@@ -155,14 +158,13 @@ impl<'a> ReplacementFonts<'a> {
             }
             TextFace::Weight(weight) => weight,
         };
-        let own = self.own.spec().style();
-        if own.weight == weight {
+        let own = self.own.traits();
+        if own.has_weight(weight) {
             return self;
         }
         let same = page_fonts.iter().filter(|font| {
-            font.style.weight == weight
-                && font.style.family == own.family
-                && font.style.is_italic == own.is_italic
+            let traits = font.handle.traits();
+            traits.has_weight(weight) && traits.differs_at_most_in_weight(own)
         });
         let same = same.map(|font| {
             Candidate::Page(OtherFont {
@@ -173,8 +175,7 @@ impl<'a> ReplacementFonts<'a> {
         self.candidates = same.collect();
         self.candidates.push(Candidate::Standard);
         self.candidates.extend(fallback.map(Candidate::Embedded));
-        // Those of the font system have one weight.
-        self.uses_fallback_fonts = false;
+        self.wanted = self.wanted.in_weight(weight);
         self.weight = Some(weight);
         self
     }
@@ -304,13 +305,12 @@ impl<'a> ReplacementFonts<'a> {
 
     /// Loads the standard font that looks most like that of the existing text.
     pub(crate) fn load_standard_font(&self) -> WriteResult<LoadedStandardFont> {
-        let mut font = match self.own.spec().substitute_standard14() {
-            // They have no letters.
-            Standard14Font::Symbol | Standard14Font::ZapfDingbats => Standard14Font::Helvetica,
-            font => font,
-        };
+        let mut font = self.own.spec().substitute_standard14();
+        if !font.has_letters() {
+            font = Standard14Font::Helvetica;
+        }
         if let Some(weight) = self.weight {
-            font = font.in_style(weight, self.own.spec().style().is_italic);
+            font = font.in_style(weight, self.own.traits().is_italic());
         }
         let spec = Arc::new(StandardFont(font).spec()?);
         let handle = Arc::new(self.fonts.load_pdf_font(spec)?);

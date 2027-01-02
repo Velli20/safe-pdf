@@ -356,11 +356,12 @@ impl<'a> ContentInterpreter<'a> {
             items,
             parameters: self.state.text.parameters,
         };
-        let advance = self.fonts.visit_pdf(&run, |_, glyph| {
+        let advance = self.fonts.visit_pdf(&run, |face, glyph| {
             if let Some(code) = codes.advance(usize::from(glyph.code.byte_len())) {
                 glyphs.push(TextGlyph {
                     unicode: glyph.unicode,
                     is_missing: glyph.is_missing,
+                    fallback: Some(face.id()).filter(|id| *id != font.primary().id()),
                     item: code.item,
                     bytes: code.bytes,
                     offset: glyph.pen,

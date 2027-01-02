@@ -23,8 +23,8 @@ use pdf_structure::DocumentStructure;
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
     AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, ObjectRef, PageCopyReport, RecognizedText, ReplacementReport,
-    SaveOptions, TabOrder, WriteError, WriteResult,
+    ImageFit, ImageXObject, NewTextFont, ObjectRef, PageCopyReport, RecognizedText,
+    ReplacementReport, SaveOptions, TabOrder, WriteError, WriteResult,
 };
 
 use crate::{
@@ -263,13 +263,41 @@ impl EditSession {
         command: WebContentCommand,
         page_to_device: &Transform,
     ) -> WebResult<EditedPages> {
-        let edit = DocumentEdit::Content {
+        let edit = self.content_edit(page, target, command, page_to_device)?;
+        Ok(self.change_content(edit)?.edited)
+    }
+
+    /// The fonts that [`Self::apply`] would show the new text of `command` in. This changes
+    /// nothing.
+    ///
+    /// # Errors
+    /// Fails when the change is not possible.
+    pub fn preview_fonts(
+        &self,
+        page: u32,
+        target: &WebContentTarget,
+        command: WebContentCommand,
+        page_to_device: &Transform,
+    ) -> WebResult<Vec<NewTextFont>> {
+        let edit = self.content_edit(page, target, command, page_to_device)?;
+        let editor = self.history.editor();
+        Ok(editor.preview_fonts(|editor| edit.apply(editor))?)
+    }
+
+    /// The change that `command` makes to the content `target` on `page`.
+    fn content_edit(
+        &self,
+        page: u32,
+        target: &WebContentTarget,
+        command: WebContentCommand,
+        page_to_device: &Transform,
+    ) -> WebResult<DocumentEdit> {
+        Ok(DocumentEdit::Content {
             content: self.locate(page, target)?,
             fonts: command.prepare(&self.fonts)?,
             command,
             page_to_device: *page_to_device,
-        };
-        Ok(self.change_content(edit)?.edited)
+        })
     }
 
     /// Replaces the characters of each of `spans` in the content `target` on `page` by `text`, and
@@ -299,6 +327,27 @@ impl EditSession {
             }
         };
         Ok(ReplacedText { edited, report })
+    }
+
+    /// The fonts that [`Self::replace_text`] would show `text` in, for each of the `spans` that it
+    /// can replace. This changes nothing.
+    ///
+    /// # Errors
+    /// As [`Self::replace_text`].
+    pub fn preview_replacement_fonts(
+        &self,
+        page: u32,
+        target: &WebContentTarget,
+        spans: Vec<ParagraphSpan>,
+        text: String,
+    ) -> WebResult<Vec<NewTextFont>> {
+        let edit = DocumentEdit::ReplaceText {
+            content: self.locate(page, target)?,
+            spans,
+            text,
+        };
+        let editor = self.history.editor();
+        Ok(editor.preview_fonts(|editor| edit.apply(editor))?)
     }
 
     /// Draws the JPEG, JPEG 2000 or PNG `file` in the place of the image `object` in the content

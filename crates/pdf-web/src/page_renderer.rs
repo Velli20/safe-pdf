@@ -9,7 +9,7 @@ use pdf_annotation_core::{PaintedAppearance, models::AnnotationId};
 use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_graphics::size::Size;
 use pdf_graphics_web::WebCanvasBackend;
-use pdf_page_content::{PageContent, PageScan, TextMatch, TextQuery};
+use pdf_page_content::{PageContent, PageScan, SubstitutedFonts, TextMatch, TextQuery};
 use pdf_renderer::{PageTextLayout, PdfRenderer};
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use std::{
@@ -145,6 +145,21 @@ impl WebPageRenderer {
         let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
         let appearances = overlay.painted_appearances(page_index)?;
         Ok(self.renderer.missing_characters(index, &appearances)?)
+    }
+
+    /// The fonts that are drawn instead of those that page `page_index`, and the annotations and
+    /// fields of `overlay` painted over it, ask for.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn substituted_fonts(
+        &self,
+        page_index: u32,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<SubstitutedFonts> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        let appearances = overlay.painted_appearances(page_index)?;
+        Ok(self.renderer.substituted_fonts(index, &appearances)?)
     }
 
     /// Renders page content via PdfRenderer, collects its existing TextGlyph output,

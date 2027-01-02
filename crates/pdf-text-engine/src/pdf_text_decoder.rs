@@ -253,6 +253,7 @@ where
 ///
 /// A code the encoding names `.notdef` has no Unicode unless `/ToUnicode` gives one: the
 /// encoding says it draws no character, so its byte is not read as Latin-1.
+#[inline]
 fn decode_one_byte_mapping<'a>(
     encoding: &'a SimpleEncoding,
     metrics: &PdfMetrics,

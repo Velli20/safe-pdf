@@ -7,6 +7,10 @@ edition = "2024"
 [lints]
 workspace = true
 
+[features]
+# Reports about fonts as serde data.
+serde = ["dep:serde"]
+
 [dependencies]
 bytes = "1.10.1"
 pdf-object-reader = { path = "../pdf-object-reader" }
@@ -16,6 +20,7 @@ pdf-content-stream-operators = { path = "../pdf-content-stream-operators" }
 pdf-content-stream = { path = "../pdf-content-stream" }
 pdf-graphics = { path = "../pdf-graphics" }
 bitflags = "2.9.1"
+serde = { version = "1", features = ["derive"], optional = true }
 thiserror = "2.0.12"
 read-fonts = { version = "0.39.2", features = ["agl"] }
 skrifa = "0.42.1"

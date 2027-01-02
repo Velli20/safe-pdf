@@ -3,10 +3,13 @@
 use crate::{
     flags::FontFlags,
     font::LineMetrics,
+    font_traits::FontStretch,
     pdf::{CidSystemInfo, PDF_GLYPH_SPACE_UNITS_PER_EM, PdfFontDescriptor},
     type0_font_spec::CidToUnicode,
 };
+use num_traits::ToPrimitive;
 use pdf_cmap::predefined::PredefinedCMap;
+use pdf_object_reader::pdf_name::PdfName;
 use pdf_object_reader::{FromPdfObject, ObjectAccess, ObjectContext, ReadResult};
 
 impl FromPdfObject for PdfFontDescriptor {
@@ -33,11 +36,32 @@ impl FromPdfObject for PdfFontDescriptor {
         });
         // Malformed flags are treated as absent.
         let flags = entries.lenient::<FontFlags>(b"Flags").unwrap_or_default();
+        let weight = entries.lenient::<f32>(b"FontWeight");
         Ok(Self {
             flags,
             missing_width,
             line,
+            weight: weight.and_then(|weight| weight.to_u16()),
+            stretch: entries.lenient(b"FontStretch"),
         })
+    }
+}
+
+impl FromPdfObject for FontStretch {
+    /// Reads the name of a width.
+    fn from_pdf_object(context: ObjectContext<'_, impl ObjectAccess + ?Sized>) -> ReadResult<Self> {
+        let name = context.decode::<PdfName>()?;
+        Ok(Self(match &*name {
+            b"UltraCondensed" => 1,
+            b"ExtraCondensed" => 2,
+            b"Condensed" => 3,
+            b"SemiCondensed" => 4,
+            b"SemiExpanded" => 6,
+            b"Expanded" => 7,
+            b"ExtraExpanded" => 8,
+            b"UltraExpanded" => 9,
+            _ => return Ok(Self::NORMAL),
+        }))
     }
 }
 

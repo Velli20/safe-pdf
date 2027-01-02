@@ -31,6 +31,7 @@ mod content_interpreter;
 mod content_mark;
 mod content_place;
 mod content_reader;
+mod font_substitution;
 mod glyph_search;
 mod graphics_state;
 mod ligature;
@@ -68,6 +69,7 @@ mod word_line;
 
 pub use content_mark::ContentMark;
 pub use content_place::ContentPlace;
+pub use font_substitution::{FontSubstitution, SubstitutedFonts};
 pub use graphics_state::ColorSource;
 pub use list_marker::{ListMarker, ListMarkerKind};
 pub use page_audit::{ContentFlaw, ContentFlawKind, PageAudit, TaggedArea};

@@ -84,10 +84,12 @@ impl Document {
     }
 
     /// Adds the face at `face_index` of the TrueType or OpenType font or collection `file`, for
-    /// characters that the fonts of the document and the bundled ones lack.
-    /// [`Page::missing_characters`] tells which. Fonts for Chinese, Japanese and Korean also
-    /// stand in for such fonts that the document does not embed. The font added last is tried
-    /// first.
+    /// characters that the fonts of the document and the bundled ones lack, and for fonts that the
+    /// document does not embed. [`Page::missing_characters`] tells which characters need one.
+    ///
+    /// Of all fonts added, the one closest to the font of the text is used, in whatever order they
+    /// are added: one of the same family, or with the same widths as it, if there is any. The
+    /// bundled ones are used when none is closer. [`Page::substituted_fonts`] tells what is used.
     pub fn add_fallback_font(&self, file: Vec<u8>, face_index: u32) -> Result<(), Error> {
         let fonts = self.renderer.font_system();
         Ok(fonts.add_fallback_font(file, face_index)?)

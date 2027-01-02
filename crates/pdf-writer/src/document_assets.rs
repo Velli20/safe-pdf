@@ -11,8 +11,9 @@ use pdf_structure::{StructureElementId, StructureTree};
 
 use crate::{
     annotation_object::AnnotationObject, content_builder::ContentBuilder,
-    content_canvas::ContentCanvas, drawn_content::DrawnContent, error::WriteResult, page::Page,
-    pattern::TilingPattern, resource_builder::ResourceBuilder,
+    content_canvas::ContentCanvas, drawn_content::DrawnContent, error::WriteResult,
+    new_text_font::NewTextFont, page::Page, pattern::TilingPattern,
+    resource_builder::ResourceBuilder,
 };
 
 /// The objects, fonts and logical structure of a document under construction, whether it is
@@ -25,6 +26,8 @@ pub struct DocumentAssets {
     pub fonts: FontSet,
     /// The logical structure.
     pub structure: StructureTree,
+    /// The fonts chosen for new text, if the document is only changed to find out which ones are.
+    pub(crate) font_log: Option<Vec<NewTextFont>>,
 }
 
 impl DocumentAssets {
@@ -35,6 +38,7 @@ impl DocumentAssets {
             objects,
             fonts: FontSet::default(),
             structure: StructureTree::default(),
+            font_log: None,
         }
     }
 
