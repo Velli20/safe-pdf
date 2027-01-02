@@ -12,6 +12,7 @@ use pdf_writer::{ColorSpec, DrawingOrder, FormUses, Retention};
 use safe_pdf::TextQuery;
 
 use crate::{
+    check_command::CheckCommand,
     cli_error::CliError,
     compare_command::CompareCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
@@ -35,6 +36,7 @@ usage:
                    [--across-lines]
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
                    [--other-password P]
+  safe-pdf check   <file.pdf> [--standard ua-1|ua-2]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
                          [--ignore-case] [--whole-words] [--reflow]
@@ -92,6 +94,11 @@ belong together are also drawn, at S pixels per point (default 2), and the areas
 that look different are listed. Pages that only one document has are listed too,
 but are no difference when just the same text takes more pages. The exit status is 0 when nothing differs, 1 when
 something does, and 2 when the documents could not be compared.
+
+`check` lists what keeps people from reading the document, by the rules of PDF/UA-1
+or --standard, with places in points, and what only a person can judge. No problems
+do not prove that it meets the standard. The exit status is 0 without problems, 1
+with some, and 2 when the document could not be checked.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
 those are set. Distances are in points. Each has the number of its column and its
@@ -186,6 +193,7 @@ pub(crate) enum Command {
     },
     ExportForm(FormExport),
     Compare(CompareCommand),
+    Check(CheckCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
 }
@@ -194,7 +202,11 @@ impl Command {
     /// Whether the command is not about one page or all of them.
     fn takes_no_page(&self) -> bool {
         match self {
-            Self::Outline | Self::ExportForm(_) | Self::Redact(_) | Self::Compare(_) => true,
+            Self::Outline
+            | Self::ExportForm(_)
+            | Self::Redact(_)
+            | Self::Compare(_)
+            | Self::Check(_) => true,
             Self::Edit(command) => {
                 matches!(
                     command.edit,
@@ -399,6 +411,9 @@ impl Arguments {
                     appearance_scale: scale.map(|scale| scale.unwrap_or(2.0)),
                 })
             }
+            "check" => Command::Check(CheckCommand {
+                standard: self.option("--standard")?.unwrap_or_default(),
+            }),
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
                 scale: self.option("--scale")?.unwrap_or(2.0),

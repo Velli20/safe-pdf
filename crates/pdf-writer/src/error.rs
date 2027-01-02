@@ -173,6 +173,18 @@ pub enum WriteError {
     /// Something tagged is not a page or annotation of this document.
     #[error("object {0:?} is tagged but is not a page or annotation of this document")]
     UnknownTaggedObject(ObjectId),
+    /// Content was to be tagged that belongs to a structure element or is an artifact already.
+    #[error("object {} of the page is tagged or an artifact already", .0.0)]
+    ContentAlreadyMarked(PageObjectId),
+    /// An annotation was to be tagged that belongs to a structure element already.
+    #[error("the annotation {0:?} is tagged already")]
+    AnnotationAlreadyTagged(ObjectId),
+    /// A structure element was to be moved to a place where it cannot be.
+    #[error(transparent)]
+    InvalidStructureEdit(StructureError),
+    /// The standard that a document was to be declared to meet is not about accessibility.
+    #[error("the standard is not about accessibility")]
+    NotAnAccessibilityStandard,
     /// Heading levels start at 1.
     #[error("a heading cannot have level 0")]
     InvalidHeadingLevel,
@@ -220,6 +232,9 @@ impl From<StructureError> for WriteError {
         match error {
             StructureError::UnknownElement(element) => Self::UnknownStructureElement(element),
             StructureError::InvalidHeadingLevel => Self::InvalidHeadingLevel,
+            StructureError::UnknownPlace
+            | StructureError::NestedInItself(_)
+            | StructureError::ContentOutsideElements => Self::InvalidStructureEdit(error),
         }
     }
 }

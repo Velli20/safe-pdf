@@ -8,13 +8,14 @@ use std::{
 use bytes::Bytes;
 use pdf_document::{document::PdfDocument, revised_page::RevisedObjects};
 use pdf_document_edit::{edited_objects::EditedObjects, object_editor::ObjectEditor};
+use pdf_filter::filter::DecodedStream;
 use pdf_object_reader::{
     ObjectReader, dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
     stream::StreamObject,
 };
 use pdf_object_writer::{ObjectRef, ObjectStore};
 
-use crate::{document_assets::DocumentAssets, error::WriteResult};
+use crate::{document_assets::DocumentAssets, error::WriteResult, xmp_document::XmpDocument};
 
 /// A document as edited so far.
 #[derive(Clone)]
@@ -139,5 +140,64 @@ impl EditedDocument {
         entries.insert(b"Contents", ObjectVariant::Reference(added.id()));
         self.rewritten_contents.insert(page, added);
         Ok(())
+    }
+
+    /// The metadata stream; `None` without a readable one.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub(crate) fn metadata_stream(&self) -> WriteResult<Option<XmpDocument>> {
+        let data: Option<DecodedStream> = self.reader().lenient(&self.catalog()?, b"Metadata");
+        Ok(data.and_then(|DecodedStream(data)| XmpDocument::read(&data)))
+    }
+
+    /// Makes viewers show the title instead of the name of the file.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub(crate) fn show_title(&mut self) -> WriteResult<()> {
+        let catalog = self.catalog()?;
+        let known: Option<Dictionary> = self.reader().lenient(&catalog, b"ViewerPreferences");
+        let mut preferences = known.unwrap_or_default();
+        preferences.insert(b"DisplayDocTitle", ObjectVariant::Boolean(true));
+        self.edit_catalog(|catalog| {
+            catalog.insert(b"ViewerPreferences", ObjectVariant::Dictionary(preferences));
+        })
+    }
+
+    /// Every object that the catalog leads to, with the numbers they have.
+    ///
+    /// # Errors
+    /// Fails when there is no catalog or a font cannot be subset.
+    pub(crate) fn reachable_objects(&self) -> WriteResult<ObjectStore> {
+        let pending = self.pending_fonts()?;
+        let objects = self.objects().with_pending(&pending);
+        let mut reachable = ObjectStore::default();
+        let mut visited = BTreeSet::new();
+        let mut found = vec![objects.catalog_object()?];
+        while let Some(id) = found.pop() {
+            if !visited.insert(id.number) {
+                continue;
+            }
+            let Some(object) = objects.get(id.number) else {
+                continue;
+            };
+            let mut values = vec![object];
+            while let Some(value) = values.pop() {
+                match value {
+                    ObjectVariant::Reference(id) => found.push(*id),
+                    ObjectVariant::Array(array) => values.extend(array.iter()),
+                    ObjectVariant::Dictionary(entries) => {
+                        values.extend(entries.iter().map(|(_, value)| value));
+                    }
+                    ObjectVariant::Stream(stream) => {
+                        values.extend(stream.dictionary.iter().map(|(_, value)| value));
+                    }
+                    _ => {}
+                }
+            }
+            reachable.replace(id, object.clone());
+        }
+        Ok(reachable)
     }
 }

@@ -282,6 +282,7 @@
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
 
+mod accessibility_check;
 mod adopted_operator;
 mod annotation_appearance;
 mod annotation_baseline;
@@ -384,6 +385,7 @@ mod page_content_editor;
 mod page_copier;
 mod page_editor;
 mod page_fonts;
+mod page_marks;
 mod page_retainer;
 mod page_tree;
 mod paragraph_edit;
@@ -441,16 +443,23 @@ mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
 mod state_trail;
+mod structure_editor;
 mod structure_kid;
 mod structure_pruner;
 mod structure_root;
+mod structure_update;
 mod structure_writer;
+mod suggested_page;
+mod suggested_table;
 mod tab_order;
+mod tag_suggester;
+mod tag_suggestion;
 mod text_list;
 mod text_operators;
 mod text_rewriter;
 mod widget_appearance;
 mod widget_entries;
+mod xmp_document;
 mod xmp_packet;
 
 // Documents.
@@ -519,9 +528,11 @@ pub use outline::{Outline, OutlineItem};
 
 // Logical structure.
 pub use pdf_structure::{
-    CellSpan, HeaderScope, ListNumbering, StructureElement, StructureElementId, StructureRole,
-    StructureTree,
+    CellSpan, DocumentStructure, HeaderScope, ListNumbering, StructureContent, StructureElement,
+    StructureElementId, StructureError, StructurePlace, StructureRole, StructureTree,
 };
+pub use structure_editor::StructureEditor;
+pub use tag_suggestion::{SuggestedArtifacts, SuggestedContent, SuggestedElement, TagSuggestion};
 
 // Annotations and signatures.
 pub use annotation_editor::AppliedAnnotations;
@@ -535,5 +546,8 @@ pub use tab_order::TabOrder;
 pub use output_intent::OutputIntent;
 pub use pdf_encryption::{EncryptionSettings, EntropySource, Permissions};
 pub use pdf_object_writer::PdfVersion;
-pub use pdf_standards::{Conformance, ConformanceIssue, ConformanceViolation};
+pub use pdf_standards::{
+    AccessibilityFinding, AccessibilityFindingKind, Conformance, ConformanceIssue,
+    ConformanceViolation, ReviewTopic,
+};
 pub use save_options::{FileLayout, SaveOptions};
