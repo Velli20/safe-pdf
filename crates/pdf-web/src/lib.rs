@@ -37,6 +37,8 @@ pub mod page_order;
 mod page_reading;
 /// Content rendering and separate annotation preparation.
 pub mod page_renderer;
+/// Scanned pages, and the text that the host recognized on them.
+pub mod page_scan;
 /// Paragraphs of text, and the places of carets in them.
 pub mod paragraph;
 /// Requests to change the look of paragraphs, and to correct how they were found.
@@ -73,6 +75,10 @@ pub use new_content::{WebFont, WebFontFamily, WebShape, WebShapePaint};
 pub use page_command::WebPageCommand;
 pub use page_order::PageOrder;
 pub use page_renderer::{FieldFont, WebPageOutput, WebPageRenderer};
+pub use page_scan::{
+    WebPageScan, WebRecognizedArea, WebRecognizedLine, WebRecognizedText, WebRecognizedWord,
+    measure_skew,
+};
 pub use paragraph::{WebParagraph, WebParagraphId, WebParagraphReplacement, WebParagraphText};
 pub use paragraph_change::{
     WebAlignment, WebCharacterStyle, WebFontWeight, WebParagraphChange, WebParagraphCorrection,

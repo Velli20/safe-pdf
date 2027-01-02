@@ -1,0 +1,12 @@
+[package]
+name = "pdf-scan"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+num-traits = "0.2"
+pdf-graphics = { path = "../pdf-graphics" }

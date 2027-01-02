@@ -17,7 +17,7 @@ import { VisualComponent } from './annotation_visuals.js';
 
 export class NativeAnnotationLayer {
   /** @param {HTMLElement} root
-   * @param {import('./annotation_host').AnnotationLayerCallbacks} callbacks */
+   * @param {import('./annotation_host.js').AnnotationLayerCallbacks} callbacks */
   constructor(root, { onCommand, toPageDelta, onAction = () => { }, onPress = () => { }, onEdit = () => { }, loadFont = () => undefined, renderArtwork = () => { }, onError = () => { } }) {
     this.root = root; this.onCommand = onCommand; this.toPageDelta = toPageDelta; this.onAction = onAction; this.onPress = onPress; this.onEdit = onEdit; this.loadFont = loadFont; this.renderArtwork = renderArtwork; this.onError = onError;
     /** @type {Map<number, import('./annotation_dom.js').AnnotationComponent>} */
@@ -28,19 +28,19 @@ export class NativeAnnotationLayer {
     /** Field fonts registered with `document.fonts`, one per family.
      * @type {Map<string, FontFace>} */
     this.faces = new Map();
-    /** @type {import('./annotation_host').AnnotationLayerSnapshot | undefined} */
+    /** @type {import('./annotation_host.js').AnnotationLayerSnapshot | undefined} */
     this.snapshot = undefined;
     root.classList.add('native-annotations');
     this.drag = new AnnotationDrag(this);
   }
-  /** Advances document revision without projecting entries or reconciling DOM. */
+  /** Advances document revision without projecting entries or reconciling DOM. @param {number} revision */
   advanceRevision(revision) {
     if (this.snapshot) this.snapshot.annotationRevision = revision;
     for (const component of this.nodes.values()) {
       if (component instanceof FormControl && component.phase === EditPhase.Clean) component.revision = revision;
     }
   }
-  /** @param {import('./annotation_host').AnnotationLayerSnapshot} snapshot */
+  /** @param {import('./annotation_host.js').AnnotationLayerSnapshot} snapshot */
   reconcile(snapshot) {
     if (this.snapshot && snapshot.viewportRevision !== this.snapshot.viewportRevision) this.drag.cancel();
     this.snapshot = snapshot;
@@ -71,7 +71,7 @@ export class NativeAnnotationLayer {
     }
     this.updateNotes();
   }
-  /** @param {import('./annotation_contract').WebAnnotationEntry} entry */
+  /** @param {import('./annotation_contract.js').WebAnnotationEntry} entry */
   create(entry) {
     if (entry.unsupported != null) return new VisualComponent(entry, this);
     if (entry.control) return new FormControl(entry, this);
@@ -111,7 +111,7 @@ export class NativeAnnotationLayer {
     for (const note of notes) note.update();
   }
   /** @param {import('./annotation_dom.js').AnnotationComponent} component
-   * @param {import('./annotation_contract').Operation} command */
+   * @param {import('./annotation_contract.js').Operation} command */
   async submit(component, command, revision = this.snapshot?.annotationRevision, viewportRevision = this.snapshot?.viewportRevision) {
     try {
       if (revision == null || viewportRevision == null) throw new Error('Annotation layer is not mounted');
@@ -126,7 +126,7 @@ export class NativeAnnotationLayer {
   }
   /** The font a canvas-painted text entry paints its value in, registered once per family,
    * or `null` for other entries and when no browser font can be built.
-   * @param {import('./annotation_contract').WebAnnotationEntry} entry
+   * @param {import('./annotation_contract.js').WebAnnotationEntry} entry
    * @returns {FieldFont | null} */
   fieldFont(entry) {
     if (!FormControl.isPaintedTextEntry(entry.control)) return null;

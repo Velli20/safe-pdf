@@ -175,6 +175,17 @@ impl EncodedPayload {
             PayloadSource::Decoded(payload) => payload.data().clone(),
         }
     }
+
+    /// Returns the JPEG file that the payload is, if `DCTDecode` is its only filter and not
+    /// applied yet.
+    pub fn jpeg_file(&self) -> Option<&Bytes> {
+        match &self.0 {
+            PayloadSource::Encoded { pipeline, data } => {
+                matches!(pipeline.0.as_slice(), [(Filter::DCTDecode, _)]).then_some(data)
+            }
+            PayloadSource::Decoded(_) => None,
+        }
+    }
 }
 
 /// A stream dictionary's `/Filter` chain, each filter paired with its parameters.

@@ -22,6 +22,7 @@ cargo install --path crates/safe-pdf --features skia
 safe-pdf info   file.pdf                         # page count and page sizes
 safe-pdf text   file.pdf --page 3                # text of one page (or all pages)
 safe-pdf render file.pdf page.png --scale 2      # page 1 at 144 DPI, CPU raster
+safe-pdf export file.pdf file.docx               # headings, lists and tables as Word or Markdown
 safe-pdf compare before.pdf after.pdf --appearance  # what differs; exit status 1 if anything does
 safe-pdf check file.pdf                             # accessibility problems; exit status 1 if any
 
@@ -42,6 +43,17 @@ safe-pdf delete-object file.pdf out.pdf --object 0 --in-form 12  # inside a form
 
 safe-pdf style-text    file.pdf out.pdf "Draft" --weight bold --fill cc0000
 safe-pdf redact        file.pdf out.pdf "Jane Doe" --areas 1:72,600,300,640   # removes for good
+
+safe-pdf add-watermark file.pdf out.pdf "DRAFT" --pages 1-3
+safe-pdf add-header-footer file.pdf out.pdf --footer "Page {page} of {pages}"
+safe-pdf remove-stamps file.pdf out.pdf                          # takes them off again
+safe-pdf compress      file.pdf out.pdf --dpi 150                # smaller images, nothing unused
+safe-pdf create-from-images out.pdf scan1.jpg scan2.png --page-size a4
+
+safe-pdf scans         file.pdf                                  # which pages need text recognition
+safe-pdf render        file.pdf page.png --for-recognition
+safe-pdf add-recognized-text file.pdf out.pdf words.tsv          # invisible, as `tesseract ... tsv` found it
+safe-pdf straighten-page file.pdf out.pdf --page 1
 
 safe-pdf move-page     file.pdf out.pdf --page 5 --to 1
 safe-pdf rotate-page   file.pdf out.pdf --page 2 --degrees 90
@@ -139,6 +151,8 @@ Two design points matter most if you are evaluating the repo:
 - `pdf-standards`: checks of documents against PDF/A and PDF/UA before they are written.
 - `pdf-form-data`: the values of form fields as FDF and XFDF files, and filling them in.
 - `pdf-page-content`: the text, paths and images a page draws, for finding and editing them.
+- `pdf-export`: documents as headings, paragraphs, lists, tables and images, written as Markdown or
+  Word files.
 - `pdf-compare`: the differences between the text of two documents, and between rendered pages.
 - `pdf-writer`: creation and editing of documents and of what their pages draw, with layout of
   text, lists and tables, annotations, forms, tagging, encryption, signatures, PDF/A and PDF/UA.
@@ -194,7 +208,7 @@ safe-pdf/
 └── README.md
 ```
 
-The workspace members are `crates/*`, `examples`, `examples/web-canvas`, and `xtask`.
+The workspace members are `crates/*`, `examples` and `xtask`.
 
 ## Examples And Features
 
@@ -206,6 +220,9 @@ The `examples` workspace member contains the currently supported demos.
   Builds the browser Canvas 2D viewer and serves it at <http://127.0.0.1:8080>. Its edit mode
   changes page content, also inside form XObjects, selected text can be highlighted, underlined
   or struck out, and Download saves that along with annotations and form fields.
+- `cargo xtask web-package`
+  Builds `pdf-web` as a package for applications in other repositories.
+  [Its README](crates/pdf-web/README.md) describes how to depend on it and which parts are stable.
 - `cargo run --example femtovg --features femtovg -- file.pdf`
   Runs the FemtoVG prototype renderer.
 - `cargo xtask emscripten --features skia-wasm`

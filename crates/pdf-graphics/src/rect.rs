@@ -197,6 +197,15 @@ impl Rect<f32> {
         moved.is_valid().then_some(result)
     }
 
+    /// Returns the point in the middle.
+    #[must_use]
+    pub fn center(&self) -> Point {
+        Point::new(
+            f32::midpoint(self.left, self.right),
+            f32::midpoint(self.top, self.bottom),
+        )
+    }
+
     /// Returns whether a point lies inside or on this rectangle's boundary.
     pub fn contains(&self, point: Point) -> bool {
         let rect = self.normalized();

@@ -15,28 +15,39 @@ use crate::{
     check_command::CheckCommand,
     cli_error::CliError,
     compare_command::CompareCommand,
+    compress_command::CompressCommand,
     edit_command::{EditCommand, ObjectChange, ObjectTarget, OtherDocument, PageEdit},
+    export_command::ExportCommand,
     form_command::{FormExport, FormImport},
     form_path::FormPath,
+    images_command::ImagesCommand,
     paragraph_command::{
         AlignmentName, ParagraphCommand, ParagraphNumber, ParagraphStyling, TextLook, WeightName,
     },
     redact_command::RedactCommand,
+    scan_command::ScanCommand,
+    stamp_command::{PageBandsCommand, StampRemoval, WatermarkCommand},
 };
 
 pub(crate) const USAGE: &str = "\
 usage:
   safe-pdf info    <file.pdf> [--page N]
   safe-pdf text    <file.pdf> [--page N]
-  safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S]
+  safe-pdf render  <file.pdf> <out.png> [--page N] [--scale S | --for-recognition]
   safe-pdf objects <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf paragraphs <file.pdf> [--page N] [--in-form ID[,ID...]]
   safe-pdf outline <file.pdf>
+  safe-pdf stamps  <file.pdf> [--page N]
   safe-pdf find    <file.pdf> <text> [--page N] [--ignore-case] [--whole-words]
                    [--across-lines]
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
                    [--other-password P]
   safe-pdf check   <file.pdf> [--standard ua-1|ua-2]
+  safe-pdf export  <file.pdf> <out.md|out.docx> [--pages LIST] [--format md|docx]
+
+  safe-pdf scans   <file.pdf> [--page N]
+  safe-pdf add-recognized-text <file.pdf> <out.pdf> <words.tsv> [--page N]
+  safe-pdf straighten-page <file.pdf> <out.pdf> [--page N] [--degrees D]
 
   safe-pdf replace-text  <file.pdf> <out.pdf> <old> <new> [--page N] [--font FILE]
                          [--ignore-case] [--whole-words] [--reflow]
@@ -71,8 +82,22 @@ usage:
                   [--repeated-text keep|remove] [--attachments keep|remove] [--keep-shared]
                   [--keep-unreadable] [--keep-names NAME[,NAME...]]
                   [--output-password P | --decrypt]
+  safe-pdf compress <file.pdf> <out.pdf> [--dpi D] [--quality Q] [--lossy] [--keep-images]
+                    [--output-password P | --decrypt]
   safe-pdf merge <file.pdf> <out.pdf> <other.pdf> [--pages LIST] [--at N]
                  [--other-password P]
+
+  safe-pdf add-watermark <file.pdf> <out.pdf> <text>|--image FILE [--pages LIST]
+                         [--name NAME] [--font FILE] [--fill RRGGBB] [--opacity O]
+                         [--rotate D] [--size S] [--behind]
+  safe-pdf add-header-footer <file.pdf> <out.pdf> [--header TEXT] [--footer TEXT]
+                         [--pages LIST] [--name NAME] [--font FILE] [--font-size S]
+                         [--fill RRGGBB] [--align start|center|end|left|right]
+                         [--distance D] [--margin M] [--first-number N]
+  safe-pdf remove-stamps <file.pdf> <out.pdf> [--name NAME | --all] [--pages LIST]
+
+  safe-pdf create-from-images <out.pdf> <image>... [--dpi D]
+                              [--page-size a4|letter|WIDTHxHEIGHT [--margin M]]
 
   safe-pdf export-form <file.pdf> <out.fdf|out.xfdf> [--format fdf|xfdf]
   safe-pdf import-form <file.pdf> <out.pdf> <data.fdf|data.xfdf> [--font FILE]
@@ -80,6 +105,13 @@ usage:
 Every command takes --password P. Pages are numbered from 1. `text` separates
 pages with a form feed. `render` draws at S pixels per point (default 2, i.e.
 144 DPI).
+
+`scans` lists which pages consist of a scan, and whether those have text. With
+--for-recognition, `render` keeps the pixels of a scan, between 300 and 600 DPI.
+`add-recognized-text` adds the words found on such an image as invisible text. They
+come from a table as `tesseract page.png words tsv` writes it, whose page numbers
+count unless --page is given. `straighten-page` turns the page back whose lines are
+turned clockwise by D degrees, or by an angle that it measures.
 
 `outline` lists the bookmarks with the pages they lead to.
 
@@ -99,6 +131,10 @@ something does, and 2 when the documents could not be compared.
 or --standard, with places in points, and what only a person can judge. No problems
 do not prove that it meets the standard. The exit status is 0 without problems, 1
 with some, and 2 when the document could not be checked.
+
+`export` writes headings, paragraphs, lists, tables and images as Markdown or a Word
+file. What is which is a guess from how it looks. Page headers, page numbers and
+drawings are left out. The images of out.md are written to the folder out_images.
 
 `paragraphs` lists the columns of text with the paragraphs found in them, and how
 those are set. Distances are in points. Each has the number of its column and its
@@ -149,6 +185,31 @@ not searched, --keep-shared for content that is also drawn where no area covers
 it, --keep-unreadable for text with unknown characters, and --keep-names for names
 of layers or colors with one of the texts. Text that images show is not found.
 
+`compress` leaves out unused objects and resources, and reduces images that have at least
+twice as many as D pixels per inch (default 150) where they are drawn largest. They keep
+at least D. Reduced JPEG and JPEG 2000 images become JPEG images of quality Q, from 1 to
+100 (default 80), and with --lossy so do those stored without loss. --keep-images changes
+no images. Text and vector graphics stay the same.
+
+`add-watermark` draws text or an image in the center of pages, all or those in LIST.
+It is turned clockwise by D degrees (default -45 for text) and then covers the
+fraction S of the page (default 0.8). O is its opacity (default 0.3). With --behind,
+it is drawn below the content of the page.
+
+`add-header-footer` writes {page} in the texts as the number of the page and {pages} as
+that of all pages. With --first-number, the first of the pages in LIST gets number N
+and the others follow. The texts are D points (default 24) from the top and bottom
+edges, M points (default 54) from the sides, and have to fit within M points.
+
+`stamps` lists headers, footers and watermarks that are marked as such, also by other
+software. `remove-stamps` removes those with NAME (default safe-pdf, which those added
+without a name get), or with --all all of them. Those within forms are not found.
+
+`create-from-images` makes a page of each JPEG, JPEG 2000 or PNG file. It is as large
+as the image at D pixels per inch (default 150), or has the size given, in points,
+turned to fit the image, with at least M points around it. The orientation that a
+camera states in the file is not applied.
+
 `export-form` writes the values of the form fields, without passwords. `import-form`
 fills such values in, and lists those that the form does not accept. Then sums and
 the like are calculated from them, but no scripts run.
@@ -158,15 +219,20 @@ updated instead, which keeps them encrypted, but what was removed can be
 recovered from them. --incremental always does that.";
 
 /// The flags that no value follows.
-const SWITCHES: [&str; 12] = [
+const SWITCHES: [&str; 17] = [
     "--across-lines",
+    "--all",
     "--all-uses",
     "--appearance",
+    "--behind",
     "--decrypt",
+    "--for-recognition",
     "--ignore-case",
     "--incremental",
+    "--keep-images",
     "--keep-shared",
     "--keep-unreadable",
+    "--lossy",
     "--match-case",
     "--reflow",
     "--stretch",
@@ -180,11 +246,14 @@ pub(crate) enum Command {
     Text,
     Render {
         output: PathBuf,
-        scale: f32,
+        scale: RenderScale,
     },
+    Scan(ScanCommand),
     Objects(FormPath),
     Paragraphs(FormPath),
     Outline,
+    Stamps,
+    Export(ExportCommand),
     Find {
         /// What to find.
         query: TextQuery,
@@ -196,6 +265,18 @@ pub(crate) enum Command {
     Check(CheckCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
+    Compress(CompressCommand),
+    /// The input is the file to write.
+    CreateFromImages(ImagesCommand),
+}
+
+/// How many pixels a page is drawn with.
+#[derive(Clone, Copy)]
+pub(crate) enum RenderScale {
+    /// This many for each point.
+    Fixed(f32),
+    /// Those of its scan, as far as recognizing text needs them.
+    ForRecognition,
 }
 
 impl Command {
@@ -203,14 +284,22 @@ impl Command {
     fn takes_no_page(&self) -> bool {
         match self {
             Self::Outline
+            | Self::Export(_)
             | Self::ExportForm(_)
             | Self::Redact(_)
+            | Self::Compress(_)
             | Self::Compare(_)
-            | Self::Check(_) => true,
+            | Self::Check(_)
+            | Self::CreateFromImages(_) => true,
             Self::Edit(command) => {
                 matches!(
                     command.edit,
-                    PageEdit::Extract(_) | PageEdit::Merge { .. } | PageEdit::ImportForm(_)
+                    PageEdit::Extract(_)
+                        | PageEdit::Merge { .. }
+                        | PageEdit::ImportForm(_)
+                        | PageEdit::AddWatermark(_)
+                        | PageEdit::AddPageBands(_)
+                        | PageEdit::RemoveStamps(_)
                 )
             }
             _ => false,
@@ -248,6 +337,9 @@ impl Invocation {
         let command = arguments.command(&name)?;
         if page.is_some() && command.takes_no_page() {
             return Err(CliError::Usage(format!("{name} does not take --page")));
+        }
+        if password.is_some() && matches!(command, Command::CreateFromImages(_)) {
+            return Err(CliError::Usage(format!("{name} does not take --password")));
         }
         arguments.finish()?;
         Ok(Self {
@@ -393,6 +485,10 @@ impl Arguments {
             "objects" => Command::Objects(self.option("--in-form")?.unwrap_or_default()),
             "paragraphs" => Command::Paragraphs(self.option("--in-form")?.unwrap_or_default()),
             "outline" => Command::Outline,
+            "stamps" => Command::Stamps,
+            "create-from-images" => Command::CreateFromImages(ImagesCommand::parse(self)?),
+            "compress" => Command::Compress(CompressCommand::parse(self)?),
+            "export" => Command::Export(ExportCommand::parse(self)?),
             "redact" => Command::Redact(RedactCommand::parse(self)?),
             "find" => Command::Find {
                 query: self.query()?,
@@ -416,9 +512,16 @@ impl Arguments {
             }),
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
-                scale: self.option("--scale")?.unwrap_or(2.0),
+                scale: if self.switch("--for-recognition") {
+                    RenderScale::ForRecognition
+                } else {
+                    RenderScale::Fixed(self.option("--scale")?.unwrap_or(2.0))
+                },
             },
             _ => {
+                if let Some(command) = ScanCommand::parse(name, self)? {
+                    return Ok(Command::Scan(command));
+                }
                 let Some(kind) = EditKind::named(name) else {
                     return Err(CliError::Usage(format!("unknown command {name}")));
                 };
@@ -518,6 +621,15 @@ impl Arguments {
                     font: self.option("--font")?,
                 }));
             }
+            EditKind::AddWatermark => {
+                return Ok(PageEdit::AddWatermark(WatermarkCommand::parse(self)?));
+            }
+            EditKind::AddPageBands => {
+                return Ok(PageEdit::AddPageBands(PageBandsCommand::parse(self)?));
+            }
+            EditKind::RemoveStamps => {
+                return Ok(PageEdit::RemoveStamps(StampRemoval::parse(self)?));
+            }
             EditKind::DeleteObject => ObjectChange::Delete,
             EditKind::MoveObject => {
                 let by: Option<Offset> = self.option("--by")?;
@@ -615,6 +727,9 @@ enum EditKind {
     DuplicatePage,
     Merge,
     ImportForm,
+    AddWatermark,
+    AddPageBands,
+    RemoveStamps,
 }
 
 impl EditKind {
@@ -640,6 +755,9 @@ impl EditKind {
             "duplicate-page" => Self::DuplicatePage,
             "merge" => Self::Merge,
             "import-form" => Self::ImportForm,
+            "add-watermark" => Self::AddWatermark,
+            "add-header-footer" => Self::AddPageBands,
+            "remove-stamps" => Self::RemoveStamps,
             _ => return None,
         })
     }

@@ -10,5 +10,5 @@
     "strictNullChecks": true,
     "noImplicitAny": false
   },
-  "include": ["js/*.js", "js/annotation_contract.ts"]
+  "include": ["js/*.js", "js/*.d.ts"]
 }

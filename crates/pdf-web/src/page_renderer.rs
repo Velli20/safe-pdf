@@ -9,7 +9,7 @@ use pdf_annotation_core::{PaintedAppearance, models::AnnotationId};
 use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_graphics::size::Size;
 use pdf_graphics_web::WebCanvasBackend;
-use pdf_page_content::{PageContent, TextMatch, TextQuery};
+use pdf_page_content::{PageContent, PageScan, TextMatch, TextQuery};
 use pdf_renderer::{PageTextLayout, PdfRenderer};
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use std::{
@@ -94,6 +94,37 @@ impl WebPageRenderer {
     pub fn find_text(&self, page_index: u32, query: &TextQuery) -> WebResult<Vec<TextMatch>> {
         let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
         Ok(self.renderer.page_text(index)?.find(query))
+    }
+
+    /// Finds out whether page `page_index` consists of a scan, and whether it has text.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_scan(&self, page_index: u32) -> WebResult<PageScan> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        Ok(self.renderer.page_scan(index)?)
+    }
+
+    /// Draws page `page_index` without annotations through `viewport`, which `backend` was created
+    /// with, with the optional content that `overlay` shows.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or it cannot be drawn.
+    pub fn render_content(
+        &self,
+        page_index: u32,
+        backend: &mut WebCanvasBackend,
+        viewport: &WebViewport,
+        overlay: &WebAnnotationOverlay,
+    ) -> WebResult<()> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        self.renderer.render_with_text_layout(
+            backend,
+            index,
+            viewport.page(),
+            overlay.optional_content(),
+        )?;
+        Ok(backend.finish_page()?)
     }
 
     /// The fonts that pages are drawn with.

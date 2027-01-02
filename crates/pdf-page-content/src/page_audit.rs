@@ -8,10 +8,8 @@ use pdf_structure::{DocumentStructure, StructureElementId};
 use pdf_text_engine::FontSystem;
 
 use crate::{
-    content_parts::PartReader,
-    content_place::ContentPlace,
     page_object::{PageObject, PageObjectKind},
-    reading_objects::{Membership, ObjectCollector},
+    reading_objects::{MarkedPart, Membership, ObjectCollector},
     text_object::{TextFont, TextObject},
 };
 
@@ -80,12 +78,7 @@ impl PageAudit {
         structure: &DocumentStructure,
         fonts: &FontSystem,
     ) -> Self {
-        let (Some(content), Some(visible)) = (content, page.page_bounds(None)) else {
-            return Self::default();
-        };
-        let resources = page.resources.clone().unwrap_or_default();
-        let place = ContentPlace::within(*visible.bounds());
-        let parts = PartReader::new(fonts, None).read_all(&content.operators, &resources, &place);
+        let parts = MarkedPart::read_page(page, content, fonts);
         let collector = ObjectCollector::new(parts, page.object_id, structure);
 
         let mut flaws = Vec::new();

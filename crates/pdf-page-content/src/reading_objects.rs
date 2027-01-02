@@ -2,18 +2,52 @@
 
 use std::{collections::HashMap, mem};
 
+use pdf_content_stream::ContentStream;
+use pdf_document::page::PdfPage;
 use pdf_object_reader::object_id::ObjectId;
 use pdf_structure::{
     DocumentStructure, MarkedContent, StructureContent, StructureElement, StructureElementId,
     TaggedContent,
 };
+use pdf_text_engine::FontSystem;
 
 use crate::{
     content_mark::ContentMark,
-    content_parts::ContentPart,
+    content_reader::{ContentReader, FormUse},
     page_object::{PageObject, PageObjectId, PageObjectKind},
     page_reading::TextProperties,
 };
+
+/// What one content stream of a page paints, with its marked content.
+pub(crate) struct MarkedPart {
+    /// The objects in drawing order.
+    objects: Vec<PageObject>,
+    /// The marked content.
+    marks: Vec<ContentMark>,
+    /// The form whose content it is, or `None` for that of the page.
+    form: Option<FormUse>,
+}
+
+impl MarkedPart {
+    /// Reads what can be seen of `content`, the parsed content of `page`, and of its forms. A form
+    /// comes after the part that paints it.
+    pub(crate) fn read_page(
+        page: &PdfPage,
+        content: Option<&ContentStream>,
+        fonts: &FontSystem,
+    ) -> Vec<Self> {
+        let mut parts = Vec::new();
+        ContentReader::new(fonts, None, |part| {
+            parts.push(Self {
+                objects: part.objects,
+                marks: part.marks,
+                form: part.form,
+            });
+        })
+        .read_page(page, content);
+        parts
+    }
+}
 
 /// An object of a page or of a form on it.
 pub(crate) struct ReadingObject {
@@ -78,7 +112,7 @@ pub(crate) struct ReadingObjects {
 impl ReadingObjects {
     /// Divides the objects of `parts`, which `page` is drawn with, by the elements of `structure`.
     pub(crate) fn collect(
-        parts: Vec<ContentPart>,
+        parts: Vec<MarkedPart>,
         page: Option<ObjectId>,
         structure: &DocumentStructure,
     ) -> Self {
@@ -110,7 +144,7 @@ struct FormPlace {
 /// Finds out what the objects of a page belong to.
 pub(crate) struct ObjectCollector<'a> {
     /// The content streams.
-    parts: Vec<ContentPart>,
+    parts: Vec<MarkedPart>,
     /// The indices of those of forms, by where they are painted.
     forms: HashMap<FormPlace, usize>,
     /// The page.
@@ -128,7 +162,7 @@ pub(crate) struct ObjectCollector<'a> {
 impl<'a> ObjectCollector<'a> {
     /// Starts without any objects.
     pub(crate) fn new(
-        parts: Vec<ContentPart>,
+        parts: Vec<MarkedPart>,
         page: Option<ObjectId>,
         structure: &'a DocumentStructure,
     ) -> Self {

@@ -26,28 +26,11 @@ use crate::{
     pasted_objects::PastedObjects,
     path_paint::PathPaint,
     pattern::Gradient,
+    recognized_text_layer::RecognizedTextLayer,
     resource_builder::{Resource, ResourceBuilder},
+    stamp::{ARTIFACT, Stamp},
     text_operators::TextOperators,
 };
-
-/// Decoration that belongs to the page instead of the document's content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PageArtifact {
-    /// A page header.
-    Header,
-    /// A page footer.
-    Footer,
-}
-
-impl PageArtifact {
-    /// The name PDF gives the kind of artifact.
-    fn pdf_name(self) -> &'static [u8] {
-        match self {
-            Self::Header => b"Header",
-            Self::Footer => b"Footer",
-        }
-    }
-}
 
 /// Draws into one content stream.
 ///
@@ -213,6 +196,20 @@ impl<'a> ContentCanvas<'a> {
         result
     }
 
+    /// Draws `layer` invisibly.
+    ///
+    /// # Errors
+    /// Fails when there are too many distinct characters or no object numbers are left.
+    pub(crate) fn draw_recognized_text(&mut self, layer: &RecognizedTextLayer) -> WriteResult<()> {
+        let DocumentAssets { objects, fonts, .. } = &mut *self.assets;
+        let font = fonts.glyphless(objects)?;
+        let name = self.resources.name(font.reference());
+        self.content.push(PdfOperatorVariant::SaveGraphicsState);
+        let result = layer.draw(&name, font, self.content);
+        self.content.push(PdfOperatorVariant::RestoreGraphicsState);
+        result
+    }
+
     /// Draws `image` stretched over `bounds`.
     pub fn draw_image(&mut self, image: ObjectRef<ImageXObject>, bounds: &Rect) {
         let bounds = bounds.normalized();
@@ -304,37 +301,27 @@ impl<'a> ContentCanvas<'a> {
     ) -> WriteResult<()> {
         self.enclosed(
             PdfOperatorVariant::BeginMarkedContent {
-                tag: PdfName::from(b"Artifact"),
+                tag: PdfName::from(ARTIFACT),
             },
             PdfOperatorVariant::EndMarkedContent,
             draw,
         )
     }
 
-    /// Runs `draw` with its output marked as the page header or footer.
+    /// Runs `draw` with its output marked as `stamp`. The graphics state is restored afterwards, so
+    /// that the stamp can be removed without changing what follows.
     ///
     /// # Errors
-    /// Propagates the failure of `draw`.
-    pub(crate) fn page_artifact(
+    /// Propagates the failure of `draw`. Fails when the name of the stamp cannot be written.
+    pub(crate) fn stamped(
         &mut self,
-        kind: PageArtifact,
+        stamp: &Stamp,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
-        let properties = Dictionary::from_entries([
-            (
-                b"Type".as_slice(),
-                ObjectVariant::name_from_bytes(b"Pagination"),
-            ),
-            (b"Subtype", ObjectVariant::name_from_bytes(kind.pdf_name())),
-        ]);
-        self.enclosed(
-            PdfOperatorVariant::BeginMarkedContentWithProps(BeginMarkedContentWithProps::new(
-                PdfName::from(b"Artifact"),
-                Some(MarkedContentProperties::Inline(properties)),
-            )),
-            PdfOperatorVariant::EndMarkedContent,
-            draw,
-        )
+        let begin = stamp.begin()?;
+        self.enclosed(begin, PdfOperatorVariant::EndMarkedContent, |canvas| {
+            canvas.scoped(draw)
+        })
     }
 
     /// Runs `draw` between `begin` and `end`. The end is written even when `draw` fails, so

@@ -9,8 +9,8 @@ use pdf_resources::resources::Resources;
 use pdf_text_engine::{FontSystem, MissingCharacters};
 
 use crate::{
-    content_parts::{ContentPart, PartReader},
     content_place::ContentPlace,
+    content_reader::{ContentPart, ContentReader},
     line_builder::LineBuilder,
     page_object::{PageObject, PageObjectId, PageObjectKind},
     text_line::{LineCharacter, TextLine},
@@ -35,15 +35,9 @@ impl PageText {
     /// out, as are forms nested deeper or more often than real documents do.
     #[must_use]
     pub fn read(page: &PdfPage, content: Option<&ContentStream>, fonts: &FontSystem) -> Self {
-        let (Some(content), Some(visible)) = (content, page.page_bounds(None)) else {
-            return Self::default();
-        };
-        let resources = page.resources.clone().unwrap_or_default();
-        let place = ContentPlace::within(*visible.bounds());
-        let parts = PartReader::new(fonts, None);
-        parts
-            .read_all(&content.operators, &resources, &place)
-            .into()
+        let mut text = Self::default();
+        ContentReader::new(fonts, None, |part| text.add(part)).read_page(page, content);
+        text
     }
 
     /// Reads the text that `content`, that of the appearance of an annotation, shows with
@@ -56,9 +50,21 @@ impl PageText {
         fallback_fonts: Option<&Resources>,
         fonts: &FontSystem,
     ) -> Self {
-        let place = ContentPlace::default();
-        let parts = PartReader::new(fonts, fallback_fonts);
-        parts.read_all(&content.operators, resources, &place).into()
+        let mut text = Self::default();
+        ContentReader::new(fonts, fallback_fonts, |part| text.add(part)).read(
+            &content.operators,
+            resources,
+            &ContentPlace::default(),
+        );
+        text
+    }
+
+    /// Adds the text of `part`.
+    fn add(&mut self, part: ContentPart<'_>) {
+        let part = TextPart::new(part.objects);
+        if !part.lines.is_empty() {
+            self.parts.push(part);
+        }
     }
 
     /// The characters that no available font can draw. Those of invisible text, such as the
@@ -88,16 +94,6 @@ impl PageText {
         let needle = query.without_ligatures().needle();
         let parts = self.parts.iter();
         parts.flat_map(|part| part.find(&needle)).collect()
-    }
-}
-
-/// Collects the text of the content streams that show some.
-impl From<Vec<ContentPart>> for PageText {
-    fn from(parts: Vec<ContentPart>) -> Self {
-        let parts = parts.into_iter().map(|part| TextPart::new(part.objects));
-        Self {
-            parts: parts.filter(|part| !part.lines.is_empty()).collect(),
-        }
     }
 }
 

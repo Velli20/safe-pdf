@@ -7,7 +7,7 @@ import { TextSearch } from './text_search.js';
 import init, {
   WebAnnotationEvent,
   WebDocument,
-} from './pkg/web_canvas_example.js';
+} from './pkg/pdf_web.js';
 
 function position(element, [left, top, right, bottom]) {
   Object.assign(element.style, {

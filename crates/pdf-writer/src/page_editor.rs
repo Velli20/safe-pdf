@@ -12,7 +12,7 @@ use pdf_document_edit::{
     page_copy_report::PageCopyReport,
     resource_usage::ResourceUsage,
 };
-use pdf_graphics::{QuarterTurn, rect::Rect, transform::Transform};
+use pdf_graphics::{DisplayedBox, QuarterTurn, Size, rect::Rect, transform::Transform};
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
 };
@@ -52,10 +52,12 @@ pub(crate) struct PageEditor<'a> {
 }
 
 impl PageEditor<'_> {
-    /// Draws over the page at `index`.
-    pub(crate) fn draw_over(
+    /// Draws over or below the content of the page at `index`. What is drawn below has to restore
+    /// the graphics state.
+    pub(crate) fn draw_layer(
         self,
         index: usize,
+        layer: PageLayer,
         draw: impl FnOnce(&mut ContentCanvas<'_>) -> WriteResult<()>,
     ) -> WriteResult<()> {
         let PageEntries {
@@ -71,7 +73,10 @@ impl PageEditor<'_> {
         let assets = &mut self.document.assets;
         let drawn = assets.draw_content(content, resources, draw)?;
         let objects = &mut assets.objects;
-        let contents = existing.followed_by(&drawn.operators, objects)?;
+        let contents = match layer {
+            PageLayer::Above => existing.followed_by(&drawn.operators, objects)?,
+            PageLayer::Below => existing.preceded_by(drawn.operators, objects)?,
+        };
         page.insert(b"Contents", contents);
         page.insert(b"Resources", drawn.resources.to_pdf_object(objects)?);
         objects.replace(object, ObjectVariant::Dictionary(page));
@@ -417,6 +422,38 @@ impl PageEditor<'_> {
         })
     }
 
+    /// Turns the content of the page at `index` back by the clockwise angle `skew` in degrees.
+    pub(crate) fn straighten(self, index: usize, skew: f32) -> WriteResult<()> {
+        const LARGEST_SKEW: f32 = 45.0;
+
+        if !skew.is_finite() || skew.abs() >= LARGEST_SKEW {
+            return Err(WriteError::InvalidSkew(skew));
+        }
+        let geometry = self.geometry(&self.find(index)?)?;
+        let geometry: PageGeometry = self
+            .document
+            .reader()
+            .read(&ObjectVariant::Dictionary(geometry))?;
+        let visible = geometry.visible_box().unwrap_or(PageGeometry::LETTER);
+        let Size { width, height } = visible.size();
+        let x = visible.left + width / 2.0;
+        let y = visible.top + height / 2.0;
+        // Page coordinates grow upwards, which makes positive angles counterclockwise.
+        let mut matrix = Transform::from_translate(-x, -y);
+        matrix.rotate(skew.to_radians()).translate(x, y);
+
+        let PageEntries {
+            object,
+            entries: mut page,
+            resources,
+        } = self.entries(index)?;
+        let existing = ExistingContent::read(&page, &resources, &self.document.reader())?;
+        let objects = &mut self.document.assets.objects;
+        page.insert(b"Contents", existing.transformed(&matrix, objects)?);
+        objects.replace(object, ObjectVariant::Dictionary(page));
+        Ok(())
+    }
+
     /// The order in which the tab key goes through the annotations of the page at `index`, if
     /// it states one.
     pub(crate) fn tab_order(&self, index: usize) -> WriteResult<Option<TabOrder>> {
@@ -464,6 +501,21 @@ impl PageEditor<'_> {
         let geometry = self.geometry(page)?;
         let rotation: Option<QuarterTurn> = self.document.reader().lenient(&geometry, b"Rotate");
         Ok(rotation.unwrap_or_default())
+    }
+
+    /// The box that the page at `index` is displayed with.
+    ///
+    /// # Errors
+    /// Fails when there is no such page, it cannot be read, or its box is not finite.
+    pub(crate) fn displayed_box(&self, index: usize) -> WriteResult<DisplayedBox> {
+        let entries = self.geometry(&self.find(index)?)?;
+        let reader = self.document.reader();
+        let geometry = PageGeometry {
+            media_box: reader.lenient(&entries, b"MediaBox"),
+            crop_box: reader.lenient(&entries, b"CropBox"),
+            rotation: reader.lenient(&entries, b"Rotate"),
+        };
+        geometry.displayed_box().ok_or(WriteError::InvalidPlacement)
     }
 
     /// Reads the entries of `page`, with the geometry it inherits.
@@ -523,6 +575,15 @@ impl PageEditor<'_> {
             .ok_or(WriteError::PageOutOfRange(index))?;
         Ok(ListedPage { position, object })
     }
+}
+
+/// Where something is drawn on an existing page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageLayer {
+    /// Above the existing content.
+    Above,
+    /// Below the existing content.
+    Below,
 }
 
 /// What the object of a page holds.

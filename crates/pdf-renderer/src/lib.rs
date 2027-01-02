@@ -6,7 +6,7 @@ use pdf_content_stream::ContentStream;
 use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
 use pdf_object_reader::{ObjectReadError, dictionary::Dictionary};
 use pdf_optional_content::OptionalContentState;
-use pdf_page_content::{PageReading, PageText};
+use pdf_page_content::{PageReading, PageScan, PageText};
 use pdf_structure::DocumentStructure;
 use pdf_text_engine::FontSystem;
 use std::{collections::BTreeMap, sync::Arc};
@@ -315,6 +315,16 @@ impl PdfRenderer {
         let content = self.content_stream(page_index)?;
         let fonts = &self.font_system;
         Ok(PageReading::read(page, content.as_ref(), structure, fonts))
+    }
+
+    /// Finds out whether a page consists of a scan, and whether it has text.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_scan(&self, page_index: usize) -> Result<PageScan, PdfRendererError> {
+        let page = self.page(page_index)?;
+        let content = self.content_stream(page_index)?;
+        Ok(PageScan::read(page, content.as_ref(), &self.font_system))
     }
 }
 

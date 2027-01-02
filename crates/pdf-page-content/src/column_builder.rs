@@ -2,7 +2,11 @@
 
 use pdf_graphics::LineFrame;
 
-use crate::{line_placement::PlacedRow, page_content::PageContent};
+use crate::{
+    line_placement::PlacedRow,
+    page_content::PageContent,
+    text_paragraph::{TextColumn, TextParagraph},
+};
 
 /// The widest gap between a list marker and its text, in fractions of the font size.
 const WIDEST_MARKER_GAP: f32 = 5.0;
@@ -17,9 +21,45 @@ const LEAST_OVERLAP: f32 = 0.5;
 /// The text of a page that runs in one direction.
 pub(crate) struct DirectedRows {
     /// The coordinate system the rows are placed in.
-    frame: LineFrame,
+    pub(crate) frame: LineFrame,
     /// The rows, one for each line.
-    rows: Vec<PlacedRow>,
+    pub(crate) rows: Vec<PlacedRow>,
+}
+
+/// Rows on the same baseline.
+pub(crate) struct RowLevel {
+    /// The rows from left to right. There is at least one.
+    pub(crate) rows: Vec<PlacedRow>,
+}
+
+impl RowLevel {
+    /// Groups `rows` by their baselines, from the first to the last.
+    pub(crate) fn group(mut rows: Vec<PlacedRow>) -> Vec<Self> {
+        rows.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+        let mut rest = rows.into_iter().peekable();
+        let mut levels = Vec::new();
+        while let Some(first) = rest.next() {
+            let mut rows = vec![first];
+            while let Some(row) =
+                rest.next_if(|row| rows.iter().all(|other| other.is_level_with(row)))
+            {
+                rows.push(row);
+            }
+            rows.sort_by(|a, b| a.extent.left.total_cmp(&b.extent.left));
+            levels.push(Self { rows });
+        }
+        levels
+    }
+
+    /// How far across the rows the baseline is.
+    pub(crate) fn baseline(&self) -> f32 {
+        self.rows.first().map_or(0.0, |row| row.baseline)
+    }
+
+    /// The largest font size.
+    pub(crate) fn size(&self) -> f32 {
+        self.rows.iter().map(|row| row.size).fold(0.0, f32::max)
+    }
 }
 
 impl DirectedRows {
@@ -53,19 +93,10 @@ impl DirectedRows {
     }
 
     /// Joins the rows on the same baseline that continue each other, and sorts the rows.
-    fn join_level(&mut self) {
-        self.rows.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
-        let mut rest = std::mem::take(&mut self.rows).into_iter().peekable();
-        while let Some(first) = rest.next() {
-            let mut level = vec![first];
-            while let Some(row) =
-                rest.next_if(|row| level.iter().all(|other| other.is_level_with(row)))
-            {
-                level.push(row);
-            }
-            level.sort_by(|a, b| a.extent.left.total_cmp(&b.extent.left));
+    pub(crate) fn join_level(&mut self) {
+        for level in RowLevel::group(std::mem::take(&mut self.rows)) {
             let mut joined: Vec<PlacedRow> = Vec::new();
-            for row in level {
+            for row in level.rows {
                 let before = joined.pop_if(|before| before.is_continued_by(&row));
                 joined.push(match before {
                     Some(before) => before.join(row),
@@ -75,6 +106,17 @@ impl DirectedRows {
             self.rows.append(&mut joined);
         }
         self.rows.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+    }
+
+    /// The columns of `groups` in the order their text is drawn in, with their paragraphs.
+    pub(crate) fn into_text_columns(groups: Vec<Self>) -> Vec<TextColumn> {
+        let groups = groups.into_iter();
+        let mut columns: Vec<_> = groups.flat_map(Self::into_columns).collect();
+        columns.sort_by_key(PlacedColumn::first_line);
+        columns
+            .into_iter()
+            .filter_map(PlacedColumn::into_text_column)
+            .collect()
     }
 
     /// Divides the rows into columns.
@@ -163,6 +205,18 @@ pub(crate) struct PlacedColumn {
 }
 
 impl PlacedColumn {
+    /// The paragraphs that `rows` form when they are all in one column, as in a cell.
+    pub(crate) fn paragraphs_of(rows: Vec<PlacedRow>) -> Vec<TextParagraph> {
+        let levels = RowLevel::group(rows).into_iter();
+        let rows = levels.filter_map(|level| level.rows.into_iter().reduce(PlacedRow::join));
+        let column = Self {
+            rows: rows.collect(),
+        };
+        column
+            .into_text_column()
+            .map_or_else(Vec::new, |column| column.paragraphs)
+    }
+
     /// The index of the line that is drawn first.
     pub(crate) fn first_line(&self) -> Option<usize> {
         self.rows.iter().flat_map(|row| &row.lines).min().copied()

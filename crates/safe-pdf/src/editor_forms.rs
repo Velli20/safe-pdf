@@ -78,7 +78,7 @@ impl Editor {
     }
 
     /// Embeds the standard font for text; `None` when there is no such font.
-    fn standard_font(&mut self) -> Result<Option<ObjectRef<EmbeddedFont>>, Error> {
+    pub(crate) fn standard_font(&mut self) -> Result<Option<ObjectRef<EmbeddedFont>>, Error> {
         let font = Standard14Font::Helvetica;
         let spec = Arc::new(PdfFontSpec::Simple(SimpleFontSpec::win_ansi(font)));
         let editor = self.document_editor();

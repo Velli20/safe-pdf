@@ -8,8 +8,8 @@ use pdf_structure::{CellSpan, DocumentStructure, StructureElementId, StructureRo
 use pdf_text_engine::FontSystem;
 
 use crate::{
-    content_parts::PartReader, content_place::ContentPlace, reading_builder::ReadingBuilder,
-    reading_objects::ReadingObjects,
+    reading_builder::ReadingBuilder,
+    reading_objects::{MarkedPart, ReadingObjects},
 };
 
 /// The content of a page in the order it is read, for readers that cannot see it.
@@ -129,15 +129,11 @@ impl PageReading {
         structure: &DocumentStructure,
         fonts: &FontSystem,
     ) -> Self {
-        let Some(visible) = page.page_bounds(None) else {
+        if page.page_bounds(None).is_none() {
             return Self::default();
-        };
-        let parts = content.map(|content| {
-            let resources = page.resources.clone().unwrap_or_default();
-            let place = ContentPlace::within(*visible.bounds());
-            PartReader::new(fonts, None).read_all(&content.operators, &resources, &place)
-        });
-        let objects = ReadingObjects::collect(parts.unwrap_or_default(), page.object_id, structure);
+        }
+        let parts = MarkedPart::read_page(page, content, fonts);
+        let objects = ReadingObjects::collect(parts, page.object_id, structure);
         ReadingBuilder::new(page, structure, objects).build()
     }
 

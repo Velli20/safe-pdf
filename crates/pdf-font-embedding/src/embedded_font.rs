@@ -10,7 +10,7 @@ use pdf_font::{FontSource, GlyphId, Standard14Font};
 use pdf_font_subset::SubsetFormat;
 use pdf_object_reader::{
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_string::PdfString, string_kind::StringKind,
+    pdf_string::PdfString, stream::StreamObject, string_kind::StringKind,
 };
 use pdf_object_writer::{
     DictionaryEncoder, ObjectRef, ObjectStore, ObjectWriteResult, ToPdfObject,
@@ -23,6 +23,7 @@ use crate::{
     font_file::FontFile,
     font_program::FontProgram,
     glyph_usage::GlyphUsage,
+    glyphless_font::GlyphlessFont,
     shaped_text::ShapedText,
     standard_font::StandardFont,
     to_unicode_writer::ToUnicodeWriter,
@@ -41,11 +42,11 @@ pub struct EmbeddedFont {
 /// A drawn glyph as content streams and font dictionaries refer to it.
 pub(crate) struct UsedCode<'a> {
     /// The glyph.
-    glyph: GlyphId,
+    pub(crate) glyph: GlyphId,
     /// The code that shows the glyph.
     pub(crate) code: u16,
     /// The advance in thousandths of an em.
-    width: f32,
+    pub(crate) width: f32,
     /// The text the glyph stands for.
     pub(crate) text: &'a UnicodeSequence,
 }
@@ -97,6 +98,8 @@ pub struct FontSet {
     fonts: BTreeMap<ObjectId, EmbeddedFont>,
     /// The standard fonts in use, which are not embedded.
     standard: HashMap<Standard14Font, ObjectRef<StandardFont>>,
+    /// The font of text that is not seen, once there is any.
+    glyphless: Option<GlyphlessFont>,
 }
 
 impl FontSet {
@@ -177,9 +180,24 @@ impl FontSet {
         Ok(added)
     }
 
+    /// The font of text that is not seen, added on first use.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub fn glyphless(
+        &mut self,
+        objects: &mut ObjectStore,
+    ) -> FontEmbeddingResult<&mut GlyphlessFont> {
+        let font = match self.glyphless.take() {
+            Some(font) => font,
+            None => GlyphlessFont::new(objects.reserve()?),
+        };
+        Ok(self.glyphless.insert(font))
+    }
+
     /// Whether no font is embedded.
     pub fn is_empty(&self) -> bool {
-        self.fonts.is_empty()
+        self.fonts.is_empty() && self.glyphless.is_none()
     }
 
     /// Marks the glyphs of `text` as used.
@@ -213,9 +231,22 @@ impl FontSet {
         self.fonts.range(ids).next().map(|(_, font)| font)
     }
 
+    /// The font of text that is not seen, if that is written as the object `number`.
+    fn glyphless_written_as(&self, number: u32) -> Option<&GlyphlessFont> {
+        let font = self.glyphless.as_ref();
+        font.filter(|font| font.reference().id().number == number)
+    }
+
     /// Whether the font of `other` that is written as the object `number` is the same here, with at
     /// least the same glyphs in use; `None` when neither has one.
     pub fn provides(&self, other: &Self, number: u32) -> Option<bool> {
+        if let Some(needed) = other.glyphless_written_as(number) {
+            let font = self.glyphless_written_as(number);
+            return Some(font.is_some_and(|font| font.covers(needed)));
+        }
+        if self.glyphless_written_as(number).is_some() {
+            return Some(false);
+        }
         match (self.written_as(number), other.written_as(number)) {
             (None, None) => None,
             (Some(font), Some(needed)) => Some(font.covers(needed)),
@@ -230,6 +261,9 @@ impl FontSet {
     pub fn finish(&self, objects: &mut ObjectStore) -> FontEmbeddingResult<()> {
         for (id, font) in &self.fonts {
             objects.define(*id, font)?;
+        }
+        if let Some(font) = &self.glyphless {
+            objects.define(font.reference().id(), font)?;
         }
         Ok(())
     }
@@ -257,6 +291,7 @@ impl ToPdfObject for EmbeddedFont {
             name: &subset.name,
             format: subset.format,
             descriptor,
+            glyph_map: None,
             codes: &codes,
         })?;
         let to_unicode = ToUnicodeWriter::new(&codes).write()?;
@@ -274,18 +309,20 @@ impl ToPdfObject for EmbeddedFont {
 }
 
 /// The descendant that holds the glyphs of a Type 0 font.
-struct CidFont<'a> {
+pub(crate) struct CidFont<'a, D> {
     /// The PostScript name with the subset tag.
-    name: &'a str,
+    pub(crate) name: &'a str,
     /// The format of the embedded program.
-    format: SubsetFormat,
+    pub(crate) format: SubsetFormat,
     /// The descriptor.
-    descriptor: ObjectRef<FontDescriptor<'a>>,
+    pub(crate) descriptor: ObjectRef<D>,
+    /// The glyphs of the codes in a TrueType program, unless the codes are their indices.
+    pub(crate) glyph_map: Option<ObjectRef<StreamObject>>,
     /// The codes to give widths for, in ascending order.
-    codes: &'a [UsedCode<'a>],
+    pub(crate) codes: &'a [UsedCode<'a>],
 }
 
-impl ToPdfObject for CidFont<'_> {
+impl<D> ToPdfObject for CidFont<'_, D> {
     fn to_pdf_object(&self, objects: &mut ObjectStore) -> ObjectWriteResult<ObjectVariant> {
         let text = |text: &str| PdfString::from(text, StringKind::Literal);
         let system_info = Dictionary::from_entries([
@@ -299,7 +336,10 @@ impl ToPdfObject for CidFont<'_> {
         match self.format {
             SubsetFormat::TrueType => {
                 dictionary.name(b"Subtype", b"CIDFontType2");
-                dictionary.name(b"CIDToGIDMap", b"Identity");
+                match &self.glyph_map {
+                    Some(map) => dictionary.entry(b"CIDToGIDMap", map)?,
+                    None => dictionary.name(b"CIDToGIDMap", b"Identity"),
+                }
             }
             SubsetFormat::Cff => dictionary.name(b"Subtype", b"CIDFontType0"),
         }

@@ -9,9 +9,10 @@ use safe_pdf::{
 };
 
 use crate::{
-    cli_error::{CliError, open_document, write_file},
+    cli_error::{CliError, file_length, open_document, write_file},
     form_path::FormPath,
-    invocation::{Command, Invocation, USAGE},
+    invocation::{Command, Invocation, RenderScale, USAGE},
+    stamp_command::list_stamps,
 };
 
 /// Prints two opposite corners of a rectangle.
@@ -64,14 +65,28 @@ impl Invocation {
             writeln!(out, "{USAGE}")?;
             return Ok(Outcome::Done);
         }
+        if let Command::CreateFromImages(command) = &self.command {
+            command.run(&self.input, out)?;
+            return Ok(Outcome::Done);
+        }
         let document = open_document(&self.input, self.password.as_deref())?;
         match &self.command {
-            Command::Help => Ok(()),
+            Command::Help | Command::CreateFromImages(_) => Ok(()),
             Command::Info => self.info(&document, out),
             Command::Text => self.text(&document, out),
             Command::Render { output, scale } => self.render(&document, output, *scale, out),
+            Command::Scan(command) => {
+                self.check_page(&document)?;
+                command.run(document, self.page, out)
+            }
             Command::Objects(form) => self.objects(document, form, out),
             Command::Paragraphs(form) => self.paragraphs(document, form, out),
+            Command::Stamps => {
+                self.check_page(&document)?;
+                let pages = (0..document.page_count())
+                    .filter(|index| self.page.is_none_or(|page| page == *index));
+                list_stamps(document.edit(), pages, out)
+            }
             Command::Outline => Self::outline(&document, out),
             Command::Find {
                 query,
@@ -79,6 +94,11 @@ impl Invocation {
             } => self.find(&document, query, out),
             Command::Find { query, .. } => self.find_in_paragraphs(document, query, out),
             Command::Redact(command) => command.run(document, out),
+            Command::Compress(command) => {
+                let length = file_length(&self.input)?;
+                command.run(document, length, out)
+            }
+            Command::Export(command) => command.run(&document, out),
             Command::ExportForm(export) => export.run(document.edit(), out),
             Command::Compare(command) => return command.run(&document, out),
             Command::Check(command) => return command.run(document.edit(), out),
@@ -303,7 +323,7 @@ impl Invocation {
         &self,
         document: &Document,
         output: &Path,
-        scale: f32,
+        scale: RenderScale,
         out: &mut impl Write,
     ) -> Result<(), CliError> {
         let page = self
@@ -311,7 +331,10 @@ impl Invocation {
             .into_iter()
             .next()
             .ok_or_else(|| CliError::Usage("the document has no pages".into()))??;
-        let raster = page.rasterize(scale)?;
+        let raster = match scale {
+            RenderScale::Fixed(scale) => page.rasterize(scale)?,
+            RenderScale::ForRecognition => page.rasterize_for_recognition()?,
+        };
         write_file(output, &raster.png()?)?;
         writeln!(
             out,

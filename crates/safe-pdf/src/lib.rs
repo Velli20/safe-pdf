@@ -68,7 +68,26 @@
 //! # }
 //! ```
 //!
+//! [`ImageDocument`] creates a document from images:
+//!
+//! ```no_run
+//! use safe_pdf::{ImageDocument, writer::ImagePage};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut document = ImageDocument::default();
+//! document.add_page(std::fs::read("scan.jpg")?, &ImagePage::Resolution(300.0))?;
+//! document.save(std::fs::File::create("scan.pdf")?)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! [`Editor::add_recognized_text`] makes a scanned page searchable with the words that an OCR engine
+//! found. [`Page::scan`] tells which pages need it. With the `skia` feature,
+//! `Page::rasterize_for_recognition` draws the image for the engine.
+//!
 //! [`Document::compare`] finds what differs between the text of two documents.
+//! [`Document::blocks`] reads headings, paragraphs, lists, tables and images, to export them to
+//! Markdown or Word.
 //!
 //! With the `skia` feature, [`Page::rasterize`] draws a page into an RGBA bitmap
 //! that encodes to PNG. Any other [`CanvasBackend`] can be driven with
@@ -76,9 +95,12 @@
 
 mod document;
 mod document_comparison;
+mod document_export;
 mod editor;
 mod editor_forms;
+mod editor_stamps;
 mod error;
+mod image_document;
 mod page;
 #[cfg(feature = "skia")]
 mod page_comparison;
@@ -89,6 +111,7 @@ pub use document::Document;
 pub use document_comparison::DocumentComparison;
 pub use editor::{Editor, SaveMode};
 pub use error::Error;
+pub use image_document::ImageDocument;
 pub use page::{Page, PageSize};
 #[cfg(feature = "skia")]
 pub use page_comparison::{DifferingArea, PageDifference};
@@ -100,13 +123,16 @@ pub use pdf_document::{
     document_destinations::ResolvedDestination,
     document_outline::{Bookmark, BookmarkStyle, BookmarkTarget, DocumentOutline},
 };
+pub use pdf_export as export;
 pub use pdf_form_data::{
     FormData, FormDataError, FormDataField, FormDataFormat, FormDataValue, FormFillReport,
     RejectedValue, RejectionReason,
 };
 pub use pdf_graphics as graphics;
 pub use pdf_page_content as page_content;
-pub use pdf_page_content::{PageReading, TextMatch, TextQuery};
+pub use pdf_page_content::{PageReading, PageScan, TextMatch, TextQuery};
+#[cfg(feature = "skia")]
+pub use pdf_scan::Skew;
 pub use pdf_structure as structure;
 pub use pdf_structure::DocumentStructure;
 pub use pdf_text_engine::MissingCharacters;

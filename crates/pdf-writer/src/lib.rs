@@ -80,6 +80,16 @@
 //! [`DocumentEditor::save_redacted`] removes content for good. Changes also break existing
 //! signatures, or are shown as made after signing.
 //!
+//! # Scanned pages
+//!
+//! [`DocumentEditor::add_recognized_text`] adds the words that an OCR engine found on the image of a
+//! page as invisible text, for searching, selecting and copying. It uses a small font without
+//! outlines, in which every character of every script has a code, so no font for the script is
+//! needed. [`PageScan`](pdf_page_content::PageScan) tells which pages need that, and
+//! [`DocumentEditor::straighten_page`] turns a page whose paper was not straight.
+//!
+//! Recognizing text again does not replace what was added before, and the text is not tagged.
+//!
 //! # Redaction
 //!
 //! [`DocumentEditor::save_redacted`] writes a new file without the areas and texts of a
@@ -310,6 +320,7 @@ mod content_patch;
 mod content_rewriter;
 mod content_sections;
 mod content_splices;
+mod content_usage;
 mod copied_annotation;
 mod copied_document;
 mod copied_fields;
@@ -346,6 +357,8 @@ mod form_font;
 mod form_uses;
 mod free_text_entries;
 mod graphics_state;
+mod image_page;
+mod image_replacer;
 mod interactive_form;
 mod joined_script;
 mod layout_area;
@@ -387,6 +400,7 @@ mod page_editor;
 mod page_fonts;
 mod page_marks;
 mod page_retainer;
+mod page_stamps;
 mod page_tree;
 mod paragraph_edit;
 mod paragraph_flow;
@@ -399,6 +413,10 @@ mod path_paint;
 mod pattern;
 mod pdf_date;
 mod placed_text;
+mod reachable_objects;
+mod recognized_line_layout;
+mod recognized_text;
+mod recognized_text_layer;
 mod redaction;
 mod redaction_annotations;
 mod redaction_area_check;
@@ -442,6 +460,8 @@ mod signature;
 mod signature_editor;
 mod signature_field;
 mod signature_placeholder;
+mod size_reduction;
+mod stamp;
 mod state_trail;
 mod structure_editor;
 mod structure_kid;
@@ -457,6 +477,8 @@ mod tag_suggestion;
 mod text_list;
 mod text_operators;
 mod text_rewriter;
+mod unused_resources;
+mod watermark;
 mod widget_appearance;
 mod widget_entries;
 mod xmp_document;
@@ -469,6 +491,7 @@ pub use document_editor::DocumentEditor;
 pub use edit_history::{AppliedChange, DocumentChange, EditHistory};
 pub use edit_step::ChangedPages;
 pub use error::{WriteError, WriteResult};
+pub use image_page::ImagePage;
 pub use metadata::DocumentMetadata;
 pub use page::{Page, PageSetup};
 pub use pdf_date::PdfDate;
@@ -494,7 +517,15 @@ pub use paragraph_style::{CharacterStyle, ParagraphChanges, StyledCharacters, Te
 pub use pdf_font::FontWeight;
 pub use replacement_report::{RefusedReplacement, ReplacementReport};
 
+// Page headers, footers and watermarks of existing pages.
+pub use stamp::{Stamp, StampKind};
+pub use watermark::{Watermark, WatermarkContent};
+
+// Reduction of the file size.
+pub use size_reduction::{SizeReduction, SizeReport};
+
 // Redaction.
+pub use recognized_text::{RecognizedLine, RecognizedText, RecognizedWord};
 pub use redaction::{Redaction, RedactionArea, Retention};
 pub use redaction_report::{RedactionProblem, RedactionReport};
 
@@ -545,6 +576,7 @@ pub use tab_order::TabOrder;
 // Saving.
 pub use output_intent::OutputIntent;
 pub use pdf_encryption::{EncryptionSettings, EntropySource, Permissions};
+pub use pdf_filter::encode::CompressionLevel;
 pub use pdf_object_writer::PdfVersion;
 pub use pdf_standards::{
     AccessibilityFinding, AccessibilityFindingKind, Conformance, ConformanceIssue,

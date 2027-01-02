@@ -10,8 +10,9 @@ use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
     AccessibilityFinding, CharacterStyle, Conformance, CopiedObjects, DocumentEditor, EmbeddedFont,
-    EntropySource, FormUses, ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, Redaction,
-    RedactionReport, ReplacementReport, SaveOptions, StructureEditor, WriteError, WriteResult,
+    EntropySource, FormUses, ImageXObject, ObjectRef, PageContentEditor, PageCopyReport,
+    RecognizedText, Redaction, RedactionReport, ReplacementReport, SaveOptions, SizeReduction,
+    SizeReport, StructureEditor, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -230,6 +231,22 @@ impl Editor {
         Ok(self.editor.rotate_page(index, turn)?)
     }
 
+    /// Turns what the page at `index` draws back by `skew`, the clockwise angle in degrees by which
+    /// its lines are turned as displayed. Annotations stay where they are.
+    pub fn straighten_page(&mut self, index: usize, skew: f32) -> Result<(), Error> {
+        Ok(self.editor.straighten_page(index, skew)?)
+    }
+
+    /// Adds `text`, which was recognized on an image of the page at `index` as it is displayed, as
+    /// invisible text that can be found, selected and copied. Returns the number of words.
+    pub fn add_recognized_text(
+        &mut self,
+        index: usize,
+        text: &RecognizedText,
+    ) -> Result<usize, Error> {
+        Ok(self.editor.add_recognized_text(index, text)?)
+    }
+
     /// Shows only the part of the page at `index` within `bounds`, in its unrotated coordinates.
     /// The rest is hidden, not removed.
     pub fn crop_page(&mut self, index: usize, bounds: Rect) -> Result<(), Error> {
@@ -277,7 +294,7 @@ impl Editor {
     /// The mode that keeps an encrypted document encrypted, and otherwise the one that really
     /// removes content.
     pub fn default_save_mode(&self) -> SaveMode {
-        if self.editor.is_encrypted() {
+        if self.is_encrypted() {
             SaveMode::Incremental
         } else {
             SaveMode::Rewritten
@@ -295,6 +312,30 @@ impl Editor {
             SaveMode::Incremental => self.editor.save_incremental(entropy, output)?,
         }
         Ok(())
+    }
+
+    /// Whether the document was encrypted when it was opened.
+    pub fn is_encrypted(&self) -> bool {
+        self.editor.is_encrypted()
+    }
+
+    /// Replaces images by smaller ones and removes resources that no page uses, as
+    /// [`DocumentEditor::reduce_size`] describes. Text and vector graphics stay as they are. Only
+    /// [`Self::save_with_options`] and [`SaveMode::Rewritten`] write a file without what was
+    /// replaced.
+    pub fn reduce_size(&mut self, reduction: &SizeReduction) -> Result<SizeReport, Error> {
+        Ok(self.editor.reduce_size(reduction)?)
+    }
+
+    /// Writes the document with its changes to `output` as a new file, without the content that
+    /// was removed. It is encrypted only when `options` say so.
+    pub fn save_with_options(
+        self,
+        options: &SaveOptions,
+        output: impl io::Write,
+    ) -> Result<(), Error> {
+        let entropy = &mut SystemEntropy;
+        Ok(self.editor.save_rewritten(options, entropy, output)?)
     }
 
     /// Writes the document with its changes to `output` as a new file, without what `redaction`
@@ -318,7 +359,7 @@ impl Editor {
 }
 
 /// The random number generator of the operating system.
-struct SystemEntropy;
+pub(crate) struct SystemEntropy;
 
 impl EntropySource for SystemEntropy {
     fn fill(&mut self, buffer: &mut [u8]) -> Result<(), BoxedError> {
