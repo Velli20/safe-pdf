@@ -16,6 +16,7 @@ pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-resources = { path = "../pdf-resources" }
+pdf-structure = { path = "../pdf-structure" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 num-traits = "0.2"
 unicode-bidi = "0.3.18"

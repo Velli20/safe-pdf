@@ -82,6 +82,16 @@
       }
 
       .content { z-index: 0; }
+
+      /* Only for assistive technology, so it is hidden from view but not from that. */
+      .reading {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
       .annotations { z-index: 1; pointer-events: none; }
       .selection, .found { z-index: 2; pointer-events: none; }
       .found { overflow: visible; }

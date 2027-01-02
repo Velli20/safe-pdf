@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pdf_graphics::{PaintMode, rect::Rect, transform::Transform};
+use pdf_graphics::{PaintMode, quad::Quad, rect::Rect, transform::Transform};
 
 use crate::{graphics_state::ColorSource, text_object::TextObject};
 
@@ -31,6 +31,8 @@ pub struct PageObject {
     pub transform: Transform,
     /// The group that holds nothing else, if there is one.
     pub scope: Option<ObjectScope>,
+    /// The index of the innermost marked content around it among that of its content stream.
+    pub mark: Option<usize>,
     /// What set the color it is filled with.
     pub fill: ColorSource,
     /// What set the color it is stroked with.
@@ -52,6 +54,14 @@ impl PageObject {
             PageObjectKind::Text(text) => Some(text),
             _ => None,
         }
+    }
+
+    /// The area in page space of those of its glyphs with the indices `glyphs`.
+    pub(crate) fn glyph_area(&self, glyphs: impl Iterator<Item = usize>) -> Option<Quad> {
+        let text = self.text()?;
+        let cells = glyphs.filter_map(|glyph| text.glyphs.get(glyph).map(|glyph| glyph.cell));
+        let cell = cells.reduce(|area, cell| area.union(&cell))?;
+        Some(Quad::from(cell).transformed(&self.text_to_page()?))
     }
 
     /// Maps the space that the glyphs of its text are placed in to page space.

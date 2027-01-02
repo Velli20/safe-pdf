@@ -1,8 +1,8 @@
 //! One page of an opened document.
 
-use crate::{CanvasBackend, Error, MissingCharacters};
+use crate::{CanvasBackend, DocumentStructure, Error, MissingCharacters};
 use pdf_document::page::PdfPage;
-use pdf_page_content::{PageScan, TextMatch, TextQuery};
+use pdf_page_content::{PageReading, PageScan, TextMatch, TextQuery};
 use pdf_renderer::{PdfRenderer, RecordedPage};
 
 /// A page's displayed size in PDF points (1/72 inch), after its `/Rotate`.
@@ -51,6 +51,12 @@ impl<'a> Page<'a> {
     /// coordinates of the unrotated page. Text that continues on another line is not found.
     pub fn find(&self, query: &TextQuery) -> Result<Vec<TextMatch>, Error> {
         Ok(self.renderer.page_text(self.index)?.find(query))
+    }
+
+    /// Reads what the page says in the order it is read, by `structure`, that of its document. Each
+    /// part has its role and place, as readers need it that cannot see the page.
+    pub fn reading(&self, structure: &DocumentStructure) -> Result<PageReading, Error> {
+        Ok(self.renderer.page_reading(self.index, structure)?)
     }
 
     /// Returns the characters of the page, without annotations, that no available font can draw.

@@ -97,7 +97,7 @@ impl TextPart {
 
     /// The characters of `line` in the order they are read in. Text from right to left is mostly
     /// drawn from left to right, which is the reverse.
-    fn reading_order(&self, line: &TextLine) -> Vec<LineCharacter> {
+    pub(crate) fn reading_order(&self, line: &TextLine) -> Vec<LineCharacter> {
         let characters = &line.characters;
         let is_right_to_left =
             |class: BidiClass| matches!(class, BidiClass::R | BidiClass::AL | BidiClass::AN);

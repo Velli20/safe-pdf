@@ -12,13 +12,10 @@ use pdf_annotation_core::pdf_data::{
 use pdf_object_reader::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ObjectSource, ReadResult,
     dictionary::Dictionary, object_id::ObjectId, object_variant::ObjectVariant,
-    pdf_array::PdfArray,
+    pdf_array::PdfArray, search_tree_reader::SearchTreeReader,
 };
 
-use crate::{
-    destination_view::{DestinationView, ViewOfPage},
-    search_tree_reader::SearchTreeReader,
-};
+use crate::destination_view::{DestinationView, ViewOfPage};
 
 /// A destination as it is stored.
 enum StoredPlace {

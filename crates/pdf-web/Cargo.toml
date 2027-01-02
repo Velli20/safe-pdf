@@ -27,6 +27,7 @@ pdf-renderer = { path = "../pdf-renderer", default-features = false }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-page-content = { path = "../pdf-page-content" }
 pdf-scan = { path = "../pdf-scan" }
+pdf-structure = { path = "../pdf-structure" }
 pdf-signature = { path = "../pdf-signature" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 pdf-writer = { path = "../pdf-writer", features = ["serde"] }

@@ -1,5 +1,8 @@
 //! Resource namespaces and typed decoding.
-use crate::{external_graphics_state::ExternalGraphicsState, pattern::Pattern, resource::Resource};
+use crate::{
+    external_graphics_state::ExternalGraphicsState, marked_content::MarkedContentEntries,
+    pattern::Pattern, resource::Resource,
+};
 use pdf_color_space::color_space::ColorSpace;
 use pdf_font::PdfFontSpec;
 use pdf_object_reader::{
@@ -32,6 +35,8 @@ pub struct Resources {
     pub color_spaces: HashMap<PdfName, Resource>,
     /// The optional content group and membership entries of the /Properties namespace.
     pub optional_content: HashMap<PdfName, OptionalContentMembership>,
+    /// What the entries of the /Properties namespace say about marked content.
+    pub marked_content: HashMap<PdfName, MarkedContentEntries>,
 }
 
 /// Decodes the resource categories of a resource dictionary (PDF spec §7.8.3), or of a
@@ -54,8 +59,8 @@ impl FromPdfObject for Resources {
                     Ok(Resource::ColorSpace(color_space.get()?.as_ref().clone()))
                 },
             )?,
-            // Other property lists, such as tagged content's, are skipped.
             optional_content: context.lenient_entries(b"Properties")?,
+            marked_content: context.lenient_entries(b"Properties")?,
         })
     }
 }
@@ -181,7 +186,8 @@ impl Resources {
             || child.color_spaces.lacks_any_of(&parent.color_spaces)
             || child
                 .optional_content
-                .lacks_any_of(&parent.optional_content);
+                .lacks_any_of(&parent.optional_content)
+            || child.marked_content.lacks_any_of(&parent.marked_content);
         inherits_any.then(|| Self {
             fonts: child.fonts.merged_with(&parent.fonts),
             ext_g_states: child.ext_g_states.merged_with(&parent.ext_g_states),
@@ -190,6 +196,7 @@ impl Resources {
             shadings: child.shadings.merged_with(&parent.shadings),
             color_spaces: child.color_spaces.merged_with(&parent.color_spaces),
             optional_content: child.optional_content.merged_with(&parent.optional_content),
+            marked_content: child.marked_content.merged_with(&parent.marked_content),
         })
     }
 }

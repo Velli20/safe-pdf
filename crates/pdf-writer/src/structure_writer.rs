@@ -53,7 +53,11 @@ impl StructureWriter<'_> {
             }
         }
 
-        for ((element, object), parent) in self.tree.elements().iter().zip(&elements).zip(parents) {
+        for id in self.tree.reading_order() {
+            let element = self.tree.element(id)?;
+            let (Some(object), Some(parent)) = (id.select(&elements), id.select(&parents)) else {
+                continue;
+            };
             let is_custom = matches!(element.role, StructureRole::Custom { .. });
             let namespace = self.root.namespace.filter(|_| !is_custom);
             if namespace.is_none() {
@@ -71,7 +75,7 @@ impl StructureWriter<'_> {
                 element,
                 version: self.root.version,
                 namespace,
-                parent,
+                parent: *parent,
                 identifier,
                 page: content.page(),
                 kids: content.kids(),
@@ -83,22 +87,22 @@ impl StructureWriter<'_> {
 }
 
 /// The content of an element, with the objects of all elements.
-struct ElementContent<'a> {
+pub(crate) struct ElementContent<'a> {
     /// The element.
-    element: &'a StructureElement,
+    pub(crate) element: &'a StructureElement,
     /// The objects, indexed by the identity of each element.
-    objects: &'a [ObjectId],
+    pub(crate) objects: &'a [ObjectId],
 }
 
 impl ElementContent<'_> {
     /// The page of the first content, which the element states for all of it.
-    fn page(&self) -> Option<ObjectId> {
+    pub(crate) fn page(&self) -> Option<ObjectId> {
         let content = self.element.content();
         content.iter().find_map(StructureContent::page)
     }
 
     /// The content as the element's dictionary lists it.
-    fn kids(&self) -> Vec<ObjectVariant> {
+    pub(crate) fn kids(&self) -> Vec<ObjectVariant> {
         let own_page = self.page();
         self.element
             .content()
@@ -117,6 +121,9 @@ impl ElementContent<'_> {
                             .map(|child| ObjectVariant::Reference(*child));
                     }
                     StructureContent::Marked(marked) => {
+                        if let Some(form) = marked.form {
+                            dictionary.insert(b"Stm", ObjectVariant::Reference(form));
+                        }
                         let identifier = ObjectVariant::Integer(i64::from(marked.identifier));
                         if dictionary.is_empty() {
                             return Some(identifier);
@@ -124,9 +131,12 @@ impl ElementContent<'_> {
                         dictionary.insert(b"Type", ObjectVariant::name_from_bytes(b"MCR"));
                         dictionary.insert(b"MCID", identifier);
                     }
-                    StructureContent::Annotation { annotation, .. } => {
+                    StructureContent::Annotation {
+                        annotation: object, ..
+                    }
+                    | StructureContent::ExternalObject { object, .. } => {
                         dictionary.insert(b"Type", ObjectVariant::name_from_bytes(b"OBJR"));
-                        dictionary.insert(b"Obj", ObjectVariant::Reference(*annotation));
+                        dictionary.insert(b"Obj", ObjectVariant::Reference(*object));
                     }
                 }
                 Some(ObjectVariant::Dictionary(dictionary))
@@ -136,21 +146,21 @@ impl ElementContent<'_> {
 }
 
 /// An element with the objects it is connected to.
-struct ElementObject<'a> {
+pub(crate) struct ElementObject<'a> {
     /// The element.
-    element: &'a StructureElement,
+    pub(crate) element: &'a StructureElement,
     /// The version whose structure types are used.
-    version: PdfVersion,
+    pub(crate) version: PdfVersion,
     /// The namespace of its type, unless that is the one of PDF 1.7.
-    namespace: Option<ObjectId>,
+    pub(crate) namespace: Option<ObjectId>,
     /// The element above, or the root.
-    parent: ObjectId,
+    pub(crate) parent: ObjectId,
     /// The identifier.
-    identifier: Option<Vec<u8>>,
+    pub(crate) identifier: Option<Vec<u8>>,
     /// The page of its first content.
-    page: Option<ObjectId>,
+    pub(crate) page: Option<ObjectId>,
     /// The content.
-    kids: Vec<ObjectVariant>,
+    pub(crate) kids: Vec<ObjectVariant>,
 }
 
 impl ToPdfObject for ElementObject<'_> {
@@ -171,29 +181,38 @@ impl ToPdfObject for ElementObject<'_> {
         dictionary.optional(b"Alt", alternative_text.map(TextString))?;
         let actual_text = element.actual_text.as_deref();
         dictionary.optional(b"ActualText", actual_text.map(TextString))?;
+        let expansion = element.expansion.as_deref();
+        dictionary.optional(b"E", expansion.map(TextString))?;
         dictionary.optional(b"Lang", element.language.as_deref().map(TextString))?;
-        if let Some(attributes) = self.attributes()? {
+        if let Some(attributes) = element.attribute_dictionary()? {
             dictionary.object(b"A", ObjectVariant::Dictionary(attributes));
         }
         Ok(dictionary.finish())
     }
 }
 
-impl ElementObject<'_> {
+/// Encodes the attributes of structure elements.
+pub(crate) trait EncodedAttributes {
     /// The attributes that say more about the element than its type does.
     ///
     /// # Errors
     /// Fails when a cell covers more rows or columns than PDF has numbers for.
-    fn attributes(&self) -> WriteResult<Option<Dictionary>> {
+    fn attribute_dictionary(&self) -> WriteResult<Option<Dictionary>>;
+}
+
+impl EncodedAttributes for StructureElement {
+    fn attribute_dictionary(&self) -> WriteResult<Option<Dictionary>> {
         let name = ObjectVariant::name_from_bytes;
-        let role = self.element.role.standard();
+        let role = self.role.standard();
         let mut attributes = Dictionary::default();
         match role {
             StructureRole::List(numbering) if *numbering != ListNumbering::None => {
                 attributes.insert(b"ListNumbering", name(numbering.pdf_name()));
             }
             StructureRole::TableHeader(scope) => {
-                attributes.insert(b"Scope", name(scope.pdf_name()));
+                if let Some(scope) = scope.pdf_name() {
+                    attributes.insert(b"Scope", name(scope));
+                }
             }
             _ => {}
         }
@@ -201,7 +220,7 @@ impl ElementObject<'_> {
             role,
             StructureRole::TableHeader(_) | StructureRole::TableData
         ) {
-            let CellSpan { columns, rows } = self.element.cell_span;
+            let CellSpan { columns, rows } = self.cell_span;
             if columns != 1 {
                 attributes.insert(b"ColSpan", ObjectVariant::Integer(columns.try_into()?));
             }

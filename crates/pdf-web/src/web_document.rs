@@ -289,6 +289,17 @@ impl WebDocument {
         serde_json::to_string(&found).map_err(error)
     }
 
+    /// Returns what a page says, as edited so far, as a JSON `WebPageReading`: its text, images and
+    /// annotations in the order they are read, with their roles and places, for readers that
+    /// cannot see the page. The page does not have to be mounted.
+    ///
+    /// The tags of the document tell roles and order where there are some, and what they mark as an
+    /// artifact is left out. Otherwise paragraphs and lists are guessed.
+    pub fn page_reading(&self, page: u32) -> Result<String, JsValue> {
+        let reading = self.edits.page_reading(page).map_err(error)?;
+        serde_json::to_string(&reading).map_err(error)
+    }
+
     /// Searches the paragraphs of a page, as edited so far, for a JSON `WebTextQuery`, also for text
     /// that continues on the next line. Returns a JSON array of `WebParagraphMatch` values, which
     /// `replace_text` takes. The page does not have to be mounted.

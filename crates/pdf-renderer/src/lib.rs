@@ -4,9 +4,10 @@ use pdf_canvas::{
 };
 use pdf_content_stream::ContentStream;
 use pdf_document::{document::PdfDocument, page::PdfPage, revised_page::RevisedPage};
-use pdf_object_reader::ObjectReadError;
+use pdf_object_reader::{ObjectReadError, dictionary::Dictionary};
 use pdf_optional_content::OptionalContentState;
-use pdf_page_content::{PageScan, PageText};
+use pdf_page_content::{PageReading, PageScan, PageText};
+use pdf_structure::DocumentStructure;
 use pdf_text_engine::FontSystem;
 use std::{collections::BTreeMap, sync::Arc};
 use thiserror::Error;
@@ -281,6 +282,39 @@ impl PdfRenderer {
         let page = self.page(page_index)?;
         let content = self.content_stream(page_index)?;
         Ok(PageText::read(page, content.as_ref(), &self.font_system))
+    }
+
+    /// Reads the logical structure of the document. What is damaged is left out.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub fn structure(&self) -> Result<DocumentStructure, PdfRendererError> {
+        let objects = self.document.objects();
+        let root = self.document.origin().trailer().dictionary.get(b"Root");
+        let catalog = root
+            .map(|root| objects.read::<Dictionary>(root))
+            .transpose()?;
+        let pages = (0..self.document.page_count())
+            .filter_map(|index| self.document.get_page(index)?.object_id);
+        let pages: Vec<_> = pages.collect();
+        let catalog = catalog.unwrap_or_default();
+        Ok(DocumentStructure::read(&catalog, &pages, objects))
+    }
+
+    /// Reads what the page at zero-based `page_index` says in the order it is read, by
+    /// `structure`, that of the document. Annotations drawn by the host are not considered.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_reading(
+        &self,
+        page_index: usize,
+        structure: &DocumentStructure,
+    ) -> Result<PageReading, PdfRendererError> {
+        let page = self.page(page_index)?;
+        let content = self.content_stream(page_index)?;
+        let fonts = &self.font_system;
+        Ok(PageReading::read(page, content.as_ref(), structure, fonts))
     }
 
     /// Finds out whether a page consists of a scan, and whether it has text.

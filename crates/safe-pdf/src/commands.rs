@@ -33,6 +33,8 @@ pub(crate) enum Outcome {
     Done,
     /// It compared documents that differ.
     Different,
+    /// It checked a document that has problems.
+    Flawed,
 }
 
 impl Invocation {
@@ -99,6 +101,7 @@ impl Invocation {
             Command::Export(command) => command.run(&document, out),
             Command::ExportForm(export) => export.run(document.edit(), out),
             Command::Compare(command) => return command.run(&document, out),
+            Command::Check(command) => return command.run(document.edit(), out),
             Command::Edit(command) => {
                 if !command.selects_other_document() {
                     self.check_page(&document)?;

@@ -251,10 +251,7 @@ impl ParagraphText {
         if let Some(last) = self.characters.last_mut() {
             last.divides_word = is_hyphenated;
         }
-        let is_joined = last.is_some_and(is_hyphen)
-            || (last.is_some_and(is_written_without_spaces)
-                && next.is_some_and(is_written_without_spaces));
-        if !is_joined {
+        if (RowBreak { last, next }).needs_space() {
             self.add_space();
         }
     }
@@ -400,6 +397,25 @@ impl PlacedGlyph {
         let object = content.object(self.position.object)?;
         let to_frame = frame.transform().post_concatenated(&object.text_to_page()?);
         object.text()?.cell_in(&to_frame, self.position.glyph)
+    }
+}
+
+/// The characters on both sides of a place where text continues on the next row.
+pub(crate) struct RowBreak {
+    /// The last one of the row.
+    pub(crate) last: Option<char>,
+    /// The first one of the next row.
+    pub(crate) next: Option<char>,
+}
+
+impl RowBreak {
+    /// Whether there is a space between them when the rows are joined.
+    pub(crate) fn needs_space(&self) -> bool {
+        if self.last.is_some_and(is_hyphen) {
+            return false;
+        }
+        !(self.last.is_some_and(is_written_without_spaces)
+            && self.next.is_some_and(is_written_without_spaces))
     }
 }
 

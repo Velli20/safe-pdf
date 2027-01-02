@@ -167,6 +167,8 @@ pub mod pdf_string;
 pub mod reader;
 /// Objects whose top-level reference chain has been followed.
 pub mod resolved_object;
+/// Reading of the trees that hold values by name or number.
+pub mod search_tree_reader;
 /// Acquisition of raw indirect objects from a document snapshot.
 pub mod source;
 /// PDF string source representations.

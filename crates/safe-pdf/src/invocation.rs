@@ -12,6 +12,7 @@ use pdf_writer::{ColorSpec, DrawingOrder, FormUses, Retention};
 use safe_pdf::TextQuery;
 
 use crate::{
+    check_command::CheckCommand,
     cli_error::CliError,
     compare_command::CompareCommand,
     compress_command::CompressCommand,
@@ -41,6 +42,7 @@ usage:
                    [--across-lines]
   safe-pdf compare <before.pdf> <after.pdf> [--appearance [--scale S]]
                    [--other-password P]
+  safe-pdf check   <file.pdf> [--standard ua-1|ua-2]
   safe-pdf export  <file.pdf> <out.md|out.docx> [--pages LIST] [--format md|docx]
 
   safe-pdf scans   <file.pdf> [--page N]
@@ -124,6 +126,11 @@ belong together are also drawn, at S pixels per point (default 2), and the areas
 that look different are listed. Pages that only one document has are listed too,
 but are no difference when just the same text takes more pages. The exit status is 0 when nothing differs, 1 when
 something does, and 2 when the documents could not be compared.
+
+`check` lists what keeps people from reading the document, by the rules of PDF/UA-1
+or --standard, with places in points, and what only a person can judge. No problems
+do not prove that it meets the standard. The exit status is 0 without problems, 1
+with some, and 2 when the document could not be checked.
 
 `export` writes headings, paragraphs, lists, tables and images as Markdown or a Word
 file. What is which is a guess from how it looks. Page headers, page numbers and
@@ -255,6 +262,7 @@ pub(crate) enum Command {
     },
     ExportForm(FormExport),
     Compare(CompareCommand),
+    Check(CheckCommand),
     Edit(EditCommand),
     Redact(RedactCommand),
     Compress(CompressCommand),
@@ -281,6 +289,7 @@ impl Command {
             | Self::Redact(_)
             | Self::Compress(_)
             | Self::Compare(_)
+            | Self::Check(_)
             | Self::CreateFromImages(_) => true,
             Self::Edit(command) => {
                 matches!(
@@ -498,6 +507,9 @@ impl Arguments {
                     appearance_scale: scale.map(|scale| scale.unwrap_or(2.0)),
                 })
             }
+            "check" => Command::Check(CheckCommand {
+                standard: self.option("--standard")?.unwrap_or_default(),
+            }),
             "render" => Command::Render {
                 output: self.positional("output file")?.into(),
                 scale: if self.switch("--for-recognition") {

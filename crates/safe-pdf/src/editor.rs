@@ -9,10 +9,10 @@ use pdf_object_reader::BoxedError;
 use pdf_page_content::{PageContent, PageObjectId, TextMatch, TextQuery};
 use pdf_text_engine::FontSystem;
 use pdf_writer::{
-    CharacterStyle, CopiedObjects, DocumentEditor, EmbeddedFont, EntropySource, FormUses,
-    ImageXObject, ObjectRef, PageContentEditor, PageCopyReport, RecognizedText, Redaction,
-    RedactionReport, ReplacementReport, SaveOptions, SizeReduction, SizeReport, WriteError,
-    WriteResult,
+    AccessibilityFinding, CharacterStyle, Conformance, CopiedObjects, DocumentEditor, EmbeddedFont,
+    EntropySource, FormUses, ImageXObject, ObjectRef, PageContentEditor, PageCopyReport,
+    RecognizedText, Redaction, RedactionReport, ReplacementReport, SaveOptions, SizeReduction,
+    SizeReport, StructureEditor, WriteError, WriteResult,
 };
 
 use crate::{Document, DocumentOutline, Error, ResolvedDestination};
@@ -56,6 +56,26 @@ impl Editor {
         destination: &AnnotationDestination,
     ) -> Result<Option<ResolvedDestination>, Error> {
         Ok(self.editor.resolve_destination(destination)?)
+    }
+
+    /// Finds what keeps people from reading the document as edited so far, by the rules of
+    /// `standard`, one of those about accessibility, and what a person has to look at to tell.
+    /// Finding no problems does not prove that the document meets the standard.
+    pub fn check_accessibility(
+        &mut self,
+        standard: Conformance,
+    ) -> Result<Vec<AccessibilityFinding>, Error> {
+        Ok(self.editor.check_accessibility(standard)?)
+    }
+
+    /// Changes what the content of the document is and says to people who cannot see it, and the
+    /// order it is read in, and returns what `edit` does. When it fails, the document stays as it
+    /// was.
+    pub fn edit_structure<T>(
+        &mut self,
+        edit: impl FnOnce(&mut StructureEditor<'_>) -> WriteResult<T>,
+    ) -> Result<T, Error> {
+        Ok(self.editor.edit_structure(edit)?)
     }
 
     /// The objects and lines of text on the page at `index`, as edited so far.

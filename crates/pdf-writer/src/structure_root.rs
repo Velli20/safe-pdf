@@ -157,6 +157,19 @@ impl StructureRoot {
         let added = added.filter_map(|element| element.select(&elements));
         self.kids
             .extend(added.map(|element| ObjectVariant::Reference(*element)));
+        let root = self.finish(objects)?;
+        Ok(WrittenStructure { root, elements })
+    }
+
+    /// Writes the root with everything that leads to the elements, which are written already, and
+    /// the element for the whole document if there is one.
+    ///
+    /// # Errors
+    /// Fails when no object numbers are left.
+    pub(crate) fn finish(
+        mut self,
+        objects: &mut ObjectStore,
+    ) -> WriteResult<ObjectRef<StructureTree>> {
         let holder = self.document.as_mut().unwrap_or(&mut self.node);
         holder
             .entries
@@ -171,15 +184,14 @@ impl StructureRoot {
         if !self.roles.entries.is_empty() {
             root.object(b"RoleMap", ObjectVariant::Dictionary(self.roles.entries));
         }
-        if !self.identifiers.is_empty() {
-            root.indirect(b"IDTree", &self.identifiers)?;
+        let identifiers = Some(&self.identifiers).filter(|identifiers| !identifiers.is_empty());
+        match identifiers {
+            Some(identifiers) => root.indirect(b"IDTree", identifiers)?,
+            None => root.replace(b"IDTree", None::<ObjectId>)?,
         }
         let root = root.finish();
         objects.replace(self.node.object, root);
-        Ok(WrittenStructure {
-            root: ObjectRef::from_id(self.node.object),
-            elements,
-        })
+        Ok(ObjectRef::from_id(self.node.object))
     }
 
     /// Gives `element` an identifier no other element has.

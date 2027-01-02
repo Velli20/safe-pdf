@@ -51,8 +51,13 @@ impl XmpPacket {
             writer.xml.push_str(ACCESSIBILITY_SCHEMA);
         }
         writer.xml.push_str(PACKET_END);
+        Self::from_xml(writer.xml)
+    }
+
+    /// A stream with the whole packet `xml`.
+    pub(crate) fn from_xml(xml: String) -> Self {
         Self {
-            xml: writer.xml.into_bytes(),
+            xml: xml.into_bytes(),
         }
     }
 }
@@ -96,12 +101,31 @@ const ACCESSIBILITY_SCHEMA: &str = concat!(
 );
 
 /// Writes XMP properties.
-struct XmpWriter {
+#[derive(Default)]
+pub(crate) struct XmpWriter {
     /// The packet so far.
     xml: String,
 }
 
 impl XmpWriter {
+    /// Begins properties of the document called `about`, which are in `namespace` with `prefix`.
+    pub(crate) fn start_description(&mut self, about: &str, prefix: &str, namespace: &str) {
+        self.xml.push_str("<rdf:Description rdf:about=\"");
+        self.text(&about.replace('"', ""));
+        self.xml
+            .push_str(&format!("\" xmlns:{prefix}=\"{namespace}\">\n"));
+    }
+
+    /// Ends the properties of a document.
+    pub(crate) fn end_description(&mut self) {
+        self.xml.push_str("</rdf:Description>\n");
+    }
+
+    /// What was written.
+    pub(crate) fn into_xml(self) -> String {
+        self.xml
+    }
+
     /// Writes a property with one value.
     fn property(&mut self, name: &str, value: &str) {
         self.xml.push_str(&format!("<{name}>"));
@@ -110,7 +134,7 @@ impl XmpWriter {
     }
 
     /// Writes a property that may have a value per language, with only the default one.
-    fn localized(&mut self, name: &str, value: &str) {
+    pub(crate) fn localized(&mut self, name: &str, value: &str) {
         self.xml
             .push_str(&format!("<{name}><rdf:Alt><rdf:li xml:lang=\"x-default\">"));
         self.text(value);
@@ -133,7 +157,7 @@ impl XmpWriter {
     }
 
     /// Declares that the document meets `standard`.
-    fn standard(&mut self, standard: Conformance) {
+    pub(crate) fn standard(&mut self, standard: Conformance) {
         match standard {
             Conformance::PdfA2b => {
                 self.property("pdfaid:part", "2");

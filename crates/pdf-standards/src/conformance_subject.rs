@@ -8,6 +8,7 @@ use pdf_structure::StructureTree;
 use crate::{
     annotation_rules::AnnotationRules,
     conformance::{Conformance, ConformanceIssue, ConformanceViolation},
+    declaration_rules::DeclarationRules,
     font_rules::FontRules,
     object_rules::ObjectRules,
     output_profiles::OutputProfiles,
@@ -80,6 +81,11 @@ impl ConformanceSubject<'_> {
             StructureRules {
                 tree: self.structure,
                 elements: self.elements,
+            }
+            .check(&mut report);
+            DeclarationRules {
+                catalog: &catalog,
+                reader: &reader,
             }
             .check(&mut report);
         }

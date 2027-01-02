@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use pdf_object_reader::{
+use crate::{
     FromPdfObject, ObjectAccess, ObjectContext, ObjectReader, ObjectSource, ReadResult,
     object_id::ObjectId, object_variant::ObjectVariant, pdf_array::PdfArray,
 };

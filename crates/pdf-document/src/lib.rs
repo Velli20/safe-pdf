@@ -19,5 +19,4 @@ pub mod page_tree;
 pub mod reader;
 pub mod report;
 pub mod revised_page;
-pub mod search_tree_reader;
 pub mod stored_outline;

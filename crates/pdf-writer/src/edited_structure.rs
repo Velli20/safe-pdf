@@ -20,7 +20,7 @@ use crate::{
 
 /// The version whose structure types added elements use. Those of PDF 1.7 are known to every
 /// later version.
-const ADDED_TYPES: PdfVersion = PdfVersion::V1_7;
+pub(crate) const ADDED_TYPES: PdfVersion = PdfVersion::V1_7;
 
 impl EditedDocument {
     /// Writes the elements of `added` after those the document has.

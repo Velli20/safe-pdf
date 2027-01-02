@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    DocumentComparison, DocumentOutline, Editor, Error, Page, PageSize, ResolvedDestination,
+    DocumentComparison, DocumentOutline, DocumentStructure, Editor, Error, Page, PageSize,
+    ResolvedDestination,
 };
 use pdf_annotation_core::pdf_data::AnnotationDestination;
 use pdf_document::{document::PdfDocument, error::PdfReaderError, reader::PdfReader};
@@ -63,6 +64,12 @@ impl Document {
     pub fn outline(&self) -> Result<DocumentOutline, Error> {
         let outline = self.renderer.document().outline();
         Ok(outline.map_err(PdfReaderError::from)?)
+    }
+
+    /// Reads the logical structure, which says what the content of the pages is and in which order
+    /// it is read. [`Page::reading`] takes it. What is damaged is left out.
+    pub fn structure(&self) -> Result<DocumentStructure, Error> {
+        Ok(self.renderer.structure()?)
     }
 
     /// Finds the place that `destination`, as a link or action states it, stands for. `None`

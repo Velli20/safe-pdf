@@ -1,5 +1,6 @@
 //! `safe-pdf`: inspect, extract text from, render, and edit PDF files.
 
+mod check_command;
 mod cli_error;
 mod commands;
 mod compare_command;
@@ -22,21 +23,22 @@ use std::process::ExitCode;
 use commands::Outcome;
 use invocation::Invocation;
 
-/// The exit status when documents that are compared differ.
+/// The exit status when documents that are compared differ, or one that is checked has problems.
 const DIFFERENT: u8 = 1;
-/// The exit status when documents could not be compared.
+/// The exit status when documents could not be compared or checked.
 const NOT_COMPARED: u8 = 2;
 
 fn main() -> ExitCode {
-    let is_comparison = std::env::args().nth(1).as_deref() == Some("compare");
+    let command = std::env::args().nth(1);
+    let has_verdict = matches!(command.as_deref(), Some("compare" | "check"));
     let result = Invocation::parse(std::env::args().skip(1))
         .and_then(|invocation| invocation.run(&mut std::io::stdout().lock()));
     match result {
         Ok(Outcome::Done) => ExitCode::SUCCESS,
-        Ok(Outcome::Different) => ExitCode::from(DIFFERENT),
+        Ok(Outcome::Different | Outcome::Flawed) => ExitCode::from(DIFFERENT),
         Err(error) => {
             eprintln!("safe-pdf: {error}");
-            if is_comparison {
+            if has_verdict {
                 ExitCode::from(NOT_COMPARED)
             } else {
                 ExitCode::FAILURE

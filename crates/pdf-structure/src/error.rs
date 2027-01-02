@@ -16,4 +16,13 @@ pub enum StructureError {
     /// Heading levels start at 1.
     #[error("a heading cannot have level 0")]
     InvalidHeadingLevel,
+    /// A place is past the end of the content of its element.
+    #[error("the structure tree has no such place")]
+    UnknownPlace,
+    /// An element was to be moved into itself.
+    #[error("{0:?} cannot be in itself")]
+    NestedInItself(StructureElementId),
+    /// Content was to be at the top level, where only elements can be.
+    #[error("only structure elements can be at the top level")]
+    ContentOutsideElements,
 }

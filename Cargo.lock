@@ -2694,6 +2694,7 @@ dependencies = [
  "pdf-graphics",
  "pdf-object-reader",
  "pdf-resources",
+ "pdf-structure",
  "pdf-text-engine",
  "unicode-bidi",
  "unicode-script",
@@ -2736,6 +2737,7 @@ dependencies = [
  "pdf-optional-content",
  "pdf-page-content",
  "pdf-resources",
+ "pdf-structure",
  "pdf-text-engine",
  "pdf-utils",
  "thiserror 2.0.12",
@@ -2830,6 +2832,7 @@ dependencies = [
 name = "pdf-structure"
 version = "0.1.0"
 dependencies = [
+ "num-traits",
  "pdf-object-reader",
  "pdf-object-writer",
  "thiserror 2.0.12",
@@ -2879,6 +2882,7 @@ dependencies = [
  "pdf-renderer",
  "pdf-scan",
  "pdf-signature",
+ "pdf-structure",
  "pdf-text-engine",
  "pdf-writer",
  "serde",
@@ -3436,6 +3440,7 @@ dependencies = [
  "pdf-page-content",
  "pdf-renderer",
  "pdf-scan",
+ "pdf-structure",
  "pdf-text-engine",
  "pdf-writer",
  "skia-safe",

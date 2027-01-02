@@ -18,6 +18,9 @@
 //! its forms, line by line, and divides it into words. [`PageContent::find_in_paragraphs`] also
 //! finds text that continues on the next line, for replacing it.
 //!
+//! [`PageReading`] is the content of a page in reading order, by the tags of the document or, where
+//! there are none, by the paragraphs found.
+//!
 //! [`PageScan`] tells whether a page consists of a scan, and whether that has text to search.
 #![deny(missing_docs)]
 #![warn(unreachable_pub)]
@@ -25,6 +28,7 @@
 mod aligned_table;
 mod column_builder;
 mod content_interpreter;
+mod content_mark;
 mod content_place;
 mod content_reader;
 mod glyph_search;
@@ -33,9 +37,11 @@ mod ligature;
 mod line_builder;
 mod line_placement;
 mod list_marker;
+mod page_audit;
 mod page_content;
 mod page_layout;
 mod page_object;
+mod page_reading;
 mod page_scan;
 mod page_text;
 mod paragraph_builder;
@@ -44,7 +50,11 @@ mod paragraph_correction;
 mod paragraph_search;
 mod paragraph_text;
 mod placed_character;
+mod reading_builder;
+mod reading_detector;
+mod reading_objects;
 mod reading_order;
+mod reading_text;
 mod ruled_grid;
 mod ruling_lines;
 mod string_search;
@@ -56,12 +66,18 @@ mod text_query;
 mod text_table;
 mod word_line;
 
+pub use content_mark::ContentMark;
 pub use content_place::ContentPlace;
 pub use graphics_state::ColorSource;
 pub use list_marker::{ListMarker, ListMarkerKind};
+pub use page_audit::{ContentFlaw, ContentFlawKind, PageAudit, TaggedArea};
 pub use page_content::PageContent;
 pub use page_layout::PageLayout;
 pub use page_object::{ObjectScope, PageObject, PageObjectId, PageObjectKind, PathObject};
+pub use page_reading::{
+    PageReading, ReadingAnnotation, ReadingContent, ReadingImage, ReadingNode, ReadingOrigin,
+    ReadingText, TextProperties,
+};
 pub use page_scan::PageScan;
 pub use page_text::PageText;
 pub use paragraph_caret::{Caret, CaretPosition};

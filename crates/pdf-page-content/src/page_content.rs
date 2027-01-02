@@ -7,7 +7,8 @@ use pdf_text_engine::FontSystem;
 
 use crate::{
     column_builder::DirectedRows,
-    content_interpreter::ContentInterpreter,
+    content_interpreter::{ContentInterpreter, InterpretedContent},
+    content_mark::ContentMark,
     content_place::ContentPlace,
     content_reader::{ContentPart, ContentReader},
     line_builder::LineBuilder,
@@ -26,6 +27,8 @@ pub struct PageContent {
     pub objects: Vec<PageObject>,
     /// The lines of text in drawing order.
     pub lines: Vec<TextLine>,
+    /// The marked content, in the order it begins.
+    pub marks: Vec<ContentMark>,
     /// Where it is on the page.
     pub place: ContentPlace,
 }
@@ -74,6 +77,7 @@ impl PageContent {
                 stream: ContentStream {
                     operators: part.operators.to_vec(),
                 },
+                marks: part.marks,
                 place: part.place,
             };
             visit(content, part.resources);
@@ -88,7 +92,7 @@ impl PageContent {
         resources: &Resources,
         fonts: &FontSystem,
     ) -> Self {
-        let objects = ContentInterpreter::new(resources, fonts)
+        let InterpretedContent { objects, marks } = ContentInterpreter::new(resources, fonts)
             .starting_at(&place)
             .interpret(&stream.operators);
         let lines = LineBuilder::build(&objects);
@@ -96,6 +100,7 @@ impl PageContent {
             stream,
             objects,
             lines,
+            marks,
             place,
         }
     }
@@ -104,6 +109,11 @@ impl PageContent {
     #[must_use]
     pub fn object(&self, id: PageObjectId) -> Option<&PageObject> {
         self.objects.get(id.0)
+    }
+
+    /// The marked content around `object`, from the inside out.
+    pub fn marks_around(&self, object: &PageObject) -> impl Iterator<Item = &ContentMark> {
+        ContentMark::around(&self.marks, object.mark)
     }
 
     /// The columns that the lines form, divided into paragraphs. Columns come in the order their

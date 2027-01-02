@@ -321,6 +321,7 @@ fn placed_object(index: usize, transform: Transform) -> PageObject {
         clip: None,
         transform,
         scope: None,
+        mark: None,
         fill: ColorSource::default(),
         stroke: ColorSource::default(),
     }

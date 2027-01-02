@@ -61,13 +61,9 @@ impl PageText {
 
     /// Adds the text of `part`.
     fn add(&mut self, part: ContentPart<'_>) {
-        let lines = LineBuilder::build(&part.objects);
-        let lines: Vec<_> = lines.into_iter().map(TextLine::without_ligatures).collect();
-        if !lines.is_empty() {
-            self.parts.push(TextPart {
-                objects: part.objects,
-                lines,
-            });
+        let part = TextPart::new(part.objects);
+        if !part.lines.is_empty() {
+            self.parts.push(part);
         }
     }
 
@@ -105,12 +101,21 @@ impl PageText {
 #[derive(Clone)]
 pub(crate) struct TextPart {
     /// What the content stream paints.
-    objects: Vec<PageObject>,
+    pub(crate) objects: Vec<PageObject>,
     /// The lines its text forms.
     pub(crate) lines: Vec<TextLine>,
 }
 
 impl TextPart {
+    /// Finds the lines that the text among `objects` forms.
+    pub(crate) fn new(objects: Vec<PageObject>) -> Self {
+        let lines = LineBuilder::build(&objects).into_iter();
+        Self {
+            lines: lines.map(TextLine::without_ligatures).collect(),
+            objects,
+        }
+    }
+
     /// The matches that can be seen.
     fn find(&self, needle: &Needle) -> Vec<TextMatch> {
         let mut matches = Vec::new();
@@ -152,10 +157,7 @@ impl TextPart {
     /// The area of `glyphs` of the text object `id`.
     fn area(&self, id: PageObjectId, glyphs: impl Iterator<Item = usize>) -> Option<MatchArea> {
         let object = self.objects.get(id.0)?;
-        let text = object.text()?;
-        let cells = glyphs.filter_map(|glyph| text.glyphs.get(glyph).map(|glyph| glyph.cell));
-        let cell = cells.reduce(|area, cell| area.union(&cell))?;
-        let quad = Quad::from(cell).transformed(&object.text_to_page()?);
+        let quad = object.glyph_area(glyphs)?;
         // The bounds of the object are those of the part inside the clip.
         let seen = object
             .bounds

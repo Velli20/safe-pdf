@@ -27,6 +27,7 @@ pdf-font = { path = "../pdf-font" }
 pdf-graphics = { path = "../pdf-graphics" }
 pdf-object-reader = { path = "../pdf-object-reader" }
 pdf-page-content = { path = "../pdf-page-content" }
+pdf-structure = { path = "../pdf-structure" }
 pdf-text-engine = { path = "../pdf-text-engine", default-features = false }
 pdf-writer = { path = "../pdf-writer" }
 getrandom = { version = "0.3.3", features = ["std"] }

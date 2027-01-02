@@ -1,6 +1,7 @@
 import { NativeAnnotationLayer } from './pkg/annotation_layer.js';
 import { COPY_OFFSET, ContentEditor } from './pkg/content_editor.js';
 import { FallbackFonts } from './fallback_fonts.js';
+import { PageReadings } from './page_reading.js';
 import { describeSignatures, saveDocument, signDocument } from './signing.js';
 import { TextSearch } from './text_search.js';
 import init, {
@@ -38,6 +39,10 @@ function createPage(index) {
 
   const canvas = document.createElement('canvas');
   canvas.className = 'layer content';
+  // `reading` has the same content in words.
+  canvas.setAttribute('aria-hidden', 'true');
+  const reading = document.createElement('div');
+  reading.className = 'reading';
   const annotations = document.createElement('div');
   annotations.className = 'layer annotations';
   const selection = document.createElement('div');
@@ -50,10 +55,10 @@ function createPage(index) {
   tools.className = 'page-tools';
   tools.setAttribute('role', 'group');
   tools.hidden = true;
-  element.append(canvas, annotations, found, selection, tools);
+  element.append(canvas, reading, annotations, found, selection, tools);
 
   return {
-    element, canvas, annotations, found, selection, tools,
+    element, canvas, reading, annotations, found, selection, tools,
     nativeLayer: undefined,
     editor: undefined,
     highlights: new Map(),
@@ -131,6 +136,7 @@ class PdfViewer {
     }, { rootMargin: '200px' });
     this.search = new TextSearch(this);
     this.fallbackFonts = new FallbackFonts(this);
+    this.readings = new PageReadings(this);
     this.bindEvents();
   }
 
@@ -490,6 +496,7 @@ class PdfViewer {
     }
     this.refreshAnnotations([]);
     this.fallbackFonts.check(indices);
+    this.readings.update(indices);
     this.search.repeat();
     this.scheduleSelection(true);
   }
@@ -699,6 +706,8 @@ class PdfViewer {
       this.renderPages();
       this.search.repeat();
       this.fallbackFonts.check();
+      this.readings.clear();
+      this.readings.update();
       const signatures = describeSignatures(next);
       if (signatures) this.elements.status.textContent = `Signatures: ${signatures}`;
       const diagnostics = JSON.parse(next.annotation_diagnostics());
@@ -831,7 +840,10 @@ class PdfViewer {
 
   refreshAnnotations(changed) {
     this.updateEditingControls();
-    if (changed.length) this.fallbackFonts.check(changed);
+    if (changed.length) {
+      this.fallbackFonts.check(changed);
+      this.readings.update(changed);
+    }
     const revision = this.pdf.annotation_revision();
     for (const page of this.pages.values()) page.nativeLayer?.advanceRevision(revision);
     for (const index of changed) {
