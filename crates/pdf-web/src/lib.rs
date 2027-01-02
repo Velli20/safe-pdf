@@ -55,10 +55,22 @@ pub mod text_replacement;
 pub mod text_search;
 /// CSS layout around shared page and canvas viewports.
 pub mod viewport;
+/// Accessibility auditing, metadata editing, and encrypted save options.
+pub mod web_audit;
+/// Text and pixel comparison of documents.
+pub mod web_compare;
+/// File-size reduction and optimization.
+pub mod web_compress;
+/// Creating new PDF documents from images or Markdown.
+pub mod web_create;
 /// The document that a browser host opens, renders, edits and saves.
 pub mod web_document;
+/// Exporting documents to Markdown, Word, and plain text.
+pub mod web_export;
 /// Areas of text on pages.
 pub mod web_quad;
+/// Watermarks, page headers and footers, and stamps.
+pub mod web_stamps;
 
 pub use annotation_entry::{WebAnnotationEntry, WebCss};
 pub use annotation_overlay::{PreparedAnnotationOverlay, WebAnnotationOverlay};
@@ -94,5 +106,25 @@ pub use text_replacement::{
 };
 pub use text_search::{WebTextMatch, WebTextQuery};
 pub use viewport::WebViewport;
+pub use web_audit::{
+    WebAccessibilityFinding, WebAccessibilityReport, WebDocumentMetadata, WebSaveCompression,
+    WebSaveOptions, WebSavePermissions,
+};
+pub use web_compare::{
+    WebAppearanceTolerance, WebCompareSummary, WebComparedPage, WebDiffRegion,
+    WebImageComparisonReport, WebTextChange, WebTextComparisonReport, compare_page_images,
+};
+pub use web_compress::{
+    WebCompressOptions, WebCompressedDocument, WebCompressionPreset, WebCompressionReport,
+};
+pub use web_create::{
+    WebCreateFromImagesOptions, WebCreateFromMarkdownOptions, WebDocumentPageSize,
+    WebImagePageSize, create_pdf_from_images, create_pdf_from_markdown,
+};
 pub use web_document::WebDocument;
+pub use web_export::{WebExportOptions, WebExportedImage, WebMarkdownExport};
 pub use web_quad::WebQuad;
+pub use web_stamps::{
+    WebHeaderFooterOptions, WebRemoveStampsOptions, WebStampInfo, WebWatermarkLayer,
+    WebWatermarkOptions,
+};

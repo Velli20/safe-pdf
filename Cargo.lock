@@ -2871,10 +2871,13 @@ dependencies = [
 name = "pdf-web"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "num-traits",
  "pdf-annotation-core",
  "pdf-canvas",
+ "pdf-compare",
  "pdf-document",
+ "pdf-export",
  "pdf-font",
  "pdf-form-data",
  "pdf-graphics",

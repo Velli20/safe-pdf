@@ -16,15 +16,15 @@ use pdf_document::{
 };
 use pdf_font::{FontSource, Standard14Font};
 use pdf_form_data::FormData;
-use pdf_graphics::{point::Point, rect::Rect, transform::Transform};
+use pdf_graphics::{Size, point::Point, rect::Rect, transform::Transform};
 use pdf_optional_content::OptionalContentProperties;
 use pdf_page_content::{PageContent, PageObjectId, ParagraphSpan};
 use pdf_structure::DocumentStructure;
 use pdf_text_engine::{FontSystem, MissingCharacters};
 use pdf_writer::{
-    AppliedChange, ChangedPages, DocumentChange, DocumentEditor, EditHistory, EmbeddedFont,
-    ImageFit, ImageXObject, NewTextFont, ObjectRef, PageCopyReport, RecognizedText,
-    ReplacementReport, SaveOptions, TabOrder, WriteError, WriteResult,
+    AppliedChange, ChangedPages, DocumentChange, DocumentEditor, DocumentMetadata, EditHistory,
+    EmbeddedFont, ImageFit, ImageXObject, NewTextFont, ObjectRef, PageCopyReport, PageSetup,
+    RecognizedText, ReplacementReport, SaveOptions, TabOrder, WriteError, WriteResult,
 };
 
 use crate::{
@@ -44,6 +44,16 @@ use crate::{
     text_markup_command::{CreatedMarkup, PageTextArea, WebTextMarkup},
     text_replacement::ReplacedText,
     viewport::WebViewport,
+    web_audit::{
+        WebAccessibilityReport, WebDocumentMetadata, WebSaveOptions, merge_metadata,
+        read_effective_metadata, read_web_metadata, run_accessibility_audit,
+        save_document_with_options,
+    },
+    web_compress::{WebCompressOptions, WebCompressedDocument, compress_document},
+    web_stamps::{
+        PreparedHeaderFooter, PreparedRemoveStamps, PreparedWatermark, WebHeaderFooterOptions,
+        WebRemoveStampsOptions, WebStampInfo, WebWatermarkOptions, format_stamps,
+    },
 };
 
 /// Remembers the changes to the pages, annotations and fields of a document in one order.
@@ -127,6 +137,16 @@ enum DocumentEdit {
         page: usize,
         order: Vec<AnnotationId>,
     },
+    /// Draws a watermark stamp across the selected pages.
+    Watermark(PreparedWatermark),
+    /// Draws page headers and/or footers across the selected pages.
+    HeaderFooter(PreparedHeaderFooter),
+    /// Removes matching stamps from the selected pages.
+    RemoveStamps(PreparedRemoveStamps),
+    /// Inserts a blank page of `size` before `index`.
+    InsertBlankPage { index: usize, size: Size },
+    /// Replaces document metadata.
+    SetMetadata(DocumentMetadata),
 }
 
 /// The pages that a change, or undoing it or making it again, affected.
@@ -322,9 +342,10 @@ impl EditSession {
         let ChangedContent { edited, outcome } = self.change_content(edit)?;
         let report = match outcome {
             EditOutcome::Replaced { report, .. } => report,
-            EditOutcome::Unchanged | EditOutcome::Changed | EditOutcome::Copied(_) => {
-                ReplacementReport::default()
-            }
+            EditOutcome::Unchanged
+            | EditOutcome::Changed
+            | EditOutcome::Copied(_)
+            | EditOutcome::RemovedStamps(_) => ReplacementReport::default(),
         };
         Ok(ReplacedText { edited, report })
     }
@@ -610,7 +631,8 @@ impl EditSession {
                     EditOutcome::Copied(report) => report,
                     EditOutcome::Unchanged
                     | EditOutcome::Changed
-                    | EditOutcome::Replaced { .. } => PageCopyReport::default(),
+                    | EditOutcome::Replaced { .. }
+                    | EditOutcome::RemovedStamps(_) => PageCopyReport::default(),
                 };
                 let copies = CopiedPages::new(numbers.collect(), report);
                 Ok(AddedPages { edited, copies })
@@ -903,6 +925,151 @@ impl EditSession {
         })
     }
 
+    /// Compresses the document with all changes and writes it as a new file.
+    ///
+    /// # Errors
+    /// Fails when annotations cannot be applied, size reduction fails, or writing fails.
+    pub fn save_compressed(
+        &self,
+        overlay: &WebAnnotationOverlay,
+        options: &WebCompressOptions,
+    ) -> WebResult<WebCompressedDocument> {
+        let FinishedEdits { editor, .. } = self.finished_edits(overlay)?;
+        let original_bytes = self.opened_document().origin().bytes().len();
+        compress_document(editor, original_bytes, options, &mut BrowserEntropy)
+    }
+
+    /// Saves the document with custom encryption, permissions, and compression options.
+    ///
+    /// # Errors
+    /// Fails when annotations cannot be applied, encryption settings are invalid, or writing fails.
+    pub fn save_with_options(
+        &self,
+        overlay: &WebAnnotationOverlay,
+        options: &WebSaveOptions,
+    ) -> WebResult<SavedDocument> {
+        let FinishedEdits {
+            editor,
+            names_in_scripts,
+        } = self.finished_edits(overlay)?;
+        save_document_with_options(editor, names_in_scripts, options, &mut BrowserEntropy)
+    }
+
+    /// Adds a text watermark across the selected pages as an undoable edit.
+    ///
+    /// # Errors
+    /// Fails without changing anything when options are invalid or drawing fails.
+    pub fn add_watermark(&mut self, options_json: &str) -> WebResult<EditedPages> {
+        let prepared = WebWatermarkOptions::prepare(options_json, self.order.numbers().len())?;
+        Ok(self
+            .change_content(DocumentEdit::Watermark(prepared))?
+            .edited)
+    }
+
+    /// Adds page headers and/or footers across the selected pages as an undoable edit.
+    ///
+    /// # Errors
+    /// Fails without changing anything when options are invalid or bands do not fit.
+    pub fn add_header_footer(&mut self, options_json: &str) -> WebResult<EditedPages> {
+        let prepared = WebHeaderFooterOptions::prepare(options_json, self.order.numbers().len())?;
+        Ok(self
+            .change_content(DocumentEdit::HeaderFooter(prepared))?
+            .edited)
+    }
+
+    /// Lists all marked stamps (headers, footers, watermarks) on the 0-based page `index`.
+    ///
+    /// # Errors
+    /// Fails when `index` is out of range or page content cannot be read.
+    pub fn stamps(&self, index: usize) -> WebResult<Vec<WebStampInfo>> {
+        if index >= self.order.numbers().len() {
+            return Err(WebError::InvalidInput("page index out of range"));
+        }
+        let mut editor = self.history.editor().clone();
+        Ok(format_stamps(index, editor.stamps(index)?))
+    }
+
+    /// Removes matching stamps from the selected pages as an undoable edit and returns the count.
+    ///
+    /// # Errors
+    /// Fails without changing anything when options are invalid or page content cannot be read.
+    pub fn remove_stamps(&mut self, options_json: &str) -> WebResult<(EditedPages, usize)> {
+        let prepared = WebRemoveStampsOptions::prepare(options_json, self.order.numbers().len())?;
+        let ChangedContent { edited, outcome } =
+            self.change_content(DocumentEdit::RemoveStamps(prepared))?;
+        let removed = match outcome {
+            EditOutcome::RemovedStamps(count) => count,
+            _ => 0,
+        };
+        Ok((edited, removed))
+    }
+
+    /// Inserts a blank page of `size` before 0-based `index` as an undoable edit.
+    ///
+    /// # Errors
+    /// Fails without changing anything when `index` is past the end or `size` is invalid.
+    pub fn insert_blank_page(
+        &mut self,
+        overlay: &mut WebAnnotationOverlay,
+        index: usize,
+        size: Size,
+    ) -> WebResult<(EditedPages, u32)> {
+        if !size.validate() {
+            return Err(WebError::InvalidInput(
+                "page size must be positive and finite",
+            ));
+        }
+        let edit = DocumentEdit::InsertBlankPage { index, size };
+        let AddedPages { edited, copies } =
+            self.add_pages(overlay, edit, 1, |annotations, sources| {
+                Ok(annotations.adopt_pages(sources.iter().copied())?)
+            })?;
+        let number = copies
+            .pages
+            .first()
+            .copied()
+            .ok_or(WebError::InvalidInput("missing inserted page number"))?;
+        Ok((edited, number))
+    }
+
+    /// Audits accessibility of the document (with all pending edits) against `conformance`.
+    ///
+    /// # Errors
+    /// Fails when `conformance` is unknown or the document cannot be audited.
+    pub fn check_accessibility(
+        &self,
+        overlay: &WebAnnotationOverlay,
+        conformance: Option<&str>,
+    ) -> WebResult<WebAccessibilityReport> {
+        let FinishedEdits { editor, .. } = self.finished_edits(overlay)?;
+        run_accessibility_audit(editor, conformance)
+    }
+
+    /// Reads the document's current metadata for JavaScript callers.
+    ///
+    /// # Errors
+    /// Fails when the catalog cannot be read.
+    pub fn web_metadata(&self) -> WebResult<WebDocumentMetadata> {
+        read_web_metadata(self.history.editor())
+    }
+
+    /// Reads the raw [`DocumentMetadata`] of the document as edited so far.
+    pub(crate) fn raw_metadata(&self) -> Option<DocumentMetadata> {
+        read_effective_metadata(self.history.editor()).ok()
+    }
+
+    /// Updates metadata fields from JSON as an undoable edit.
+    ///
+    /// # Errors
+    /// Fails when the JSON is malformed or metadata cannot be written.
+    pub fn set_metadata(&mut self, json: &str) -> WebResult<()> {
+        let patch: WebDocumentMetadata = serde_json::from_str(json)?;
+        let current = read_effective_metadata(self.history.editor())?;
+        let updated = merge_metadata(current, &patch);
+        self.change_content(DocumentEdit::SetMetadata(updated))?;
+        Ok(())
+    }
+
     /// The document as it was opened, without the changes.
     pub(crate) fn opened_document(&self) -> &PdfDocument {
         self.history.editor().document()
@@ -1038,6 +1205,8 @@ enum EditOutcome {
     },
     /// Pages were copied, with what is not the same on the copies.
     Copied(PageCopyReport),
+    /// Stamps were removed from one or more pages.
+    RemovedStamps(usize),
 }
 
 impl DocumentChange for DocumentEdit {
@@ -1119,6 +1288,21 @@ impl DocumentChange for DocumentEdit {
             Self::AnnotationOrder { page, order } => {
                 editor.set_annotation_order(*page, order.clone())?;
             }
+            Self::Watermark(watermark) => {
+                watermark.apply(editor)?;
+            }
+            Self::HeaderFooter(bands) => {
+                bands.apply(editor)?;
+            }
+            Self::RemoveStamps(removal) => {
+                return removal.apply(editor).map(EditOutcome::RemovedStamps);
+            }
+            Self::InsertBlankPage { index, size } => {
+                editor.insert_page(*index, PageSetup::new(*size), |_| Ok(()))?;
+            }
+            Self::SetMetadata(metadata) => {
+                editor.set_metadata(metadata)?;
+            }
         }
         Ok(EditOutcome::Changed)
     }
@@ -1127,6 +1311,7 @@ impl DocumentChange for DocumentEdit {
         match outcome {
             EditOutcome::Unchanged => false,
             EditOutcome::Replaced { has_changes, .. } => *has_changes,
+            EditOutcome::RemovedStamps(count) => *count > 0,
             EditOutcome::Changed | EditOutcome::Copied(_) => true,
         }
     }
@@ -1143,9 +1328,16 @@ impl DocumentChange for DocumentEdit {
             }
             Self::Arrangement(arrangement) => arrangement.changed_pages(),
             Self::Duplicate { page } => ChangedPages::moved_from(page.saturating_add(1)),
-            Self::Import { index, .. } => ChangedPages::moved_from(*index),
+            Self::Import { index, .. } | Self::InsertBlankPage { index, .. } => {
+                ChangedPages::moved_from(*index)
+            }
+            Self::Watermark(watermark) => ChangedPages::contents(watermark.pages.clone()),
+            Self::HeaderFooter(bands) => ChangedPages::contents(bands.pages.clone()),
+            Self::RemoveStamps(removal) => ChangedPages::contents(removal.pages.clone()),
             // Nothing is drawn in another way before the document is saved.
-            Self::TabOrder { .. } | Self::AnnotationOrder { .. } => ChangedPages::default(),
+            Self::TabOrder { .. } | Self::AnnotationOrder { .. } | Self::SetMetadata(_) => {
+                ChangedPages::default()
+            }
         }
     }
 }

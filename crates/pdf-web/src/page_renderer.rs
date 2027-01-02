@@ -96,6 +96,31 @@ impl WebPageRenderer {
         Ok(self.renderer.page_text(index)?.find(query))
     }
 
+    /// Feeds page `page_index` and its parsed content stream into an export [`pdf_export::DocumentReader`].
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn add_page_to_export(
+        &self,
+        page_index: u32,
+        reader: &mut pdf_export::DocumentReader,
+    ) -> WebResult<()> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        let page = self.renderer.page(index)?;
+        let stream = self.renderer.content_stream(index)?;
+        reader.add_page(page, stream.as_ref(), self.renderer.font_system());
+        Ok(())
+    }
+
+    /// Reads the text of page `page_index` as edited so far.
+    ///
+    /// # Errors
+    /// Fails when there is no such page or its content cannot be read.
+    pub fn page_text(&self, page_index: u32) -> WebResult<pdf_page_content::PageText> {
+        let index = usize::try_from(page_index).map_err(|_| Error::ResourceLimit)?;
+        Ok(self.renderer.page_text(index)?)
+    }
+
     /// Finds out whether page `page_index` consists of a scan, and whether it has text.
     ///
     /// # Errors

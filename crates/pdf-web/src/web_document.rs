@@ -24,6 +24,10 @@ use crate::{
     text_replacement::{ReplacedText, WebParagraphMatch, WebParagraphSpan, WebReplacementReport},
     text_search::{WebTextMatch, WebTextQuery},
     viewport::WebViewport,
+    web_audit::WebSaveOptions,
+    web_compare::{compare_document_texts, extract_document_text},
+    web_compress::{WebCompressOptions, WebCompressedDocument},
+    web_export::{WebExportOptions, WebMarkdownExport, plain_page_text, read_document_blocks},
 };
 use pdf_annotation_core::{ActionTrigger, models::AnnotationId, pdf_data::AnnotationDestination};
 use pdf_document::{page::PdfPage, reader::PdfReader};
@@ -1002,6 +1006,158 @@ impl WebDocument {
         self.viewports.remove(&page);
         Ok(())
     }
+
+    /// Saves a compressed/optimized copy of the document with its current edits.
+    ///
+    /// `options_json` accepts `{ "preset"?: "high"|"balanced"|"smallest", "max_dpi"?: number,
+    /// "jpeg_quality"?: number, "remove_unused"?: boolean, "recompress_streams"?: boolean }`.
+    pub fn save_compressed(&self, options_json: &str) -> Result<WebCompressedDocument, JsError> {
+        let options = WebCompressOptions::from_json(options_json).map_err(js_err)?;
+        self.edits
+            .save_compressed(&self.overlay, &options)
+            .map_err(js_err)
+    }
+
+    /// Exports the document (or selected 0-based page indices) to GitHub Flavored Markdown.
+    ///
+    /// `options_json` accepts `{ "pages"?: number[], "image_folder"?: string }`.
+    pub fn export_markdown(
+        &self,
+        options_json: Option<String>,
+    ) -> Result<WebMarkdownExport, JsError> {
+        let options = WebExportOptions::from_json(options_json.as_deref()).map_err(js_err)?;
+        let blocks = read_document_blocks(
+            &self.renderer,
+            self.edits.page_order(),
+            self.edits.raw_metadata(),
+            &options,
+        )
+        .map_err(js_err)?;
+        let folder = options.image_folder.as_deref().unwrap_or("");
+        Ok(WebMarkdownExport::from_blocks(&blocks, folder))
+    }
+
+    /// Exports the document (or selected 0-based page indices) to a Word (`.docx`) byte buffer.
+    ///
+    /// `options_json` accepts `{ "pages"?: number[] }`.
+    pub fn export_word(&self, options_json: Option<String>) -> Result<Vec<u8>, JsError> {
+        let options = WebExportOptions::from_json(options_json.as_deref()).map_err(js_err)?;
+        let blocks = read_document_blocks(
+            &self.renderer,
+            self.edits.page_order(),
+            self.edits.raw_metadata(),
+            &options,
+        )
+        .map_err(js_err)?;
+        blocks.to_word().map_err(js_err)
+    }
+
+    /// Extracts plain Unicode text for the 0-based page index `page` in current document order.
+    pub fn page_text(&self, page: usize) -> Result<String, JsError> {
+        let page_number = *self
+            .edits
+            .page_order()
+            .numbers()
+            .get(page)
+            .ok_or_else(|| JsError::new("page index out of range"))?;
+        let text = self.renderer.page_text(page_number).map_err(js_err)?;
+        Ok(plain_page_text(&text))
+    }
+
+    /// Compares this document's text against `other` and returns a structured JSON diff report.
+    pub fn compare_text(&self, other: &WebDocument) -> Result<String, JsError> {
+        let before =
+            extract_document_text(&self.renderer, self.edits.page_order()).map_err(js_err)?;
+        let after =
+            extract_document_text(&other.renderer, other.edits.page_order()).map_err(js_err)?;
+        let report = compare_document_texts(before, after);
+        serde_json::to_string(&report).map_err(js_err)
+    }
+
+    /// Adds a text watermark across the selected pages (or all pages when omitted).
+    ///
+    /// `options_json` accepts `{ text, pages?, font_size?, opacity?, rotation?, color?: [r,g,b],
+    /// layer?: "over"|"under", name? }`.
+    pub fn add_watermark(&mut self, options_json: &str) -> Result<(), JsError> {
+        let edited = self.edits.add_watermark(options_json).map_err(js_err)?;
+        self.show_all(edited).map_err(js_value_to_err)?;
+        Ok(())
+    }
+
+    /// Adds running headers and/or footers across the selected pages (supporting `{page}` and `{pages}`).
+    ///
+    /// `options_json` accepts `{ pages?, header_left?, header_center?, header_right?, footer_left?,
+    /// footer_center?, footer_right?, font_size?, margin?, color?: [r,g,b], name? }`.
+    pub fn add_header_footer(&mut self, options_json: &str) -> Result<(), JsError> {
+        let edited = self.edits.add_header_footer(options_json).map_err(js_err)?;
+        self.show_all(edited).map_err(js_value_to_err)?;
+        Ok(())
+    }
+
+    /// Lists marked stamps (headers, footers, watermarks) on the 0-based page index `page` as JSON.
+    pub fn stamps(&self, page: usize) -> Result<String, JsError> {
+        let list = self.edits.stamps(page).map_err(js_err)?;
+        serde_json::to_string(&list).map_err(js_err)
+    }
+
+    /// Removes matching stamps from the selected pages (or all pages) and returns the count removed.
+    ///
+    /// `options_json` accepts `{ pages?, name? }`.
+    pub fn remove_stamps(&mut self, options_json: &str) -> Result<usize, JsError> {
+        let (edited, removed) = self.edits.remove_stamps(options_json).map_err(js_err)?;
+        self.show_all(edited).map_err(js_value_to_err)?;
+        Ok(removed)
+    }
+
+    /// Checks accessibility against `"pdf-ua-1"` or `"pdf-ua-2"` (default `"pdf-ua-2"`) and
+    /// returns a JSON report with `{ conformance, passed, error_count, warning_count, findings }`.
+    pub fn check_accessibility(&self, conformance: Option<String>) -> Result<String, JsError> {
+        let report = self
+            .edits
+            .check_accessibility(&self.overlay, conformance.as_deref())
+            .map_err(js_err)?;
+        serde_json::to_string(&report).map_err(js_err)
+    }
+
+    /// Returns document metadata as JSON `{ title?, author?, subject?, keywords?, creator?, producer?, language? }`.
+    pub fn metadata(&self) -> Result<String, JsError> {
+        let meta = self.edits.web_metadata().map_err(js_err)?;
+        serde_json::to_string(&meta).map_err(js_err)
+    }
+
+    /// Updates document metadata fields from a JSON object as an undoable edit.
+    pub fn set_metadata(&mut self, json: &str) -> Result<(), JsError> {
+        self.edits.set_metadata(json).map_err(js_err)
+    }
+
+    /// Saves the document with custom password encryption, permissions, and compression options.
+    ///
+    /// `options_json` accepts `{ user_password?, owner_password?, permissions?: { print?, copy?,
+    /// modify?, annotate? }, compression?: "default"|"smallest"|"none" }`.
+    pub fn save_with_options(&self, options_json: &str) -> Result<WebSavedDocument, JsError> {
+        let options = WebSaveOptions::from_json(options_json).map_err(js_err)?;
+        self.edits
+            .save_with_options(&self.overlay, &options)
+            .map(WebSavedDocument::from_saved)
+            .map_err(js_err)
+    }
+
+    /// Inserts a blank page of `width` x `height` points before the 0-based `index` (or at the
+    /// end when `index` equals `page_count`), updates `page_order` and renderer state, and returns
+    /// the newly assigned stable page number.
+    pub fn insert_blank_page(
+        &mut self,
+        index: usize,
+        width: f32,
+        height: f32,
+    ) -> Result<usize, JsError> {
+        let (edited, number) = self
+            .edits
+            .insert_blank_page(&mut self.overlay, index, Size::new(width, height))
+            .map_err(js_err)?;
+        self.show_all(edited).map_err(js_value_to_err)?;
+        usize::try_from(number).map_err(js_err)
+    }
 }
 
 impl WebDocument {
@@ -1163,4 +1319,17 @@ impl WebDocument {
 /// Converts a rendering diagnostic into the JavaScript exception boundary.
 fn error(value: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&value.to_string())
+}
+
+/// Converts any displayable error into a JavaScript `Error`.
+fn js_err(value: impl std::fmt::Display) -> JsError {
+    JsError::new(&value.to_string())
+}
+
+/// Converts an internal `JsValue` error into a `JsError`.
+fn js_value_to_err(value: JsValue) -> JsError {
+    let message = value
+        .as_string()
+        .unwrap_or_else(|| "browser document operation failed".to_owned());
+    JsError::new(&message)
 }
